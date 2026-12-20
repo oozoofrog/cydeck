@@ -2,6 +2,11 @@
 
 Cydeck (`Cydeck.app`, `CydeckMenu`, `cydeck`, `CydeckCore`) is a pure-Swift macOS hardware monitor, X-Ray Metal HUD, and `<4 KiB` local MCP server for AI coding agents.
 
+## Xcode project maintenance
+
+- Never install or run XcodeGen, including version checks, wrappers, or indirect invocations. This applies to macOS and iPhone projects.
+- Create and maintain projects through Xcode or its MCP tools. Do not hand-edit `project.pbxproj` or bypass the machine's project guard.
+
 ## Graphics & UI Context (Read Before UI/Graphics Work)
 
 - **Architecture & component map**: `docs/design/GRAPHICS_CONTEXT.md`

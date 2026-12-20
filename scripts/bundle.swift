@@ -72,6 +72,10 @@ func buildAndInstall(in destination: URL) throws {
     let buildArgs = prefix + ["swift", "build", "--scratch-path", scratch.path, "-c", "release"]
     try run(buildTool, buildArgs)
     let bin = URL(fileURLWithPath: try run(buildTool, buildArgs + ["--show-bin-path"], capture: true))
+    try stageApp(from: bin, in: destination)
+}
+
+func stageApp(from bin: URL, in destination: URL) throws {
     let fontBundle = bin.appendingPathComponent("Cydeck_CydeckMenu.bundle")
     var fonts = fontBundle.appendingPathComponent("Contents/Resources/Fonts")
     if !files.fileExists(atPath: fonts.path) { fonts = fontBundle.appendingPathComponent("Fonts") }
@@ -132,9 +136,15 @@ func buildAndInstall(in destination: URL) throws {
 }
 
 do {
-    guard CommandLine.arguments.count <= 2 else { throw InstallError("Usage: bundle.swift [install-directory]") }
-    let destination = URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? "/Applications", isDirectory: true)
-    try buildAndInstall(in: destination)
+    let args = Array(CommandLine.arguments.dropFirst())
+    if args.first == "--from-bin", args.count == 3 {
+        try stageApp(from: URL(fileURLWithPath: args[1]), in: URL(fileURLWithPath: args[2]))
+    } else {
+        guard args.count <= 1, args.first != "--from-bin" else {
+            throw InstallError("Usage: bundle.swift [install-directory] | --from-bin bin-directory destination")
+        }
+        try buildAndInstall(in: URL(fileURLWithPath: args.first ?? "/Applications", isDirectory: true))
+    }
 } catch {
     FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
     exit(1)

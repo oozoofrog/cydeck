@@ -35,11 +35,11 @@ If you downloaded the DMG, drag Cydeck into Applications and open it there. Clic
 
 ### History theme
 
-Choose **Deus Ex** in Settings to see readings directly on the internal hardware layout. Select a point in the timeline to compare memory pressure, CPU peaks, processes and agent activity. Return to live readings when you finish. On percentage tracks, the small brass wheels show the previous peak (t−1), the change in whole percentage points (Δ) and the selected peak (t). A gap in either interval hides the calculation. Collapsing the panel leaves the hardware view on the HUD.
+Choose **Deus Ex Machina** in Settings to see readings directly on the internal hardware layout. Select a point in the timeline to compare memory pressure, CPU peaks, processes and agent activity. Return to live readings when you finish. On percentage tracks, the small brass wheels show the previous peak (t−1), the change in whole percentage points (Δ) and the selected peak (t). A gap in either interval hides the calculation. Collapsing the panel leaves the hardware view on the HUD.
 
 ### Updating Cydeck
 
-Cydeck checks for updates, downloads them and verifies them in the background by default. In the default Cyberpunk theme, **select the cube** to install and relaunch. In Deus Ex, **select the brass core** in the center of the hardware view. Both controls support keyboard and VoiceOver activation. The verified update waits for your choice, even after sleep or a restart.
+Cydeck checks for updates, downloads them and verifies them in the background by default. In the default Cyberpunk theme, **select the cube** to install and relaunch. In Deus Ex Machina, **select the brass core** in the center of the hardware view. Both controls support keyboard and VoiceOver activation. The verified update waits for your choice, even after sleep or a restart.
 
 Versions 1.12.0 through 1.12.2 can still install a newer release automatically using their previous 12-second timer. Cydeck preserves your preference if you disabled automatic checks.
 
@@ -49,7 +49,7 @@ Cydeck downloads the official disk image in the background. It checks the SHA-25
 
 Both themes show download progress and retry controls in the HUD or main panel. If the deck is hidden, Cydeck shows the configured HUD or opens the main panel under the menu bar item.
 
-**Deus Ex update effect**
+**Deus Ex Machina update effect**
 
 The board opens as Cydeck downloads the disk image. On panels at least 640 pt tall, nine decimal columns show bytes received, bytes left and their sum. A red tab marks a carry to the next column. Dashes indicate an unknown count. At halfway, the brass core starts to rise from its socket. If the transfer pauses, the parts hold their positions. The panel shows which check is running. Select the core when the install prompt appears. Other controls stay locked during the exchange. After relaunch, the board closes in the same window position when both versions support the effect. Reduce Motion shows each stage without the moving parts.
 
@@ -69,7 +69,7 @@ If you quit, force quit or restart your Mac, Cydeck restores the panel or HUD an
 
 Cydeck keeps partial downloads and verified updates in your Application Support folder. Downloads resume from the bytes on disk when the server supports range requests. Cydeck verifies the staged app again before replacing it. An interrupted replacement can resume only if Cydeck recorded your selection for that exact staged release. If the new app fails to launch, the installer attempts to restore the previous copy.
 
-In the compact HUD, selecting the cube or the Deus Ex brass core installs the update in place. Cydeck relaunches directly into the HUD at its saved corner and offset. After the transition, clicking the HUD opens the panel as usual.
+In the compact HUD, selecting the cube or the Deus Ex Machina brass core installs the update in place. Cydeck relaunches directly into the HUD at its saved corner and offset. After the transition, clicking the HUD opens the panel as usual.
 
 On v1.9.0, select **Install & Relaunch** in the alert or panel header. On v1.8.0, select **Update** to start the download and installation.
 
@@ -248,7 +248,9 @@ CYDECK_SIGN_IDENTITY=<SHA-1> scripts/bundle.sh
 scripts/smoke-mcp.sh /Applications/Cydeck.app/Contents/MacOS/cydeck
 ```
 
-Open `Package.swift` in Xcode to work with the macOS targets. The Swift smoke driver uses a private temporary directory to exercise the CLI and MCP server. With Accessibility access and a running app, `scripts/check-popover.swift com.oozoofrog.cydeck` checks the menu bar button and panel transition.
+Open `Cydeck.xcworkspace` in Xcode 27.3 and select **Cydeck App** → **My Mac**. Press ⌘R to build and run the menu bar app. The external build target uses SwiftPM and stages the signed app in Xcode’s build products directory, leaving /Applications untouched. Select `cydeck` for the CLI, or `CydeckMenu` and `CydeckCoreTests` for package tests. You can also open `Package.swift` directly.
+
+The Swift smoke driver uses a private temporary directory to exercise the CLI and MCP server. With Accessibility access and a running app, `scripts/check-popover.swift com.oozoofrog.cydeck` checks the menu bar button and panel transition.
 
 ### Release assets
 

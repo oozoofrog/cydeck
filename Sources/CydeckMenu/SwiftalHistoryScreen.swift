@@ -4,23 +4,25 @@ import Swiftal
 
 /// One continuous recording strip. Its y coordinate is time, including gaps in collection.
 enum HistorySheet {
-    static let paper = RGB(hex: 0xF0E3C6).rgba
-    static let ink = RGB(hex: 0x172F32).rgba
-    static let detail = RGB(hex: 0x475F60).rgba
-    static let rule = RGB(hex: 0xBAA380).rgba
-    static let teal = RGB(hex: 0x006553).rgba
-    static let cursor = RGB(hex: 0xB43718).rgba
+    static let paper = HistoryFoundry.parchment
+    static let ink = HistoryFoundry.sootCharcoal
+    static let detail = HistoryFoundry.castIron
+    static let rule = HistoryFoundry.brass
+    static let teal = HistoryFoundry.verdigris
+    static let cursor = HistoryFoundry.rustRed
     static let head: Float = 88
     static let stamp: Float = 26
     static let stageHeight: Float = 236
     static let row: Float = 36
     static let stageTop = head + stamp
     static let readingTop = stamp + stageHeight + 2 * row
+    static func pageHeight(_ height: Float) -> Float { max(588, height - head - 14) }
     static func readingHeight(_ page: Float) -> Float { page - readingTop - row }
     static func stripWidth(_ width: Float) -> Float { min(72, width * 0.195) }
     static func boardWidth(_ width: Float) -> Float { width - stripWidth(width) - gutter }
     static let gutter: Float = 12
     static let margin: Float = 42
+    static let dialOffset: Float = 3
 
     static func index(at y: Float, height: Float) -> Int {
         let fraction = (y - margin) / max(1, height - 2 * margin)
@@ -41,12 +43,16 @@ extension SwiftalMainPanelView {
 
     var historyScreen: AnySwiftalView {
         let width = Float(state.size.width), height = Float(state.size.height)
-        let page = max(618, height - Sheet.head - 14)
+        let page = Sheet.pageHeight(height)
         let plot = state.history.map(historyPlot)
         return HistoryRenderMode.$increaseContrast.withValue(state.theme.options.increaseContrast) {
             AnySwiftalView(ZStack(alignment: .topLeading) {
                 if !state.hideSharedElements {
-                    HistoryCase(size: Size2D(width: width, height: height), reduced: state.theme.options.reduceMotion,
+                    Surface3D(id: "his.machinery.bg", transform: Transform3D(translation: SIMD3(0, 0, -12), interactive: false)) {
+                        HistoryMachinery(panel: state, plot: plot).mounted(size: Size2D(width: width, height: height), includeCrown: true)
+                    }.frame(width: width, height: height)
+                    HistoryCase(size: Size2D(width: width, height: height), reduced: state.theme.options.still,
+                                pace: state.theme.options.historyPace,
                                 auxiliary: state.showSettingsSheet || state.memoryPanel != .closed || plot == nil)
                 }
                 VStack(spacing: 0) {
@@ -120,8 +126,8 @@ extension SwiftalMainPanelView {
                              perform: { actions.onUpdate(notice) })
                     .frame(width: w, height: Sheet.head / 2)
             } else {
-                HistoryReadout("name",w,Sheet.head/2) { f, out in
-                    out.sheetText(name, f, FontSpec(size: 17, weight: .bold), Sheet.ink)
+                HistoryReadout("name", w, Sheet.head / 2, mechanical: false) { f, out in
+                    out.sheetText(name, f, HistoryFoundry.displayFont(17, weight: .bold), Sheet.ink)
                 }.frame(width: w, height: Sheet.head / 2)
                     .accessibility(identifier: "history.title", label: name, role: .header)
             }
@@ -150,16 +156,18 @@ extension SwiftalMainPanelView {
                      size: Float = 12, height: Float = HistorySheet.row,
                      action: @escaping @Sendable () -> Void) -> some SwiftalView {
         let focus = state.focusedID == id
-        return HistoryReadout(id,width,height) { f, out in
+        // Static control buttons render as riveted cast-iron/brass plates — never fake split-flaps.
+        return HistoryReadout(id, width, height, mechanical: false) { f, out in
             let ink = enabled ? (selected ? Sheet.cursor : color) : Sheet.detail
             if id == PanelFocus.menuBarToggle.id && title == "⚙" {
                 HistoryChassis.dial(&out, center: Point2D(x: f.midX, y: f.midY), radius: 9, angle: 0)
             } else {
-                out.sheetText(title, f, FontSpec(size: size, weight: .semibold, monospacedDigits: true), ink, alignment: .center)
+                out.sheetText(title, f, HistoryFoundry.instrumentFont(size, weight: .semibold), ink, alignment: .center)
             }
             if selected || focus {
-                out.line(from: Point2D(x: f.x + 4, y: f.maxY - 4), to: Point2D(x: f.maxX - 4, y: f.maxY - 4),
-                         color: ink, width: focus ? 3 : 2, glow: 0)
+                let barColor = selected ? HistoryFoundry.amber : HistoryFoundry.verdigrisBright
+                out.line(from: Point2D(x: f.x + 5, y: f.maxY - 4), to: Point2D(x: f.maxX - 5, y: f.maxY - 4),
+                         color: barColor, width: focus ? 3 : 2, glow: 0)
             }
         }
         .frame(width: width, height: height)
@@ -265,14 +273,14 @@ extension SwiftalMainPanelView {
                 }
                 let selected = state.stratum == section
                 let select: @Sendable () -> Void = { actions.onSelectStratum(section) }
-                return HistoryReadout(id,width,Sheet.head/2) { f, out in
+                return HistoryReadout(id, width, Sheet.head / 2, mechanical: false) { f, out in
                     HistoryChassis.key(&out, f, depressed: selected)
-                    let ink = selected ? HistoryMechanism.ivory : Sheet.ink
-                    let label = Rect2D(x: f.x+3, y: f.y+3, width: f.width-6, height: 19)
-                    let reading = Rect2D(x: f.x+3, y: f.y + 21, width: f.width-6, height: 18)
-                    out.sheetText(title, label, FontSpec(size: 13, weight: .bold), ink, alignment: .center)
-                    out.sheetText(value, reading, FontSpec(size: 11, weight: .medium, monospacedDigits: true),
-                                  selected ? ink : Sheet.detail, alignment: .center)
+                    let ink = selected ? HistoryFoundry.ivory : HistoryFoundry.sootCharcoal
+                    let label = Rect2D(x: f.x + 3, y: f.y + 3, width: f.width - 6, height: 19)
+                    let reading = Rect2D(x: f.x + 3, y: f.y + 21, width: f.width - 6, height: 18)
+                    out.sheetText(title, label, HistoryFoundry.displayFont(13, weight: .bold), ink, alignment: .center)
+                    out.sheetText(value, reading, HistoryFoundry.instrumentFont(11, weight: .medium),
+                                  selected ? HistoryFoundry.parchment : HistoryFoundry.castIron, alignment: .center)
 
                 }
                 .frame(width: width, height: Sheet.head / 2)
@@ -358,8 +366,8 @@ extension SwiftalMainPanelView {
             )
         } else {
             view = AnySwiftalView(
-                HistoryReadout("name", w, Sheet.head / 2) { f, out in
-                    out.sheetText(name, f, FontSpec(size: 17, weight: .bold), Sheet.ink)
+                HistoryReadout("name", w, Sheet.head / 2, mechanical: false) { f, out in
+                    out.sheetText(name, f, HistoryFoundry.displayFont(17, weight: .bold), Sheet.ink)
                 }.frame(width: w, height: Sheet.head / 2)
             )
         }
@@ -390,14 +398,14 @@ extension SwiftalMainPanelView {
         }
         let selected = state.stratum == section
         return AnySwiftalView(
-            HistoryReadout(id, width, Sheet.head / 2) { f, out in
+            HistoryReadout(id, width, Sheet.head / 2, mechanical: false) { f, out in
                 HistoryChassis.key(&out, f, depressed: selected)
-                let ink = selected ? HistoryMechanism.ivory : Sheet.ink
+                let ink = selected ? HistoryFoundry.ivory : HistoryFoundry.sootCharcoal
                 let label = Rect2D(x: f.x + 3, y: f.y + 3, width: f.width - 6, height: 19)
                 let reading = Rect2D(x: f.x + 3, y: f.y + 21, width: f.width - 6, height: 18)
-                out.sheetText(title, label, FontSpec(size: 13, weight: .bold), ink, alignment: .center)
-                out.sheetText(value, reading, FontSpec(size: 11, weight: .medium, monospacedDigits: true),
-                              selected ? ink : Sheet.detail, alignment: .center)
+                out.sheetText(title, label, HistoryFoundry.displayFont(13, weight: .bold), ink, alignment: .center)
+                out.sheetText(value, reading, HistoryFoundry.instrumentFont(11, weight: .medium),
+                              selected ? HistoryFoundry.parchment : HistoryFoundry.castIron, alignment: .center)
             }.frame(width: width, height: Sheet.head / 2)
         )
     }
@@ -489,7 +497,8 @@ extension SwiftalMainPanelView {
         let interval = plot.interval
         let w = state.historyWidth
 
-        return AnySwiftalView(HistoryReadout("record.r\(rowIndex)", w, height) { f, out in
+        return AnySwiftalView(HistoryReadout("record.r\(rowIndex)", w, height,
+                                             fixedIntegerSlots: rowIndex == 3 && track != .space && track != .power ? 3 : 0) { f, out in
             let dy = f.height / 10
             func line(_ title: String, _ offset: Float, _ size: Float, _ color: ColorRGBA, trailing: Bool = false) {
                 let font = FontSpec(size: size, weight: size > 16 ? .bold : .semibold, monospacedDigits: true)
@@ -508,7 +517,7 @@ extension SwiftalMainPanelView {
             case 2:
                 if c.count > 0 { line(primary, 3.38, 12, Sheet.cursor) }
             case 3:
-                if c.count > 0 { line(value, 4.92, 43, Sheet.ink) }
+                if c.count > 0 { line(value, 4.92, min(43, dy * 1.56), Sheet.ink) }
                 else { line(L10n.text("history.empty"), 5, 15, Sheet.ink) }
             case 4:
                 if c.count > 0 { line(average, 6.55, 13, Sheet.detail) }
@@ -579,15 +588,17 @@ private extension SwiftalMainPanelView {
         let hint = L10n.text("history.stripHelp")
         let interval = plot.interval
         let lines = [stamp, interval] + (c.count == 0 ? [empty, hint] : [sampleCount, primary, value, average, availability, related])
-        return HistoryReadout("record",state.historyWidth,height) { f, out in
+        return HistoryReadout("record", state.historyWidth, height) { f, out in
             let dy = f.height / 10
             func line(_ title: String, _ offset: Float, _ size: Float, _ color: ColorRGBA, trailing: Bool = false) {
-                let font = FontSpec(size: size, weight: size > 16 ? .bold : .semibold, monospacedDigits: true)
+                let font = size > 16
+                    ? HistoryFoundry.instrumentFont(size, weight: .bold)
+                    : HistoryFoundry.labelFont(size, weight: .semibold)
                 let h = size * 1.4
                 let width = offset > 3 && offset < 6 && hasDifference
-                    ? f.width-103 : f.width
+                    ? f.width - 103 : f.width
                 out.sheetText(title, Rect2D(x: f.x, y: f.y + offset * dy - h / 2, width: width, height: h),
-                           font, color, alignment: trailing ? .trailing : .leading)
+                              font, color, alignment: trailing ? .trailing : .leading)
             }
             for y in [f.y + 3, f.maxY - 1] {
                 out.line(from: Point2D(x: f.x, y: y), to: Point2D(x: f.maxX, y: y), color: Sheet.rule, width: 1, glow: 0)
@@ -601,7 +612,7 @@ private extension SwiftalMainPanelView {
                 return
             }
             line(primary, 3.38, 12, Sheet.cursor)
-            line(value, 4.92, 43, Sheet.ink)
+            line(value, 4.92, min(43, dy * 1.56), Sheet.ink)
             line(average, 6.55, 13, Sheet.detail)
             line(related, 7.86, 13, c.critical > 0 ? Sheet.cursor : Sheet.ink)
             line(availability, 9.08, 12, c.critical + c.warnings > 0 ? Sheet.cursor : Sheet.detail)
@@ -629,6 +640,65 @@ private extension HistoryPlot {
         caption(L10n.text("time.seconds", Int(display.window.span.step)), f.maxY - 17, Sheet.teal)
     }
 
+    /// Fit an intermittent drive between the right rack and the trace. A follower
+    /// never crosses the line, a warning, the cursor or an unrecorded interval.
+    func followers(_ f: Rect2D, _ out: inout PrimitiveEmitter, top: Float, bottom: Float) {
+        let bins = display.window.bins
+        let pitch = (f.height - HistorySheet.margin * 2) / Float(bins.count)
+        let tooling = [79, 83, 111, 82, 112, 84, 109, 81, 114, 85]
+        for (i, id) in tooling.enumerated() {
+            let mid = 3*i + 1
+            let y = f.y + HistorySheet.margin + (Float(mid) + 0.5)*pitch
+            guard y-12 > top, y+12 < bottom, abs(display.index-mid) > 1 else { continue }
+            let slots = (mid-1)...(mid+1)
+            guard slots.allSatisfy({ bins.indices.contains($0) && bins[$0].critical+bins[$0].warnings == 0 }) else { continue }
+            let values = slots.compactMap { fraction(at: $0) }
+            guard values.count == 3, let peak = values.max() else { continue }
+            let free = f.width - 13 - Float(peak)*(f.width - 17)
+            let s = min(0.84, free/42, pitch/20)
+            guard s > 0.48 else { continue }
+            let tool = HistoryEngraving(x: f.maxX - 2 - 40*s, y: y - 14*s, scale: s,
+                                        lightness: contrast ? 0.25 : 0.47)
+            tool.rod(&out, 40, 14, 40 + 6/s, 14)
+            tool.draw(id, &out)
+        }
+    }
+
+    /// A dark edge keeps the hairline readable over light desktop windows.
+    private func trace(_ out: inout PrimitiveEmitter, from a: Point2D, to b: Point2D) {
+        let stroke: Float = contrast ? 2 : 1.25
+        out.line(from: a, to: b, color: HistoryChassis.iron, width: stroke+1.6, glow: 0)
+        out.line(from: a, to: b, color: HistoryMechanism.ivory, width: stroke, glow: 0)
+    }
+
+    /// The piston end is the sample. Sleeves stop short of the end so neither
+    /// highlights nor end caps alter the measured length. Gaps have no piston.
+    private func piston(_ out: inout PrimitiveEmitter, origin: Float, end: Point2D,
+                        ink: ColorRGBA, selected: Bool, stacked: Bool = false) {
+        let y = end.y, span = end.x-origin
+        let a = Point2D(x: origin, y: y)
+        out.line(from: a, to: end, color: ink.opacity(selected || contrast ? 1 : (stacked ? 0.22 : 0.5)),
+                 width: selected ? 6 : 3, glow: 0)
+        guard !stacked else { return }
+        if span >= 12 && !selected {
+            let len = span*0.46
+            out.line(from: a, to: .init(x: origin+len, y: y), color: HistoryMechanism.bronze, width: 4.5, glow: 0)
+            out.line(from: .init(x: origin, y: y-0.7), to: .init(x: origin+len, y: y-0.7),
+                     color: HistoryMechanism.brass, width: 1, glow: 0)
+            out.roundedRect(.init(x: origin+len-1, y: y-2.7, width: 2, height: 5.4),
+                            fill: HistoryMechanism.ivory.opacity(0.85))
+        }
+        out.circle(.init(x: end.x-2.3, y: y-2.3, width: 4.6, height: 4.6),
+                   fill: selected ? HistoryMechanism.ivory : ink)
+        out.circle(.init(x: end.x-1, y: y-1, width: 2, height: 2), fill: HistoryChassis.iron)
+    }
+
+    private func warning(_ out: inout PrimitiveEmitter, at p: Point2D, critical: Bool) {
+        out.circle(Rect2D(x: p.x - 6, y: p.y - 6, width: 12, height: 12), fill: HistoryChassis.shadow)
+        out.fitted(critical ? "!" : "•", Rect2D(x: p.x - 4.5, y: p.y - 7, width: 9, height: 14),
+                   FontSpec(size: 12, weight: .bold), RGB(hex: 0xFFAC67).rgba, alignment: .center)
+    }
+
     func drawStrip(_ f: Rect2D, _ out: inout PrimitiveEmitter) {
         typealias Sheet = HistorySheet
         let bins = display.window.bins
@@ -636,13 +706,14 @@ private extension HistoryPlot {
         let start = f.y + Sheet.margin
         let origin = f.x + 6
         let scale = f.width - 17
+        followers(f, &out, top: start, bottom: f.maxY - Sheet.margin)
         HistoryChassis.rod(&out, .init(x:origin,y:f.y+8), .init(x:origin,y:f.maxY-8), gauge:3.5)
         for y in [start, f.maxY-Sheet.margin] {
             HistoryChassis.journal(&out,.init(x:origin,y:y),4.2)
         }
         // The leader joins the selected tick to the printed interval, even at either endpoint.
         let selectedY = start + (Float(display.index) + 0.5) * pitch
-        let bearing = Point2D(x: f.x-Float(S.panelInset)/2, y: selectedY)
+        let bearing = Point2D(x: f.x - Sheet.dialOffset, y: selectedY)
         out.line(from: bearing, to: Point2D(x: f.x,y: selectedY), color: Sheet.cursor, width: 2, glow: 0)
         HistoryChassis.dial(&out, center: bearing, radius: 6.5, angle: Float(display.index) * .pi/6)
         let fold = f.maxX + 0.4
@@ -659,16 +730,7 @@ private extension HistoryPlot {
             let y = start + (Float(i) + 0.5) * pitch
             let current = i == display.index
             let ink = current ? RGB(hex: 0xFF8237).rgba : HistoryMechanism.brass
-            let len: Double?
-            if isActivity {
-                len = activityValues.indices.contains(i) ? activityValues[i].map { $0 / activityMax } : nil
-            } else {
-                switch primary {
-                case .space: len = c.freeChange.map { abs(Double($0)) / changeMax }
-                case .incoming, .outgoing: len = primary.reading(c)?.peak.map { $0 / rateMax }
-                default: len = primary.reading(c)?.peak.map { $0 / 100 }
-                }
-            }
+            let len = fraction(at: i)
             if current {
                 out.roundedRect(Rect2D(x: f.x, y: y - pitch / 2, width: f.width, height: pitch), fill: Sheet.cursor.opacity(0.11))
                 out.line(from: Point2D(x: f.x, y: y), to: Point2D(x: f.maxX - 9, y: y), color: ink, width: 1.5, glow: 0)
@@ -678,20 +740,17 @@ private extension HistoryPlot {
             if let len {
                 let x = origin + max(1, min(1, Float(len)) * scale)
                 let point = Point2D(x: x, y: y)
-                if let last { out.line(from: last, to: point, color: HistoryMechanism.ivory, width: contrast ? 2 : 1.2, glow: 0) }
-                out.line(from: Point2D(x: origin, y: y), to: point, color: ink.opacity(current || contrast ? 1 : 0.38),
-                         width: current ? 6 : 3, glow: 0)
-                out.roundedRect(Rect2D(x: x - 1.5, y: y - 1.5, width: 3, height: 3), fill: ink)
+                piston(&out, origin: origin, end: point, ink: ink, selected: current)
+                if let last { trace(&out, from: last, to: point) }
                 if !isActivity, primary == .space, let change = c.freeChange, change != 0 {
-                    captionSign(&out, x: min(x + 1, f.maxX - 19), y: y, positive: change > 0, ink: Sheet.ink)
+                    captionSign(&out, x: min(x + 1, f.maxX - 19), y: y, positive: change > 0, ink: HistoryMechanism.ivory)
                 }
                 last = point
             } else {
                 last = nil
             }
             if c.critical + c.warnings > 0 {
-                out.fitted(c.critical > 0 ? "!" : "•", Rect2D(x: f.maxX - 9, y: y - 7, width: 9, height: 14),
-                           FontSpec(size: 12, weight: .bold), Sheet.cursor, alignment: .center)
+                warning(&out, at: Point2D(x: f.maxX - 4.5, y: y), critical: c.critical > 0)
             }
         }
     }
@@ -714,6 +773,7 @@ private extension HistoryPlot {
         let rodReach = HistoryTransformerPose.detent(min(1, max(0, slatProgress)))
         let rodTop = SwiftalSharedComponents.lerp(boardTopY, f.y + 8, rodReach)
         let rodBot = SwiftalSharedComponents.lerp(boardBotY, f.maxY - 8, rodReach)
+        followers(f, &out, top: rodTop, bottom: rodBot)
         HistoryChassis.rod(&out, .init(x: origin, y: rodTop), .init(x: origin, y: rodBot), gauge: 3.5)
         HistoryChassis.journal(&out, .init(x: origin, y: max(start, rodTop)), 4.2)
         HistoryChassis.journal(&out, .init(x: origin, y: min(f.maxY - Sheet.margin, rodBot)), 4.2)
@@ -722,7 +782,7 @@ private extension HistoryPlot {
         let selectedY = start + (Float(display.index) + 0.5) * pitch
         if dialProgress > 0.01 {
             let dialY = min(rodBot - 8, max(rodTop + 8, selectedY))
-            let dialX = SwiftalSharedComponents.lerp(origin, f.x - Float(S.panelInset) / 2,
+            let dialX = SwiftalSharedComponents.lerp(origin, f.x - Sheet.dialOffset,
                                                      HistoryTransformerPose.window(dialProgress, 0.72, 1.0))
             let bearing = Point2D(x: dialX, y: dialY)
             out.line(from: bearing, to: Point2D(x: f.x, y: dialY), color: Sheet.cursor, width: 2, glow: 0)
@@ -753,16 +813,7 @@ private extension HistoryPlot {
             let stacked = abs(y - restY) > 0.5
             let current = i == display.index
             let ink = current ? RGB(hex: 0xFF8237).rgba : HistoryMechanism.brass
-            let len: Double?
-            if isActivity {
-                len = activityValues.indices.contains(i) ? activityValues[i].map { $0 / activityMax } : nil
-            } else {
-                switch primary {
-                case .space: len = c.freeChange.map { abs(Double($0)) / changeMax }
-                case .incoming, .outgoing: len = primary.reading(c)?.peak.map { $0 / rateMax }
-                default: len = primary.reading(c)?.peak.map { $0 / 100 }
-                }
-            }
+            let len = fraction(at: i)
             if current && !stacked && slatSpan > 40 {
                 out.roundedRect(Rect2D(x: f.x, y: y - pitch / 2, width: f.width, height: pitch), fill: Sheet.cursor.opacity(0.11))
                 out.line(from: Point2D(x: f.x, y: y), to: Point2D(x: f.x + f.width - 9, y: y), color: ink, width: 1.5, glow: 0)
@@ -772,17 +823,14 @@ private extension HistoryPlot {
             if let len {
                 let x = origin + max(1, min(1, Float(len)) * scale)
                 let point = Point2D(x: x, y: y)
-                if let last, !stacked { out.line(from: last, to: point, color: HistoryMechanism.ivory, width: contrast ? 2 : 1.2, glow: 0) }
-                out.line(from: Point2D(x: origin, y: y), to: point, color: ink.opacity(current || contrast ? 1 : (stacked ? 0.22 : 0.38)),
-                         width: current ? 6 : 3, glow: 0)
-                out.roundedRect(Rect2D(x: x - 1.5, y: y - 1.5, width: 3, height: 3), fill: ink)
+                piston(&out, origin: origin, end: point, ink: ink, selected: current, stacked: stacked)
+                if let last, !stacked { trace(&out, from: last, to: point) }
                 last = stacked ? nil : point
             } else {
                 last = nil
             }
             if !stacked, slatProgress > 0.85, c.critical + c.warnings > 0 {
-                out.fitted(c.critical > 0 ? "!" : "•", Rect2D(x: f.maxX - 9, y: y - 7, width: 9, height: 14),
-                           FontSpec(size: 12, weight: .bold), Sheet.cursor, alignment: .center)
+                warning(&out, at: Point2D(x: f.maxX - 4.5, y: y), critical: c.critical > 0)
             }
         }
     }

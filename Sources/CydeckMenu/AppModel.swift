@@ -10,6 +10,8 @@ struct CPUPoint: Equatable, Sendable {
 
 struct ScreenSnapshot {
     var revision: UInt64 = 0
+    // A settings publish or a history read must not advance the Geneva wheel.
+    var sampleSequence: UInt64 = 0
     var sample: Snapshot?
     var hardware = MacHardware.current()
     var gpuHistory: [CPUPoint] = []
@@ -545,6 +547,7 @@ final class AppModel {
         if let last = historyPoints.last, last.t > historyPoint.t { historyPoints.removeAll() }
         historyPoints.append(historyPoint)
         if historyPoints.count > 3700 { historyPoints.removeFirst(historyPoints.count - 3600) }
+        screen.sampleSequence &+= 1
         screen.sample = snapshot
         if snapshot.isAvailable("cpu") {
             screen.cpuHistory.append(point(snapshot.cpu.usagePercent))

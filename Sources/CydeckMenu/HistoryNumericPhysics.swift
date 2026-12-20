@@ -2,19 +2,23 @@ import Foundation
 import os
 import Swiftal
 
-/// Physical kinematics, magnitude scaling, Geneva carry causality, and digit-transition
-/// memory for Deus Ex Numeric Change Visual Language v1.0
-/// (`docs/design/DEUS_EX_NUMERIC_VISUAL_LANGUAGE.md`).
+/// Physical kinematics, constant-gravity split-flap release cadence, horizontal-axis
+/// odometer Geneva carry causality, damped Bourdon needle springs, and digit-transition
+/// memory for Cydeck's Heavy Industrial Steampunk (`his`) theme.
 enum HistoryNumericPhysics {
-    /// Magnitude-coupled dynamic profile derived from `|Δ|` of the enclosing numeric reading.
+    /// Drive-motor cadence profile derived from `|Δ|` of the enclosing numeric reading.
+    /// Individual split-flap leaves obey constant gravity (`constantFlapRecoilRadians` &
+    /// `constantLeafDuration`); `|Δ|` governs motor release cadence (`releaseStride`),
+    /// drum torque duration, and adjacent spindle surge.
     struct Profile: Equatable, Sendable {
         enum Band: String, Sendable { case fine, medium, surge, transfer }
         let band: Band
         let duration: Float
-        let burstLeaves: Int
-        /// Stopper micro-recoil bounce angle (radians, `1.5°..2.5°`) on split-flap impact.
+        /// Constant stopper micro-recoil bounce angle (radians, `1.8°`) set by leaf mass & brass stopper.
         let flapRecoilRadians: Float
-        /// Geneva detent snap-back overshoot angle (radians, `~1.8°..2.3°`) on drum seating.
+        /// Motor release stride between consecutive leaves (fraction of leaf drop time).
+        let releaseStride: Float
+        /// Geneva detent snap-back overshoot angle (radians, `~1.8°..2.3°`) on odometer drum seating.
         let drumDetentRadians: Float
         /// Adjacent inline spindle angular velocity surge (radians added over `duration`, `+35%..+60%`).
         let spindlePulseRadians: Float
@@ -23,17 +27,41 @@ enum HistoryNumericPhysics {
     /// Fraction of split-flap stroke spent in ballistic gravity acceleration (`0.00..0.84`);
     /// remaining `0.16` performs damped stopper micro-recoil.
     static let flapDropFraction: Float = 0.84
-    /// Fraction of preceding burst leaf drop at which the next leaf releases (`55%`).
-    static let flapBurstOverlap: Float = 0.55
-    /// Fraction of drum stroke spent in Geneva engagement + pitch sweep (`0.00..0.82`);
+    /// Default nominal release stride (`0.5` = at most two leaves in free fall simultaneously).
+    static let releaseStride: Float = 0.5
+    /// Physical minimum gravity fall + impact duration of one metal split-flap leaf.
+    static let minimumLeafDuration: Float = 0.085
+    /// Constant stopper micro-recoil (`1.8°`) determined by leaf mass and brass stopper stiffness.
+    static let constantFlapRecoilRadians: Float = 1.8 * .pi / 180
+
+    struct FlapTiming {
+        let leafDuration: Float
+        let stride: Float
+        let duration: Float
+        init(count: Int, profile: Profile) {
+            stride = profile.releaseStride
+            let span = 1 + Float(max(0, count - 1)) * stride
+            leafDuration = max(minimumLeafDuration, profile.duration / span)
+            duration = leafDuration * span
+        }
+        func release(_ index: Int) -> Float { Float(index) * leafDuration * stride }
+    }
+
+    /// Fraction of horizontal odometer drum stroke spent in Geneva engagement + pitch sweep (`0.00..0.82`);
     /// remaining `0.18` snaps back from the detent overshoot into the notch.
     static let drumSweepFraction: Float = 0.82
-    /// Exact fraction of lower-place drum stroke at which its carry tooth strikes the upper star pinion (`75%`).
+    /// Exact fraction of lower-place drum stroke at which its carry pinion strikes the upper wheel (`75%`).
     static let genevaCarryStrikeFraction: Double = 0.75
     /// Brass detent pawl kick lift angle (`~14°`).
     static let pawlLiftRadians: Float = 14 * .pi / 180
     /// Red carry lever strike rock angle (`~18°`).
     static let carryLeverStrikeRadians: Float = 18 * .pi / 180
+
+    /// Bourdon pressure-gauge needle damped-spring parameters.
+    static let bourdonSweepDuration: Float = 0.22
+    static let bourdonSettleDuration: Float = 0.14
+    static let bourdonOvershootFraction: Float = 0.12
+    static let bourdonJitterRadians: Float = 1.4 * .pi / 180
 
     /// Strips shared unchanged trailing zero/decimal places (e.g. `82.0% -> 83.0%` => `820 -> 830` => `|Δ| = 1`)
     /// so decimal formatting never inflates a 1-unit tick into a surge burst.
@@ -51,8 +79,8 @@ enum HistoryNumericPhysics {
             return Profile(
                 band: .transfer,
                 duration: 0.085,
-                burstLeaves: 1,
-                flapRecoilRadians: 1.5 * .pi / 180,
+                flapRecoilRadians: constantFlapRecoilRadians,
+                releaseStride: 0.50,
                 drumDetentRadians: 1.8 * .pi / 180,
                 spindlePulseRadians: 0.38
             )
@@ -62,8 +90,8 @@ enum HistoryNumericPhysics {
             return Profile(
                 band: .fine,
                 duration: 0.12,
-                burstLeaves: 1,
-                flapRecoilRadians: 1.5 * .pi / 180,
+                flapRecoilRadians: constantFlapRecoilRadians,
+                releaseStride: 0.50,
                 drumDetentRadians: 1.8 * .pi / 180,
                 spindlePulseRadians: 0.42
             )
@@ -71,8 +99,8 @@ enum HistoryNumericPhysics {
             return Profile(
                 band: .medium,
                 duration: 0.18,
-                burstLeaves: 2,
-                flapRecoilRadians: 2.0 * .pi / 180,
+                flapRecoilRadians: constantFlapRecoilRadians,
+                releaseStride: 0.46,
                 drumDetentRadians: 2.0 * .pi / 180,
                 spindlePulseRadians: 0.64
             )
@@ -80,60 +108,34 @@ enum HistoryNumericPhysics {
             return Profile(
                 band: .surge,
                 duration: 0.24,
-                burstLeaves: 3,
-                flapRecoilRadians: 2.5 * .pi / 180,
+                flapRecoilRadians: constantFlapRecoilRadians,
+                releaseStride: 0.40,
                 drumDetentRadians: 2.3 * .pi / 180,
                 spindlePulseRadians: 0.90
             )
         }
     }
 
-    /// Evaluates the exact composite GPU ballistic gravity drop angle `θ ∈ [0, π + recoil]`
-    /// produced by our 3 nested Swiftal `SpatialTransition`s (`drop` linear + `accel` easeOut + `recoil` easeOut).
-    /// - `u = 0`: `0` (exact start, zero initial velocity `f'(0) = 0`)
-    /// - `u = 0.84`: `-(π + recoil)` (peak-velocity hard impact against the bottom brass stopper)
-    /// - `u = 1.00`: `-π` (exact settled landing after damped recoil bounce)
+    /// GPU mirror. The face touches the stop at `-π`. The two recoil curves
+    /// cancel before impact and give a positive, smooth return.
     static func ballisticFlapAngle(normalizedTime u: Float, recoil: Float) -> Float {
         let t = min(1, max(0, u))
-        let dropEnd = flapDropFraction
-        let span = Float.pi + recoil
-        let pDrop = min(1, t / dropEnd)
-        let easeOutDrop = 1 - pow(1 - pDrop, 3)
-        // Layer 1 (linear) + Layer 2 (easeOut) = -(span) * (1.5 * p^2 - 0.5 * p^3)
-        let dropContribution = -span * (1.5 * pDrop - 0.5 * easeOutDrop)
-        let recoilContribution: Float
-        if t <= dropEnd {
-            recoilContribution = 0
-        } else {
-            let pRec = min(1, (t - dropEnd) / max(0.001, 1 - dropEnd))
-            let easeOutRec = 1 - pow(1 - pRec, 3)
-            recoilContribution = recoil * easeOutRec
+        if t < flapDropFraction {
+            let p = t / flapDropFraction
+            return -Float.pi * p * p * (1.5 - 0.5 * p)
         }
-        return dropContribution + recoilContribution
+        let p = (t - flapDropFraction) / (1 - flapDropFraction)
+        return -Float.pi + recoil * 6.75 * p * (1 - p) * (1 - p)
     }
 
-    /// Builds `1...3` forward-falling split-flap leaf pairs `(front: oldTop, back: newBottom)`
-    /// stepping authentically from `oldDigit` to `newDigit`.
-    static func burstSequence(from oldDigit: Int, to newDigit: Int, count: Int) -> [(front: Int, back: Int)] {
-        let clampedCount = max(1, min(3, count))
-        guard oldDigit != newDigit else { return [] }
-        if clampedCount == 1 {
-            return [(oldDigit, newDigit)]
+    /// A decimal carousel has one immutable front/back pair per detent.
+    /// Magnitude changes motor release cadence, never the printing order or gravity.
+    static func burstSequence(from oldDigit: Int, to newDigit: Int, carried: Int = 0) -> [(front: Int, back: Int)] {
+        let count = carried + (newDigit - oldDigit - carried + 20) % 10
+        return (0..<count).map { step in
+            let front = (oldDigit + step) % 10
+            return (front, (front + 1) % 10)
         }
-        let forwardDist = (newDigit - oldDigit + 10) % 10
-        if clampedCount == 2 {
-            let step = max(1, forwardDist / 2)
-            let mid = (oldDigit + step) % 10
-            let safeMid = mid == newDigit ? (oldDigit + 1) % 10 : mid
-            return [(oldDigit, safeMid), (safeMid, newDigit)]
-        }
-        let s1 = max(1, forwardDist / 3)
-        let s2 = max(s1 + 1, (forwardDist * 2) / 3)
-        let m1 = (oldDigit + s1) % 10
-        let m2 = (oldDigit + s2) % 10
-        let safeM1 = m1 == newDigit ? (oldDigit + 1) % 10 : m1
-        let safeM2 = (m2 == newDigit || m2 == safeM1) ? (safeM1 + 1) % 10 : m2
-        return [(oldDigit, safeM1), (safeM1, safeM2), (safeM2, newDigit)]
     }
 
     /// Signed mechanical drum step count from `oldDigit` to `newDigit` honoring mathematical sign `rowSign`:
@@ -150,7 +152,7 @@ enum HistoryNumericPhysics {
     }
 
     /// Computes exact Geneva carry delays (`0.75 × stepDuration` per carry stage) and the set of
-    /// columns whose carry lever physically strikes its left neighbor when `oldValue → newValue`.
+    /// columns whose carry pinion physically engages its left neighbor when `oldValue → newValue`.
     /// Column indices follow `HistoryFigureBank` order: `0` = leftmost (most significant), `columnCount - 1` = units.
     static func genevaCarryDelays(
         oldValue: Int64,
@@ -167,7 +169,6 @@ enum HistoryNumericPhysics {
         let totalDelta = abs(newValue - oldValue)
         var place: Int64 = 1
         var lowerCarryChainDelay = 0.0
-        // Cap extra carry cascade stride on 9-digit byte rollovers so multi-digit transitions stay crisp.
         let strikeStride = min(0.095, stepDuration * genevaCarryStrikeFraction)
 
         for col in stride(from: columnCount - 1, through: 0, by: -1) {
@@ -175,10 +176,6 @@ enum HistoryNumericPhysics {
             let newDigit = Int((newValue / place) % 10)
             let nextPlace = place * 10
             let upperChanged = col > 0 && ((oldValue / nextPlace) != (newValue / nextPlace))
-            // True single-decade rollover (`79 → 80`, `99 → 100`, `80 → 79`, `79 → 85`) delays the
-            // upper drum until the exact 75% Geneva carry strike instant. Direct multi-decade surges
-            // (`23 → 89`, `|Δ| >= nextPlace`) drive the upper drum with a tight `0.03s` engagement
-            // cascade so the entire surge completes within its `0.24s` budget while still rocking the lever.
             let wrappedDigit = increasing ? (newDigit < oldDigit) : (newDigit > oldDigit)
             let isGenuineRollover = upperChanged && totalDelta < nextPlace && wrappedDigit
             let isMultiDecadeJump = upperChanged && totalDelta >= nextPlace
@@ -210,7 +207,8 @@ enum HistoryNumericMemory {
         let newDigit: Int
         let magnitude: Int
         let isTransfer: Bool
-        var changed: Bool { oldDigit != newDigit }
+        var carriedLeaves: Int = 0
+        var changed: Bool { oldDigit != newDigit || carriedLeaves > 0 }
     }
 
     struct RegisterRowState: Equatable, Sendable {
@@ -226,12 +224,29 @@ enum HistoryNumericMemory {
     /// Optional deterministic clock override for cache expiry checks.
     @TaskLocal static var clockOverride: Double? = nil
 
+    /// Published release times, in the same clock domain as the host's GPU
+    /// transitions. This is a bounded snapshot per slot, never an event queue.
+    struct Stroke: Sendable {
+        let front: Int
+        let start: Double
+        let duration: Float
+        let setback: Float
+        let rackInset: Float
+        var drop: Float { duration * HistoryNumericPhysics.flapDropFraction }
+        var impact: Double { start + Double(drop) }
+        var end: Double { start + Double(duration) }
+    }
+
     private struct StoredFlap: Sendable {
         var prev: Int
         var curr: Int
         var magnitude: Int
         var rowValue: Int?
+        var unitSignature: String
+        var precision: Int
         var changedAt: Double
+        var carried = 0
+        var strokes: [Stroke] = []
     }
 
     private struct StoredRow: Sendable {
@@ -255,41 +270,107 @@ enum HistoryNumericMemory {
         }
     }
 
+    /// Prunes disappeared leading slots on `(counterID, row)` so a vanished leading digit
+    /// (e.g. `10% → 9%`) never leaks a stale memory entry when that place reappears later (`9% → 20%`).
+    static func pruneDisappearedFlaps(counterID: String, row: Int, activeKeys: Set<String>) {
+        let prefix = "his.flap.\(counterID).\(row)."
+        store.withLock { state in
+            state.flaps = state.flaps.filter { key, _ in
+                !key.hasPrefix(prefix) || activeKeys.contains(key)
+            }
+        }
+    }
+
     /// Resolves `(oldDigit, newDigit, magnitude)` for a split-flap slot `id`.
-    static func resolveFlap(id: String, newDigit: Int, rowValue: Int?, isTransfer: Bool) -> FlapChange {
+    /// Tracks `unitSignature` and `precision` so crossing unit or decimal boundaries
+    /// (`990 KB/s → 1.0 MB/s`, `99.9 → 100`) never inflates `magnitude` into a false surge.
+    static func resolveFlap(
+        id: String,
+        newDigit: Int,
+        rowValue: Int?,
+        isTransfer: Bool,
+        unitSignature: String = "",
+        precision: Int = 0
+    ) -> FlapChange {
         if let forced = flapOverrides?[id] {
             return forced
         }
         let now = clockOverride ?? GPUMotionClock.now()
         return store.withLock { state in
             guard var entry = state.flaps[id] else {
-                state.flaps[id] = StoredFlap(prev: newDigit, curr: newDigit, magnitude: 0,
-                                             rowValue: rowValue, changedAt: now)
+                state.flaps[id] = StoredFlap(
+                    prev: newDigit, curr: newDigit, magnitude: 0,
+                    rowValue: rowValue, unitSignature: unitSignature, precision: precision, changedAt: now
+                )
                 return FlapChange(oldDigit: newDigit, newDigit: newDigit, magnitude: 0, isTransfer: isTransfer)
             }
             if entry.curr == newDigit {
-                // Keep the recent transition alive during mid-flight redraws, then settle cleanly.
-                if now - entry.changedAt <= 0.45 && entry.prev != entry.curr {
+                let deadline = max(entry.strokes.last?.end ?? entry.changedAt, entry.changedAt + 0.45)
+                if now <= deadline && (entry.prev != entry.curr || entry.carried > 0) {
                     return FlapChange(oldDigit: entry.prev, newDigit: entry.curr,
-                                      magnitude: entry.magnitude, isTransfer: isTransfer)
+                                      magnitude: entry.magnitude, isTransfer: isTransfer, carriedLeaves: entry.carried)
                 }
+                entry.carried = 0
+                entry.strokes.removeAll()
                 entry.prev = newDigit
                 entry.magnitude = 0
                 entry.rowValue = rowValue
+                entry.unitSignature = unitSignature
+                entry.precision = precision
                 state.flaps[id] = entry
                 return FlapChange(oldDigit: newDigit, newDigit: newDigit, magnitude: 0, isTransfer: isTransfer)
             }
+            let boundaryCrossed = entry.unitSignature != unitSignature || entry.precision != precision
             let mag: Int
-            if let rNew = rowValue, let rOld = entry.rowValue {
+            if boundaryCrossed {
+                // Unit/precision re-indexing uses a controlled medium tempo rather than raw string subtraction.
+                mag = 2
+            } else if let rNew = rowValue, let rOld = entry.rowValue {
                 mag = max(1, HistoryNumericPhysics.effectiveMagnitude(oldValue: rOld, newValue: rNew))
             } else {
                 mag = max(1, abs(newDigit - entry.curr))
             }
-            let updated = StoredFlap(prev: entry.curr, curr: newDigit, magnitude: mag,
-                                     rowValue: rowValue, changedAt: now)
-            state.flaps[id] = updated
-            return FlapChange(oldDigit: updated.prev, newDigit: updated.curr,
-                              magnitude: updated.magnitude, isTransfer: isTransfer)
+            // Once released a printed face must finish its stroke. All unreleased
+            // faces are replaceable, even if the next sample reverses direction.
+            let pending = entry.strokes.drop(while: { $0.impact <= now })
+            let active = Array(pending.prefix(while: { $0.start <= now }))
+            let from = pending.first?.front ?? entry.curr
+            state.flaps[id] = StoredFlap(
+                prev: from, curr: newDigit, magnitude: mag,
+                rowValue: rowValue, unitSignature: unitSignature, precision: precision,
+                changedAt: now, carried: active.count, strokes: active
+            )
+            return FlapChange(oldDigit: from, newDigit: newDigit, magnitude: mag,
+                              isTransfer: isTransfer, carriedLeaves: active.count)
+        }
+    }
+
+    /// Called at publication, when the drive knows the actual GPU start time.
+    /// A replacement can need two already released leaves plus nine new ones.
+    static func schedule(id: String, digit: Int, count: Int, profile: HistoryNumericPhysics.Profile,
+                         now: Double) -> [Stroke] {
+        store.withLock { state in
+            let entry = state.flaps[id]
+            let front = (digit - count + 20) % 10
+            let matches = entry?.curr == digit && entry?.prev == front
+            var strokes: [Stroke] = []
+            if let entry, matches {
+                strokes = Array(entry.strokes.prefix(min(count, entry.carried)))
+            }
+            let retained = strokes.count
+            let fresh = count - retained
+            if fresh > 0 {
+                let timing = HistoryNumericPhysics.FlapTiming(count: fresh, profile: profile)
+                let start = max(now, strokes.last?.end ?? now)
+                for k in 0..<fresh {
+                    let number = (front + retained + k) % 10
+                    strokes.append(Stroke(front: number, start: start + Double(timing.release(k)),
+                                          duration: timing.leafDuration, setback: Float(fresh - 1 - k) * 0.11,
+                                          rackInset: retained == 0 ? 0 : 1.05))
+                }
+            }
+            if matches { state.flaps[id]?.strokes = strokes }
+            return strokes
         }
     }
 

@@ -213,6 +213,27 @@ final class PanelHost {
     /// One phase-continuous rotor bank for the HUD, the flight and the panel: fans never jump phase.
     private var rotors = FanRotorBank()
     private var transition: CRTTransitionKind?
+    // Low-Load Visual Language: the expanded panel's tier and drive pace (the deck owns the compact HUD's).
+    private var pace = LoadPace()
+    private(set) var loadTier: LoadTier = .active
+    var paceLevel: Int { pace.level ?? LoadPace.nominal }
+    /// Effective display options for this panel, stamping `lowPower` and `load = .stasis` under Reduce Motion or Low Power Mode.
+    var effectiveDisplayOptions: DisplayOptions {
+        var options = theme.options
+        options.lowPower = lowPower
+        options.load = theme.options.reduceMotion || lowPower ? .stasis : .active
+        return options
+    }
+    /// macOS Low Power Mode, pushed by the deck that owns this panel.
+    var lowPower = false {
+        didSet {
+            guard lowPower != oldValue else { return }
+            syncWindowShadow()
+            render()
+            updateEffect()
+            onUpdateAppearanceChange?()
+        }
+    }
     private var bootEpoch: Double?
     private var resultEpochs: [AgentTarget: Double] = [:]
     private let viewModel: PanelViewModel
@@ -221,6 +242,14 @@ final class PanelHost {
         let unavailable: @MainActor () -> Void
     }
     private let embedded: EmbeddedActions?
+    private let barSignal = Signal<EmbeddedBar?>(nil)
+    /// Embedded hosts only: selection rows drawn inside the surface, under the deck. The host adds `height` to the
+    /// view it gives the deck. The app leaves this `nil`.
+    var embeddedBar: EmbeddedBar? {
+        get { barSignal.peek() }
+        set { if barSignal.peek() != newValue { barSignal.value = newValue } }
+    }
+    var onEmbeddedChoice: (@MainActor (_ row: Int, _ index: Int) -> Void)?
     private func playSound(_ cue: CyberSoundCue) {
         if embedded == nil { CyberSoundPlayer.shared.play(cue) }
     }
@@ -406,7 +435,7 @@ final class PanelHost {
     /// Change the shadow on state transitions only, never on an animation tick.
     func syncWindowShadow() {
         guard let window = window as? CydeckDeckPanel else { return }
-        let dissolving = altUpdate?.holdsScreen(theme.options) == true
+        let dissolving = altUpdate?.holdsScreen(effectiveDisplayOptions) == true
         let enabled = !deck.isFlying && !dissolving
         if window.hasShadow != enabled { window.hasShadow = enabled }
     }
@@ -427,9 +456,9 @@ final class PanelHost {
     }
 
     /// Compact HUD fan rotors from the shared bank (rebased on the HUD's readings: zero phase jump at handoff).
-    func hudFanRotors(fanCount: Int, readings: CutawayReadings, allowMotion: Bool) -> [GPURotor] {
+    func hudFanRotors(fanCount: Int, readings: CutawayReadings, allowMotion: Bool, blades: Int) -> [GPURotor] {
         let before = rotors
-        rotors.update(fanCount: fanCount, readings: readings, allowMotion: allowMotion)
+        rotors.update(fanCount: fanCount, readings: readings, allowMotion: allowMotion, blades: blades)
         if before != rotors { onMotionChange?() }
         return rotors.rotors
     }
@@ -572,7 +601,7 @@ final class PanelHost {
         // Compact: the deck drives the HUD effect and frame policy.
         guard let host = swiftalHostView, let data = appliedData, !deck.isCompact else { return }
         let options = theme.options
-        let enabled = data.screen.crtEffectEnabled
+        let enabled = data.screen.crtEffectEnabled && !lowPower
         let power = transition == .powerOn || transition == .powerOff
         let overdrive = data.strain.tier == .cyberpsychosis
         let tear = implantBlend < 0.5 ? Self.schematicTearRect(scene: host.engine.latestScene, size: dimensions,
@@ -590,10 +619,12 @@ final class PanelHost {
             effect.vignette *= t
         }
         host.setScreenEffect(effect)
-        host.animationSuspended = options.reduceMotion
-        let fast = transition != nil || !data.strain.faults.isEmpty || overdrive || transitionTask != nil
-        host.frameRatePolicy = deck.isFlying ? .capped(120) : options.reduceMotion ? .onDemand : fast ? .capped(60)
-            : .adaptive(maximum: Int(Motion.quietGutterFPS), lowPower: 0)
+        let suspended = options.reduceMotion || lowPower
+        host.animationSuspended = suspended
+        // Never a reduced loop rate: stasis holds no unbounded loop, so the display link wakes only for
+        // its transitions.
+        host.frameRatePolicy = deck.isFlying ? .capped(120) : suspended ? .onDemand
+            : .capped(Int(Motion.loopFPS))
     }
 
     func attachExposedContent(from snapshots: AnyPublisher<ScreenSnapshot, Never>? = nil) {
@@ -663,13 +694,25 @@ final class PanelHost {
         return state
     }
 
+    /// Low-Load Visual Language: stamps the tier and the drive pace into the scene's options. The panel is
+    /// locked only under Reduce Motion or Low Power Mode. Otherwise the speed of its works follows the strain.
+    private func applyLoad(to state: inout SwiftalPanelState) {
+        loadTier = theme.options.reduceMotion || lowPower ? .stasis : .active
+        pace.update(score: state.data.strain.score, at: clock())
+        state.theme.options.lowPower = lowPower
+        state.theme.options.load = loadTier
+        state.theme.options.pace = paceLevel
+    }
+
     private func render() {
         guard let data = appliedData, let streams, let exposure else { return }
         var state = makeState(data)
+        applyLoad(to: &state)
         let before = rotors
         let fans = appearance == .his ? state.readings.fans.count : state.anatomyLayout.fans.count
         if !state.isHistoryScreen || data.screen.sample != nil || inheritedBoard == nil {
-            rotors.update(fanCount: fans, readings: state.readings, allowMotion: state.animated)
+            rotors.update(fanCount: fans, readings: state.readings, allowMotion: state.animated,
+                          blades: SwiftalMacSchematic.bladeCount(onBoard: state.anatomyLayout.onBoard))
         }
         state.fanRotors = rotors.rotors
         if rotors != before { onMotionChange?() }
@@ -702,11 +745,20 @@ final class PanelHost {
                 self.onUpdate?(notice)
             }
         }
+        let bar = barSignal
+        let choose: @Sendable (Int, Int) -> Void = { [weak self] row, index in
+            Task { @MainActor [weak self] in self?.onEmbeddedChoice?(row, index) }
+        }
         let host: SwiftalHostView
         do {
             host = try SwiftalHostView(clearColor: .clear,
                                        context: SwiftalMetalContext.shared()) {
-                SwiftalDeckView(layer: deck.value, panel: panel.value, onOpenPanel: open, onUpdate: activateUpdate)
+                let view = SwiftalDeckView(layer: deck.value, panel: panel.value, onOpenPanel: open, onUpdate: activateUpdate)
+                if let strip = bar.value {
+                    SwiftalEmbeddedDeck(deck: view, bar: strip, onChoose: choose)
+                } else {
+                    view
+                }
             }
         } catch {
             NSLog("Cannot initialize Swiftal deck: %@", error.localizedDescription)
@@ -1187,8 +1239,8 @@ final class PanelHost {
         if appearance == .his {
             let id = "his.update.focus"
             guard var cap = host.engine.spatialTransform(forLayer: id) else { return }
-            let k: Float = focused && motion ? 1.13 : 1
-            cap.scale = SIMD3(k,k,1)
+            cap.scale = .one
+            cap.depthBrightness = focused ? 1.18 : 1
             cap.translation.z = focused && motion ? 4 : 0
             set(id, cap)
             return

@@ -349,7 +349,7 @@ struct SwiftalProcessModuleView: SwiftalView {
             let stride = (w + gap) / Float(slots)
             for i in 0..<slots {
                 var r = Rect2D(x: f.x + Float(i) * stride, y: f.y, width: stride - gap, height: 5)
-                out.roundedRect(r, fill: panel.isHistoryScreen ? HistorySheet.rule : (fraction == nil ? detail.rgba : Ink.track.rgba))
+                out.roundedRect(r, fill: panel.isHistoryScreen ? HistoryChassis.iron : (fraction == nil ? detail.rgba : Ink.track.rgba))
                 if let fraction {
                     r.width *= Float(HeatBar.fill(fraction, slot: i, of: slots))
                     if r.width > 0 { out.roundedRect(r, fill: color(ink)) }
@@ -431,7 +431,7 @@ struct SwiftalProcessModuleView: SwiftalView {
                  enabled: value.threshold > range.lowerBound) { controller.adjust(-1) }
             Text(number + " " + metric.thresholdUnit).font(FontSpec(size: 14, weight: .bold))
                 .foregroundColor(color(.amber)).frame(width: width - 108, height: 24)
-                .background(panel.isHistoryScreen ? HistorySheet.paper : Ink.ground.rgba)
+                .background(panel.isHistoryScreen ? .clear : Ink.ground.rgba)
                 .chamfer(panel.isHistoryScreen ? 0 : 4, border: color(.amber), borderWidth: panel.isHistoryScreen ? 0 : boundary)
                 .focusable(id: "process.threshold", onAdjust: { controller.adjust($0) })
                 .accessibility(identifier: "process.threshold", label: label,
@@ -560,7 +560,7 @@ struct SwiftalProcessModuleView: SwiftalView {
             OriginMetric.allCases.map { metric in
                 inspectorMetric(node, metric, scale, fault)
             }
-        }.padding(8).background(panel.isHistoryScreen ? HistorySheet.paper : Ink.ground.rgba)
+        }.padding(8).background(panel.isHistoryScreen ? .clear : Ink.ground.rgba)
             .chamfer(panel.isHistoryScreen ? 0 : 6, border: color(ink), borderWidth: panel.isHistoryScreen ? 0 : boundary)
             .accessibility(identifier: "process.inspector", label: [L10n.text("tree.selected"), heading, route,
                             origin.uptime, origin.origin].joined(separator: ", "), role: .group))
@@ -695,7 +695,7 @@ struct SwiftalProcessModuleView: SwiftalView {
             }
             message(row.summary(at: report.observedAt), detail, id: id + ".details", inset: 12,
                     help: row.endedAt == nil ? L10n.text("orphan.estimate") : nil)
-        }.padding(6).background(panel.isHistoryScreen ? HistorySheet.paper : Ink.ground.rgba)
+        }.padding(6).background(panel.isHistoryScreen ? .clear : Ink.ground.rgba)
             .chamfer(panel.isHistoryScreen ? 0 : 5, border: color(.danger), borderWidth: panel.isHistoryScreen ? 0 : boundary))
     }
 

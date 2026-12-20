@@ -172,6 +172,13 @@ final class DeckHost: NSObject, NSWindowDelegate {
     private var bloomTo: CGFloat = 0
     private var bloomProgress: CGFloat = 0
     private let hudFocus = ProximityFocusController()
+    // Low-Load Visual Language: the compact HUD's tier and drive pace, evaluated on telemetry samples.
+    private var pace = LoadPace()
+    private(set) var loadTier: LoadTier = .active
+    /// Drive pace level of the compact HUD's works (`LoadPace.nominal` at and above elevated strain).
+    var paceLevel: Int { pace.level ?? LoadPace.nominal }
+    /// Clock of the drive pace (injectable for deterministic unit tests).
+    var loadClock: () -> Double = { GPUMotionClock.now() }
     var hoveredHUDFocusKey: String? { hudFocus.hoveredFocusKey }
     /// Dwell time over the compact HUD before auto-expanding into the Main Panel (`surfaceLock == .auto`).
     var hoverExpandDelay: Duration = .milliseconds(450)
@@ -229,6 +236,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         content.autoresizingMask = [.width, .height]
         container.addSubview(content)
         self.panel.managesWindowSize = false
+        self.panel.lowPower = lowPower
         self.panel.window = self.window
         self.panel.onOpenPanel = { [weak self] in self?.expand() }
         self.panel.onUpdatePresentationChange = { [weak self] in
@@ -277,6 +285,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
             .sink { [weak self] _ in
                 guard let self else { return }
                 self.lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+                self.panel.lowPower = self.lowPower
                 self.sync()
             }.store(in: &observers)
         let workspace = NSWorkspace.shared.notificationCenter
@@ -391,7 +400,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
     func restoreUpdate(_ request: UpdateHandoff) -> Point2D? {
         guard mode == .hidden, !suspended else { return nil }
         let his = request.isHistory && panel.appearance == .his
-        let animate = his || (panel.appearance.usesAltUpdates && !theme.options.reduceMotion && theme.options.gutterEffects)
+        let animate = !lowPower && (his || (panel.appearance.usesAltUpdates && !theme.options.reduceMotion && theme.options.gutterEffects))
         if request.isHUD {
             guard model.overlayOptions.isEnabled else { return nil }
             if his, let saved = journal?.load() {
@@ -400,7 +409,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
             enabled = true
             let next = makePresentation()
             let size = next.estimatedSize()
-            let focus = his ? HistoryPlacement.focus(in: Size2D(width: Float(size.width), height: Float(size.height)), compact: true)
+            let focus = his ? HistoryPlacement.focus(in: Size2D(width: Float(size.width), height: Float(size.height)), compact: true, board: next.historyBoard)
                 : makeState(next, width: size.width).updatePose.focus
             if animate {
                 panel.softwareUpdate = UpdateNotice(phase: .complete, release: nil,
@@ -411,7 +420,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
             if his {
                 // AppKit rounds the restored HUD frame to screen coordinates.
                 let actual = window.frame.size
-                return HistoryPlacement.focus(in: Size2D(width: Float(actual.width), height: Float(actual.height)), compact: true)
+                return HistoryPlacement.focus(in: Size2D(width: Float(actual.width), height: Float(actual.height)), compact: true, board: next.historyBoard)
             }
             return animate ? focus : nil
         }
@@ -568,16 +577,38 @@ final class DeckHost: NSObject, NSWindowDelegate {
         // identical samples must reuse the scene.
         var screen = model.screen
         screen.revision = 0
-        return OverlayPresentation(screen: screen, agentActiveRecently: model.agentActiveRecently, options: theme.options,
+        var options = theme.options
+        options.lowPower = lowPower
+        options.load = allowsMotion ? .active : .stasis
+        return OverlayPresentation(screen: screen, agentActiveRecently: model.agentActiveRecently, options: options,
                                    metric: panel.selectedMetric, panelWidth: panel.size.width, inheritedBoard: panel.inheritedBoard)
     }
 
+    /// Low-Load Visual Language: the HUD is locked only when motion is not allowed. Otherwise its works run
+    /// at the full loop rate and their speed follows the strain score.
+    private func evaluateLoad(_ next: OverlayPresentation) {
+        loadTier = allowsMotion ? .active : .stasis
+        pace.update(score: next.strain.score, at: loadClock())
+    }
+
+    /// The theme a HUD scene is built with: the user's options plus this surface's tier and drive pace.
+    private var loadedTheme: Theme {
+        var loaded = theme
+        loaded.options.lowPower = lowPower
+        loaded.options.load = loadTier
+        loaded.options.pace = paceLevel
+        return loaded
+    }
+
     private func makeState(_ next: OverlayPresentation, width: CGFloat) -> SwiftalOverlayState {
+        evaluateLoad(next)
         let fans = next.historyBoard?.fanCount ?? (next.style == .xray ? MacAnatomyLayout(next.formFactor).fans.count : 0)
         let waiting = next.historyBoard != nil && model.screen.sample == nil && panel.inheritedBoard != nil
-        let bank = waiting ? panel.currentFanRotors : panel.hudFanRotors(fanCount: fans, readings: next.cutaway, allowMotion: allowsMotion)
+        let bank = waiting ? panel.currentFanRotors
+            : panel.hudFanRotors(fanCount: fans, readings: next.cutaway, allowMotion: allowsMotion,
+                                 blades: SwiftalMacSchematic.bladeCount(onBoard: next.historyBoard != nil))
         let rotors: [GPURotor] = (fans > 0 && !theme.options.reduceMotion) ? bank : []
-        return SwiftalOverlayState(presentation: next, theme: theme, availableWidth: width, fanRotors: rotors,
+        return SwiftalOverlayState(presentation: next, theme: loadedTheme, availableWidth: width, fanRotors: rotors,
                                    sparkPhaseOverride: allowsMotion ? nil : next.sparkPhase,
                                    update: panel.softwareUpdate)
     }
@@ -669,23 +700,19 @@ final class DeckHost: NSObject, NSWindowDelegate {
         let overdrive = next.strain.tier == .cyberpsychosis
         let viewport = CGSize(width: window.frame.width, height: next.estimatedSize().height)
         let tear = next.historyBoard == nil && next.style == .xray ? Self.schematicTearRect(viewport: viewport) : .zero
-        host.setScreenEffect(next.historyBoard == nil && model.crtEffectEnabled
+        host.setScreenEffect(next.historyBoard == nil && !lowPower && model.crtEffectEnabled
             ? .overlay(options: theme.options, launching: false,
                        overdrive: overdrive && allowsMotion && !power,
                        strain: power ? nil : next.strain, tearRect: tear,
                        ice: model.iceShield) : .off)
         host.animationSuspended = !allowsMotion
-        let fast = next.sparkPhase != nil || transition != nil || (overdrive && model.crtEffectEnabled)
-            || (model.crtEffectEnabled && CRTStrainBand(next.strain) > .calm)
-        let spinning = panel.currentFanRotors.contains { $0.isSpinning }
-        let hasSignal = panel.deck.hud?.update?.ownsInput == true
-        if !allowsMotion || (!fast && !spinning && !hasSignal) {
+        // Never a reduced loop rate: motion runs at the full loop rate or is locked and drawn on demand.
+        if !allowsMotion {
             host.frameRatePolicy = .onDemand
         } else if let override = Self.configuredOverlayFPS {
             host.frameRatePolicy = .capped(override)
         } else {
-            host.frameRatePolicy = fast ? .capped(Int(Motion.loopFPS))
-                : .adaptive(maximum: Int(Motion.quietGutterFPS), lowPower: 0)
+            host.frameRatePolicy = .capped(Int(Motion.loopFPS))
         }
     }
 
@@ -762,9 +789,9 @@ final class DeckHost: NSObject, NSWindowDelegate {
     }
 
     private func configureCompactSurface(_ host: SwiftalHostView, _ next: OverlayPresentation) {
-        let opaque = next.historyBoard == nil && !theme.options.gutterEffects
+        let opaque = next.historyBoard == nil && !theme.options.gutterEffects && !next.isLowPower
         host.updateClearColor(opaque ? Ink.ground.rgba : .clear)
-        host.layer?.cornerRadius = next.historyBoard == nil ? next.style.cornerRadius : 0
+        host.layer?.cornerRadius = next.isLowPower ? 0 : (next.historyBoard == nil ? next.style.cornerRadius : 0)
         syncDrawableGravity(on: host, corner: model.overlayOptions.corner)
         window.setAccessibilityLabel(L10n.text("hud.label"))
     }
@@ -942,7 +969,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
             // Reconcile panel state and extract morph targets BEFORE resizing the window so the background
             // MetalFrameDriver cannot race during a multi-ms layout while `drawableSize` is already 760×1520.
             panel.reconcile()
-            let canFly = !theme.options.reduceMotion && panel.isExposed
+            let canFly = !theme.options.reduceMotion && !lowPower && panel.isExposed
             let flightLayer: SwiftalDeckLayer?
             if canFly {
                 // Build flight HUD presentation from the panel's exact live snapshot so CPU/GPU/NET values never jump.
@@ -1076,7 +1103,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
             model.setOverlayOptions(persisted)
             target = OverlayPlacement.frame(size: size, corner: snap.corner, offset: snap.offset, visibleFrame: visible)
         }
-        guard let host = panel.swiftalHostView, panel.isExposed, !theme.options.reduceMotion,
+        guard let host = panel.swiftalHostView, panel.isExposed, !theme.options.reduceMotion, !lowPower,
               deckFrame.contains(target) else {
             landCompact(target, next)
             return
@@ -1416,7 +1443,8 @@ final class DeckHost: NSObject, NSWindowDelegate {
             if let host = panel.swiftalHostView {
                 let wf = window.frame
                 let rest = bloomRestFrame ?? wf
-                if gesture == nil, wf.contains(screenPoint) {
+                let inside = wf.contains(screenPoint)
+                if gesture == nil, inside {
                     let sx = wf.width > 0 ? rest.width / wf.width : 1
                     let sy = wf.height > 0 ? rest.height / wf.height : 1
                     let local = Point2D(x: Float((screenPoint.x - wf.minX) * sx),

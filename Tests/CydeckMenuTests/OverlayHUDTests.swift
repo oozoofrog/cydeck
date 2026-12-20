@@ -732,7 +732,9 @@ struct OverlayHUDTests {
         #expect(deck.isFlightRunning)
         func checkBoard() throws {
             let scene = host.engine.buildSceneSync()
-            let spinning = scene.primitives.map(\.motion).filter(\.isAnimated)
+            // Fan blades rotate in plane. Belt pitch marks and pulley pins use separate GPU paths.
+            let spinning = scene.primitives.filter { !$0.isFlowPoint && !$0.isSpinningPoint }
+                .map(\.motion).filter(\.isAnimated)
             #expect(spinning.allSatisfy { $0.rate < 0 })
             if deck.panel.currentFanRotors.contains(where: \.isSpinning) { #expect(!spinning.isEmpty) }
             #expect(scene.meshes3D.filter { $0.id == HistoryBoard.meshID }.count == 1)
@@ -828,7 +830,8 @@ struct OverlayHUDTests {
         original.panel.softwareUpdate = .init(phase: .ready, release: nil)
         try await waitUntil { original.window.isVisible && original.hostingView != nil }
         let frame = original.window.frame
-        let focus = HistoryPlacement.focus(in: Size2D(width: Float(frame.width), height: Float(frame.height)), compact: hud)
+        let focus = HistoryPlacement.focus(in: Size2D(width: Float(frame.width), height: Float(frame.height)), compact: hud,
+                                           board: original.panel.deck.hud?.presentation.historyBoard)
         let request = UpdateHandoff(frame: frame, focus: focus, hud: hud, his: true)
         #expect(UpdateHandoff(arguments: request.arguments) == request)
         #expect(try JSONDecoder().decode(UpdateHandoff.self, from: JSONEncoder().encode(request)) == request)
@@ -937,7 +940,8 @@ struct OverlayHUDTests {
         if appearance == .his {
             try hover(CGPoint(x: CGFloat(inside.x), y: CGFloat(inside.y)))
             #expect(deck.panel.installFocused && window.updateOwnsInput)
-            try await waitUntil { host.spatialTransform(forLayer: "his.update.focus")?.scale.x == 1.13 }
+            try await waitUntil { host.spatialTransform(forLayer: "his.update.focus")?.translation.z == 4 }
+            #expect(host.spatialTransform(forLayer: "his.update.focus")?.scale == .one)
             #expect(host.engine.latestScene?.hitRegions.first?.frame == ready.hitRegions.first?.frame)
             #expect(ready.particleAttraction == nil)
             #expect(!ready.spatialLayers.contains { $0.id == "update.cube" })

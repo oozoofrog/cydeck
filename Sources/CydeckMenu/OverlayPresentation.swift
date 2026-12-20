@@ -10,6 +10,7 @@ struct CutawayReadings: Equatable {
         let fraction: Double
     }
 
+    let instruments: HistoryInstruments
     let components: [MetricID: MetricDisplay]
     var faults: [MetricID: ComponentFault]
     let hasBattery: Bool
@@ -33,6 +34,7 @@ struct CutawayReadings: Equatable {
     init(_ screen: ScreenSnapshot, strain: SystemStrain, options: DisplayOptions,
          metrics: [MetricID: MetricDisplay]? = nil) {
         let sample = screen.sample
+        instruments = screen.panelAppearance == .his ? HistoryInstruments(screen) : HistoryInstruments()
         let sensors = sample?.sensors
         var readings = metrics ?? sample.map(PanelData.readings) ?? [:]
         hasBattery = sample?.battery != nil
@@ -157,7 +159,9 @@ struct FanRotorBank: Equatable, Sendable, Codable {
 
     var isSpinning: Bool { rotors.contains { $0.isSpinning } }
 
-    mutating func update(fanCount: Int, readings: CutawayReadings, allowMotion: Bool,
+    /// A fan that stops parks on its nearest blade pitch, so a stopped rotor always shows the anchored `0°`
+    /// figure instead of an arbitrary frozen angle.
+    mutating func update(fanCount: Int, readings: CutawayReadings, allowMotion: Bool, blades: Int = 19,
                          at now: Double = GPUMotionClock.now()) {
         guard fanCount > 0 else {
             rotors.removeAll()
@@ -170,7 +174,12 @@ struct FanRotorBank: Equatable, Sendable, Codable {
         }
         for i in 0..<fanCount {
             let rate = allowMotion ? readings.rotorRate(at: i) : 0
-            rotors[i] = rate != 0 ? rotors[i].rebased(rate: rate, at: now) : rotors[i].frozen(at: now)
+            if rate != 0 {
+                rotors[i] = rotors[i].rebased(rate: rate, at: now)
+            } else if rotors[i].isSpinning {
+                let pitch = Float(max(1, blades))
+                rotors[i] = GPURotor(phase: (Float(rotors[i].cycles(at: now)) * pitch).rounded() / pitch)
+            }
         }
     }
 
@@ -223,6 +232,8 @@ struct OverlayPresentation: Equatable {
     let agentCount: Int
     let agentActive: Bool
     let sparkPhase: Double?
+    /// True when macOS Low Power Mode is active (`estimatedSize()` shrinks to the single-row mini bar).
+    let isLowPower: Bool
     /// CFG ICE Shield (overload VFX gain only).
     let ice: ICEShieldLevel
     var worstFault: ComponentFault { strain.faults.values.max() ?? .none }
@@ -231,6 +242,7 @@ struct OverlayPresentation: Equatable {
     init(screen: ScreenSnapshot, agentActiveRecently: Bool, options: DisplayOptions,
          metric: MetricID = .cpu, panelWidth: CGFloat = S.panelWidth, inheritedBoard: HistoryBoard? = nil) {
         appearance = screen.panelAppearance
+        isLowPower = options.lowPower
         let board = screen.sample == nil ? inheritedBoard : nil
         historyBoard = appearance == .his ? board ?? HistoryBoard(screen.sample) : nil
         historyMetric = metric
@@ -261,7 +273,7 @@ struct OverlayPresentation: Equatable {
             showUpload = false
             cells = []
         }
-        if strain.faults.isEmpty && strain.tier != .cyberpsychosis {
+        if options.lowPower || (strain.faults.isEmpty && strain.tier != .cyberpsychosis) {
             sparkPhase = nil
         } else if options.reduceMotion {
             sparkPhase = SparkGeometry.restingPhase
@@ -274,8 +286,11 @@ struct OverlayPresentation: Equatable {
     var cellWidth: CGFloat { 64 - 6 * CGFloat(max(0, cells.count - 3)) }
     var badgeWidth: CGFloat { showsAgentBadge ? 44 + CGFloat(max(0, String(agentCount).count - 1)) * 9 : 0 }
 
-    /// Compact HUD size (`~260×88 pt` X-Ray, `~240×48 pt` Minimal): the deck window's frame at `expansion = 0`.
+    /// Compact HUD size (`~260×88 pt` X-Ray, `~240×48 pt` Minimal, `248×32 pt` Low Power mini bar).
     func estimatedSize() -> CGSize {
+        if isLowPower {
+            return CGSize(width: 248, height: 32)
+        }
         if historyBoard != nil {
             return CGSize(width: CGFloat(boardWidth), height: CGFloat(HistorySheet.stageHeight))
         }

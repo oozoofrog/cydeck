@@ -423,3 +423,8 @@
 "memory.relief.notificationTitle" = "内存已恢复充足";
 "memory.relief.notificationBody" = "macOS 连续两次确认内存状态正常。";
 "memory.relief.idle" = "内存不足时可申请恢复通知";
+
+/* Low Power Mode */
+"lowPower.badge" = "低电量";
+"lowPower.mode" = "低电量模式";
+"lowPower.load" = "负载 %@";

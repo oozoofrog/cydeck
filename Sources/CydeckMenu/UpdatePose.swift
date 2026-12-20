@@ -33,7 +33,7 @@ struct UpdatePose: Equatable, Sendable, Codable {
 
     static func hud(_ presentation: OverlayPresentation, bounds: Rect2D, options: DisplayOptions,
                     scale: Float = 1) -> Self {
-        if options.gutterEffects && !options.reduceMotion {
+        if options.gutterEffects && !options.still {
             if presentation.historyBoard != nil { return assembly(in: bounds) }
             var pose = compact(xray: presentation.style == .xray, bounds: bounds, scale: scale)
             pose.focus.x = bounds.midX

@@ -134,7 +134,10 @@ struct HistoryDeviceSurface: SwiftalView {
         return Viewport3D(id: HistoryBoard.viewportID, camera: camera, depthBuffer: .automatic) {
             Surface3D(id: PanelSpatial.coreLayer, transform: transform) {
                 ZStack(alignment: .topLeading) {
-                    HistoryGearTrain(size: size, reduced: scene.options.reduceMotion, compact: targets == nil)
+                    HistoryGearTrain(size: size, reduced: scene.options.still, pace: scene.options.historyPace,
+                                     rest: scene.options.restPose, footprints: scene.historyFootprints(in: size),
+                                     contrast: scene.options.increaseContrast,
+                                     compact: targets == nil, instruments: scene.readings.instruments)
                     HistoryParts(scene: scene, size: size)
                     Canvas(size: size) { f, out in
                         var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))

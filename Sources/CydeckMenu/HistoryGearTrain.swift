@@ -74,7 +74,16 @@ struct HistoryGearTrain: SwiftalView {
     var railSpan: Float? = nil
     var railScale: Float = 1
     var reduced: Bool = false
+    /// `LoadPace` level of the running train.
+    var pace = LoadPace.nominal
+    /// Low-Load rest pawl over the drive wheel: `nil` omits it (flights and the update exchange).
+    var rest: HistoryRestPawl.Pose? = nil
+    /// Component footprints over the works: the rest pawl mounts where they leave a rim exposed.
+    var footprints: [Rect2D] = []
+    var contrast = false
     var compact = false
+    var instruments = HistoryInstruments()
+    var includesRim = true
     var works: HistoryWorksPlan = .current
     var idPrefix: String = ""
     var torqueTeeth: Float = 0
@@ -84,13 +93,33 @@ struct HistoryGearTrain: SwiftalView {
         idPrefix.isEmpty ? id : idPrefix + id
     }
 
+    /// The accessory drive is bolted to the carriage, outside the shifting
+    /// gear box. Its pulley radii and centre distances stay fixed in the HUD.
+    static func rim(size: Size2D, instruments: HistoryInstruments, options: DisplayOptions) -> some SwiftalView {
+        var inputs = instruments
+        inputs.speed = options.still ? 0 : LoadPace.rate(level: options.historyPace)
+        var machinery = HistoryMachinery(.board, inputs, contrast: options.increaseContrast)
+        machinery.powered = options.loops
+        return Surface3D(id: "his.xf.rim", transform: Transform3D(translation: SIMD3(0, 0, -52), interactive: false)) {
+            machinery.mounted(size: size)
+        }.frame(width: size.width, height: size.height)
+    }
+
     var body: some SwiftalView {
-        let unit = Self.unit(in: size) * (compact ? 0.81 : 1)
+        let unit = Self.unit(in: size)
         let c = Point2D(x: size.width / 2, y: size.height / 2)
         let plate = Transform3D(translation: SIMD3(0, 0, -43))
         return ZStack(alignment: .topLeading) {
-            Surface3D(id: scoped(reduced ? "his.train.still" : "his.train.shafts"), transform: Transform3D(translation: SIMD3(0, 0, -52))) {
+            Surface3D(id: scoped(HistoryPace.id("his.train.", reduced: reduced, pace: pace, live: "shafts")),
+                      transform: Transform3D(translation: SIMD3(0, 0, -52))) {
                 Canvas(size: size) { frame, out in
+                    if includesRim {
+                        var inputs = instruments
+                        inputs.speed = reduced ? 0 : LoadPace.rate(level: pace)
+                        var core = HistoryMachinery(.board, inputs, contrast: contrast)
+                        core.powered = !reduced
+                        core.core(frame, &out)
+                    }
                     HistoryChassis.transmission(
                         &out, center: Point2D(x: c.x + frame.x, y: c.y + frame.y), unit: unit,
                         width: railSpan ?? (compact ? size.width * 0.77 : size.width),
@@ -112,6 +141,10 @@ struct HistoryGearTrain: SwiftalView {
             }
             ForEach(works.auxiliaries, id: \.id) { aux in
                 auxiliaryView(aux, center: c, unit: unit, plate: plate)
+            }
+            if let rest, let mount = HistoryRestPawl.mount(wheels: works.wheels, center: c, unit: unit, size: size,
+                                                           footprints: footprints) {
+                HistoryRestPawl(pose: rest, size: size, mount: mount, contrast: contrast, idPrefix: idPrefix)
             }
         }.frame(width: size.width, height: size.height)
     }

@@ -9,8 +9,10 @@ struct HistoryPlacement: Equatable, Sendable {
     let compact: Bool
     let size: Size2D
     let paused: Bool
+    let center: Point2D
 
-    init(_ notice: UpdateNotice, compact: Bool, size: Size2D) {
+    init(_ notice: UpdateNotice, compact: Bool, size: Size2D, board: HistoryBoard? = nil) {
+        center = Self.focus(in: size, compact: compact, board: board)
         self.compact = compact
         self.size = size
         paused = notice.phase == .offline
@@ -33,19 +35,24 @@ struct HistoryPlacement: Equatable, Sendable {
         }
     }
 
-    static func focus(in size: Size2D, compact: Bool) -> Point2D {
-        Point2D(x: size.width/2, y: size.height/2 + (compact ? -11 : size.height >= 640 ? 20 : -14))
+    static func focus(in size: Size2D, compact: Bool, board: HistoryBoard? = nil) -> Point2D {
+        if compact, let board, let cpu = board.packages[.cpu]?.first, let gpu = board.packages[.gpu]?.first {
+            let bounds = HistoryBoard.bounds(in: CGSize(width: CGFloat(size.width), height: CGFloat(HistorySheet.stageHeight)))
+            let gap = Float((cpu.maxY + gpu.minY) * 0.5 - 0.5)
+            return Point2D(x: size.width / 2, y: size.height / 2 - 11 + Float(bounds.height) * gap)
+        }
+        return Point2D(x: size.width/2, y: size.height/2 + (compact ? -11 : size.height >= 640 ? 20 : -14))
     }
 
     var hasRegister: Bool { !compact && size.height >= 640 }
-    var center: Point2D { Self.focus(in: size, compact: compact) }
+    var boardCenter: Point2D { compact ? Point2D(x: size.width / 2, y: size.height / 2 - 11) : center }
     // Short displays need clearance between the opened board and the verification stamps.
     var verticalFit: Float {
         if compact { return 1 }
         if hasRegister { return min(1, (size.height/2-190)/161) }
         return min(1, max(0.55, (size.height/2-158)/184))
     }
-    var radius: Float { compact ? min(34, size.width*0.16) : min(hasRegister ? 50 : 64, size.width*0.192)*verticalFit }
+    var radius: Float { compact ? 10.5 : min(hasRegister ? 50 : 64, size.width*0.192)*verticalFit }
     var boardSize: Size2D { Size2D(width: compact ? size.width : HistorySheet.boardWidth(size.width - 2*Float(S.panelInset)), height: HistorySheet.stageHeight) }
 
     var home: Point2D {
@@ -104,11 +111,22 @@ struct HistoryPlacement: Equatable, Sendable {
         let sign: Float = rect.midX < mid.x ? -1 : 1
         let r = radius
         var target = origin - mid
-        let margin: Float = compact ? 6 : 10
-        let maxX = max(r + 8, (compact ? size.width : size.width - 2 * Float(S.panelInset)) * 0.5 - rect.width * 0.5 - margin)
-        let maxY = compact
-            ? max(r + 6, size.height * 0.5 - rect.height * 0.5 - 12)
-            : max(r + 12, (hasRegister ? 168 : 186) * verticalFit)
+        // The compact service aperture opens in the existing CPU/GPU gap.
+        // A full-size carriage would push the fan beyond the top of the HUD.
+        if compact {
+            switch part {
+            case .chip(let key):
+                let travel = stroke(0.04, 0.58)
+                let dy: Float = key == .cpu ? -7.5 : key == .gpu ? 7.5 : 0
+                return Transform3D(translation: SIMD3(0, dy * travel, 4 * travel))
+            case .socket: return Transform3D(translation: SIMD3(0, 0, -24 * spread))
+            case .pin: return Transform3D(translation: SIMD3(sign * 5 * spread, 0, -2 * spread))
+            case .cluster, .fan: return .identity
+            }
+        }
+        let margin: Float = 10
+        let maxX = max(r + 8, (size.width - 2 * Float(S.panelInset)) * 0.5 - rect.width * 0.5 - margin)
+        let maxY = max(r + 12, (hasRegister ? 168 : 186) * verticalFit)
 
         var travel = spread
         var depth: Float = 0
@@ -122,20 +140,20 @@ struct HistoryPlacement: Equatable, Sendable {
             switch id {
             case .cpu, .gpu:
                 travel = stage == .lock ? spread : (id == .cpu ? stroke(0.08, 0.62) : stroke(0.18, 0.74))
-                let dy = min(maxY, r + rect.height * 0.5 + (compact ? 2 : 14 * verticalFit))
+                let dy = min(maxY, r + rect.height * 0.5 + 14 * verticalFit)
                 target = SIMD2(0, id == .cpu ? -dy : dy)
                 depth = 4 * travel
             case .disk, .memory:
                 travel = stage == .lock ? spread : (id == .memory ? stroke(0.00, 0.52) : stroke(0.16, 0.72))
-                let dx = min(maxX, r + rect.width * 0.5 + (compact ? 6 : 18))
+                let dx = min(maxX, r + rect.width * 0.5 + 18)
                 target = SIMD2(sign * dx, id == .memory ? r * 0.24 : -r * 0.34)
                 depth = 4 * travel
                 dockBevel = SIMD3(0, sign * 0.06 * travel, 0)
             case .network, .battery:
                 travel = stage == .lock ? spread : (id == .network ? stroke(0.10, 0.60) : stroke(0.24, 0.80))
-                let dx = min(maxX, max(abs(origin.x - mid.x), r + rect.width * 0.5 + (compact ? 6 : 12)))
-                let dy = compact ? Float(86) : min(maxY, (hasRegister ? 132 : 148) * verticalFit)
-                target = SIMD2(sign * dx, (!compact && id == .battery) ? dy - r * 0.28 : dy)
+                let dx = min(maxX, max(abs(origin.x - mid.x), r + rect.width * 0.5 + 12))
+                let dy = min(maxY, (hasRegister ? 132 : 148) * verticalFit)
+                target = SIMD2(sign * dx, id == .battery ? dy - r * 0.28 : dy)
                 depth = 4 * travel
                 dockBevel = SIMD3(0, sign * 0.05 * travel, 0)
             }
@@ -143,17 +161,17 @@ struct HistoryPlacement: Equatable, Sendable {
             let shift = Float(i % 8) * 0.035 + (i >= 8 ? 0.16 : 0)
             travel = stage == .lock ? spread : stroke(shift, min(1, shift + 0.44))
             // Rectilinear outward channel retraction (`1:1` scale).
-            let retract: Float = compact ? 14 : 22
+            let retract: Float = 22
             target = (origin - mid) + SIMD2(sign * retract, 0)
             depth = -2 * travel
         case .fan:
             travel = stage == .lock ? spread : stroke(0.04, 0.58)
-            let dy = compact ? Float(92) : min(maxY, (hasRegister ? 128 : 146) * verticalFit)
+            let dy = min(maxY, (hasRegister ? 135 : 146) * verticalFit)
             target = SIMD2(origin.x - mid.x, -dy)
             depth = 4 * travel
         case .cluster:
             travel = stage == .lock ? spread : stroke(0.06, 0.62)
-            let dy = compact ? Float(92) : min(maxY, (hasRegister ? 128 : 146) * verticalFit)
+            let dy = min(maxY, (hasRegister ? 135 : 146) * verticalFit)
             target = SIMD2(origin.x - mid.x, -dy)
             depth = 4 * travel
         }
@@ -231,10 +249,15 @@ struct HistoryDrive: Sendable {
     private var lastFlapDigits: [String: Int] = [:]
     private var lastFigureRowValues: [Int: Int64] = [:]
     private var lastFigureDigits: [String: Int] = [:]
+    private var lastBourdonAngles: [String: Float] = [:]
     private var spindlePulsePhase: [String: Float] = [:]
     /// Tracks seated verification pawls (`0...3`) and offline brake state for ballistic bolt recoil & brake slam.
     private var lastSeatedPawls: [Int: Bool] = [:]
     private var wasUpdatePaused: Bool = false
+    /// Low-Load drive pace: speed multiplier of every continuous mechanism. `accumulated` counts drive
+    /// seconds at the nominal speed, so a pace change keeps each wheel on its live tooth.
+    private var rate: Float = 1
+    private var lastRestOpen: Bool?
 
     mutating func advance(_ scene: RenderScene, at now: Double) -> [SpatialTransition] {
         // During Main ↔ HUD Transformer flight, `HistoryTransformerView` drives synchronized
@@ -246,21 +269,31 @@ struct HistoryDrive: Sendable {
         }
         let exchange = scene.viewports3D.first { $0.id.hasPrefix("his.exchange.") }?.id
         let frame = scene.spatialLayers.first { $0.id.hasPrefix("his.case.") }?.id
-        let board = scene.spatialLayers.first { $0.id == "his.train.shafts" || $0.id == "his.train.still" }?.id
-        guard let next = exchange ?? frame ?? board else {
+        let board = scene.spatialLayers.first {
+            $0.id == "his.train.shafts" || $0.id == "his.train.still" || $0.id.hasPrefix("his.train.shafts.pace.")
+        }?.id
+        guard let live = exchange ?? frame ?? board else {
             flights.removeAll()
             lastFlapRowValues.removeAll()
             lastFlapDigits.removeAll()
             lastFigureRowValues.removeAll()
             lastFigureDigits.removeAll()
+            lastBourdonAngles.removeAll()
             spindlePulsePhase.removeAll()
             lastSeatedPawls.removeAll()
             wasUpdatePaused = false
+            lastRestOpen = nil
             viewport = nil
             engagedAt = nil
             accumulated = 0
+            rate = 1
             return []
         }
+        // The pace level follows the load. It changes the speed of the train, never rebuilds the transmission.
+        let paced = HistoryPace.pace(live)
+        let next = paced?.key ?? live
+        func stable(_ id: String?) -> String? { id.map { HistoryPace.pace($0)?.key ?? $0 } }
+        let speed = LoadPace.rate(level: paced?.level ?? LoadPace.nominal)
         let still = next.hasSuffix(".still") || next.hasSuffix(".prime")
         let inheriting = next.hasSuffix(".inherit")
         let paused = next.hasSuffix(".paused")
@@ -272,15 +305,19 @@ struct HistoryDrive: Sendable {
         let yokes = scene.spatialLayers.lazy.map(\.id)
             .filter { $0.hasPrefix("his.case.yoke.") || $0.hasPrefix("his.coupler.") || $0.hasPrefix("his.aux.") }
             .joined(separator: ",")
-        let signature = [next, frame, board, press, String(pins), screws, yokes].compactMap { $0 }.joined(separator: "/")
+        let signature = [next, stable(frame), stable(board), press, String(pins), screws, yokes]
+            .compactMap { $0 }.joined(separator: "/")
         let changed = viewport != signature
         viewport = signature
         var commands: [SpatialTransition] = []
         if changed {
             let active = Set(scene.spatialLayers.map(\.id) + scene.meshes3D.map(\.id))
             flights = flights.filter { active.contains($0.key) }
-            commands = transmission(scene, at: now, running: !still && !paused)
+            commands = transmission(scene, at: now, running: !still && !paused, rate: speed)
+        } else if speed != rate, !still, !paused {
+            commands = transmission(scene, at: now, running: true, rate: speed)
         }
+        commands.append(contentsOf: advanceRest(scene, at: now, still: still))
         for layer in scene.spatialLayers where layer.id.hasPrefix("his.update.") && layer.id.hasSuffix(".mount") {
             let key = layer.id
             let previous = flights[key]
@@ -356,13 +393,14 @@ struct HistoryDrive: Sendable {
         }
         commands.append(contentsOf: advanceSplitFlaps(scene, at: now, changed: changed, still: still, paused: paused))
         commands.append(contentsOf: advanceFigureDrums(scene, at: now, changed: changed, still: still, paused: paused))
+        commands.append(contentsOf: advanceBourdonNeedles(scene, at: now, changed: changed, still: still, paused: paused))
         commands.append(contentsOf: advanceUpdatePhysics(scene, at: now, changed: changed, still: still, paused: paused))
         // Under Reduce Motion (`still`) or pause, snap residual numeric reaction flights to duration 0.
         if still || paused {
             let numericPrefixes = [
-                "his.fdrop.", "his.faccel.", "his.fleaf.", "his.fbot.", "his.fshd",
+                "his.fdrop.", "his.faccel.", "his.fstop.", "his.fleaf.", "his.fbot.", "his.fshd",
                 "his.fpawl", "his.spindlepulse.", "his.regkick.", "his.regdetent.",
-                "his.regpawl", "his.regcarry", "his.pawlrecoil."
+                "his.regpawl", "his.regcarry", "his.pawlrecoil.", "his.bourdon.", "his.update.bourdon."
             ] + (still ? ["his.brake."] : [])
             let layerMap = Dictionary(uniqueKeysWithValues: scene.spatialLayers.map { ($0.id, $0.declared) })
             let meshMap = Dictionary(uniqueKeysWithValues: scene.meshes3D.map { ($0.id, $0.transform) })
@@ -397,18 +435,25 @@ struct HistoryDrive: Sendable {
 
     // The case stays powered while the install clutch disengages. Wheels
     // and racks cover one tooth in the same interval, even across updates.
-    private mutating func transmission(_ scene: RenderScene, at now: Double, running: Bool) -> [SpatialTransition] {
+    //
+    // Starts, stops or re-paces every continuous mechanism from the pose it shows at `now`. A lower
+    // Low-Load pace only lengthens each repeating flight. Nothing is stepped.
+    private mutating func transmission(_ scene: RenderScene, at now: Double, running: Bool,
+                                       rate speed: Float) -> [SpatialTransition] {
         var commands: [SpatialTransition] = []
         let seconds = Self.secondsPerTooth
-        if let start = engagedAt, !running {
-            accumulated += now-start
-            engagedAt = nil
+        // Bank the drive time run at the old speed before the speed changes.
+        let shifted = running && speed != rate
+        if let start = engagedAt, !running || shifted {
+            accumulated += (now - start) * Double(rate)
+            engagedAt = running ? now : nil
         } else if running && engagedAt == nil {
             engagedAt = now
         }
-        let elapsed = accumulated + (now - (engagedAt ?? now))
+        if running { rate = speed }
+        let elapsed = accumulated + (now - (engagedAt ?? now)) * Double(rate)
         func run(_ id: String, _ home: Transform3D, turns: Float = 0, teeth: Int = 1, rack: Float = 0, axis: Int = 2) {
-            if running && flights[id]?.timeline.repeats == true { return }
+            if running && !shifted && flights[id]?.timeline.repeats == true { return }
             var from = home
             let period = Double(Float(teeth)*seconds)
             let fraction = Float(elapsed.truncatingRemainder(dividingBy:period)/period)
@@ -419,7 +464,7 @@ struct HistoryDrive: Sendable {
                 end.rotationEuler[axis] += turns * 2 * .pi
                 end.translation.y += rack * HistoryCase.pitch
             }
-            let timeline = GPUTimeline(startTime: now, duration: running ? Float(teeth)*seconds : 0,
+            let timeline = GPUTimeline(startTime: now, duration: running ? Float(teeth) * seconds / rate : 0,
                                        curve: .linear, repeats: running)
             let flight = SpatialTransition(id: id, from: from, to: end, timeline: timeline)
             flights[id] = flight
@@ -499,6 +544,35 @@ struct HistoryDrive: Sendable {
         return commands
     }
 
+    // MARK: - Low-Load Visual Language rest pawl
+
+    /// `his.rest.up` carries the declared pose: lifted clear of the teeth while the train runs, seated as a
+    /// brake when it is locked. The pawl swings to a new pose. A locked scene and a first appearance snap.
+    private mutating func advanceRest(_ scene: RenderScene, at now: Double, still: Bool) -> [SpatialTransition] {
+        var commands: [SpatialTransition] = []
+        let id = HistoryRestPawl.upID
+        guard let pose = scene.spatialLayers.first(where: { $0.id == id })?.declared else {
+            lastRestOpen = nil
+            return commands
+        }
+        let open = pose.rotationEuler.z != 0
+        let was = lastRestOpen
+        lastRestOpen = open
+        if let was, was != open, !still {
+            var from = pose
+            from.rotationEuler.z = flights[id]?.transform(at: now).rotationEuler.z
+                ?? (was ? HistoryRestPawl.liftRadians : 0)
+            recordFlight(SpatialTransition(id: id, from: from, to: pose,
+                                           timeline: GPUTimeline(startTime: now, duration: 0.10, curve: .easeOut)),
+                         into: &commands)
+        } else if flights[id]?.to != pose {
+            recordFlight(SpatialTransition(id: id, from: pose, to: pose,
+                                           timeline: GPUTimeline(startTime: now, duration: 0, curve: .linear)),
+                         into: &commands)
+        }
+        return commands
+    }
+
     // MARK: - Deus Ex Numeric Change Visual Language v1.0 GPU Physics
 
     private static func parseFlapID(_ id: String) -> (counterID: String, row: Int, place: Int)? {
@@ -525,8 +599,8 @@ struct HistoryDrive: Sendable {
         return ((raw % 10) + 10) % 10
     }
 
-    private static func decodeFigureDigit(_ rotY: Float) -> Int {
-        let raw = Int((-rotY / (.pi / 5)).rounded())
+    private static func decodeFigureDigit(_ rotX: Float) -> Int {
+        let raw = Int((-rotX / (.pi / 5)).rounded())
         return ((raw % 10) + 10) % 10
     }
 
@@ -575,6 +649,15 @@ struct HistoryDrive: Sendable {
             grouped[rowKey, default: []].append(item)
         }
 
+        // Prune disappeared leading flap slots so vanished digits never leak stale memory on reappearance.
+        let activeFlapIDs = Set(grouped.values.flatMap { $0.map(\.id) })
+        for (rowKey, _) in grouped {
+            let prefix = "his.flap.\(rowKey)."
+            lastFlapDigits = lastFlapDigits.filter { key, _ in
+                !key.hasPrefix(prefix) || activeFlapIDs.contains(key)
+            }
+        }
+
         let peakShadow: Float = HistoryRenderMode.increaseContrast ? 0.24 : 0.56
         var pulsedCounters: [String: HistoryNumericPhysics.Profile] = [:]
 
@@ -587,7 +670,7 @@ struct HistoryDrive: Sendable {
             lastFlapRowValues[rowKey] = newRowVal
             let rowMag = oldRowVal.map { Self.effectiveMagnitude(oldValue: $0, newValue: newRowVal) } ?? 0
 
-            var rowProfile: HistoryNumericPhysics.Profile?
+            var rowDuration: Float = 0
             var rowCounterID: String?
             var rowIdx: Int?
 
@@ -599,8 +682,11 @@ struct HistoryDrive: Sendable {
 
                 if !changed && (paused || (previous?.to == target && prevDigit == item.digit)) { continue }
                 let digitChanged = prevDigit != nil && prevDigit != item.digit
-                let moving = !still && !paused && digitChanged
-                let isTransfer = item.counterID == "update"
+                // A new target can equal the already seated face when the pending
+                // tail is cancelled. Without a previous lower half there is no fall.
+                let botID = "his.fbot.\(item.counterID).\(item.row).\(item.place)"
+                let moving = !still && !paused && digitChanged && meshMap[botID] != nil
+                let isTransfer = item.counterID == "update" || item.counterID == "update.bytes"
                 let mag = max(1, rowMag > 0 ? rowMag : abs(item.digit - (prevDigit ?? item.digit)))
                 let profile = HistoryNumericPhysics.profile(magnitude: mag, isTransfer: isTransfer)
 
@@ -610,7 +696,7 @@ struct HistoryDrive: Sendable {
                     recordFlight(SpatialTransition(id: item.id, from: stop, to: stop,
                                                    timeline: GPUTimeline(startTime: now, duration: 0, curve: .linear)),
                                  into: &commands)
-                    for prefix in ["his.fdrop.", "his.faccel."] {
+                    for prefix in ["his.fdrop.", "his.faccel.", "his.fstop."] {
                         let lid = prefix + item.id
                         if let declared = layerMap[lid] {
                             recordFlight(SpatialTransition(id: lid, from: declared, to: declared,
@@ -621,7 +707,6 @@ struct HistoryDrive: Sendable {
                     continue
                 }
 
-                rowProfile = profile
                 rowCounterID = item.counterID
                 rowIdx = item.row
                 if let existing = pulsedCounters[item.counterID] {
@@ -634,33 +719,34 @@ struct HistoryDrive: Sendable {
 
                 // Collect intermediate burst leaves (`his.fleaf.<k>.<counterID>.<row>.<place>`) + final `item.id`.
                 var leafIDs: [String] = []
-                for k in 0..<2 {
+                for k in 0..<10 {
                     let extraID = "his.fleaf.\(k).\(item.counterID).\(item.row).\(item.place)"
-                    if meshMap[extraID] != nil { leafIDs.append(extraID) }
+                    guard meshMap[extraID] != nil else { break }
+                    leafIDs.append(extraID)
                 }
                 leafIDs.append(item.id)
 
-                let totalLeaves = leafIDs.count
-                let leafDur: Float = totalLeaves == 1
-                    ? profile.duration
-                    : profile.duration / (1 + Float(totalLeaves - 1) * HistoryNumericPhysics.flapBurstOverlap)
-                let dropDur = leafDur * HistoryNumericPhysics.flapDropFraction
-                let recoilDur = leafDur * (1 - HistoryNumericPhysics.flapDropFraction)
-                var finalDropEnd: Double = now + Double(dropDur)
+                let strokes = HistoryNumericMemory.schedule(id: item.id, digit: item.digit,
+                                                            count: leafIDs.count, profile: profile, now: now)
+                guard let last = strokes.last else { continue }
+                let remaining = max(0, Float(last.end - now))
+                rowDuration = max(rowDuration, remaining)
+                let finalDropEnd = last.impact
 
                 for (k, leafID) in leafIDs.enumerated() {
-                    let isFinal = k == totalLeaves - 1
-                    let leafStart = now + Double(Float(k) * leafDur * HistoryNumericPhysics.flapBurstOverlap)
-                    // Only the final leaf performs the post-impact stopper recoil; intermediate burst leaves
-                    // land flat at `-π` and vanish cleanly right as the succeeding leaf lands over them!
-                    let recoil: Float = isFinal ? profile.flapRecoilRadians : 0
-                    let span = Float.pi + recoil
-                    if isFinal { finalDropEnd = leafStart + Double(dropDur) }
+                    let isFinal = k == leafIDs.count - 1
+                    let stroke = strokes[k]
+                    let leafStart = stroke.start
+                    let dropDur = stroke.drop
+                    let recoilDur = stroke.duration - dropDur
 
-                    // Layer 1 (linear) + Layer 2 (easeOut) = exact ballistic gravity acceleration
-                    // `-(π + recoil) * (1.5 u² - 0.5 u³)` from 0° to -(180° + recoil) at peak impact speed!
+                    // Linear + easeOut accelerates to exactly π at the stop.
+                    let span = Float.pi
                     if let dropDeclared = layerMap["his.fdrop." + leafID] {
                         var dropFrom = dropDeclared
+                        // Park the new stack behind the committed leaves, then
+                        // advance its shaft as each subsequent face releases.
+                        dropFrom.translation.z -= stroke.rackInset
                         dropFrom.rotationEuler.x = 1.5 * span
                         recordFlight(SpatialTransition(
                             id: "his.fdrop." + leafID, from: dropFrom, to: dropDeclared,
@@ -677,31 +763,38 @@ struct HistoryDrive: Sendable {
                     }
                     if let leafTarget = meshMap[leafID] {
                         if !isFinal {
-                            // Stay opaque until the next leaf (`k + 1`) lands on the lower half, then vanish
-                            // cleanly so the lower-Z succeeding leaf takes over the visible bottom face.
-                            let nextLeafDropEnd = now + Double(Float(k + 1) * leafDur * HistoryNumericPhysics.flapBurstOverlap + dropDur)
+                            // The succeeding face now hides this leaf. Retire it behind the stack.
+                            let coveredAt = strokes[k + 1].impact
                             var leafFrom = leafTarget
+                            leafFrom.translation.z = -stroke.setback
                             leafFrom.opacity = 1
-                            var leafTo = leafTarget
-                            leafTo.opacity = 0
-                            recordFlight(SpatialTransition(
-                                id: leafID, from: leafFrom, to: leafTo,
-                                timeline: GPUTimeline(startTime: max(leafStart + Double(dropDur), nextLeafDropEnd - 0.006),
-                                                      duration: 0.006, curve: .linear)
-                            ), into: &commands)
-                        } else {
-                            var leafFrom = leafTarget
-                            leafFrom.rotationEuler.x = leafTarget.rotationEuler.x - recoil
                             recordFlight(SpatialTransition(
                                 id: leafID, from: leafFrom, to: leafTarget,
-                                timeline: GPUTimeline(startTime: leafStart + Double(dropDur), duration: recoilDur, curve: .easeOut)
+                                timeline: GPUTimeline(startTime: coveredAt, duration: 0.004, curve: .linear)
+                            ), into: &commands)
+                        } else if let stop = layerMap["his.fstop." + leafID] {
+                            // Before contact these equal and opposite rotations cancel.
+                            // Their difference during recoil is +6.75θ·p(1−p)², peaking
+                            // at θ on the viewer's side and returning with zero velocity.
+                            let amplitude = 2.25 * profile.flapRecoilRadians
+                            var stopFrom = stop
+                            stopFrom.rotationEuler.x = -amplitude
+                            var leafFrom = leafTarget
+                            leafFrom.translation.z = -stroke.setback
+                            leafFrom.rotationEuler.x += amplitude
+                            recordFlight(SpatialTransition(
+                                id: "his.fstop." + leafID, from: stopFrom, to: stop,
+                                timeline: GPUTimeline(startTime: finalDropEnd, duration: recoilDur, curve: .easeOut)
+                            ), into: &commands)
+                            recordFlight(SpatialTransition(
+                                id: leafID, from: leafFrom, to: leafTarget,
+                                timeline: GPUTimeline(startTime: finalDropEnd, duration: recoilDur, curve: .easeInOut)
                             ), into: &commands)
                         }
                     }
                 }
 
                 // Hold old bottom half opaque until the final falling leaf lands over it.
-                let botID = "his.fbot.\(item.counterID).\(item.row).\(item.place)"
                 if let botDeclared = meshMap[botID] {
                     var botFrom = botDeclared
                     botFrom.opacity = 1
@@ -725,8 +818,8 @@ struct HistoryDrive: Sendable {
                     inTo.opacity = peakShadow
                     recordFlight(SpatialTransition(
                         id: shdInID, from: inFrom, to: inTo,
-                        timeline: GPUTimeline(startTime: now + Double(profile.duration * 0.12),
-                                              duration: profile.duration * 0.44, curve: .easeOut)
+                        timeline: GPUTimeline(startTime: now + Double(remaining * 0.12),
+                                              duration: remaining * 0.44, curve: .easeOut)
                     ), into: &commands)
 
                     var outFrom = shdOutDeclared
@@ -735,14 +828,14 @@ struct HistoryDrive: Sendable {
                     outTo.opacity = 0
                     recordFlight(SpatialTransition(
                         id: shdOutID, from: outFrom, to: outTo,
-                        timeline: GPUTimeline(startTime: now + Double(profile.duration * 0.60),
-                                              duration: profile.duration * 0.30, curve: .easeOut)
+                        timeline: GPUTimeline(startTime: now + Double(remaining * 0.60),
+                                              duration: remaining * 0.30, curve: .easeOut)
                     ), into: &commands)
                 }
             }
 
             // Side brass detent pawl kick (`~14°` lift on release, crisp click home at stopper impact).
-            if let profile = rowProfile, let counterID = rowCounterID, let row = rowIdx {
+            if rowDuration > 0, let counterID = rowCounterID, let row = rowIdx {
                 let upID = "his.fpawlup.\(counterID).\(row)"
                 let downID = "his.fpawl.\(counterID).\(row)"
                 if let upDecl = layerMap[upID], let downDecl = meshMap[downID] {
@@ -750,15 +843,15 @@ struct HistoryDrive: Sendable {
                     upFrom.rotationEuler.z = -HistoryNumericPhysics.pawlLiftRadians
                     recordFlight(SpatialTransition(
                         id: upID, from: upFrom, to: upDecl,
-                        timeline: GPUTimeline(startTime: now, duration: profile.duration * 0.24, curve: .easeOut)
+                        timeline: GPUTimeline(startTime: now, duration: rowDuration * 0.24, curve: .easeOut)
                     ), into: &commands)
 
                     var downFrom = downDecl
                     downFrom.rotationEuler.z = HistoryNumericPhysics.pawlLiftRadians
                     recordFlight(SpatialTransition(
                         id: downID, from: downFrom, to: downDecl,
-                        timeline: GPUTimeline(startTime: now + Double(profile.duration * 0.78),
-                                              duration: profile.duration * 0.22, curve: .easeOut)
+                        timeline: GPUTimeline(startTime: now + Double(rowDuration * 0.78),
+                                              duration: rowDuration * 0.22, curve: .easeOut)
                     ), into: &commands)
                 }
             }
@@ -809,12 +902,12 @@ struct HistoryDrive: Sendable {
             guard let parsed = Self.parseFigureID(mesh.id) else { continue }
             byRow[parsed.row, default: []].append(DrumItem(
                 id: mesh.id, row: parsed.row, col: parsed.col,
-                digit: Self.decodeFigureDigit(mesh.transform.rotationEuler.y),
+                digit: Self.decodeFigureDigit(mesh.transform.rotationEuler.x),
                 target: mesh.transform
             ))
         }
 
-        var activePawlCols: [Int: (start: Double, duration: Float)] = [:]
+        var activePawlRows: [Int: (start: Double, duration: Float)] = [:]
         var activeCarryCols: [Int: (strikeTime: Double, duration: Float)] = [:]
 
         for row in byRow.keys.sorted() {
@@ -867,11 +960,11 @@ struct HistoryDrive: Sendable {
                     continue
                 }
 
-                // Signed mechanical drum rotation (`rowSign > 0` strictly forward, `< 0` strictly reverse).
+                // Signed horizontal X-axis odometer rotation (`rowSign > 0` rolls forward/up, `< 0` rolls reverse/down).
                 let steps = HistoryNumericPhysics.drumSignedSteps(from: prevDigit!, to: item.digit, rowSign: rowSign)
                 let delta = -Float(steps) * (.pi / 5)
                 var start = target
-                start.rotationEuler.y = target.rotationEuler.y - delta
+                start.rotationEuler.x = target.rotationEuler.x - delta
 
                 let colDelay = pos < carryDelays.count ? carryDelays[pos] : 0
                 let colStart = now + colDelay
@@ -883,30 +976,30 @@ struct HistoryDrive: Sendable {
                     timeline: GPUTimeline(startTime: colStart, duration: sweepDur, curve: .easeInOut)
                 ), into: &commands)
 
-                // Geneva detent overshoot (`~2°`) + crisp snap-back (`his.regkick` + `his.regdetent`).
+                // Geneva detent overshoot (`~2°` around X) + crisp snap-back (`his.regkick` + `his.regdetent`).
                 let stepSign: Float = steps >= 0 ? 1 : -1
                 let kickID = "his.regkick.\(item.row).\(item.col)"
                 let detentID = "his.regdetent.\(item.row).\(item.col)"
                 if let kickDecl = layerMap[kickID], let detentDecl = layerMap[detentID] {
                     var kickFrom = kickDecl
-                    kickFrom.rotationEuler.y = stepSign * profile.drumDetentRadians
+                    kickFrom.rotationEuler.x = stepSign * profile.drumDetentRadians
                     recordFlight(SpatialTransition(
                         id: kickID, from: kickFrom, to: kickDecl,
                         timeline: GPUTimeline(startTime: colStart, duration: sweepDur, curve: .easeInOut)
                     ), into: &commands)
 
                     var detentFrom = detentDecl
-                    detentFrom.rotationEuler.y = -stepSign * profile.drumDetentRadians
+                    detentFrom.rotationEuler.x = -stepSign * profile.drumDetentRadians
                     recordFlight(SpatialTransition(
                         id: detentID, from: detentFrom, to: detentDecl,
                         timeline: GPUTimeline(startTime: colStart + Double(sweepDur), duration: detentDur, curve: .easeOut)
                     ), into: &commands)
                 }
 
-                if let cur = activePawlCols[item.col] {
-                    activePawlCols[item.col] = (min(cur.start, colStart), max(cur.duration, profile.duration))
+                if let cur = activePawlRows[item.row] {
+                    activePawlRows[item.row] = (min(cur.start, colStart), max(cur.duration, profile.duration))
                 } else {
-                    activePawlCols[item.col] = (colStart, profile.duration)
+                    activePawlRows[item.row] = (colStart, profile.duration)
                 }
 
                 if carriedCols.contains(pos) {
@@ -916,10 +1009,10 @@ struct HistoryDrive: Sendable {
             }
         }
 
-        // Top brass detent pawl kick (`~14°`) per moving drum column.
-        for (col, timing) in activePawlCols {
-            let upID = "his.regpawlup.\(col)"
-            let downID = "his.regpawl.\(col)"
+        // Independent side brass detent pawl kick (`~14°`) per moving horizontal odometer shaft (`row 0..2`).
+        for (row, timing) in activePawlRows {
+            let upID = "his.regpawlup.\(row)"
+            let downID = "his.regpawl.\(row)"
             if let upDecl = layerMap[upID], let downDecl = meshMap[downID] {
                 var upFrom = upDecl
                 upFrom.rotationEuler.z = -HistoryNumericPhysics.pawlLiftRadians
@@ -955,6 +1048,94 @@ struct HistoryDrive: Sendable {
                 recordFlight(SpatialTransition(
                     id: downID, from: downFrom, to: downDecl,
                     timeline: GPUTimeline(startTime: timing.strikeTime + 0.012, duration: max(0.05, timing.duration * 0.65), curve: .easeOut)
+                ), into: &commands)
+            }
+        }
+        return commands
+    }
+
+    /// Drives Heavy Industrial Bourdon pressure gauge needles (`his.bourdon.*`) on the GPU:
+    /// - Value changes sweep with inertia overshoot (`+12%` of delta) followed by damped spring settle.
+    /// - High-load / over-pressure gauges (`.hot`) add a subtle continuous mechanical micro-jitter (`±1.4°`).
+    /// - Zero layout passes, zero main-thread timers; snaps instantly under `Reduce Motion`.
+    private mutating func advanceBourdonNeedles(
+        _ scene: RenderScene,
+        at now: Double,
+        changed: Bool,
+        still: Bool,
+        paused: Bool
+    ) -> [SpatialTransition] {
+        var commands: [SpatialTransition] = []
+        let layerMap = Dictionary(uniqueKeysWithValues: scene.spatialLayers.map { ($0.id, $0.declared) })
+
+        for layer in scene.spatialLayers where layer.id.contains("bourdon.") && !layer.id.hasSuffix(".settle") {
+            let id = layer.id
+            let hot = id.hasSuffix(".hot")
+            let canonical = hot ? String(id.dropLast(4)) : id
+            let settleID = id + ".settle"
+            let target = layer.declared
+            let prevAngle = lastBourdonAngles[canonical]
+            let targetAngle = target.rotationEuler.z
+            lastBourdonAngles[canonical] = targetAngle
+
+            let delta = prevAngle.map { targetAngle - $0 } ?? 0
+            let angleChanged = abs(delta) > 0.004
+
+            if still || paused {
+                let stop = paused ? (flights[id]?.transform(at: now) ?? target) : target
+                if changed || angleChanged || flights[id]?.to != stop {
+                    recordFlight(SpatialTransition(id: id, from: stop, to: stop,
+                                                   timeline: GPUTimeline(startTime: now, duration: 0, curve: .linear)),
+                                 into: &commands)
+                }
+                if let settleDecl = layerMap[settleID],
+                   changed || angleChanged || flights[settleID]?.to != settleDecl
+                    || (flights[settleID]?.timeline.duration ?? 0) > 0
+                    || flights[settleID]?.timeline.repeats == true {
+                    recordFlight(SpatialTransition(id: settleID, from: settleDecl, to: settleDecl,
+                                                   timeline: GPUTimeline(startTime: now, duration: 0, curve: .linear)),
+                                 into: &commands)
+                }
+                continue
+            }
+
+            if angleChanged {
+                let currentAngle = flights[id]?.transform(at: now).rotationEuler.z ?? (prevAngle ?? targetAngle)
+                let overshoot = min(0.14, max(-0.14, (targetAngle - currentAngle) * HistoryNumericPhysics.bourdonOvershootFraction))
+                var fromPose = target
+                fromPose.rotationEuler.z = currentAngle
+                var overPose = target
+                overPose.rotationEuler.z = targetAngle + overshoot
+                let sweep = HistoryNumericPhysics.bourdonSweepDuration
+                let settle = HistoryNumericPhysics.bourdonSettleDuration
+
+                recordFlight(SpatialTransition(
+                    id: id, from: fromPose, to: target,
+                    timeline: GPUTimeline(startTime: now, duration: sweep, curve: .easeOut)
+                ), into: &commands)
+
+                if let settleDecl = layerMap[settleID] {
+                    var kickFrom = settleDecl
+                    kickFrom.rotationEuler.z = overshoot
+                    recordFlight(SpatialTransition(
+                        id: settleID, from: kickFrom, to: settleDecl,
+                        timeline: GPUTimeline(startTime: now + Double(sweep * 0.72), duration: settle, curve: .easeInOut)
+                    ), into: &commands)
+                }
+            } else if hot, let settleDecl = layerMap[settleID], flights[settleID]?.timeline.repeats != true {
+                // High-load pressure tremble on the needle pivot.
+                var lo = settleDecl
+                var hi = settleDecl
+                lo.rotationEuler.z = -HistoryNumericPhysics.bourdonJitterRadians
+                hi.rotationEuler.z = HistoryNumericPhysics.bourdonJitterRadians
+                recordFlight(SpatialTransition(
+                    id: settleID, from: lo, to: hi,
+                    timeline: GPUTimeline(startTime: now, duration: 0.085, curve: .easeInOut, repeats: true)
+                ), into: &commands)
+            } else if !hot, let settleDecl = layerMap[settleID], flights[settleID]?.timeline.repeats == true {
+                recordFlight(SpatialTransition(
+                    id: settleID, from: settleDecl, to: settleDecl,
+                    timeline: GPUTimeline(startTime: now, duration: 0.08, curve: .easeOut)
                 ), into: &commands)
             }
         }

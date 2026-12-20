@@ -588,6 +588,8 @@ enum SwiftalBezelFrame {
         var fillOpacity: Float = 1
         var blurRadius: Float = 0
         var refractiveIndex: Float = 1
+        /// Low-Load tier of the resting surface (`active` during flights and morphs).
+        var load: LoadTier = .active
     }
 
     static let hudBracket = (inset: Float(7.5), arm: Float(5))
@@ -618,7 +620,8 @@ enum SwiftalBezelFrame {
                      specular: glass ? 0.96 : 0,
                      fillOpacity: glass ? 0.60 : 1,
                      blurRadius: glass ? 1.5 : 0,
-                     refractiveIndex: glass ? 1.55 : 1)
+                     refractiveIndex: glass ? 1.55 : 1,
+                     load: options.load)
     }
 
     /// Resting Main Panel bezel (`expansion = 1`, Swiftal clear window lens).
@@ -632,7 +635,8 @@ enum SwiftalBezelFrame {
                      specular: glass ? 0.84 : 0,
                      fillOpacity: glass ? 0.56 : 1,
                      blurRadius: glass ? 2 : 0,
-                     refractiveIndex: glass ? 1.48 : 1)
+                     refractiveIndex: glass ? 1.48 : 1,
+                     load: options.load)
     }
 
     static func interpolated(_ a: Style, _ b: Style, _ t: Float) -> Style {
@@ -667,12 +671,20 @@ enum SwiftalBezelFrame {
         drawBrackets(&out, style)
     }
 
+    /// Low-Load Visual Language: the corner L-brackets, or under stasis a double standby tick in each corner.
     static func drawBrackets(_ out: inout PrimitiveEmitter, _ style: Style) {
         let r = style.rect, i = style.bracketInset, arm = style.bracketArm
         for dx: Float in [-1, 1] {
             for dy: Float in [-1, 1] {
                 let x = dx > 0 ? r.x + i : r.maxX - i
                 let y = dy > 0 ? r.y + i : r.maxY - i
+                if style.load == .stasis {
+                    for row: Float in [0, 2.5] {
+                        out.line(from: Point2D(x: x, y: y + dy * row), to: Point2D(x: x + dx * arm, y: y + dy * row),
+                                 color: style.rim, width: style.bracketWidth, glow: 0)
+                    }
+                    continue
+                }
                 out.trace([CGPoint(x: CGFloat(x + dx * arm), y: CGFloat(y)), CGPoint(x: CGFloat(x), y: CGFloat(y)),
                            CGPoint(x: CGFloat(x), y: CGFloat(y + dy * arm))], style.rim, style.bracketWidth)
             }

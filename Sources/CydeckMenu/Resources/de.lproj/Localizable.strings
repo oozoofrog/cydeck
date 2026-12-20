@@ -423,3 +423,8 @@
 "memory.relief.notificationTitle" = "Wieder genug Arbeitsspeicher frei";
 "memory.relief.notificationBody" = "macOS hat zweimal in Folge einen normalen Speicherzustand gemeldet.";
 "memory.relief.idle" = "Bei knappem RAM kannst du eine Mitteilung anfordern";
+
+/* Low Power Mode */
+"lowPower.badge" = "Stromspar";
+"lowPower.mode" = "Stromsparmodus";
+"lowPower.load" = "Last %@";

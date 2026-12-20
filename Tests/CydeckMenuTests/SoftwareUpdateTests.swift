@@ -783,4 +783,97 @@ struct SoftwareUpdateTests {
         #expect(NSDictionary(contentsOf: info)?["CFBundleShortVersionString"] as? String == release.version)
         try UpdateInstaller.verifySignature(installed, identifier: UpdateInstaller.bundleID)
     }
+
+    @MainActor @Test func lowPowerModeFallsBackToInlineStatusAndStaticCube() async throws {
+        let stasis = DisplayOptions(load: .stasis)
+        let theme = Theme(options: stasis)
+        #expect(!stasis.reduceMotion && stasis.still)
+
+        for phase: UpdatePhase in [.available, .downloading(45), .verifying, .ready] {
+            let notice = UpdateNotice(phase: phase, release: offer, verifiedAt: phase == .ready ? 2 : nil, signalAt: 1)
+            #expect(!notice.holdsScreen(stasis))
+            #expect(notice.showsStatus(stasis))
+        }
+
+        let screen = try PanelFixtures.screen()
+        let streams = SwiftalPanelChartStreams(screen)
+        let panelSize = CGSize(width: S.panelWidth, height: S.panelHeight)
+        let panelViewport = Size2D(width: Float(panelSize.width), height: Float(panelSize.height))
+
+        for phase: UpdatePhase in [.downloading(45), .verifying] {
+            let notice = UpdateNotice(phase: phase, release: offer, signalAt: 1)
+            let state = SwiftalPanelState(data: PanelData(screen), theme: theme, size: panelSize,
+                                          softwareUpdate: notice, language: .ko)
+            let panelScene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: streams),
+                                           viewport: panelViewport).buildSceneSync()
+            #expect(panelScene.accessibilityNodes.contains { $0.identifier == "update.status" })
+            #expect(panelScene.particleAttraction == nil)
+            #expect(!panelScene.spatialLayers.contains { $0.id == "update.cube" })
+            #expect(!panelScene.meshes3D.contains { $0.id == UpdateRelief.meshID })
+            #expect(panelScene.textRuns.contains { $0.text.contains("v\(offer.version)") })
+            if case .downloading(let pct) = phase {
+                #expect(panelScene.textRuns.contains { $0.text.contains("\(pct)%") })
+            }
+
+            let hud = SwiftalOverlayState(presentation: .init(screen: screen, agentActiveRecently: true, options: .init()),
+                                          theme: theme, update: notice, language: .ko)
+            let hudScene = SwiftalEngine(root: SwiftalOverlayHUDView(state: hud), viewport: hud.viewport).buildSceneSync()
+            #expect(hudScene.accessibilityNodes.contains { $0.identifier == "update.status" })
+            #expect(hudScene.particleAttraction == nil)
+            #expect(!hudScene.spatialLayers.contains { $0.id == "update.cube" })
+            #expect(!hudScene.meshes3D.contains { $0.id == UpdateRelief.meshID })
+            #expect(hudScene.textRuns.contains { $0.text.contains("v\(offer.version)") })
+            if case .downloading(let pct) = phase {
+                #expect(hudScene.textRuns.contains { $0.text.contains("\(pct)%") })
+            }
+        }
+
+        let ready = UpdateNotice(phase: .ready, release: offer, verifiedAt: 2, signalAt: 1)
+        let readyPanel = SwiftalPanelState(data: PanelData(screen), theme: theme, size: panelSize,
+                                           softwareUpdate: ready, language: .ko)
+        let readyPanelScene = SwiftalEngine(root: SwiftalMainPanelView(state: readyPanel, streams: streams),
+                                            viewport: panelViewport).buildSceneSync()
+        let readyHUD = SwiftalOverlayState(presentation: .init(screen: screen, agentActiveRecently: true, options: .init()),
+                                           theme: theme, update: ready, language: .ko)
+        let readyHUDScene = SwiftalEngine(root: SwiftalOverlayHUDView(state: readyHUD),
+                                          viewport: readyHUD.viewport).buildSceneSync()
+        for scene in [readyPanelScene, readyHUDScene] {
+            #expect(scene.spatialLayers.contains { $0.id == "update.cube" })
+            #expect(scene.accessibilityNodes.contains { $0.identifier == "update.install" })
+            #expect(scene.accessibilityNodes.contains { $0.identifier == "update.status" })
+            #expect(scene.textRuns.contains { $0.text.contains("v\(offer.version)") })
+            #expect(scene.particleAttraction == nil)
+            let figure = try #require(scene.meshes3D.first { $0.id == UpdateRelief.meshID })
+            #expect(figure.mesh.reliefInk?.animated == false)
+            #expect(!scene.primitives.contains { $0.motion.isAnimated })
+        }
+
+        // SoftwareUpdate skips the 8s assembly gate and omits the .departing burst under stasis.
+        let dir = try sandbox()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var operations = SoftwareUpdate.Operations()
+        operations.latest = { [offer] in offer }
+        operations.prepare = { release, report, _, _ in
+            await report(.verifying)
+            return UpdateInstaller.Prepared(release: release, folder: dir)
+        }
+        var committed = false
+        operations.commit = { _, _ in committed = true }
+        operations.terminate = {}
+        let suite = "cydeck-lowpower-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(PanelAppearance.cydeck.rawValue, forKey: "panelAppearance")
+        let subject = SoftwareUpdate(operations: operations, defaults: defaults, now: { 10 },
+                                     display: { stasis })
+        await subject.check()
+        let offered = try #require(subject.notice)
+        #expect(offered.phase == .ready)
+        #expect(!offered.assembling)
+        let install = try #require(subject.act(offered))
+        #expect(subject.notice?.phase == .installing)
+        #expect(subject.notice?.transit == nil)
+        await install.value
+        #expect(committed)
+    }
 }

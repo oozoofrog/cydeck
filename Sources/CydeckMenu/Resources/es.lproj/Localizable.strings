@@ -423,3 +423,8 @@
 "memory.relief.notificationTitle" = "Vuelve a haber memoria disponible";
 "memory.relief.notificationBody" = "macOS indicó un estado normal de la memoria dos veces seguidas.";
 "memory.relief.idle" = "Puedes pedir un aviso si escasea la memoria";
+
+/* Low Power Mode */
+"lowPower.badge" = "Ahorro";
+"lowPower.mode" = "Modo ahorro";
+"lowPower.load" = "Carga %@";

@@ -7,6 +7,16 @@ struct DisplayOptions: Equatable {
     var reduceMotion = false
     var increaseContrast = false
     var reduceTransparency = false
+    /// Low-Load tier and drive pace level. Each surface injects its own while it builds a scene; never persisted.
+    var load: LoadTier = .active
+    var pace = LoadPace.nominal
+    /// macOS Low Power Mode. Switches both themes to dedicated flat 2D low-power views (unlike Reduce Motion alone).
+    var lowPower = false
+
+    /// Unbounded GPU loops run only in the active tier.
+    var loops: Bool { !reduceMotion && !lowPower && load == .active }
+    /// Reduce Motion, Low Power Mode, or stasis: every mechanism holds a locked pose and readings snap.
+    var still: Bool { reduceMotion || lowPower || load == .stasis }
 
     static var current: Self {
         let workspace = NSWorkspace.shared
@@ -110,8 +120,8 @@ struct Theme: Equatable {
     }
 
     enum Size {
-        static let panelWidth: CGFloat = 380
-        static let panelHeight: CGFloat = 760
+        static let panelWidth: CGFloat = 360
+        static let panelHeight: CGFloat = 690
         static let dialogWidth: CGFloat = 412
         static let dialogHeight: CGFloat = 420
         static let xxs: CGFloat = 2
@@ -122,13 +132,13 @@ struct Theme: Equatable {
         static let xl: CGFloat = 16
         static let xxl: CGFloat = 20
         static let displayMargin: CGFloat = 24
-        static let panelInset = xl
+        static let panelInset = lg
         /// Fixed header: the 42 pt `CYDECK` slab, a 4 pt gap and the 22 pt Z-depth rail.
         static let headerHeight: CGFloat = 68
         static let railHeight: CGFloat = 22
-        static let sectionGap = lg
-        static let cardInset = lg
-        static let rowGap = sm
+        static let sectionGap = md
+        static let cardInset = md
+        static let rowGap = xs
         static let iconGap = md
         static let tileGap = md
         static let dialogInset = xxl
@@ -147,7 +157,7 @@ struct Theme: Equatable {
         static let buttonHeight: CGFloat = 28
         static let statusGlyph: CGFloat = 8
         static let warningGlyph: CGFloat = 14
-        static let plotHeight: CGFloat = 48
+        static let plotHeight: CGFloat = 40
         static let traceStroke: CGFloat = 1.5
         static let slotCount = 24
         static let slotHeight: CGFloat = 6

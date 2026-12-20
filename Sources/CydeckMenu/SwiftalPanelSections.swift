@@ -213,13 +213,19 @@ extension SwiftalMainPanelView {
 
     var themeChoice: some SwiftalView {
         let label = L10n.text("settings.panelTheme")
-        return HStack(spacing: 4) {
-            Text(label).font(FontSpec(size: 12, weight: .medium))
-                .foregroundColor(state.isHistoryScreen ? HistoryMechanism.ivory : Ink.text.rgba)
-                .frame(width: width - 174, alignment: .leading)
-            for theme in PanelAppearance.allCases {
-                control("cydeck.theme." + theme.rawValue, theme.title, 83, label: label + ", " + theme.title,
-                        checked: screen.panelAppearance == theme, choice: true) { actions.setAppearance(theme) }
+        let choiceWidth = (width - 4) / 2
+        return VStack(alignment: .leading, spacing: 3) {
+            if state.isHistoryScreen {
+                settingsHeading("settings.panelTheme")
+            } else {
+                settingsCaption("settings.panelTheme")
+            }
+            HStack(spacing: 4) {
+                for theme in PanelAppearance.allCases {
+                    control("cydeck.theme." + theme.rawValue, theme.title, choiceWidth,
+                            label: label + ", " + theme.title,
+                            checked: screen.panelAppearance == theme, choice: true) { actions.setAppearance(theme) }
+                }
             }
         }
     }
@@ -327,10 +333,15 @@ extension SwiftalMainPanelView {
 
     private func settingsCaption(_ key: String, help: String? = nil) -> some SwiftalView {
         let title = L10n.text(key)
-        return Text(title, lineLimit: 1).font(FontSpec(size: 11, weight: .bold))
-            .foregroundColor(state.isHistoryScreen ? HistoryMechanism.ivory : Ink.cyan.rgba)
-            .frame(width: width, height: 14, alignment: .leading)
-            .accessibility(identifier: key, label: title, help: help, role: .header)
+        let font = FontSpec(size: 11, weight: .bold)
+        if state.isHistoryScreen {
+            return AnySwiftalView(HistoryReadout(key, width, 16) { f, out in
+                out.sheetText(title, f, font, HistorySheet.ink)
+            }.accessibility(identifier: key, label: title, help: help, role: .header))
+        }
+        return AnySwiftalView(Text(title, lineLimit: 1).font(font)
+            .foregroundColor(Ink.cyan.rgba).frame(width: width, height: 14, alignment: .leading)
+            .accessibility(identifier: key, label: title, help: help, role: .header))
     }
 
     private func surfaceLockRow(_ overlay: OverlayHUDOptions) -> some SwiftalView {
@@ -398,8 +409,14 @@ extension SwiftalMainPanelView {
             starInk = .green
         }
         return HStack(spacing: 6) {
-            Text(title).font(FontSpec(size: 11)).foregroundColor(state.isHistoryScreen ? HistoryMechanism.ivory : Ink.text.rgba)
-                .accessibility(identifier: "panel.status", label: title, role: .staticText)
+            if state.isHistoryScreen {
+                HistoryReadout("settings.status", width - 180, 18) { f, out in
+                    out.sheetText(title, f, FontSpec(size: 11), HistorySheet.ink)
+                }.accessibility(identifier: "panel.status", label: title, role: .staticText)
+            } else {
+                Text(title).font(FontSpec(size: 11)).foregroundColor(Ink.text.rgba)
+                    .accessibility(identifier: "panel.status", label: title, role: .staticText)
+            }
             Spacer()
             starControl(starTitle, help: starHelp, ink: starInk)
             control(PanelFocus.quit.id, L10n.text("action.quit") + (state.isHistoryScreen ? "" : "  ⌘Q"), 78, label: L10n.text("action.quit"),

@@ -40,14 +40,12 @@ struct HistoryCounter: SwiftalView {
         let number: Int
         let magnitude: Int
         let isTransfer: Bool
-        let tumble: Float
+        let carriedLeaves: Int
 
-        var isFlipping: Bool { oldNumber != number }
+        var isFlipping: Bool { oldNumber != number || carriedLeaves > 0 }
 
         var burstPairs: [(front: Int, back: Int)] {
-            guard isFlipping else { return [] }
-            let profile = HistoryNumericPhysics.profile(magnitude: magnitude, isTransfer: isTransfer)
-            return HistoryNumericPhysics.burstSequence(from: oldNumber, to: number, count: profile.burstLeaves)
+            HistoryNumericPhysics.burstSequence(from: oldNumber, to: number, carried: carriedLeaves)
         }
 
         /// Encodes `number` as `-Float(number) * .pi / 5` (matching existing horological detent
@@ -58,20 +56,19 @@ struct HistoryCounter: SwiftalView {
         var settledLeafPose: Transform3D {
             Transform3D(
                 translation: .zero,
-                rotationEuler: SIMD3(-Float(number) * .pi / 5 - tumble, 0, 0),
+                rotationEuler: SIMD3(-Float(number) * .pi / 5, 0, 0),
                 scale: .one
             )
         }
 
-        /// Base plate Z-plane (`0.12`, cleanly in front of `z = 0.0` background Canvas) leaving generous
-        /// non-interpenetrating clearance for `fbot (0.24)`, `fshd (0.34)`, `his.flap (0.48)`,
-        /// `fleaf.1 (0.62)`, `fleaf.0 (0.76)`, and `fpawl (0.90)`.
+        // During a panel morph the enclosing row carries the entire latched assembly.
         var basePose: Transform3D {
-            Transform3D(translation: SIMD3(0, 0, 0.12), rotationEuler: SIMD3(-tumble * 0.25, 0, 0), scale: .one)
+            Transform3D(translation: SIMD3(0, 0, 0.12))
         }
     }
 
-    init(id: String, size: Size2D, exposed: Bool = false, draw: (inout PrimitiveEmitter) -> Void) {
+    init(id: String, size: Size2D, exposed: Bool = false, mechanical: Bool = true, fixedIntegerSlots: Int = 0,
+         draw: (inout PrimitiveEmitter) -> Void) {
         self.id = id
         self.size = size
         self.increaseContrast = HistoryRenderMode.increaseContrast
@@ -79,19 +76,44 @@ struct HistoryCounter: SwiftalView {
         var ink = PrimitiveEmitter(bounds: bounds)
         draw(&ink)
         var face = PrimitiveEmitter(bounds: bounds)
-        // Each engraving sits on a short axle reaching back to the rack.
-        // Draw axles first so no shaft can cross a switch or a label.
+        // Each engraving sits on a cast-iron rail reaching back to the spine.
+        // Draw shafts first so no bar can cross a switch or a label.
         var rods: [HistorySpindle] = []
-        func seat(_ run: TextRun) -> Rect2D {
-            let measured = CoreTextMeasurer.shared.measure(run.text, font: run.font).width
-            let allowance = Float(run.text.filter(\.isNumber).count) * run.font.size * 0.09
-            let span = min(run.frame.width, measured + 5 + allowance)
-            let h = min(run.frame.height, run.font.size * 1.38)
+        let lines = ink.textRuns.map { (id == "name" || !mechanical) ? nil : HistoryNumberLine($0, fixedIntegerSlots: fixedIntegerSlots) }
+        let runs: [TextRun] = ink.textRuns.enumerated().map { row, original in
+            var run = original
+            let measured = lines[row]?.width ?? CoreTextMeasurer.shared.measure(original.text, font: original.font).width
+            if exposed && !(id == "update" && original.frame.height == 24) {
+                if original.alignment == .leading && original.frame.x < 3.5 && original.frame.width - measured >= 7 {
+                    let shift = 3.5 - original.frame.x
+                    run.frame = Rect2D(x: original.frame.x + shift, y: original.frame.y,
+                                       width: original.frame.width - shift, height: original.frame.height)
+                } else if original.alignment == .trailing && size.width - original.frame.maxX < 3.5 && original.frame.width - measured >= 7 {
+                    let shift = 3.5 - (size.width - original.frame.maxX)
+                    run.frame = Rect2D(x: original.frame.x, y: original.frame.y,
+                                       width: original.frame.width - shift, height: original.frame.height)
+                }
+            }
+            return run
+        }
+        func glyphRect(_ row: Int) -> Rect2D {
+            let run = runs[row]
+            let measured = lines[row]?.width ?? CoreTextMeasurer.shared.measure(run.text, font: run.font).width
+            let span = min(run.frame.width, measured)
+            let h = min(run.frame.height, lines[row] != nil ? max(run.font.size * 1.14, 13) : run.font.size * 1.36)
             let start = run.alignment == .leading ? run.frame.x :
                 (run.alignment == .center ? run.frame.midX - span / 2 : run.frame.maxX - span)
             return Rect2D(x: start, y: run.frame.midY - h / 2, width: span, height: h)
         }
-        let seats = ink.textRuns.map(seat)
+        let glyphRects = runs.indices.map(glyphRect)
+        let plateRects = glyphRects.map { g in
+            Rect2D(x: g.x - 3.5, y: g.y - 2.2, width: g.width + 7.0, height: g.height + 4.4)
+        }
+        let seats = plateRects.map { p in
+            let x = max(0, p.x)
+            let maxX = min(size.width, p.maxX)
+            return Rect2D(x: x, y: p.y, width: max(0, maxX - x), height: p.height)
+        }
         if exposed {
             let rows = Dictionary(grouping: seats, by: { $0.midY })
             for (index, y) in rows.keys.sorted().enumerated() {
@@ -100,9 +122,9 @@ struct HistoryCounter: SwiftalView {
                 let update = id == "update"
                 let start: Float = update ? 21 : 0
                 let end = min(size.width - (update ? 21 : 3), last.maxX + 9)
-                HistoryChassis.rod(&face, Point2D(x: start, y: y), Point2D(x: end, y: y), gauge: 3)
-                if end > 7 { HistoryChassis.journal(&face, Point2D(x: end, y: y), 2.8) }
-                if id == "strip" || id == "trace" { continue }
+                HistoryFoundry.girder(&face, Point2D(x: start, y: y), Point2D(x: end, y: y), width: 3.4)
+                if end > 7 { HistoryFoundry.rivet(&face, at: Point2D(x: end, y: y), radius: 2.3, cap: HistoryFoundry.brass) }
+                if id == "strip" || id == "trace" || !mechanical { continue }
                 let left = first.maxX + 3
                 let right: Float
                 if id == "record" && first.width < size.width * 0.57 && y > size.height * 0.30 && y < size.height * 0.60 {
@@ -114,7 +136,7 @@ struct HistoryCounter: SwiftalView {
                 } else { continue }
                 guard right - left >= 14 else { continue }
                 for x in [left, right] {
-                    HistoryChassis.journal(&face, Point2D(x: x, y: y), 3.6)
+                    HistoryChassis.journal(&face, Point2D(x: x, y: y), 3.4)
                 }
                 let span = right - left
                 let couplerKind = HistoryWorksPlan.current.couplerKind(readoutID: id, rowIndex: index, span: span)
@@ -126,74 +148,79 @@ struct HistoryCounter: SwiftalView {
         for p in ink.primitives { face.emit(p) }
         var digits: [Digit] = []
         var rowPawls: [Int: Point2D] = [:]
-        let isTransfer = id == "update"
-        for (row, original) in ink.textRuns.enumerated() {
+        let isTransfer = id == "update" || id == "update.bytes"
+        for (row, original) in runs.enumerated() {
             var run = original
             if exposed && !(id == "update" && run.frame.height == 24) {
-                face.chamferRect(seats[row], cut: 2, fill: HistoryChassis.iron)
-                run.color = run.color == HistorySheet.cursor ? RGB(hex: 0xFF9561).rgba :
-                    run.color == HistorySheet.teal ? RGB(hex: 0x94E0BF).rgba : HistoryMechanism.ivory
+                HistoryFoundry.rivetedPlate(
+                    &face, plateRects[row], cut: 2.0,
+                    fill: HistoryFoundry.sootCharcoal,
+                    bevel: HistoryFoundry.castIron,
+                    rim: run.color == HistorySheet.cursor ? HistoryFoundry.rustRed : HistoryFoundry.brass,
+                    doubleHairline: false,
+                    rivets: false
+                )
+                run.color = run.color == HistorySheet.cursor ? HistoryFoundry.rustBright :
+                    run.color == HistorySheet.teal ? HistoryFoundry.verdigrisBright : HistoryFoundry.ivory
             }
-            let characters = Array(run.text)
-            guard id != "name", characters.contains(where: { $0.isASCII && $0.isNumber }),
-                  !run.text.contains("···"), run.text != "SHA-256" else { face.emit(run); continue }
-            let rowNumericValue = HistoryNumericMemory.parsedIntegerValue(from: run.text)
-            let height = min(run.font.size * 1.09, run.frame.height)
-            let widths = characters.map { ch in
-                ch.isNumber ? run.font.size * 0.68 : CoreTextMeasurer.shared.measure(String(ch), font: run.font).width
-            }
-            let natural = widths.reduce(0, +)
-            let factor = min(1, run.frame.width / max(1, natural))
-            let used = natural * factor
-            let extra = run.frame.width - used
+            guard let line = lines[row] else { face.emit(run); continue }
+            let height = min(line.font.size * 1.09, run.frame.height)
+            let extra = run.frame.width - line.width
             var x = run.frame.x + (run.alignment == .leading ? 0 : run.alignment == .center ? extra / 2 : extra)
-            var index = 0
-            while index < characters.count {
-                let start = index
-                let ch = characters[index]
-                if ch.isASCII, let number = ch.wholeNumberValue {
-                    let advance = widths[index] * factor
-                    let place = characters.count - index - 1
+            var activeRowKeys: Set<String> = []
+            for (part, advance) in zip(line.parts, line.advances) {
+                defer { x += advance }
+                switch part {
+                case .blank:
+                    // Fixed-width blank dark-iron flap plate (zero digit teleportation).
+                    let blankRect = Rect2D(x: x + 0.5, y: run.frame.midY - height * 0.50, width: max(1, advance - 1), height: height)
+                    face.roundedRect(blankRect, fill: HistoryFoundry.castIron, cornerRadius: 1.0,
+                                     border: HistoryFoundry.rivetShadow, borderWidth: 0.8)
+                    face.line(from: Point2D(x: blankRect.x + 1, y: run.frame.midY),
+                              to: Point2D(x: blankRect.maxX - 1, y: run.frame.midY),
+                              color: HistoryFoundry.sootCharcoal, width: 1.0, glow: 0)
+                case let .digit(number, place, rowNumericValue):
                     let key = "his.flap.\(id).\(row).\(place)"
+                    activeRowKeys.insert(key)
                     let center = Point2D(x: x + advance / 2, y: run.frame.midY)
-                    let flapLag = HistoryRenderMode.flapTumble
-                    let tumble = flapLag == 0 ? 0 : flapLag * (0.95 + Float(place % 4) * 0.34)
                     let resolved = HistoryNumericMemory.resolveFlap(
-                        id: key, newDigit: number, rowValue: rowNumericValue, isTransfer: isTransfer
+                        id: key, newDigit: number, rowValue: rowNumericValue, isTransfer: isTransfer,
+                        unitSignature: line.unitSignature, precision: line.precision
                     )
                     digits.append(Digit(
                         id: key, counterID: id, row: row, place: place,
                         center: center, width: advance, height: height,
                         oldNumber: resolved.oldDigit, number: number,
                         magnitude: resolved.magnitude, isTransfer: isTransfer,
-                        tumble: tumble
+                        carriedLeaves: resolved.carriedLeaves
                     ))
                     face.roundedRect(Rect2D(x: x, y: center.y - height * 0.54, width: advance, height: height * 1.08),
-                                     fill: HistoryChassis.shadow)
+                                     fill: HistoryFoundry.rivetShadow)
                     if exposed {
-                        let candidate = Point2D(x: min(size.width - 7, x + advance + 2.5), y: center.y)
+                        // Mount the detent past the unit shutter, never over a digit, °C or %.
+                        let bounds = seats[row]
+                        let hasRoom = bounds.maxX + 6 <= size.width
+                        let candidate = Point2D(x: hasRoom ? bounds.maxX + 3 : max(3, bounds.x - 3),
+                                                y: center.y)
                         if let existing = rowPawls[row] {
                             if candidate.x > existing.x { rowPawls[row] = candidate }
                         } else {
                             rowPawls[row] = candidate
                         }
                     }
-                    x += advance
-                    index += 1
-                } else {
-                    let left = x
-                    repeat {
-                        x += widths[index] * factor
-                        index += 1
-                    } while index < characters.count && !(characters[index].isASCII && characters[index].isNumber)
-                    let text = String(characters[start..<index])
-                    var font = run.font
-                    font.size *= factor
-                    while font.size > 5 && CoreTextMeasurer.shared.measure(text, font: font).width > x - left { font.size -= 0.25 }
-                    let box = Rect2D(x: left, y: run.frame.y, width: x - left, height: run.frame.height)
-                    face.fitted(text, box, font, run.color, alignment: .center)
+                case let .unit(text):
+                    let box = Rect2D(x: x, y: run.frame.y, width: advance, height: run.frame.height)
+                    let shutterH = min(run.frame.height, max(height * 1.04, 12))
+                    let shutter = Rect2D(x: x + 0.4, y: run.frame.midY - shutterH * 0.5,
+                                         width: max(4, advance - 0.8), height: shutterH)
+                    HistoryFoundry.unitShutter(&face, shutter, accent: HistoryFoundry.brass)
+                    face.emit(TextRun(text: text, frame: box, font: line.font, color: run.color, alignment: .center, lineLimit: 1))
+                case let .legend(text):
+                    let box = Rect2D(x: x, y: run.frame.y, width: advance, height: run.frame.height)
+                    face.emit(TextRun(text: text, frame: box, font: line.font, color: run.color, alignment: .center, lineLimit: 1))
                 }
             }
+            HistoryNumericMemory.pruneDisappearedFlaps(counterID: id, row: row, activeKeys: activeRowKeys)
         }
         plate = face
         wheels = digits
@@ -232,8 +259,8 @@ struct HistoryCounter: SwiftalView {
         let w = size.width, h = size.height
         let anchor = SIMD3(digit.center.x / max(1, w), digit.center.y / max(1, h), 0)
         let burst = digit.burstPairs
-        let finalFront = burst.last?.front ?? digit.oldNumber
         let finalBack = digit.number
+        let finalFront = (finalBack + 9) % 10
         let extraLeaves = burst.count > 1 ? Array(burst.dropLast().enumerated()) : []
 
         return AnySwiftalView(
@@ -271,17 +298,16 @@ struct HistoryCounter: SwiftalView {
                     }.frame(width: w, height: h)
                 }
 
-                // 4a. Intermediate burst leaves (`2-leaf` medium / `3-leaf` surge cascades).
-                //     Z-layer translation lives on the outer `his.fdrop.*` wrapper (applied AFTER rotation
-                //     in `Transform3D.modelMatrix`), so leaves keep exact front-to-back depth from `0°` to `-180°`:
-                //     `fleaf.0 (0.76)` > `fleaf.1 (0.62)` > `his.flap (0.48)` > `fshd (0.34)` > `fbot (0.24)` > `fbase (0.12)`.
+                // Space the stack along the rotating local normal. An earlier leaf
+                // starts in front, then seats behind its successor after the half turn.
+                // Reserve space for two carried leaves plus the nine possible fresh ones.
                 ForEach(extraLeaves, id: \.offset) { idx, pair in
                     let leafID = "his.fleaf.\(idx).\(digit.counterID).\(digit.row).\(digit.place)"
-                    let zLayer = 0.48 + Float(extraLeaves.count - idx) * 0.14
-                    Surface3D(id: "his.fdrop.\(leafID)", transform: Transform3D(translation: SIMD3(0, 0, zLayer), anchor: anchor)) {
+                    let setback = Float(extraLeaves.count - idx) * 0.11
+                    Surface3D(id: "his.fdrop.\(leafID)", transform: Transform3D(translation: SIMD3(0, 0, 1.58), anchor: anchor)) {
                         Surface3D(id: "his.faccel.\(leafID)", transform: Transform3D(anchor: anchor)) {
                             Scene3D(id: leafID, transform: Transform3D(
-                                translation: .zero,
+                                translation: SIMD3(0, 0, -setback),
                                 rotationEuler: SIMD3(-Float.pi, 0, 0),
                                 opacity: 0
                             )) { f in
@@ -298,15 +324,17 @@ struct HistoryCounter: SwiftalView {
                 // 4b. Final landing leaf (carries stable ID `"his.flap.\(id).\(row).\(place)"`).
                 //     Pre-rotated by `+number * π/5 + π` around its hinge so `settledLeafPose (-number * π/5)`
                 //     lands flat at `180°` showing `newDigit`'s bottom half while preserving exact digit angle encoding.
-                Surface3D(id: "his.fdrop.\(digit.id)", transform: Transform3D(translation: SIMD3(0, 0, 0.48), anchor: anchor)) {
+                Surface3D(id: "his.fdrop.\(digit.id)", transform: Transform3D(translation: SIMD3(0, 0, 1.58), anchor: anchor)) {
                     Surface3D(id: "his.faccel.\(digit.id)", transform: Transform3D(anchor: anchor)) {
-                        Scene3D(id: digit.id, transform: digit.settledLeafPose) { f in
-                            Self.buildFallingLeaf(
-                                frontDigit: finalFront, backDigit: finalBack,
-                                center: Point2D(x: f.x + digit.center.x, y: f.y + digit.center.y),
-                                width: digit.width, height: digit.height, contrast: contrast,
-                                preRotateX: Float(digit.number) * .pi / 5 + .pi
-                            )
+                        Surface3D(id: "his.fstop.\(digit.id)", transform: Transform3D(anchor: anchor)) {
+                            Scene3D(id: digit.id, transform: digit.settledLeafPose) { f in
+                                Self.buildFallingLeaf(
+                                    frontDigit: finalFront, backDigit: finalBack,
+                                    center: Point2D(x: f.x + digit.center.x, y: f.y + digit.center.y),
+                                    width: digit.width, height: digit.height, contrast: contrast,
+                                    preRotateX: Float(digit.number) * .pi / 5 + .pi
+                                )
+                            }.frame(width: w, height: h)
                         }.frame(width: w, height: h)
                     }.frame(width: w, height: h)
                 }.frame(width: w, height: h)
@@ -316,7 +344,7 @@ struct HistoryCounter: SwiftalView {
 
     // MARK: - Split-Flap 3D Geometry Builders (Rigid Normals for Real Metal Shading)
 
-    private static let seamGap: Float = 0.020
+    private static let seamGap: Float = 0.013
 
     private static func emitQuad(
         into mesh: inout Mesh3D,
@@ -338,6 +366,9 @@ struct HistoryCounter: SwiftalView {
     /// Clips a normalized numeral segment `(a, b)` cleanly to the upper (`y <= -seamGap`) or
     /// lower (`y >= +seamGap`) split-flap half.
     private static func clipSegment(_ a: SIMD2<Float>, _ b: SIMD2<Float>, upper: Bool) -> (SIMD2<Float>, SIMD2<Float>)? {
+        // A bar exactly on the hinge (notably 6, 8 and 9) has ink on BOTH
+        // leaves. Let onFace clip the expanded stroke, never its centre line.
+        if a.y == 0 && b.y == 0 { return (a, b) }
         let bound: Float = upper ? -seamGap : seamGap
         let inA = upper ? (a.y <= bound) : (a.y >= bound)
         let inB = upper ? (b.y <= bound) : (b.y >= bound)
@@ -365,7 +396,7 @@ struct HistoryCounter: SwiftalView {
         mirrorForBackFace: Bool,
         contrast: Bool
     ) {
-        let emissive: Float = contrast ? 0.56 : 0.24
+        let emissive: Float = contrast ? 0.64 : 0.40
         let faceNormal = SIMD3<Float>(0, 0, mirrorForBackFace ? -1 : 1)
         let strokeZ = zOffset + (mirrorForBackFace ? -0.012 : 0.012)
 
@@ -377,9 +408,9 @@ struct HistoryCounter: SwiftalView {
         // 5-band metallic lamination clipped strictly to upper (`-0.50..-seamGap`) or lower (`+seamGap..+0.50`).
         let bands: [(Float, Float, ColorRGBA)] = [
             (-0.50, -0.42, HistoryMechanism.bronze),
-            (-0.42, -0.34, HistoryMechanism.brass),
-            (-0.34,  0.32, HistoryMechanism.ivory),
-            ( 0.32,  0.41, HistoryChassis.vellum),
+            (-0.42, -0.37, HistoryMechanism.brass),
+            (-0.37,  0.37, HistoryMechanism.ivory),
+            ( 0.37,  0.41, HistoryChassis.vellum),
             ( 0.41,  0.50, HistoryChassis.copper),
         ]
         let loClip: Float = upper ? -0.50 : seamGap
@@ -406,9 +437,16 @@ struct HistoryCounter: SwiftalView {
             let len = hypot(d.x, d.y)
             guard len > 1e-4 else { continue }
             let normal = SIMD2(-d.y, d.x) / len
-            let n = normal * SIMD2(0.081, 0.049)
+            let crossbar = a.y == 0 && b.y == 0
+            let n = normal * SIMD2(0.081, crossbar ? 0.069 : 0.049)
             let cap = (d / len) * 0.024
-            let p0 = a - n - cap, p1 = b - n + cap, p2 = b + n + cap, p3 = a + n - cap
+            // The printed stroke must end on this leaf, including its round-off cap.
+            // Ink extending into the hinge floats over the dark axle on narrow flaps.
+            func onFace(_ p: SIMD2<Float>) -> SIMD2<Float> {
+                SIMD2(p.x, min(hiClip, max(loClip, p.y)))
+            }
+            let p0 = onFace(a - n - cap), p1 = onFace(b - n + cap)
+            let p2 = onFace(b + n + cap), p3 = onFace(a + n - cap)
             emitQuad(
                 into: &mesh,
                 points: [world(p0.x, p0.y, strokeZ), world(p1.x, p1.y, strokeZ),
@@ -533,11 +571,17 @@ struct HistoryReadout: SwiftalView {
     let counter: HistoryCounter
     let flat3D: Bool
 
-    init(_ id: String, _ width: Float, _ height: Float, draw: (Rect2D, inout PrimitiveEmitter) -> Void) {
+    init(_ id: String, _ width: Float, _ height: Float, mechanical: Bool = true, fixedIntegerSlots: Int = 0,
+         draw: (Rect2D, inout PrimitiveEmitter) -> Void) {
         self.id = id
         self.flat3D = HistoryRenderMode.flat3D
         let size = Size2D(width: width, height: height)
-        counter = HistoryCounter(id: id, size: size, exposed: !id.hasPrefix("history.section.")) { ink in draw(ink.bounds, &ink) }
+        counter = HistoryCounter(
+            id: id, size: size,
+            exposed: !id.hasPrefix("history.section."),
+            mechanical: mechanical,
+            fixedIntegerSlots: fixedIntegerSlots
+        ) { ink in draw(ink.bounds, &ink) }
     }
 
     var body: some SwiftalView {

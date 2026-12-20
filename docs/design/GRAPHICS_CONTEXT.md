@@ -8,6 +8,7 @@ This document preserves Cydeck's graphics architecture, visual language, shared-
   - Main ↔ HUD Transformer v2 (`S2` approved): `docs/design/DEUS_EX_TRANSFORMER_VISUAL_LANGUAGE.md`
   - Numeric Change Physics v1 (approved): `docs/design/DEUS_EX_NUMERIC_VISUAL_LANGUAGE.md`
   - Update Service Bay Transition v1 (design locked): `docs/design/DEUS_EX_UPDATE_VISUAL_LANGUAGE.md`
+- **Low-Load Visual Language v1.1 (both themes, HUD and Main Panel)**: `docs/design/LOW_LOAD_VISUAL_LANGUAGE.md`. Low load shows as lower speed, never as a lower frame rate or stepped motion. A surface is `active` or `stasis` (`LoadTier`); hosts run `.capped(60)` or `.onDemand` only. `LoadPace` maps the strain score to a drive pace (level 0…8, 0.3×…1×) that re-times the Deus Ex train and case from their current angle; fans follow measured RPM. Run `LowLoadVisualLanguageTests` with the graphics suite; set `CYDECK_LOW_LOAD_FILM` to an output directory for the 18-second load film frames.
 
 ---
 
@@ -77,6 +78,8 @@ Run `UpdateSignalTests` with `CYDECK_SIGNAL_SHOTS` set to an existing directory 
 ## 3. Visual Language & Styling Rules
 
 ### Deus Ex design constraints
+
+- Current implementation notes for [mechanical readouts and contrast checks](DEUS_EX_READOUTS.md) document the changes to the original v1/v2 motion specifications. The [interactive catalog](MECHANISM_CATALOG.html) maps the 200 entries to the eight circuits.
 
 Deus Ex owns the entire content area of the existing host. Keep the yellow brand bar, depth tabs, standard footer, strain gauge, grid, decorative glow, card grid and device silhouette out of this screen. Reject designs that add a chart to SYS or just recolor its chrome.
 

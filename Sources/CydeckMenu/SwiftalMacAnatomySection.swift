@@ -643,7 +643,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
         let ax = ([label.tag, label.name, context, metric.reading, cause.spoken] + lines)
             .filter { !$0.isEmpty }.joined(separator: ", ")
         let fill = state.transitions.smoothedFractions[id]
-        let body = VStack(alignment: .leading, spacing: Float(S.rowGap)) {
+        let body = VStack(alignment: .leading, spacing: Float(S.xxs)) {
             // The cause line hangs 2 pt under the title row (one reserved line, not a spaced row).
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -918,7 +918,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
                         out.line(from: Point2D(x: f.x, y: y), to: Point2D(x: f.maxX, y: y),
                                  color: detail.opacity(options.increaseContrast ? 0.6 : 0.25), width: 0.5, glow: 0)
                     }
-                    if !options.reduceMotion && !options.increaseContrast {
+                    if options.loops && !options.increaseContrast {
                         out.effect(state.effect(.scanline, period: Motion.chart), in: f,
                                    color: Ink.cyan.rgba.opacity(Float(FX.chartScanAlpha)))
                     }

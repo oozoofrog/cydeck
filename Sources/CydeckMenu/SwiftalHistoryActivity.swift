@@ -74,6 +74,15 @@ extension SwiftalMainPanelView {
                 f.x + 2 + Float(min(1, max(0, time.timeIntervalSince(start) / length))) * (f.width - 4)
             }
             let base = f.maxY - 8
+            // Heavy Industrial seismograph event trace: gaslamp amber active mark vs verdigris stems.
+            let accent = HistoryFoundry.amber
+            let line = plot.contrast ? HistoryFoundry.ivory : HistoryFoundry.verdigrisBright
+            // Outline only the measured strokes. No filled graph rectangle.
+            func stem(_ x: Float, _ top: Float, _ bottom: Float, _ ink: ColorRGBA, _ width: Float) {
+                let a = Point2D(x: x, y: top), b = Point2D(x: x, y: bottom)
+                out.line(from: a, to: b, color: HistoryFoundry.sootCharcoal, width: width + 3.0, glow: 0)
+                out.line(from: a, to: b, color: ink, width: width, glow: 0)
+            }
             out.rule(f, y: base)
             if proc {
                 for reading in samples {
@@ -81,10 +90,13 @@ extension SwiftalMainPanelView {
                     let selected = reading.at == scan?.at
                     let h = Float(cpu / peak) * 46
                     let top = base - max(2, h)
-                    let ink = selected ? Paper.cursor : Paper.teal
-                    out.line(from: .init(x: x(reading.at), y: base), to: .init(x: x(reading.at), y: top),
-                             color: ink, width: selected ? 3 : 1.5, glow: 0)
-                    if selected { out.circle(.init(x: x(reading.at) - 3, y: top - 3, width: 6, height: 6), fill: ink) }
+                    let ink = selected ? accent : line
+                    let pos = x(reading.at)
+                    stem(pos, top, base, ink, selected ? 3 : 1.5)
+                    if selected {
+                        out.circle(.init(x: pos - 4, y: top - 4, width: 8, height: 8), fill: HistoryChassis.iron)
+                        out.circle(.init(x: pos - 3, y: top - 3, width: 6, height: 6), fill: ink)
+                    }
                 }
             } else {
                 // One mark per call, positioned by its actual time. Highlight the visible page.
@@ -92,8 +104,7 @@ extension SwiftalMainPanelView {
                 for (i, call) in calls.enumerated() {
                     let visible = (offset..<(offset + HistoryDisplay.callsPerPage)).contains(i)
                     let pos = x(call.date)
-                    out.line(from: .init(x: pos, y: base - 39), to: .init(x: pos, y: base - 1),
-                             color: visible ? Paper.cursor : Paper.teal, width: visible ? 2.5 : 1, glow: 0)
+                    stem(pos, base - 39, base - 1, visible ? accent : line, visible ? 2.5 : 1.5)
                 }
             }
         }.frame(width: state.historyWidth, height: 112)

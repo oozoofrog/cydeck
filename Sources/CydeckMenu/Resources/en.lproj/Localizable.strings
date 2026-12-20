@@ -423,3 +423,8 @@
 "memory.relief.notificationTitle" = "Memory is available again";
 "memory.relief.notificationBody" = "macOS reported normal memory status twice in a row.";
 "memory.relief.idle" = "You can request an alert when memory runs low";
+
+/* Low Power Mode */
+"lowPower.badge" = "Low Power";
+"lowPower.mode" = "Low Power Mode";
+"lowPower.load" = "Load %@";

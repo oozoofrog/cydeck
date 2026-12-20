@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>기계장치 도감 200 · Cydeck</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#1b302e;background:#f7f3e9;font:16px/1.6 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;word-break:keep-all;overflow-wrap:anywhere}main,.intro,header>div,.filters{margin:auto;width:min(1120px,92vw)}
+header{background:#122c2c;color:#fff6dc;padding:36px 0 24px;border-top:5px solid #da8845}header p{color:#ccdad2;max-width:740px;margin:6px 0 25px}h1{font-size:clamp(33px,5.2vw,61px);letter-spacing:-.06em;margin:8px 0 0}h1 i{margin-left:.15em;color:#e8a45d;font:inherit}h2{letter-spacing:-.035em;margin:0;font-size:24px}b.num,.mark,output{font:600 13px ui-monospace,monospace;letter-spacing:.1em}.mark,output{color:#f3b36a} .num{color:#977040;padding-right:12px} .grid{display:grid;gap:12px;grid-template-columns:repeat(3,1fr)}figure{margin:0;background:#1b3938;border:1px solid #38514b;border-radius:7px;padding:14px}figure strong{font-size:17px}figure small{display:block;font-size:13px;color:#c2d4d0}svg{width:100%;height:158px;display:block;background:radial-gradient(#35534c 1px,transparent 1px) 0 0/12px 12px}
+label{display:flex;gap:12px;align-items:center;margin:20px 0 5px;font-weight:600;font-size:14px}input[type=range]{flex:1;min-width:50px;accent-color:#f5aa5c}output{min-width:4em;text-align:right}header aside{color:#b8ccc6;font-size:13px}
+details{margin:20px 0;border:1px solid #cfc8b7;background:#fffaf0;border-radius:6px;padding:14px 18px}summary{cursor:pointer;font-weight:bold}details p,details li{font-size:15px;margin:9px 0}ul{padding-left:1.35em}a{color:#11665e;text-underline-offset:3px}nav{background:#f7f3e9f7;position:sticky;top:0;z-index:3;border-bottom:1px solid #c6c2b6}.filters{display:flex;gap:8px;align-items:center;padding:12px 0;flex-wrap:wrap}button,input[type=search],select{min-width:0;font:inherit;font-size:15px;border:1px solid #bcb9ac;border-radius:5px;background:#fffdf7;color:inherit;padding:8px 10px;height:42px}input[type=search]{flex:2 1 215px}select{flex:1 1 150px}button{background:#1a504b;color:white;cursor:pointer}#n{min-width:70px;text-align:right;font-weight:650}section{padding:30px 0 14px}section p{margin:5px 0 14px;font-size:13px;color:#636c66}section a{display:inline-block;margin-right:13px}article{display:grid;align-items:center;grid-template-columns:2.8em 26% 1fr 18%;padding:12px 6px;gap:9px;border-top:1px solid #d9d6ca;font-size:15px}article:hover{background:#fffdf7}article small{display:block;color:#657874;font-size:13px;font-weight:400}article em{color:#6d6357;line-height:1.5;font-style:normal;font-size:13px}article em b{color:#00685d}article em.idea{color:#884121} .mono{font:13px ui-monospace,monospace;color:#897255}footer{padding:25px 0 60px;border-top:1px solid #9d9c90}#none{margin:36px 0}[hidden]{display:none!important}code{font-size:.88em}
+@media(max-width:760px){.grid{grid-template-columns:1fr}figure{display:grid;grid-template-columns:49% 1fr;gap:8px;align-items:center;padding:8px}svg{height:auto}header{padding:18px 0}figure strong{font-size:15px}figure small{font-size:12px}article{grid-template-columns:2em 1fr;gap:4px 10px}article>span:nth-child(3),article em{grid-column:2}article em:empty{display:none}input[type=search]{flex-basis:60%}select{flex-basis:40%;font-size:13px;padding:4px}#n{min-width:50px;font-size:14px}.filters{gap:6px;padding:8px 0}h2{font-size:21px}}@media print{nav,label,button{display:none}header,figure,header p,figure small,header aside{color:#222;background:#fff}article{break-inside:avoid}section h2{break-after:avoid}}
+</style>
+<header><div><div class="mark">CYDECK　/　DEUS EX MACHINA　　•　　MECHANISM INDEX</div>
+<h1>기계장치 도감 <i>200</i></h1>
+<p>한 축을 한 바퀴 돌리면 어떤 움직임이 나올까? 주황색 구동 핀과 청록색 출력부를 따라가며 세 기구를 비교해 보자.</p>
+<div class="grid">
+<figure><svg viewBox="0 0 260 154" id="crank" role="img" aria-label="핀과 연결봉이 미는 슬라이더"></svg><figcaption><strong>슬라이더 크랭크</strong><small>연결봉이 기울면서 슬라이더를 민다. 두 끝에서 속도가 0이 된다.</small></figcaption></figure>
+<figure><svg viewBox="0 0 260 154" id="yoke" role="img" aria-label="슬롯 안에서 핀이 미끄러지는 요크"></svg><figcaption><strong>스카치 요크</strong><small>세로 홈이 핀의 좌우 움직임만 전달한다. 일정한 속도로 돌리면 단순 조화 운동을 한다.</small></figcaption></figure>
+<figure><svg viewBox="0 0 260 154" id="geneva" role="img" aria-label="네 갈래 제네바 휠의 간헐 회전"></svg><figcaption><strong>제네바 기구</strong><small>핀 하나와 슬롯 네 개를 쓴다. 입력축이 한 바퀴 돌면 출력축은 90° 돌고 나머지 시간에는 멈춘다.</small></figcaption></figure>
+</div><label>입력축 각도<input type="range" id="angle" min="0" max="360" value="155"><output id="deg" for="angle">155°</output></label>
+<aside>슬라이더를 움직여 비교한다. 세 기구의 입력축은 왼쪽을 0°로 두고 시계 방향으로 돈다. 원리도에서는 베어링과 제네바 잠금 원판을 생략했다.</aside></div></header>
+<div class="intro">
+<details open><summary>데이터에 반응하는 계기 6가지</summary>
+<ul><li><b>보드 상단의 원심 조속기</b>　기어가 빨라질수록 두 추가 바깥으로 벌어진다. 부하가 낮아져도 계속 도는 기어의 속도 차이를 읽을 수 있다.</li>
+<li><b>CPU 온도 옆에 바이메탈 코일</b>　온도가 바뀔 때만 코일 끝과 작은 바늘의 각도가 달라진다. 센서 값이 없으면 바늘을 눈금 밖으로 뺀다.</li>
+<li><b>메모리 영역에 벨로스</b>　메모리 압력 단계가 오르면 주름관이 짧아진다. 실제 유체 압력과 구분되도록 메모리 상태 이름을 함께 쓴다.</li>
+<li><b>네트워크 옆에 유량계 한 쌍</b>　업로드와 다운로드 속도에 따라 두 부표의 높이가 달라진다. 두 관은 같은 눈금을 쓴다.</li>
+<li><b>기록계의 펜</b>　선택한 구간의 측정값이 바뀌면 펜이 움직인다. 누락된 구간에서는 펜을 든다.</li>
+<li><b>샘플 표시 옆에 제네바 휠</b>　새 샘플이 들어올 때만 한 칸 넘긴다. 기존 숫자 드럼의 자리올림과 구분해 수집 시점을 보여준다.</li></ul>
+<p>도감 번호로 장치를 찾거나 화면 이름으로 검색할 수 있다. 예를 들어 ‘설정’을 입력하면 설정 화면의 축에 연결한 장치를 확인할 수 있다.</p></details>
+<details><summary>분류 기준과 Cydeck 소스 대조 범위</summary>
+<p>기계요소, 운동을 바꾸는 기구, 여러 기구를 결합한 장치를 21개 기능군으로 나눴다. 같은 물건도 모양과 기능에 따라 여러 항목에 해당할 수 있다. 예를 들어 스러스트 베어링은 하중 방향으로, 볼 베어링은 구름 요소의 모양으로 구분한다. 200은 이 도감의 항목 수다. 산업별 세부 형식과 모든 결합형은 범위에서 제외했다.</p>
+<p>각 절에는 해당 분야를 더 살펴볼 수 있는 참고 문헌을 연결했다. 외부 자료는 기계 원리를 설명한다. Cydeck 표시는 현재 저장소의 렌더링 코드에서 확인한 범위다. ‘구현’은 화면에서 해당 운동을 표현한 경우, ‘부분’은 특정 동작만 차용한 경우, ‘형상’은 겉모양을 쓴 경우다. 각 항목의 마지막 줄은 장치가 배치된 화면이다. 한 화면에 보이는 장치는 창의 너비와 현재 상태에 따라 달라진다.</p>
+<p><b>배치</b>　<a href="../../Sources/CydeckMenu/HistoryMachinery.swift">HistoryMachinery</a> · <a href="../../Sources/CydeckMenu/HistoryEngraving.swift">HistoryEngraving</a></p>
+<p><b>보드</b>　<a href="../../Sources/CydeckMenu/HistoryGearTrain.swift">HistoryGearTrain</a> · <a href="../../Sources/CydeckMenu/HistoryWorks.swift">HistoryWorks</a> · <a href="../../Sources/CydeckMenu/HistoryChassis.swift">HistoryChassis</a> · <a href="../../Sources/CydeckMenu/HistorySpindle.swift">HistorySpindle</a> · <a href="../../Sources/CydeckMenu/HistoryPress.swift">HistoryPress</a></p>
+<p><b>표시와 전환</b>　<a href="../../Sources/CydeckMenu/HistoryDrive.swift">HistoryDrive</a> · <a href="../../Sources/CydeckMenu/HistoryCounter.swift">HistoryCounter</a> · <a href="../../Sources/CydeckMenu/HistoryRegister.swift">HistoryRegister</a> · <a href="../../Sources/CydeckMenu/HistoryRest.swift">HistoryRest</a> · <a href="../../Sources/CydeckMenu/HistoryTransformer.swift">HistoryTransformer</a> · <a href="../../Sources/CydeckMenu/HistoryShutter.swift">HistoryShutter</a></p>
+<p>구동부의 축과 연결봉은 유체를 흘리는 관과 역할이 다르다. 보드 배치는 사용 가능한 공간에 따라 달라진다. 이 도감은 화면 기획용으로, 실제 부품의 강도나 공차를 계산하지 않는다.</p></details>
+</div><nav><div class="filters"><input id="q" type="search" placeholder="한글·영어·움직임 검색" aria-label="도감 검색"><select id="group" aria-label="장치 종류"><option value="">모든 기능군</option></select><select id="scope" aria-label="Cydeck 관련 항목"><option value="">전체 항목</option><option value="idea">계기 6가지</option><option value="구현">구현</option><option value="부분">부분</option><option value="형상">형상</option></select><button id="clear">초기화</button><span id="n" aria-live="polite">200개</span></div></nav>
+<main id="catalog"><div id="none" hidden>일치하는 장치가 없습니다. 검색어나 필터를 바꿔 보세요.</div><section id="g1" data-name="기본 기계와 힘의 방향"><h2><b class="num">01</b>기본 기계와 힘의 방향</h2>
+<p>참고 자료　<a href="https://www.cs.cmu.edu/~rapidproto/mechanisms/chpt2.html">CMU · 기본 기계</a> <a href="https://www.nasa.gov/wp-content/uploads/2022/06/simple_machines_classroom_connection_508.pdf">NASA · 단순 기계</a></p>
+<article data-state="형상"><span class="mono">001</span> <span><strong>지레</strong> <small lang="en">Lever</small></span> <span>받침점을 중심으로 돌며 힘과 이동 거리의 비를 바꾼다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">002</span> <span><strong>빗면</strong> <small lang="en">Inclined plane</small></span> <span>경사면을 따라 길게 이동해 물체를 들어 올린다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">003</span> <span><strong>쐐기</strong> <small lang="en">Wedge</small></span> <span>경사진 면이 전진하며 양옆을 벌리거나 누른다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">004</span> <span><strong>바퀴와 축</strong> <small lang="en">Wheel and axle</small></span> <span>한 축의 서로 다른 반지름에서 힘과 이동 거리가 달라진다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">005</span> <span><strong>고정 도르래</strong> <small lang="en">Fixed pulley</small></span> <span>고정한 바퀴에 줄을 걸어 당기는 방향을 바꾼다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">006</span> <span><strong>움직도르래</strong> <small lang="en">Movable pulley</small></span> <span>하중과 바퀴가 함께 움직이고 여러 줄이 힘을 나눠 받는다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">007</span> <span><strong>복합 도르래</strong> <small lang="en">Block and tackle</small></span> <span>위아래 도르래 묶음 사이의 줄을 당겨 하중을 들어 올린다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">008</span> <span><strong>나사</strong> <small lang="en">Screw</small></span> <span>원통 둘레의 나선이 회전을 축 방향 이동이나 체결력으로 바꾼다.</span> <em><b>형상</b><br>프로세스</em></article>
+</section>
+<section id="g2" data-name="링크와 운동 경로"><h2><b class="num">02</b>링크와 운동 경로</h2>
+<p>참고 자료　<a href="https://www.cs.cmu.edu/~rapidproto/mechanisms/chpt5.html">CMU · 평면 링크</a> <a href="https://www.mechref.org/dyn/four_bar_linkages_applications/">MechRef · 4절 링크</a> <a href="https://507movements.com/toc.html">Brown · 507 Mechanical Movements</a> <a href="https://mechanicaldesign101.com/wp-content/uploads/2018/01/T1-Introduction-to-Kinematic-Synthesis-small.pdf">McCarthy · 기구 합성</a></p>
+<article data-state="형상"><span class="mono">009</span> <span><strong>크랭크 로커</strong> <small lang="en">Crank rocker</small></span> <span>한쪽 팔이 한 바퀴 돌 때 반대쪽 팔은 일정 각도를 왕복한다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">010</span> <span><strong>이중 크랭크</strong> <small lang="en">Double crank</small></span> <span>고정축 두 곳에 매달린 두 팔이 모두 한 바퀴씩 돈다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">011</span> <span><strong>이중 로커</strong> <small lang="en">Double rocker</small></span> <span>양쪽 팔이 각각 제한된 각도에서 흔들린다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">012</span> <span><strong>평행사변형 링크</strong> <small lang="en">Parallelogram linkage</small></span> <span>마주 보는 두 막대가 평행을 유지해 받침대의 자세를 보존한다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">013</span> <span><strong>벨 크랭크</strong> <small lang="en">Bell crank</small></span> <span>굽은 두 팔이 한 축을 중심으로 흔들리며 밀고 당기는 방향을 꺾는다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">014</span> <span><strong>토글 링크</strong> <small lang="en">Toggle linkage</small></span> <span>두 막대가 일직선에 가까워지면서 끝단의 이동은 작아지고 누르는 힘은 커진다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">015</span> <span><strong>슬라이더 크랭크</strong> <small lang="en">Slider crank</small></span> <span>편심 핀과 연결봉이 회전과 직선 왕복을 서로 바꾼다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="구현"><span class="mono">016</span> <span><strong>스카치 요크</strong> <small lang="en">Scotch yoke</small></span> <span>회전 핀이 긴 홈 안에서 미끄러지고 요크는 홈과 직각인 방향으로 왕복한다.</span> <em><b>구현</b> · 메모리 프레스<br>프로세스</em></article>
+<article data-state="형상"><span class="mono">017</span> <span><strong>편심륜</strong> <small lang="en">Eccentric drive</small></span> <span>축에서 벗어난 원판 중심을 따라 연결봉이 주기적으로 밀고 당긴다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">018</span> <span><strong>가위식 승강기</strong> <small lang="en">Scissor lift</small></span> <span>교차한 막대의 밑단이 가까워지면 상판이 올라간다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">019</span> <span><strong>팬터그래프</strong> <small lang="en">Pantograph</small></span> <span>관절로 이은 막대가 한 점의 궤적을 다른 크기로 복제한다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">020</span> <span><strong>와트 직선 링크</strong> <small lang="en">Watt linkage</small></span> <span>연결봉의 중점이 작은 구간에서 직선에 가까운 경로를 그린다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">021</span> <span><strong>포슬리에–립킨 직선 기구</strong> <small lang="en">Peaucellier–Lipkin linkage</small></span> <span>마름모꼴 링크와 회전팔을 조합해 이상적인 직선 궤적을 만든다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">022</span> <span><strong>휘트워스 급속귀환 기구</strong> <small lang="en">Whitworth quick return</small></span> <span>회전 핀이 홈을 따라 움직이면서 작업 행정과 복귀 행정의 시간을 다르게 만든다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="구현"><span class="mono">023</span> <span><strong>다관절 팔</strong> <small lang="en">Articulated arm</small></span> <span>여러 회전축의 각도를 바꿔 끝점을 목표 위치로 보낸다.</span> <em><b>구현</b> · 업데이트 링크<br>프로세스</em></article>
+</section>
+<section id="g3" data-name="캠과 종동절"><h2><b class="num">03</b>캠과 종동절</h2>
+<p>참고 자료　<a href="https://www.cs.cmu.edu/~rapidproto/mechanisms/chpt6.html">CMU · 캠</a> <a href="https://507movements.com/toc.html">Brown · 507 Mechanical Movements</a></p>
+<article data-state="형상"><span class="mono">024</span> <span><strong>판 캠</strong> <small lang="en">Disc cam</small></span> <span>회전판의 외곽 높이에 따라 접촉 부품인 종동절이 오르내린다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">025</span> <span><strong>홈 캠</strong> <small lang="en">Grooved face cam</small></span> <span>회전판에 판 홈의 양 벽이 핀의 전진과 복귀를 이끈다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">026</span> <span><strong>원통 캠</strong> <small lang="en">Barrel cam</small></span> <span>원통 표면의 홈이 회전하면서 종동절을 축 방향으로 이동시킨다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">027</span> <span><strong>직동 캠</strong> <small lang="en">Translating cam</small></span> <span>좌우로 미는 경사판이나 곡면이 종동절을 위아래로 민다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">028</span> <span><strong>편심 원형 캠</strong> <small lang="en">Eccentric circular cam</small></span> <span>중심에서 비켜난 축을 돌리면 원판과 닿은 종동절이 왕복한다.</span> <em><b>형상</b> · 기어 내부 장식<br>프로세스</em></article>
+<article data-state="형상"><span class="mono">029</span> <span><strong>달팽이 캠</strong> <small lang="en">Snail cam</small></span> <span>경사면을 따라 천천히 들어 올린 부품이 단차를 지나며 급히 떨어진다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">030</span> <span><strong>롤러 종동절</strong> <small lang="en">Roller follower</small></span> <span>작은 바퀴가 캠 표면을 구르며 높이 변화를 전달한다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">031</span> <span><strong>평면 종동절</strong> <small lang="en">Flat-faced follower</small></span> <span>평평한 접촉면 위를 캠이 미끄러지며 종동절을 민다.</span> <em><b>형상</b><br>프로세스</em></article>
+<article data-state="형상"><span class="mono">032</span> <span><strong>요동 종동절</strong> <small lang="en">Oscillating follower</small></span> <span>캠에 닿은 팔이 고정된 축을 중심으로 앞뒤로 흔들린다.</span> <em><b>형상</b><br>프로세스</em></article>
+</section>
+<section id="g4" data-name="기어와 변속기"><h2><b class="num">04</b>기어와 변속기</h2>
+<p>참고 자료　<a href="https://www.cs.cmu.edu/~rapidproto/mechanisms/chpt7.html">CMU · 기어</a> <a href="https://khkgears.net/wp-content/uploads/2015/10/gearabc_a1.pdf">KHK · 기어 종류</a> <a href="https://www.tec-science.com/mechanical-power-transmission/planetary-gear/epicyclic-planetary-gear/">tec-science · 유성기어</a> <a href="https://www.tec-science.com/mechanical-power-transmission/planetary-gear/how-does-a-cycloidal-gear-drive-work/">tec-science · 사이클로이드 감속기</a> <a href="https://www.hds.co.jp/english/products/hd_theory/">Harmonic Drive Systems · 파동 기어</a></p>
+<article data-state="구현"><span class="mono">033</span> <span><strong>평기어</strong> <small lang="en">Spur gear</small></span> <span>평행한 두 축의 바깥쪽 직선 톱니가 맞물리면 두 축이 반대로 돈다.</span> <em><b>구현</b> · 보드 기어열<br>에이전트</em></article>
+<article data-state="형상"><span class="mono">034</span> <span><strong>헬리컬 기어</strong> <small lang="en">Helical gear</small></span> <span>기울어진 톱니가 폭 방향으로 차례로 맞물린다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">035</span> <span><strong>더블 헬리컬 기어</strong> <small lang="en">Double helical gear</small></span> <span>서로 반대 방향으로 기울인 두 줄의 톱니가 축 방향 힘을 상쇄한다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">036</span> <span><strong>내접 기어</strong> <small lang="en">Internal gear</small></span> <span>고리 안쪽 톱니가 내부의 작은 기어와 맞물린다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">037</span> <span><strong>베벨 기어</strong> <small lang="en">Bevel gear</small></span> <span>원뿔형 톱니가 서로 만나는 두 축 사이로 회전을 전달한다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">038</span> <span><strong>하이포이드 기어</strong> <small lang="en">Hypoid gear</small></span> <span>서로 교차하지 않고 어긋난 두 축 사이로 회전을 전달한다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">039</span> <span><strong>웜 기어</strong> <small lang="en">Worm gear</small></span> <span>나사 모양 웜이 옆의 웜휠을 조금씩 돌린다.</span> <em><b>형상</b> · 나선축<br>에이전트</em></article>
+<article data-state="구현"><span class="mono">040</span> <span><strong>랙과 피니언</strong> <small lang="en">Rack and pinion</small></span> <span>원형 기어가 곧은 톱니 막대를 밀거나 막대에 이끌려 돈다.</span> <em><b>구현</b> · 기록부<br>에이전트</em></article>
+<article data-state="형상"><span class="mono">041</span> <span><strong>부채꼴 기어</strong> <small lang="en">Sector gear</small></span> <span>원 둘레의 일부에만 톱니를 두어 제한된 각도에서 회전을 전달한다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">042</span> <span><strong>타원 기어</strong> <small lang="en">Elliptical gear</small></span> <span>맞물리는 반지름이 달라져 한 바퀴 안에서도 속도비가 변한다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="구현"><span class="mono">043</span> <span><strong>아이들러 기어</strong> <small lang="en">Idler gear</small></span> <span>두 기어 사이에서 회전 방향이나 축 간 거리를 조정한다.</span> <em><b>구현</b> · 프레스<br>에이전트</em></article>
+<article data-state="형상"><span class="mono">044</span> <span><strong>복합 기어열</strong> <small lang="en">Compound gear train</small></span> <span>한 축에 크기가 다른 기어를 고정해 여러 단계의 속도비를 조합한다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="구현"><span class="mono">045</span> <span><strong>유성기어열</strong> <small lang="en">Planetary gear train</small></span> <span>행성 기어가 자전하면서 가운데 선기어 주위를 공전한다.</span> <em><b>구현</b> · 위성기어와 캐리어<br>에이전트</em></article>
+<article data-state="형상"><span class="mono">046</span> <span><strong>차동 기어</strong> <small lang="en">Differential</small></span> <span>두 출력축의 회전 속도가 달라질 수 있어 바깥쪽 바퀴가 더 빨리 돈다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">047</span> <span><strong>사이클로이드 감속기</strong> <small lang="en">Cycloidal drive</small></span> <span>편심축이 원판을 흔들어 고정 핀 열을 따라 조금씩 회전시킨다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">048</span> <span><strong>파동 기어 감속기</strong> <small lang="en">Strain wave gear</small></span> <span>타원형 발생기가 얇은 기어를 휘게 하며 맞물리는 위치를 옮긴다.</span> <em><b>형상</b><br>에이전트</em></article>
+</section>
+<section id="g5" data-name="벨트·체인·로프 전동"><h2><b class="num">05</b>벨트·체인·로프 전동</h2>
+<p>참고 자료　<a href="https://www.roymech.co.uk/Useful_Tables/Drive/">RoyMech · 동력 전달</a> <a href="https://507movements.com/toc.html">Brown · 507 Mechanical Movements</a></p>
+<article data-state="형상"><span class="mono">049</span> <span><strong>평벨트</strong> <small lang="en">Flat belt drive</small></span> <span>평평한 띠와 풀리 사이의 마찰로 떨어진 축을 돌린다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">050</span> <span><strong>교차 벨트</strong> <small lang="en">Crossed belt drive</small></span> <span>벨트를 8자 모양으로 걸어 두 축을 반대로 돌린다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">051</span> <span><strong>V벨트</strong> <small lang="en">V-belt</small></span> <span>사다리꼴 벨트가 풀리 홈의 양쪽 면에 눌리며 힘을 전달한다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">052</span> <span><strong>타이밍 벨트</strong> <small lang="en">Timing belt</small></span> <span>벨트의 톱니가 풀리 홈에 들어가 두 축의 회전 위상을 맞춘다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">053</span> <span><strong>가변 풀리 변속기</strong> <small lang="en">Belt CVT</small></span> <span>원뿔판 사이의 간격을 바꿔 벨트가 도는 반지름을 연속으로 조절한다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">054</span> <span><strong>롤러 체인</strong> <small lang="en">Roller chain drive</small></span> <span>체인의 롤러가 스프로킷 이와 차례로 맞물려 움직인다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">055</span> <span><strong>장력 조절기</strong> <small lang="en">Belt tensioner</small></span> <span>스프링이 달린 보조 풀리가 띠의 느슨한 쪽을 누른다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">056</span> <span><strong>마찰차</strong> <small lang="en">Friction wheel</small></span> <span>서로 누른 두 바퀴의 접촉면이 마찰로 회전을 전달한다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">057</span> <span><strong>권양 드럼</strong> <small lang="en">Winch drum</small></span> <span>회전하는 원통이 와이어를 감거나 풀어 물체를 끌어당긴다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">058</span> <span><strong>캡스턴</strong> <small lang="en">Capstan</small></span> <span>원통에 여러 번 감은 줄에 마찰력이 작용해 큰 장력을 유지한다.</span> <em><b>형상</b><br>에이전트</em></article>
+</section>
+<section id="g6" data-name="축과 이음장치"><h2><b class="num">06</b>축과 이음장치</h2>
+<p>참고 자료　<a href="https://www.roymech.co.uk/Useful_Tables/Drive/Drive_Couplings.html">RoyMech · 커플링</a> <a href="https://www.cs.cmu.edu/~rapidproto/mechanisms/chpt8.html">CMU · 간헐 운동과 관절</a> <a href="https://www.roymech.co.uk/Useful_Tables/Drive/">RoyMech · 동력 전달</a></p>
+<article data-state="구현"><span class="mono">059</span> <span><strong>전동축</strong> <small lang="en">Transmission shaft</small></span> <span>회전축이 길이 방향으로 토크를 전달한다.</span> <em><b>구현</b> · 가로 구동축<br>에이전트</em></article>
+<article data-state="형상"><span class="mono">060</span> <span><strong>강체 커플링</strong> <small lang="en">Rigid coupling</small></span> <span>일직선상에 놓인 두 축을 고정해 함께 돌린다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">061</span> <span><strong>탄성 커플링</strong> <small lang="en">Flexible coupling</small></span> <span>탄성체가 조금씩 변형되며 정렬 오차와 충격을 흡수한다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">062</span> <span><strong>올덤 커플링</strong> <small lang="en">Oldham coupling</small></span> <span>중간 원판의 직교 홈 두 개가 미끄러지며 어긋난 평행축을 잇는다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">063</span> <span><strong>유니버설 조인트</strong> <small lang="en">Cardan joint</small></span> <span>십자축이 꺾인 두 축의 회전을 연결한다. 관절 하나는 각도에 따라 속도가 출렁인다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">064</span> <span><strong>이중 유니버설 조인트</strong> <small lang="en">Double Cardan joint</small></span> <span>두 관절의 굽힘각과 위상을 맞춰 회전 속도의 출렁임을 상쇄한다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">065</span> <span><strong>등속 조인트</strong> <small lang="en">Constant velocity joint</small></span> <span>축 사이의 각도가 바뀌어도 입출력 회전 속도를 같게 유지한다.</span> <em><b>형상</b><br>에이전트</em></article>
+<article data-state="형상"><span class="mono">066</span> <span><strong>스플라인 축</strong> <small lang="en">Splined shaft</small></span> <span>길이 방향의 여러 돌기가 회전을 전달한다. 미끄럼식은 축 방향 이동도 허용한다.</span> <em><b>형상</b><br>에이전트</em></article>
+</section>
+<section id="g7" data-name="직선 이송과 지지"><h2><b class="num">07</b>직선 이송과 지지</h2>
+<p>참고 자료　<a href="https://www.thk.com/us/en/products/lm_guide/">THK · 직선 가이드</a> <a href="https://www.thk.com/us/en/products/ball_screw/ball_screw_spline/">THK · 볼스크루와 스플라인</a> <a href="https://www.skf.com/group/products/rolling-bearings/principles-of-rolling-bearing-selection/general-bearing-knowledge/bearing-basics?Information=true">SKF · 베어링</a> <a href="https://www.roymech.co.uk/Useful_Tables/Drive/">RoyMech · 동력 전달</a></p>
+<article data-state="구현"><span class="mono">067</span> <span><strong>리드스크루</strong> <small lang="en">Lead screw</small></span> <span>나사축을 돌리면 회전이 구속된 너트가 축을 따라 이동한다.</span> <em><b>구현</b> · 계기 사이 이송축<br>설정</em></article>
+<article data-state="형상"><span class="mono">068</span> <span><strong>볼스크루</strong> <small lang="en">Ball screw</small></span> <span>나사와 너트 사이의 구슬이 구르고 순환하며 직선 운동을 만든다.</span> <em><b>형상</b><br>설정</em></article>
+<article data-state="형상"><span class="mono">069</span> <span><strong>볼 스플라인</strong> <small lang="en">Ball spline</small></span> <span>구슬이 축 방향 홈을 따라 움직이면서 회전력도 전달한다.</span> <em><b>형상</b><br>설정</em></article>
+<article data-state="구현"><span class="mono">070</span> <span><strong>직선 가이드</strong> <small lang="en">Linear guide</small></span> <span>레일이 이동대의 옆 흔들림을 제한해 한 방향으로 안내한다.</span> <em><b>구현</b> · 평행 레일 셔틀<br>설정</em></article>
+<article data-state="구현"><span class="mono">071</span> <span><strong>신축 레일</strong> <small lang="en">Telescopic slide</small></span> <span>겹쳐 둔 레일이 순서대로 빠져나와 긴 거리를 이동한다.</span> <em><b>구현</b> · 패널과 HUD 전환<br>설정</em></article>
+<article data-state="형상"><span class="mono">072</span> <span><strong>미끄럼 베어링</strong> <small lang="en">Plain bearing</small></span> <span>축이 받침면이나 윤활막 위를 미끄러져 회전한다.</span> <em><b>형상</b><br>설정</em></article>
+<article data-state="형상"><span class="mono">073</span> <span><strong>볼 베어링</strong> <small lang="en">Ball bearing</small></span> <span>두 궤도 사이의 구슬이 구르면서 축을 받친다.</span> <em><b>형상</b><br>설정</em></article>
+<article data-state="형상"><span class="mono">074</span> <span><strong>원통 롤러 베어링</strong> <small lang="en">Cylindrical roller bearing</small></span> <span>원통형 롤러가 축에 수직인 하중을 주로 받는다.</span> <em><b>형상</b><br>설정</em></article>
+<article data-state="형상"><span class="mono">075</span> <span><strong>원뿔 롤러 베어링</strong> <small lang="en">Tapered roller bearing</small></span> <span>경사진 원뿔 롤러가 반지름 방향과 축 방향 하중을 함께 받는다.</span> <em><b>형상</b><br>설정</em></article>
+<article data-state="형상"><span class="mono">076</span> <span><strong>니들 베어링</strong> <small lang="en">Needle roller bearing</small></span> <span>가늘고 긴 롤러를 촘촘히 배치해 좁은 반지름 공간에 축을 지지한다.</span> <em><b>형상</b><br>설정</em></article>
+<article data-state="형상"><span class="mono">077</span> <span><strong>스러스트 베어링</strong> <small lang="en">Thrust bearing</small></span> <span>축 방향으로 미는 힘을 받으면서 회전을 허용한다.</span> <em><b>형상</b><br>설정</em></article>
+<article data-state="형상"><span class="mono">078</span> <span><strong>자동 조심 베어링</strong> <small lang="en">Self-aligning bearing</small></span> <span>축이 조금 기울어져도 궤도와 구름 요소가 각도를 맞춘다.</span> <em><b>형상</b><br>설정</em></article>
+</section>
+<section id="g8" data-name="간헐 운동과 잠금"><h2><b class="num">08</b>간헐 운동과 잠금</h2>
+<p>참고 자료　<a href="https://www.cs.cmu.edu/~rapidproto/mechanisms/chpt8.html">CMU · 간헐 운동과 관절</a> <a href="https://507movements.com/toc.html">Brown · 507 Mechanical Movements</a></p>
+<article data-state="부분"><span class="mono">079</span> <span><strong>래칫과 폴</strong> <small lang="en">Ratchet and pawl</small></span> <span>톱니를 따라 걸쇠가 넘어가고 반대 방향에서는 홈에 걸린다.</span> <em><b>부분</b> · 잠금 폴과 래칫 외형<br>하단 기록과 계수기</em></article>
+<article data-state="부분" data-idea><span class="mono">080</span> <span><strong>제네바 기구</strong> <small lang="en">Geneva drive</small></span> <span>회전 핀이 슬롯에 들어온 동안에만 십자 휠이 한 칸 돈다.</span> <em class="idea"><b>부분</b> · 숫자 드럼 자리올림 시점과 휠 외형<br>연동 · 수집 시점<br>상단 기록계</em></article>
+<article data-state="형상"><span class="mono">081</span> <span><strong>결치 기어</strong> <small lang="en">Mutilated gear</small></span> <span>톱니가 있는 구간만 상대 기어를 밀고 빈 구간에서는 구동이 끊긴다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+<article data-state="형상"><span class="mono">082</span> <span><strong>볼 디텐트</strong> <small lang="en">Ball detent</small></span> <span>스프링이 구슬을 오목한 자리로 밀어 정해진 위치에서 멈추게 한다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+<article data-state="구현"><span class="mono">083</span> <span><strong>잠금 핀</strong> <small lang="en">Locking pin</small></span> <span>핀과 구멍이 정렬되면 핀이 들어가 위치를 고정한다.</span> <em><b>구현</b> · 패널 모서리<br>하단 기록과 계수기</em></article>
+<article data-state="형상"><span class="mono">084</span> <span><strong>오버센터 걸쇠</strong> <small lang="en">Over-center latch</small></span> <span>링크가 일직선 위치를 조금 지나면 당기는 힘이 걸쇠를 닫힌 쪽으로 누른다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+<article data-state="구현"><span class="mono">085</span> <span><strong>멈춤쇠</strong> <small lang="en">Stop pawl</small></span> <span>걸쇠 끝이 톱니 사이로 내려가 회전을 막는다.</span> <em><b>구현</b> · 저전력 잠금<br>하단 기록과 계수기</em></article>
+</section>
+<section id="g9" data-name="클러치와 브레이크"><h2><b class="num">09</b>클러치와 브레이크</h2>
+<p>참고 자료　<a href="https://www.roymech.co.uk/Useful_Tables/Drive/">RoyMech · 동력 전달</a> <a href="https://www.cs.cmu.edu/~rapidproto/mechanisms/chpt8.html">CMU · 간헐 운동과 관절</a> <a href="https://www.roymech.co.uk/Useful_Tables/Drive/Brakes.html">RoyMech · 브레이크</a></p>
+<article data-state="형상"><span class="mono">086</span> <span><strong>마찰판 클러치</strong> <small lang="en">Plate clutch</small></span> <span>회전판 두 면을 눌러 속도를 맞추고 토크를 전달한다.</span> <em><b>형상</b><br>설정</em></article>
+<article data-state="형상"><span class="mono">087</span> <span><strong>다판 클러치</strong> <small lang="en">Multi-plate clutch</small></span> <span>번갈아 끼운 여러 장의 마찰판을 축 방향으로 조인다.</span> <em><b>형상</b><br>설정</em></article>
+<article data-state="형상"><span class="mono">088</span> <span><strong>원뿔 클러치</strong> <small lang="en">Cone clutch</small></span> <span>한쪽 원뿔이 다른 쪽 안으로 밀려 들어가 마찰로 맞물린다.</span> <em><b>형상</b><br>설정</em></article>
+<article data-state="형상"><span class="mono">089</span> <span><strong>도그 클러치</strong> <small lang="en">Dog clutch</small></span> <span>마주 보는 돌기와 홈이 직접 맞물려 두 축을 잇는다.</span> <em><b>형상</b><br>설정</em></article>
+<article data-state="형상"><span class="mono">090</span> <span><strong>원심 클러치</strong> <small lang="en">Centrifugal clutch</small></span> <span>회전이 빨라지면 슈가 바깥으로 벌어져 드럼에 닿는다.</span> <em><b>형상</b><br>설정</em></article>
+<article data-state="형상"><span class="mono">091</span> <span><strong>일방향 클러치</strong> <small lang="en">Overrunning clutch</small></span> <span>한 방향의 상대 회전에서는 잠기고 반대 방향에서는 헛돈다.</span> <em><b>형상</b><br>설정</em></article>
+<article data-state="형상"><span class="mono">092</span> <span><strong>디스크 브레이크</strong> <small lang="en">Disc brake</small></span> <span>양쪽 패드가 회전 원판을 집어 감속한다.</span> <em><b>형상</b><br>설정</em></article>
+<article data-state="형상"><span class="mono">093</span> <span><strong>드럼 브레이크</strong> <small lang="en">Drum brake</small></span> <span>안쪽의 슈가 바깥으로 벌어져 회전통의 내벽을 누른다.</span> <em><b>형상</b><br>설정</em></article>
+<article data-state="형상"><span class="mono">094</span> <span><strong>밴드 브레이크</strong> <small lang="en">Band brake</small></span> <span>드럼 둘레에 감은 띠를 당겨 마찰을 키운다.</span> <em><b>형상</b><br>설정</em></article>
+<article data-state="형상"><span class="mono">095</span> <span><strong>와전류 브레이크</strong> <small lang="en">Eddy current brake</small></span> <span>자기장 속을 움직이는 도체에 유도된 전류가 운동을 방해한다.</span> <em><b>형상</b><br>설정</em></article>
+</section>
+<section id="g10" data-name="탄성·에너지 저장·진동"><h2><b class="num">10</b>탄성·에너지 저장·진동</h2>
+<p>참고 자료　<a href="https://www.roymech.co.uk/Useful_Tables/Springs/spring-selection-design/">RoyMech · 스프링</a> <a href="https://www.roymech.co.uk/Useful_Tables/Cams_Springs/machine-element-selection/">RoyMech · 에너지 저장</a> <a href="https://physics.kenyon.edu/EarlyApparatus/Mechanics/Gyroscope/Gyroscope.html">Kenyon · 자이로스코프</a> <a href="https://www.designreview.byu.edu/collections/tuned-mass-dampers-how-to-stabilize-a-skyscraper">BYU · 동조 질량 감쇠기</a></p>
+<article data-state="형상"><span class="mono">096</span> <span><strong>압축 코일 스프링</strong> <small lang="en">Compression spring</small></span> <span>누르면 코일 간격이 줄어들고 힘을 빼면 다시 늘어난다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+<article data-state="형상"><span class="mono">097</span> <span><strong>인장 코일 스프링</strong> <small lang="en">Extension spring</small></span> <span>양 끝을 당겨 벌리면 원래 길이로 돌아가려는 힘이 생긴다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+<article data-state="형상"><span class="mono">098</span> <span><strong>비틀림 코일 스프링</strong> <small lang="en">Torsion spring</small></span> <span>양 끝의 팔을 상대 회전시키면 복귀 토크가 생긴다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+<article data-state="형상"><span class="mono">099</span> <span><strong>판스프링</strong> <small lang="en">Leaf spring</small></span> <span>얇고 긴 판이 휘어 하중을 지탱한다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+<article data-state="형상"><span class="mono">100</span> <span><strong>접시 스프링</strong> <small lang="en">Belleville spring</small></span> <span>접시 모양 원판이 납작해지면서 짧은 거리에서 큰 힘을 낸다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+<article data-state="형상"><span class="mono">101</span> <span><strong>태엽</strong> <small lang="en">Mainspring</small></span> <span>감아 둔 금속 띠가 풀리면서 축을 돌린다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+<article data-state="형상"><span class="mono">102</span> <span><strong>정하중 스프링</strong> <small lang="en">Constant-force spring</small></span> <span>감긴 띠를 잡아 빼면 일정 범위에서 거의 같은 힘으로 되감긴다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+<article data-state="형상"><span class="mono">103</span> <span><strong>플라이휠</strong> <small lang="en">Flywheel</small></span> <span>회전 운동에너지를 저장하고 내보내 축의 속도 변화를 줄인다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+<article data-state="형상"><span class="mono">104</span> <span><strong>평형추</strong> <small lang="en">Counterweight</small></span> <span>가동부 반대쪽에 추를 달아 무게가 만드는 힘이나 모멘트를 상쇄한다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+<article data-state="형상"><span class="mono">105</span> <span><strong>점성 댐퍼</strong> <small lang="en">Viscous dashpot</small></span> <span>피스톤이 유체를 좁은 통로로 밀어 움직임을 늦춘다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+<article data-state="형상"><span class="mono">106</span> <span><strong>동조 질량 감쇠기</strong> <small lang="en">Tuned mass damper</small></span> <span>보조 질량을 특정 진동수에 맞춰 흔들리게 해 본체의 진동을 줄인다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+<article data-state="형상"><span class="mono">107</span> <span><strong>자이로스코프</strong> <small lang="en">Gyroscope</small></span> <span>회전체에 축을 기울이는 토크를 가하면 축의 방향이 옆으로 돌아간다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+</section>
+<section id="g11" data-name="시계와 속도 조절"><h2><b class="num">11</b>시계와 속도 조절</h2>
+<p>참고 자료　<a href="https://www.mech.kuleuven.be/en/tme/thermotechnisch-instituut/basisprincipes/Watt-regulator">KU Leuven · 원심 조속기</a> <a href="https://www.metmuseum.org/essays/european-clocks-in-the-seventeenth-and-eighteenth-century">Met · 기계식 시계</a> <a href="https://collection.sciencemuseumgroup.org.uk/objects/co84/regulator-clock-with-gravity-escapement">Science Museum · 중력 탈진기</a></p>
+<article data-state="부분" data-idea><span class="mono">108</span> <span><strong>원심 조속기</strong> <small lang="en">Centrifugal governor</small></span> <span>축이 빨라지면 두 추가 벌어지고 슬리브가 움직여 동력 공급을 조절한다.</span> <em class="idea"><b>부분</b> · 연동 · 기어 속도<br>보드 · HUD</em></article>
+<article data-state="형상"><span class="mono">109</span> <span><strong>진자</strong> <small lang="en">Pendulum</small></span> <span>중력으로 평형점 양옆을 오가며 주기를 만든다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+<article data-state="형상"><span class="mono">110</span> <span><strong>밸런스 휠과 헤어스프링</strong> <small lang="en">Balance wheel and hairspring</small></span> <span>가는 나선 스프링이 회전한 바퀴를 되돌려 좌우로 진동시킨다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+<article data-state="형상"><span class="mono">111</span> <span><strong>버지 탈진기</strong> <small lang="en">Verge escapement</small></span> <span>왕관 모양 기어 양쪽 톱니를 축의 두 팔이 번갈아 막고 놓는다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+<article data-state="형상"><span class="mono">112</span> <span><strong>앵커 탈진기</strong> <small lang="en">Anchor escapement</small></span> <span>닻 모양 팔의 양쪽 끝이 번갈아 톱니를 놓아 기어의 진행을 조절한다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+<article data-state="형상"><span class="mono">113</span> <span><strong>중력 탈진기</strong> <small lang="en">Gravity escapement</small></span> <span>기어가 번갈아 들어 올린 팔이 내려오며 진자에 에너지를 보탠다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+<article data-state="형상"><span class="mono">114</span> <span><strong>퓨지·원뿔 도르래</strong> <small lang="en">Fusee</small></span> <span>태엽이 풀리는 동안 사슬이 원뿔의 서로 다른 반지름에 걸려 구동 토크 변화를 줄인다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+</section>
+<section id="g12" data-name="계측과 표시·기록"><h2><b class="num">12</b>계측과 표시·기록</h2>
+<p>참고 자료　<a href="https://blog.wika.com/us/knowhow/what-is-a-diaphragm-pressure-gauge-and-how-does-it-work/">WIKA · 압력계</a> <a href="https://blog.wika.com/us/products/temperature-products/overview-temperature-measurement-bimetal-thermometers/">WIKA · 바이메탈 온도계</a> <a href="https://collection.sciencemuseumgroup.org.uk/objects/co55232/barograph-by-jakob-goldschmid-1873-1876">Science Museum · 드럼 기록계</a> <a href="https://www.solari.it/en/products-type/eng-display-a-palette/">Solari · 분할 플랩</a> <a href="https://sea.omega.com/prodinfo/rotameters.html">OMEGA · 유량계</a> <a href="https://507movements.com/toc.html">Brown · 507 Mechanical Movements</a></p>
+<article data-state="형상"><span class="mono">115</span> <span><strong>부르동관 압력계</strong> <small lang="en">Bourdon tube gauge</small></span> <span>내부 압력이 높아지면 휜 관이 펴지면서 끝에 연결한 바늘을 돌린다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+<article data-state="형상"><span class="mono">116</span> <span><strong>다이어프램 압력계</strong> <small lang="en">Diaphragm gauge</small></span> <span>얇은 막이 양쪽 압력 차에 따라 휘고 그 변위를 바늘에 전달한다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+<article data-state="형상"><span class="mono">117</span> <span><strong>캡슐 압력계</strong> <small lang="en">Capsule gauge</small></span> <span>가장자리를 붙인 두 막이 부풀거나 오므라들며 작은 압력 차를 표시한다.</span> <em><b>형상</b><br>하단 기록과 계수기</em></article>
+<article data-state="부분" data-idea><span class="mono">118</span> <span><strong>벨로스 압력계</strong> <small lang="en">Bellows gauge</small></span> <span>주름관이 압력에 따라 길이 방향으로 늘고 줄어든다.</span> <em class="idea"><b>부분</b> · 연동 · 메모리 압력<br>보드 · HUD</em></article>
+<article data-state="부분" data-idea><span class="mono">119</span> <span><strong>바이메탈 온도계</strong> <small lang="en">Bimetallic thermometer</small></span> <span>열팽창률이 다른 두 금속을 붙인 코일이 감기거나 풀리며 바늘을 돌린다.</span> <em class="idea"><b>부분</b> · 연동 · CPU 온도<br>보드 · HUD</em></article>
+<article data-state="부분" data-idea><span class="mono">120</span> <span><strong>플로트 유량계</strong> <small lang="en">Rotameter</small></span> <span>위로 넓어지는 관에서 유량에 따라 부표가 떠 있는 높이가 달라진다.</span> <em class="idea"><b>부분</b> · 연동 · 네트워크<br>보드 · HUD</em></article>
+<article data-state="부분" data-idea><span class="mono">121</span> <span><strong>드럼 기록계</strong> <small lang="en">Drum chart recorder</small></span> <span>종이 드럼이 일정한 속도로 도는 동안 펜이 측정값에 따라 오르내려 시간 기록을 남긴다.</span> <em class="idea"><b>부분</b> · 연동 · 시간별 추이<br>상단 기록계</em></article>
+<article data-state="구현"><span class="mono">122</span> <span><strong>분할 플랩 표시기</strong> <small lang="en">Split-flap display</small></span> <span>축에 매단 숫자판이나 글자판을 넘겨 표시를 바꾼다.</span> <em><b>구현</b> · 수치 계기<br>하단 기록과 계수기</em></article>
+<article data-state="구현"><span class="mono">123</span> <span><strong>숫자 드럼</strong> <small lang="en">Number wheel</small></span> <span>한 자리마다 숫자를 둘러 쓴 원통을 돌려 값을 표시한다.</span> <em><b>구현</b> · 10면 레지스터<br>하단 기록과 계수기</em></article>
+<article data-state="구현"><span class="mono">124</span> <span><strong>자리올림 기구</strong> <small lang="en">Carry mechanism</small></span> <span>낮은 자릿수가 한 바퀴를 마칠 때 다음 자리의 드럼을 한 칸 민다.</span> <em><b>구현</b> · 레지스터 레버<br>하단 기록과 계수기</em></article>
+</section>
+<section id="g13" data-name="유압·공압 구동"><h2><b class="num">13</b>유압·공압 구동</h2>
+<p>참고 자료　<a href="https://engineeringlibrary.org/reference/hydraulic-actuators-navy">미 해군 · 유압 구동기</a> <a href="https://engineeringlibrary.org/reference/hydraulic-reservoirs-strainers-filters-accumulators-navy">미 해군 · 축압기</a> <a href="https://www.festo.com/gb/en/e/blog/in-practice/what-is-a-pneumatic-valve-id_1517761">Festo · 공압 밸브</a></p>
+<article data-state="형상"><span class="mono">125</span> <span><strong>단동 실린더</strong> <small lang="en">Single-acting cylinder</small></span> <span>압력이 한 방향으로 피스톤을 밀고 스프링이나 외력이 되돌린다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">126</span> <span><strong>복동 실린더</strong> <small lang="en">Double-acting cylinder</small></span> <span>피스톤 양쪽에 번갈아 압력을 걸어 전진과 복귀를 모두 구동한다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">127</span> <span><strong>다단 실린더</strong> <small lang="en">Telescopic cylinder</small></span> <span>안쪽에 겹쳐 넣은 여러 단의 관이 압력으로 뻗어 나온다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">128</span> <span><strong>베인식 회전 구동기</strong> <small lang="en">Rotary vane actuator</small></span> <span>칸막이 양쪽의 압력 차가 축을 제한된 각도만큼 돌린다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">129</span> <span><strong>랙식 회전 구동기</strong> <small lang="en">Rack and pinion actuator</small></span> <span>실린더가 랙을 밀어 피니언 축을 돌린다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">130</span> <span><strong>유압 모터</strong> <small lang="en">Hydraulic motor</small></span> <span>흐르는 작동유가 기어·베인·피스톤을 움직여 축을 계속 돌린다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">131</span> <span><strong>유압 프레스</strong> <small lang="en">Hydraulic press</small></span> <span>작은 피스톤이 만든 압력을 넓은 피스톤에 전달해 더 큰 힘으로 누른다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">132</span> <span><strong>축압기</strong> <small lang="en">Hydraulic accumulator</small></span> <span>유체가 들어오면 기체나 스프링이 압축되고 필요할 때 유체를 밀어낸다.</span> <em><b>형상</b><br>메모리</em></article>
+</section>
+<section id="g14" data-name="밸브와 유로 제어"><h2><b class="num">14</b>밸브와 유로 제어</h2>
+<p>참고 자료　<a href="https://engineeringlibrary.org/reference/valves-doe-handbook">미 에너지부 · 밸브</a> <a href="https://www.festo.com/gb/en/e/blog/in-practice/what-is-a-pneumatic-valve-id_1517761">Festo · 공압 밸브</a></p>
+<article data-state="형상"><span class="mono">133</span> <span><strong>게이트 밸브</strong> <small lang="en">Gate valve</small></span> <span>판이 흐름을 가로질러 오르내리며 통로를 열고 닫는다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">134</span> <span><strong>글로브 밸브</strong> <small lang="en">Globe valve</small></span> <span>플러그와 밸브 시트의 간격으로 흐름을 조절한다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">135</span> <span><strong>볼 밸브</strong> <small lang="en">Ball valve</small></span> <span>구멍 뚫린 구를 90도 돌려 통로를 맞추거나 막는다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">136</span> <span><strong>버터플라이 밸브</strong> <small lang="en">Butterfly valve</small></span> <span>관 가운데 원판을 기울여 유체가 지나는 면적을 바꾼다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">137</span> <span><strong>니들 밸브</strong> <small lang="en">Needle valve</small></span> <span>뾰족한 끝이 좁은 구멍에 드나들며 유량을 세밀하게 조절한다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">138</span> <span><strong>체크 밸브</strong> <small lang="en">Check valve</small></span> <span>정방향 압력으로 열리고 역류하려는 압력으로 닫힌다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">139</span> <span><strong>릴리프 밸브</strong> <small lang="en">Pressure relief valve</small></span> <span>입구 압력이 설정값을 넘으면 우회 통로를 열어 압력을 제한한다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">140</span> <span><strong>감압 밸브</strong> <small lang="en">Pressure reducing valve</small></span> <span>출구 압력에 따라 개도를 바꿔 하류 압력을 낮게 유지한다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">141</span> <span><strong>스풀 밸브</strong> <small lang="en">Spool valve</small></span> <span>원통형 막대가 미끄러지며 여러 포트 사이의 연결을 바꾼다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">142</span> <span><strong>다이어프램 밸브</strong> <small lang="en">Diaphragm valve</small></span> <span>유연한 막을 내려 유로를 막거나 들어 올려 연다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">143</span> <span><strong>솔레노이드 밸브</strong> <small lang="en">Solenoid valve</small></span> <span>코일에 전류를 흘려 철심을 움직이고 밸브를 전환한다.</span> <em><b>형상</b><br>메모리</em></article>
+</section>
+<section id="g15" data-name="펌프와 압축기"><h2><b class="num">15</b>펌프와 압축기</h2>
+<p>참고 자료　<a href="https://engineeringlibrary.org/reference/pumps-doe-handbook">미 에너지부 · 펌프</a> <a href="https://engineeringlibrary.org/reference/hydraulic-pumps-navy">미 해군 · 유압 펌프</a> <a href="https://www1.eere.energy.gov/manufacturing/tech_assistance/pdfs/compressed_air_sourcebook.pdf">미 에너지부 · 압축 공기</a></p>
+<article data-state="형상"><span class="mono">144</span> <span><strong>원심 펌프</strong> <small lang="en">Centrifugal pump</small></span> <span>임펠러가 액체를 바깥으로 가속하고 유로가 속도 에너지 일부를 압력으로 바꾼다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">145</span> <span><strong>왕복 피스톤 펌프</strong> <small lang="en">Piston pump</small></span> <span>피스톤이 앞뒤로 움직이고 흡입·토출 밸브가 번갈아 열린다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">146</span> <span><strong>다이어프램 펌프</strong> <small lang="en">Diaphragm pump</small></span> <span>막을 반복해서 휘어 펌프실의 부피를 바꾼다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">147</span> <span><strong>외접 기어 펌프</strong> <small lang="en">External gear pump</small></span> <span>톱니와 케이스 사이에 갇힌 액체가 두 기어의 바깥 둘레를 따라 이동한다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">148</span> <span><strong>베인 펌프</strong> <small lang="en">Vane pump</small></span> <span>편심 회전자에서 날개가 드나들며 칸마다 부피가 바뀐다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">149</span> <span><strong>나사 펌프</strong> <small lang="en">Screw pump</small></span> <span>나선형 회전자 사이의 공간을 따라 액체가 축 방향으로 이동한다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">150</span> <span><strong>사판식 축 피스톤 펌프</strong> <small lang="en">Swashplate axial piston pump</small></span> <span>기울어진 판을 따라 여러 피스톤이 위상을 달리해 왕복한다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">151</span> <span><strong>왕복 압축기</strong> <small lang="en">Reciprocating compressor</small></span> <span>피스톤이 실린더 안의 기체를 압축해 내보낸다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">152</span> <span><strong>스크루 압축기</strong> <small lang="en">Rotary screw compressor</small></span> <span>맞물린 나선 회전자 사이의 기체 공간이 이동하면서 좁아진다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">153</span> <span><strong>스크롤 압축기</strong> <small lang="en">Scroll compressor</small></span> <span>고정 나선 안에서 다른 나선이 공전하며 기체를 중앙으로 몰아 압축한다.</span> <em><b>형상</b><br>메모리</em></article>
+<article data-state="형상"><span class="mono">154</span> <span><strong>원심 압축기</strong> <small lang="en">Centrifugal compressor</small></span> <span>회전 날개가 기체를 바깥으로 가속하고 확산기가 압력을 높인다.</span> <em><b>형상</b><br>보드 · HUD</em></article>
+</section>
+<section id="g16" data-name="열기관·터빈·송풍"><h2><b class="num">16</b>열기관·터빈·송풍</h2>
+<p>참고 자료　<a href="https://www.energy.gov/sites/default/files/2026-04/DOE-HDBK-1018-93_VOL1.pdf">미 에너지부 · 기계공학 기초</a> <a href="https://www.energy.gov/cmei/water/types-hydropower-turbines">미 에너지부 · 수차</a> <a href="https://www.grc.nasa.gov/www/k-12/airplane/trbtyp.html">NASA · 가스터빈</a> <a href="https://science.nasa.gov/planetary-science/programs/radioisotope-power-systems/dynamic-power/">NASA · 스털링 기관</a> <a href="https://www1.eere.energy.gov/manufacturing/tech_assistance/pdfs/compressed_air_sourcebook.pdf">미 에너지부 · 압축 공기</a></p>
+<article data-state="형상"><span class="mono">155</span> <span><strong>증기 기관</strong> <small lang="en">Steam engine</small></span> <span>증기의 팽창으로 피스톤을 밀고 연결봉으로 축을 돌린다.</span> <em><b>형상</b><br>보드 · HUD</em></article>
+<article data-state="형상"><span class="mono">156</span> <span><strong>4행정 엔진</strong> <small lang="en">Four-stroke engine</small></span> <span>피스톤이 흡입·압축·팽창·배기 행정을 거치며 크랭크축을 두 바퀴 돌린다.</span> <em><b>형상</b><br>보드 · HUD</em></article>
+<article data-state="형상"><span class="mono">157</span> <span><strong>스털링 엔진</strong> <small lang="en">Stirling engine</small></span> <span>밀폐한 기체를 뜨거운 쪽과 찬 쪽 사이로 옮겨 팽창과 압축의 차이로 일을 얻는다.</span> <em><b>형상</b><br>보드 · HUD</em></article>
+<article data-state="형상"><span class="mono">158</span> <span><strong>가스터빈</strong> <small lang="en">Gas turbine</small></span> <span>압축한 공기에 열을 더하고 팽창하는 가스로 터빈을 돌린다.</span> <em><b>형상</b><br>보드 · HUD</em></article>
+<article data-state="형상"><span class="mono">159</span> <span><strong>터보팬</strong> <small lang="en">Turbofan</small></span> <span>가스터빈이 앞쪽 팬을 돌리고 공기 일부가 엔진 중심부 바깥으로 흐른다.</span> <em><b>형상</b><br>보드 · HUD</em></article>
+<article data-state="형상"><span class="mono">160</span> <span><strong>펠턴 수차</strong> <small lang="en">Pelton turbine</small></span> <span>물줄기가 바퀴 둘레의 버킷에 부딪쳐 방향을 바꾸며 바퀴를 돌린다.</span> <em><b>형상</b><br>보드 · HUD</em></article>
+<article data-state="형상"><span class="mono">161</span> <span><strong>프랜시스 수차</strong> <small lang="en">Francis turbine</small></span> <span>물이 바깥에서 러너 안쪽으로 들어와 축 방향으로 빠진다.</span> <em><b>형상</b><br>보드 · HUD</em></article>
+<article data-state="형상"><span class="mono">162</span> <span><strong>카플란 수차</strong> <small lang="en">Kaplan turbine</small></span> <span>축 방향으로 흐르는 물에 맞춰 프로펠러 날개 각도를 조절한다.</span> <em><b>형상</b><br>보드 · HUD</em></article>
+<article data-state="형상"><span class="mono">163</span> <span><strong>축류 팬</strong> <small lang="en">Axial fan</small></span> <span>날개가 회전축과 나란한 방향으로 공기를 보낸다.</span> <em><b>형상</b><br>보드 · HUD</em></article>
+<article data-state="형상"><span class="mono">164</span> <span><strong>원심 송풍기</strong> <small lang="en">Centrifugal blower</small></span> <span>가운데로 들어온 공기를 바깥 둘레로 내보낸다.</span> <em><b>형상</b><br>보드 · HUD</em></article>
+<article data-state="구현"><span class="mono">165</span> <span><strong>냉각팬</strong> <small lang="en">Cooling fan</small></span> <span>회전 날개가 공기를 움직여 열이 빠져나가도록 돕는다.</span> <em><b>구현</b> · RPM 연동 로터<br>보드 · HUD</em></article>
+</section>
+<section id="g17" data-name="열교환과 냉각"><h2><b class="num">17</b>열교환과 냉각</h2>
+<p>참고 자료　<a href="https://engineeringlibrary.org/reference/heat-exchangers-heat-transfer-doe-handbook">미 에너지부 · 열교환기</a> <a href="https://bsesc.energy.gov/sites/default/files/2023-09/Renewable%20Energy%20Systems%20-%20Chapter%2011.pdf">미 에너지부 · 열펌프</a> <a href="https://tfaws.nasa.gov/wp-content/uploads/TFAWS2015-SC-Heat-Pipes.pdf">NASA · 히트 파이프</a></p>
+<article data-state="형상"><span class="mono">166</span> <span><strong>다관식 열교환기</strong> <small lang="en">Shell and tube exchanger</small></span> <span>여러 관 안팎을 다른 유체가 흐르며 관 벽을 통해 열을 주고받는다.</span> <em><b>형상</b><br>보드 · HUD</em></article>
+<article data-state="형상"><span class="mono">167</span> <span><strong>판형 열교환기</strong> <small lang="en">Plate heat exchanger</small></span> <span>얇은 판 사이로 두 유체가 번갈아 흐르며 열을 교환한다.</span> <em><b>형상</b><br>보드 · HUD</em></article>
+<article data-state="형상"><span class="mono">168</span> <span><strong>핀 방열판</strong> <small lang="en">Finned heat sink</small></span> <span>금속 핀으로 공기에 닿는 면적을 넓혀 열을 내보낸다.</span> <em><b>형상</b><br>보드 · HUD</em></article>
+<article data-state="형상"><span class="mono">169</span> <span><strong>히트 파이프</strong> <small lang="en">Heat pipe</small></span> <span>뜨거운 쪽에서 증발한 유체가 찬 쪽에서 응축되고 액체가 돌아온다.</span> <em><b>형상</b><br>보드 · HUD</em></article>
+<article data-state="형상"><span class="mono">170</span> <span><strong>증기압축 냉동기</strong> <small lang="en">Vapor compression refrigerator</small></span> <span>냉매가 압축·응축·팽창·증발을 반복하며 차가운 곳의 열을 밖으로 옮긴다.</span> <em><b>형상</b><br>보드 · HUD</em></article>
+</section>
+<section id="g18" data-name="체결·구조·밀봉"><h2><b class="num">18</b>체결·구조·밀봉</h2>
+<p>참고 자료　<a href="https://engineeringlibrary.org/reference/fastener-design-criteria-nasa">NASA · 체결 설계</a> <a href="https://engineeringlibrary.org/reference/rivets-and-lockbolts-nasa-fastener-design-manual">NASA · 리벳</a> <a href="https://www.roymech.co.uk/Useful_Tables/Drive/Seals.html">RoyMech · 밀봉</a> <a href="https://507movements.com/toc.html">Brown · 507 Mechanical Movements</a></p>
+<article data-state="형상"><span class="mono">171</span> <span><strong>볼트와 너트</strong> <small lang="en">Bolted joint</small></span> <span>나사를 조이면 볼트가 늘어나고 맞댄 부품이 서로 눌린다.</span> <em><b>형상</b><br>설정</em></article>
+<article data-state="형상"><span class="mono">172</span> <span><strong>리벳</strong> <small lang="en">Riveted joint</small></span> <span>핀 끝을 변형해 양쪽에 머리를 만들고 판재를 고정한다.</span> <em><b>형상</b><br>설정</em></article>
+<article data-state="형상"><span class="mono">173</span> <span><strong>키와 키홈</strong> <small lang="en">Keyed joint</small></span> <span>축과 허브의 홈에 끼운 키가 상대 회전을 막아 토크를 전달한다.</span> <em><b>형상</b><br>설정</em></article>
+<article data-state="구현"><span class="mono">174</span> <span><strong>핀 경첩</strong> <small lang="en">Pin hinge</small></span> <span>핀 주위로 덮개가 한 축을 따라 열린다.</span> <em><b>구현</b> · 접히는 덮개<br>설정</em></article>
+<article data-state="형상"><span class="mono">175</span> <span><strong>트러스</strong> <small lang="en">Truss</small></span> <span>삼각형으로 이은 막대가 주로 인장력과 압축력으로 하중을 나눠 받는다.</span> <em><b>형상</b> · 가장자리 골격<br>설정</em></article>
+<article data-state="형상"><span class="mono">176</span> <span><strong>오링</strong> <small lang="en">O-ring</small></span> <span>고리 모양 탄성체를 눌러 접합부의 틈을 막는다.</span> <em><b>형상</b><br>설정</em></article>
+<article data-state="형상"><span class="mono">177</span> <span><strong>립 씰</strong> <small lang="en">Lip seal</small></span> <span>휘어진 가장자리가 돌아가는 축에 닿아 유체 누출을 줄인다.</span> <em><b>형상</b><br>설정</em></article>
+<article data-state="형상"><span class="mono">178</span> <span><strong>미로형 씰</strong> <small lang="en">Labyrinth seal</small></span> <span>좁은 틈과 공간을 여러 번 지나게 해 접촉을 줄이면서 누출을 제한한다.</span> <em><b>형상</b><br>설정</em></article>
+</section>
+<section id="g19" data-name="운반·공작 기계"><h2><b class="num">19</b>운반·공작 기계</h2>
+<p>참고 자료　<a href="https://507movements.com/toc.html">Brown · 507 Mechanical Movements</a> <a href="https://www.kwsmfg.com/resources/ask-the-experts/can-a-screw-conveyor-feed-directly-into-a-bucket-elevator/">KWS · 이송 기계</a> <a href="https://machineshop.ucmerced.edu/about/machining">UC Merced · 기계 가공</a></p>
+<article data-state="형상"><span class="mono">179</span> <span><strong>벨트 컨베이어</strong> <small lang="en">Belt conveyor</small></span> <span>이어진 띠가 롤러 위를 순환하며 물체를 옮긴다.</span> <em><b>형상</b><br>업데이트</em></article>
+<article data-state="형상"><span class="mono">180</span> <span><strong>스크루 컨베이어</strong> <small lang="en">Screw conveyor</small></span> <span>홈통 안의 나선 날개가 회전하며 가루나 낟알을 밀어낸다.</span> <em><b>형상</b><br>업데이트</em></article>
+<article data-state="형상"><span class="mono">181</span> <span><strong>버킷 엘리베이터</strong> <small lang="en">Bucket elevator</small></span> <span>벨트나 체인에 단 여러 바가지가 재료를 위로 옮긴다.</span> <em><b>형상</b><br>업데이트</em></article>
+<article data-state="형상"><span class="mono">182</span> <span><strong>선반</strong> <small lang="en">Lathe</small></span> <span>공작물을 회전시키며 공구를 이동해 원통면 등을 깎는다.</span> <em><b>형상</b><br>업데이트</em></article>
+<article data-state="형상"><span class="mono">183</span> <span><strong>밀링 머신</strong> <small lang="en">Milling machine</small></span> <span>여러 날이 달린 공구가 회전하며 이동하는 공작물의 표면을 깎는다.</span> <em><b>형상</b><br>업데이트</em></article>
+<article data-state="형상"><span class="mono">184</span> <span><strong>셰이퍼</strong> <small lang="en">Shaper</small></span> <span>절삭 공구가 직선으로 왕복하면서 한 방향 행정에서 표면을 깎는다.</span> <em><b>형상</b><br>업데이트</em></article>
+<article data-state="형상"><span class="mono">185</span> <span><strong>연삭기</strong> <small lang="en">Grinding machine</small></span> <span>회전하는 숫돌의 작은 입자들이 표면을 조금씩 깎는다.</span> <em><b>형상</b><br>업데이트</em></article>
+</section>
+<section id="g20" data-name="로봇·유연 기구·전개 구조"><h2><b class="num">20</b>로봇·유연 기구·전개 구조</h2>
+<p>참고 자료　<a href="https://modernrobotics.northwestern.edu/nu-gm-book-resource/kinematics-of-closed-chains/">Modern Robotics · 병렬 기구</a> <a href="https://modernrobotics.northwestern.edu/nu-gm-book-resource/2-2-degrees-of-freedom-of-a-robot/">Modern Robotics · 자유도</a> <a href="https://scholarsarchive.byu.edu/etd/5612/">BYU · 유연 전개 구조</a> <a href="https://www.thorlabs.com/Images/PDF/vol18_185.pdf">Thorlabs · 조리개</a></p>
+<article data-state="형상"><span class="mono">186</span> <span><strong>직렬 로봇</strong> <small lang="en">Serial manipulator</small></span> <span>여러 관절을 차례로 연결해 끝단의 위치와 방향을 바꾼다.</span> <em><b>형상</b><br>업데이트</em></article>
+<article data-state="형상"><span class="mono">187</span> <span><strong>델타 로봇</strong> <small lang="en">Delta robot</small></span> <span>여러 팔이 병렬로 작은 플랫폼을 지지하고 함께 움직여 위치를 바꾼다.</span> <em><b>형상</b><br>업데이트</em></article>
+<article data-state="형상"><span class="mono">188</span> <span><strong>스튜어트 플랫폼</strong> <small lang="en">Stewart platform</small></span> <span>여섯 다리의 길이를 조절해 상판을 이동하고 기울인다.</span> <em><b>형상</b><br>업데이트</em></article>
+<article data-state="형상"><span class="mono">189</span> <span><strong>유연 힌지</strong> <small lang="en">Flexure hinge</small></span> <span>얇게 만든 구간의 탄성 변형으로 제한된 회전을 얻는다.</span> <em><b>형상</b><br>업데이트</em></article>
+<article data-state="형상"><span class="mono">190</span> <span><strong>쌍안정 기구</strong> <small lang="en">Bistable mechanism</small></span> <span>안정된 두 자세 사이에서 임계점을 지나면 다른 자세로 튀어 넘어간다.</span> <em><b>형상</b><br>업데이트</em></article>
+<article data-state="형상"><span class="mono">191</span> <span><strong>종이접기식 전개 기구</strong> <small lang="en">Origami-inspired mechanism</small></span> <span>접힌 면들이 정해진 선을 따라 펴지며 작은 부피에서 넓은 면을 만든다.</span> <em><b>형상</b><br>업데이트</em></article>
+<article data-state="부분"><span class="mono">192</span> <span><strong>다엽 조리개</strong> <small lang="en">Iris diaphragm</small></span> <span>서로 겹친 여러 날이 함께 움직여 가운데 구멍의 크기를 바꾼다.</span> <em><b>부분</b> · 업데이트용 7엽 순차 셔터<br>업데이트</em></article>
+</section>
+<section id="g21" data-name="전동기와 전자기 구동"><h2><b class="num">21</b>전동기와 전자기 구동</h2>
+<p>참고 자료　<a href="https://cecas.clemson.edu/cvel/auto/actuators/motors-electric.html">Clemson · 전동기</a> <a href="https://cecas.clemson.edu/cvel/auto/actuators/motors-servo.html">Clemson · 서보와 스테핑</a> <a href="https://www.orientalmotor.com/stepper-motors/technology/everything-about-stepper-motors.html">Oriental Motor · 스테핑 모터</a></p>
+<article data-state="형상"><span class="mono">193</span> <span><strong>브러시 직류 전동기</strong> <small lang="en">Brushed DC motor</small></span> <span>브러시와 정류자가 회전자 코일의 전류 방향을 바꿔 회전을 유지한다.</span> <em><b>형상</b><br>업데이트</em></article>
+<article data-state="형상"><span class="mono">194</span> <span><strong>브러시리스 직류 전동기</strong> <small lang="en">BLDC motor</small></span> <span>전자 회로가 고정자 코일의 전류를 전환해 영구자석 회전자를 돌린다.</span> <em><b>형상</b><br>업데이트</em></article>
+<article data-state="형상"><span class="mono">195</span> <span><strong>유도 전동기</strong> <small lang="en">Induction motor</small></span> <span>회전 자기장이 회전자에 전류를 유도하고 두 자기장의 상호작용으로 토크를 만든다.</span> <em><b>형상</b><br>업데이트</em></article>
+<article data-state="형상"><span class="mono">196</span> <span><strong>동기 전동기</strong> <small lang="en">Synchronous motor</small></span> <span>회전자가 고정자의 회전 자기장과 같은 속도로 돈다.</span> <em><b>형상</b><br>업데이트</em></article>
+<article data-state="형상"><span class="mono">197</span> <span><strong>스테핑 모터</strong> <small lang="en">Stepper motor</small></span> <span>권선에 순서대로 전류를 흘리면 회전자가 정해진 각도씩 움직인다.</span> <em><b>형상</b><br>업데이트</em></article>
+<article data-state="형상"><span class="mono">198</span> <span><strong>서보 구동계</strong> <small lang="en">Servo drive</small></span> <span>센서로 읽은 위치나 속도를 목표와 비교해 모터 구동을 조절한다.</span> <em><b>형상</b><br>업데이트</em></article>
+<article data-state="형상"><span class="mono">199</span> <span><strong>리니어 모터</strong> <small lang="en">Linear motor</small></span> <span>전동기의 회전 방향을 직선으로 펼친 구조로 이동부를 직접 민다.</span> <em><b>형상</b><br>업데이트</em></article>
+<article data-state="형상"><span class="mono">200</span> <span><strong>솔레노이드 구동기</strong> <small lang="en">Linear solenoid</small></span> <span>코일에 전류를 흘리면 움직이는 철심이 코일 안으로 끌려간다.</span> <em><b>형상</b><br>업데이트</em></article>
+</section>
+<footer>다른 기구를 더 찾으려면 <a href="https://www.duffield.cornell.edu/mae/reuleaux-collection/">코넬대 뢸로 기구 모형 컬렉션</a>과 <a href="https://507movements.com/toc.html">507 Mechanical Movements의 도해 색인</a>에서 영어 이름을 검색한다.　<a href="#">맨 위로 ↑</a></footer></main>
+<script>
+const el=id=>document.getElementById(id)
+const sections=[...document.querySelectorAll('section')]
+const rows=[...document.querySelectorAll('article')]
+for(const section of sections) el('group').add(new Option(section.dataset.name,section.id))
+function filter(){
+ const scope=el('scope').value, group=el('group').value, terms=el('q').value.toLowerCase().trim().split(/\s+/)
+ let count=0
+ for(const row of rows){
+  const match=!scope || (scope==='idea' ? row.hasAttribute('data-idea') : scope==='used' ? !!row.dataset.state : row.dataset.state===scope)
+  row.hidden=!match || (group && row.parentElement.id!==group) || !terms.every(t=>row.textContent.toLowerCase().includes(t))
+  if(!row.hidden)count++
+ }
+ for(const section of sections) section.hidden=!section.querySelector('article:not([hidden])')
+ el('n').textContent=count+'개'
+ el('none').hidden=count!==0
+}
+for(const id of ['q','group','scope']) el(id).oninput=filter
+el('clear').onclick=()=>{for(const id of ['q','group','scope'])el(id).value='';filter();el('q').focus()}
+const brass='#ffa954',green='#67ddc7',dark='#142e2c',steel='#748f83',cream='#f7dfaa'
+const line=(x,y,a,b,c,w)=>'<path d="M'+x+' '+y+' L'+a+' '+b+'" stroke="'+c+'" stroke-width="'+w+'" stroke-linecap="round"/>'
+const ring=(x,y,r,c,w=2,f=dark)=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+f+'" stroke="'+c+'" stroke-width="'+w+'"/>'
+const pin=(x,y)=>ring(x,y,5,cream,2,brass)
+const rect=(x,y,w,h,c)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="4" fill="'+c+'"/>'
+function draw(){
+ const v=Number(el('angle').value),a=(v-180)*Math.PI/180,dx=Math.cos(a),dy=Math.sin(a)
+ el('deg').textContent=v+'°'
+ const X=64+39*dx,Y=77+39*dy,P=X+Math.sqrt(98**2-(Y-77)**2)
+ const drive=ring(64,77,39,steel)+line(64,77,X,Y,brass,7)+ring(64,77,5,cream)
+ el('crank').innerHTML=drive+line(106,59,226,59,steel,3)+line(106,95,226,95,steel,3)+rect(P-15,62,30,30,green)+line(X,Y,P,77,cream,6)+pin(X,Y)+ring(P,77,4,dark,2,green)
+ const Q=X+29
+ el('yoke').innerHTML=ring(93,77,39,steel)+line(93,77,Q,Y,brass,7)+ring(93,77,5,cream)+line(Q+8,77,Q+125,77,green,9)+rect(159,65,18,24,steel)+rect(Q-12,25,24,104,green)+rect(Q-7,31,14,92,dark)+pin(Q,Y)
+ const d=80,r=d/Math.SQRT2,t=Math.max(-Math.PI/4,Math.min(Math.PI/4,a)),phi=Math.PI-Math.atan2(r*Math.sin(t),d-r*Math.cos(t))
+ let wheel=ring(169,77,r,green,2,'#265953')
+ for(let i=0;i<4;i++){
+  const ang=phi+i*Math.PI/2,xx=Math.cos(ang),yy=Math.sin(ang)
+  wheel+=line(169+21*xx,77+21*yy,169+59*xx,77+59*yy,dark,13)
+ }
+ wheel+=ring(169,77,7,green)+ring(169+40*Math.cos(phi+.785398),77+40*Math.sin(phi+.785398),4,cream,1,cream)
+ el('geneva').innerHTML=ring(89,77,r,steel,1)+wheel+line(89,77,89+r*dx,77+r*dy,brass,7)+ring(89,77,6,cream)+pin(89+r*dx,77+r*dy)
+}
+el('angle').oninput=draw
+draw();filter()
+</script></html>

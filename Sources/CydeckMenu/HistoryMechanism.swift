@@ -5,10 +5,10 @@ import simd
 /// The cut edges are real facets. The two warm windows reflected in the
 /// machined rings are baked into vertex colors for Swiftal 0.22.
 enum HistoryMechanism {
-    static let brass = RGB(hex: 0xD4A052).rgba
-    static let bronze = RGB(hex: 0x805024).rgba
-    static let ivory = RGB(hex: 0xFFE9AE).rgba
-    static let enamel = RGB(hex: 0x102E30).rgba
+    static let brass = HistoryFoundry.brass
+    static let bronze = HistoryFoundry.walnut
+    static let ivory = HistoryFoundry.ivory
+    static let enamel = HistoryFoundry.sootCharcoal
 
     static func wheel(center: Point2D, radius: Float, teeth: Int) -> Mesh3D {
         var mesh = Mesh3D()
@@ -124,7 +124,8 @@ enum HistoryMechanism {
         var mesh = Mesh3D()
         let w = boardSize.width, h = boardSize.height
         let halfW = w * 0.5 - (compact ? 10 : 14)
-        let halfH = h * 0.5 - (compact ? 10 : 14)
+        // Stop the guide inside the compact chassis, above the status track.
+        let halfH = compact ? min(center.y - 6, h - 34 - center.y) : h * 0.5 - 14
         let railThick: Float = compact ? 3.0 : 3.8
         let collar = Rect2D(x: center.x - r * 1.08, y: center.y - r * 1.08, width: r * 2.16, height: r * 2.16)
         mesh.block(collar, cut: r * 0.36, bottom: -22, top: -18,

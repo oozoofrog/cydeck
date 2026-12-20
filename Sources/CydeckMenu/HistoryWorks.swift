@@ -57,41 +57,41 @@ enum HistoryMetalPalette: Int, CaseIterable, Sendable, Equatable {
 
     var dark: RGB {
         switch self {
-        case .brass: RGB(hex: 0x683513)
-        case .verdigris: RGB(hex: 0x10292B)
-        case .copper: RGB(hex: 0x5B2314)
-        case .bluedSteel: RGB(hex: 0x162233)
-        case .pewterBronze: RGB(hex: 0x352B23)
+        case .brass: RGB(hex: 0x5C3A21)
+        case .verdigris: RGB(hex: 0x204432)
+        case .copper: RGB(hex: 0x6E3E19)
+        case .bluedSteel: RGB(hex: 0x1E3A47)
+        case .pewterBronze: RGB(hex: 0x1F1B17)
         }
     }
 
     var mid: RGB {
         switch self {
-        case .brass: RGB(hex: 0xAC6B28)
-        case .verdigris: RGB(hex: 0x294545)
-        case .copper: RGB(hex: 0x9C4E2C)
-        case .bluedSteel: RGB(hex: 0x2F4963)
-        case .pewterBronze: RGB(hex: 0x725C43)
+        case .brass: RGB(hex: 0xB08D57)
+        case .verdigris: RGB(hex: 0x3B7A57)
+        case .copper: RGB(hex: 0xB87333)
+        case .bluedSteel: RGB(hex: 0x3B82A1)
+        case .pewterBronze: RGB(hex: 0x3A2F28)
         }
     }
 
     var bright: RGB {
         switch self {
-        case .brass: RGB(hex: 0xFFD789)
-        case .verdigris: RGB(hex: 0x92ACA1)
-        case .copper: RGB(hex: 0xF7B07B)
-        case .bluedSteel: RGB(hex: 0xA8C8DE)
-        case .pewterBronze: RGB(hex: 0xDFC79C)
+        case .brass: RGB(hex: 0xD4AF37)
+        case .verdigris: RGB(hex: 0x76C49A)
+        case .copper: RGB(hex: 0xE6A168)
+        case .bluedSteel: RGB(hex: 0x7BC3E0)
+        case .pewterBronze: RGB(hex: 0xE8D5B5)
         }
     }
 
     var accent: ColorRGBA {
         switch self {
-        case .brass: HistoryMechanism.ivory
-        case .verdigris: RGB(hex: 0x94E0BF).rgba
-        case .copper: HistoryMechanism.ivory
-        case .bluedSteel: HistoryMechanism.brass
-        case .pewterBronze: HistorySheet.cursor
+        case .brass: HistoryFoundry.ivory
+        case .verdigris: HistoryFoundry.verdigrisBright
+        case .copper: HistoryFoundry.amber
+        case .bluedSteel: HistoryFoundry.steamBright
+        case .pewterBronze: HistoryFoundry.rustBright
         }
     }
 }

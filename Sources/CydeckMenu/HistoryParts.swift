@@ -74,6 +74,7 @@ private struct HistoryComponent: SwiftalView {
 
     var body: some SwiftalView {
         let face = Rect2D(box)
+        let needle = bourdonNeedleOverlay()
         let content = ZStack(alignment: .topLeading) {
             Scene3D(id: id) { frame in
                 solid(Rect2D(x: face.x + frame.x, y: face.y + frame.y, width: face.width, height: face.height))
@@ -81,13 +82,43 @@ private struct HistoryComponent: SwiftalView {
             switch part {
             case .pin, .socket: EmptyView()
             default:
-                HistoryCounter(id: part.key,size: size) { legends(&$0) }
+                // Live rapidly fluctuating board telemetry uses analog Bourdon gauges, glass
+                // mercury sight-tubes, and fixed engraved tabular faces rather than unidirectional flaps.
+                HistoryCounter(id: part.key, size: size, exposed: false, mechanical: false) { legends(&$0) }
             }
+            if let needle { needle }
         }.frame(width: size.width, height: size.height)
         if case .socket = part, exchange == nil, transformPose == nil { return AnySwiftalView(content) }
         let pose = transformPose?(part, face) ?? exchange?.transform(part, face) ?? .identity
         return AnySwiftalView(Surface3D(id: id + ".mount", transform: pose) { content }
             .frame(width: size.width, height: size.height))
+    }
+
+    /// Independent GPU-rotated Bourdon pointer needle for CPU, GPU, and BAT/PWR pressure gauges.
+    /// `HistoryDrive` detects changes to `rotationEuler.z` and applies damped spring overshoot +
+    /// high-load harmonic micro-jitter with zero layout passes and zero main-thread timers.
+    private func bourdonNeedleOverlay() -> AnySwiftalView? {
+        guard case let .chip(key) = part,
+              let dial = SwiftalMacSchematic.bourdonDialGeometry(in: box, id: key),
+              let metric = scene.readings.components[key] else { return nil }
+        let level = Float(min(1, max(0, metric.available ? (metric.fraction ?? 0) : 0)))
+        let fault = scene.readings.faults[key] ?? .none
+        let hot = fault != .none || level >= (key == .battery ? 0.92 : 0.78)
+        let angle = HistoryFoundry.bourdonAngle(fraction: level)
+        let anchor = SIMD3(dial.center.x / max(1, size.width), dial.center.y / max(1, size.height), 0)
+        let needleID = (idPrefix ?? "his.") + "bourdon.\(key.rawValue)" + (hot ? ".hot" : "")
+        let settleID = needleID + ".settle"
+        return AnySwiftalView(
+            Surface3D(id: settleID, transform: Transform3D(translation: SIMD3(0, 0, 1.2), anchor: anchor)) {
+                Surface3D(id: needleID, transform: Transform3D(rotationEuler: SIMD3(0, 0, angle), anchor: anchor)) {
+                    Canvas(size: size) { f, out in
+                        let c = Point2D(x: f.x + dial.center.x, y: f.y + dial.center.y)
+                        // Drawn at 12 o'clock (`angle = 0`); Surface3D rotates it cleanly on the GPU.
+                        HistoryFoundry.bourdonNeedle(&out, center: c, radius: dial.radius, angle: 0, hot: hot)
+                    }
+                }.frame(width: size.width, height: size.height)
+            }.frame(width: size.width, height: size.height)
+        )
     }
 
     private func solid(_ box: Rect2D) -> Mesh3D {
@@ -124,11 +155,12 @@ private struct HistoryComponent: SwiftalView {
         case .chip(let key):
             let reading = scene.readings.components[key]
             let active = key == scene.selection
-            let accent = active || (scene.readings.faults[key] ?? .none) != .none
-                ? RGB(hex: 0xFF9F62).rgba : RGB(hex: 0x87D1BB).rgba
-            let side = active ? HistorySheet.cursor : HistorySheet.teal
-            let fill = active ? RGB(hex: 0x80301C).rgba : HistorySheet.ink
-            mesh.block(box.expanded(2), cut: 4, bottom: -12, top: -8, face: steel, wall: steel, rim: rail)
+            let hot = (scene.readings.faults[key] ?? .none) != .none || (reading?.fraction ?? 0) >= 0.80
+            let accent = active ? HistoryFoundry.amber
+                : (hot ? HistoryFoundry.rustBright : HistoryFoundry.verdigrisBright)
+            let side = active ? HistoryFoundry.amberWarm : (hot ? HistoryFoundry.rustRed : HistoryFoundry.brass)
+            let fill = active ? RGB(hex: 0x361E16).rgba : HistoryFoundry.sootCharcoal
+            mesh.block(box.expanded(2), cut: 4, bottom: -12, top: -8, face: HistoryFoundry.castIron, wall: HistoryFoundry.rivetShadow, rim: HistoryFoundry.brass)
             mesh.block(box, cut: 3, bottom: -8, top: -0.35, face: fill, wall: side, rim: side)
             let level = Float(min(1, max(0, reading?.fraction ?? 0)))
             if level > 0, reading?.available == true {
@@ -139,13 +171,13 @@ private struct HistoryComponent: SwiftalView {
         case .fan:
             let d = min(box.width, box.height)
             let mount = Rect2D(x: box.midX - d/2, y: box.midY - d/2, width: d, height: d)
-            mesh.block(mount, cut: d*0.24, bottom: -18, top: -0.4, face: Ink.track.rgba, wall: steel, rim: rail)
+            mesh.block(mount, cut: d*0.24, bottom: -18, top: -0.4, face: HistoryFoundry.castIron, wall: HistoryFoundry.rivetShadow, rim: HistoryFoundry.brass)
         case .pin(let i):
             mesh.append(.extrudedDie(rect: box, baseZ: -11.8, height: 2.3,
-                                     topColor: i.isMultiple(of: 2) ? HistoryMechanism.brass : rail, sideColor: steel))
+                                     topColor: i.isMultiple(of: 2) ? HistoryFoundry.copper : HistoryFoundry.brass, sideColor: HistoryFoundry.castIron))
         case .cluster:
             let meter = Rect2D(x: box.x-1, y: box.y+1, width: box.width+2, height: box.height-2)
-            mesh.block(meter, cut: 3, bottom: -6, top: -0.5, face: HistorySheet.paper, wall: steel, rim: rail)
+            mesh.block(meter, cut: 3, bottom: -6, top: -0.5, face: HistoryFoundry.sootCharcoal, wall: HistoryFoundry.castIron, rim: HistoryFoundry.brass)
         }
         return mesh
     }
@@ -153,7 +185,8 @@ private struct HistoryComponent: SwiftalView {
     private func legends(_ out: inout PrimitiveEmitter) {
         switch part {
         case .chip(let key):
-            scene.packages(&out, transform: map, miniature: false, scale: 1, only: key)
+            let hasGPUNeedle = SwiftalMacSchematic.bourdonDialGeometry(in: box, id: key) != nil
+            scene.packages(&out, transform: map, miniature: false, scale: 1, only: key, drawNeedles: !hasGPUNeedle)
         case .fan(let i):
             scene.fanAssembly(&out, box.insetBy(dx: 2, dy: 2), index: i, scale: 1)
         case .cluster(let i):

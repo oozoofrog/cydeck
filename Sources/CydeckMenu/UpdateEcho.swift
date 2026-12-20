@@ -51,7 +51,7 @@ extension UpdateNotice {
     }
 
     func holdsScreen(_ options: DisplayOptions) -> Bool {
-        (isGathering || phase == .ready || transit != nil) && options.gutterEffects && !options.reduceMotion
+        (isGathering || phase == .ready || transit != nil) && options.gutterEffects && !options.still
     }
 
     // Retry, installation and error messages keep their own status or action.

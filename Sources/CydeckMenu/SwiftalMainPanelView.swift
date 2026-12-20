@@ -217,7 +217,8 @@ struct SwiftalPanelState: Equatable, Sendable {
     var hasRoundedFrame: Bool { standalone || bezelless }
 
     var contentWidth: Float { Float(size.width - 2 * S.panelInset) }
-    var animated: Bool { !theme.options.reduceMotion && pinnedPhase == nil }
+    /// Unbounded loops and fan rotation: only in the active Low-Load tier.
+    var animated: Bool { theme.options.loops && pinnedPhase == nil }
     /// The hardware cutaway is off screen (`Z1 PROC`, `Z2 AGT` or the `CFG` sheet): the load moves onto the
     /// rail readout pulse and the `z = -36` grid heat.
     var cutawayHidden: Bool { stratum != .system || showSettingsSheet }
@@ -250,7 +251,8 @@ struct SwiftalPanelState: Equatable, Sendable {
             && lhs.fanRotors == rhs.fanRotors
             && lhs.memoryPanel == rhs.memoryPanel && a.screen.memoryRelief == b.screen.memoryRelief
             && a.screen.liveMemoryPressure == b.screen.liveMemoryPressure
-            && (!lhs.isHistoryScreen || a.screen.sample?.timestamp == b.screen.sample?.timestamp)
+            && (!lhs.isHistoryScreen || (a.screen.sample?.timestamp == b.screen.sample?.timestamp
+                && a.screen.sampleSequence == b.screen.sampleSequence))
             && lhs.history == rhs.history && lhs.stratum == rhs.stratum && lhs.showSettingsSheet == rhs.showSettingsSheet
             && lhs.canGoBack == rhs.canGoBack && lhs.processState == rhs.processState
             && lhs.focusedID == rhs.focusedID && lhs.bootEpoch == rhs.bootEpoch && lhs.pinnedPhase == rhs.pinnedPhase
@@ -380,6 +382,9 @@ struct SwiftalMainPanelView: SwiftalView {
     }
 
     private var panel: AnySwiftalView {
+        if state.theme.options.lowPower {
+            return AnySwiftalView(SwiftalLowPowerPanelView(state: state, actions: actions))
+        }
         let size = Size2D(width: Float(state.size.width), height: Float(state.size.height))
         if state.isHistoryScreen, !state.hideSharedElements, let notice = state.softwareUpdate, notice.ownsInput {
             let screen = state.data.screen
@@ -433,7 +438,7 @@ struct SwiftalMainPanelView: SwiftalView {
                 // view was scrolled out of sight before the download finished.
                 if !state.hideSharedElements,
                    let notice = state.altUpdate, let phase = notice.artworkPhase,
-                   let echo = UpdateEcho(phase, reduceMotion: state.theme.options.reduceMotion, transit: notice.transit) {
+                   let echo = UpdateEcho(phase, reduceMotion: state.theme.options.still, transit: notice.transit) {
                     UpdateSignal(echo: echo, pose: state.updatePose(scroll: state.transitions.updateScroll),
                                  size: size, options: state.theme.options, animated: state.animated,
                                  install: { actions.onUpdate(notice) }, language: state.language,

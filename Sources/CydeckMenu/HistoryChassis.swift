@@ -5,11 +5,11 @@ import simd
 /// Shafts occupy the inset outside the reading column. They never participate
 /// in hit testing and use the same registration points on both sheets.
 enum HistoryChassis {
-    private static let steel = RGB(hex: 0x54706A).rgba
-    private static let gold = RGB(hex: 0xBD8742).rgba
-    private static let shade = RGB(hex: 0x6C4828).rgba
-    private static let pale = RGB(hex: 0xF8DFA0).rgba
-    private static let ink = HistorySheet.ink
+    private static let steel = HistoryFoundry.castIron
+    private static let gold = HistoryFoundry.brass
+    private static let shade = HistoryFoundry.walnut
+    private static let pale = HistoryFoundry.ivory
+    private static let ink = HistoryFoundry.sootCharcoal
 
     static func rod(_ out: inout PrimitiveEmitter, _ a: Point2D, _ b: Point2D, gauge: Float) {
         out.line(from: a, to: b, color: shade, width: gauge, glow: 0)

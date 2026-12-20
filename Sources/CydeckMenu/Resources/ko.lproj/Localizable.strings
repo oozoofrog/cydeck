@@ -423,3 +423,8 @@
 "memory.relief.notificationTitle" = "메모리에 여유가 생겼습니다";
 "memory.relief.notificationBody" = "macOS에서 메모리 상태가 두 번 연속 정상으로 확인됐습니다.";
 "memory.relief.idle" = "메모리가 부족할 때 회복 알림을 신청할 수 있습니다";
+
+/* Low Power Mode */
+"lowPower.badge" = "저전력";
+"lowPower.mode" = "저전력 모드";
+"lowPower.load" = "부하 %@";

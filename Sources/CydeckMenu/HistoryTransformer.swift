@@ -9,12 +9,6 @@ enum HistoryRenderMode {
     /// Suppresses nested `Viewport3D` wrappers so readouts and drum registers inherit
     /// the parent perspective 3D hinge matrices.
     @TaskLocal static var flat3D = false
-    /// Extra Y-axis tumble factor applied to `HistoryFigureBank` brass decimal drums.
-    @TaskLocal static var drumTumble: Float = 0
-    /// Extra X-axis flip-settle lag applied to `HistoryCounter` split-flap digits (`0` at rest).
-    @TaskLocal static var flapTumble: Float = 0
-    /// Per-column vertical drop & spin deployment for the 3-column Difference Engine cage.
-    @TaskLocal static var registerColumns: SIMD3<Float>? = nil
     /// Mirrors `Theme.Options.increaseContrast` so metallic flap/drum optics preserve legibility.
     @TaskLocal static var increaseContrast = false
 }
@@ -135,7 +129,7 @@ struct HistoryTransformerPose: Equatable, Sendable {
     var rackTargetX: Float { inset + stripW + HistorySheet.gutter * 0.5 }
     var pressTop: Float { HistorySheet.stageTop + HistorySheet.stageHeight }
     var engineTop: Float { pressTop + 2 * HistorySheet.row }
-    var pageHeight: Float { max(618, panelSize.height - HistorySheet.head - 14) }
+    var pageHeight: Float { HistorySheet.pageHeight(panelSize.height) }
     var readingH: Float { HistorySheet.readingHeight(pageHeight) }
 
     /// Resting Y centers for the 7 readout rows of the Lower Difference Engine.
@@ -219,7 +213,7 @@ struct HistoryTransformerPose: Equatable, Sendable {
             return boardCenter
         }
         let wheel = works.wheels[works.branchIndices[idx]]
-        let unit = HistoryGearTrain.unit(in: Size2D(width: boardFrame.width, height: boardFrame.height)) * gearTrainScale
+        let unit = HistoryGearTrain.unit(in: Size2D(width: boardDestination.width, height: boardDestination.height))
         return boardCenter + wheel.center * unit
     }
 
@@ -244,14 +238,6 @@ struct HistoryTransformerPose: Equatable, Sendable {
         Self.plateauBell(collapseTime, start: 0.03, peakLo: 0.18, peakHi: 0.80, end: 0.95)
     }
 
-    /// Gear train scales smoothly between compact HUD (`0.81`) and Main Panel (`1.00`) during carriage travel.
-    var gearTrainScale: Float {
-        let base = SwiftalSharedComponents.lerp(0.81, 1.0, carriageTravel)
-        let flare: Float = (collapseTime <= 0.04 || collapseTime >= 0.94)
-            ? 0 : 0.06 * sin(Self.window(collapseTime, 0.04, 0.94) * .pi)
-        return base + flare
-    }
-
     /// Bridged corner cam-locking pawls: unlock FIRST (`c = 0.00..0.10`) and clamp LAST (`c = 0.90..0.99`).
     var pawlOpen: Float {
         guard progress > 0.0005 && progress < 0.9995 else { return 0 }
@@ -268,11 +254,10 @@ struct HistoryTransformerPose: Equatable, Sendable {
         let rotX: Float = -0.07 * arc
         let rotY: Float = bankSign * 0.09 * arc
         let alpha: Float = hasAnatomy ? 1 : (1 - Self.window(progress, 0.22, 0.62))
-        let scale: Float = hasAnatomy ? 1 : SwiftalSharedComponents.lerp(1, 0.68, Self.window(progress, 0.18, 0.65))
         return Transform3D(
             translation: SIMD3(dx, dy, zLift),
             rotationEuler: SIMD3(rotX, rotY, 0),
-            scale: SIMD3(scale, scale, 1),
+            scale: .one,
             anchor: SIMD3(boardDestination.midX / panelSize.width,
                           boardDestination.midY / panelSize.height, 0),
             opacity: alpha
@@ -367,7 +352,7 @@ struct HistoryTransformerPose: Equatable, Sendable {
         return Transform3D(translation: offset, rotationEuler: euler, anchor: anchor)
     }
 
-    // MARK: - Rack Spine, Left Strip Venetian Blind, Drums & Dial
+    // MARK: - Rack Spine, Left Strip Venetian Blind & Dial
 
     var spineReach: Float { 1 - leftRackCompress }
 
@@ -388,18 +373,6 @@ struct HistoryTransformerPose: Equatable, Sendable {
 
     var stripSlatProgress: Float { 1 - leftBlindCompress }
     var stripDialProgress: Float { 1 - Self.detent(Self.window(collapseTime, 0.24, 0.50)) }
-
-    var drumTumble: Float {
-        Self.detent(Self.window(collapseTime, 0.16, 0.56))
-    }
-
-    var registerColumns: SIMD3<Float> {
-        SIMD3(
-            1 - Self.detent(Self.window(collapseTime, 0.26, 0.44)),
-            1 - Self.detent(Self.window(collapseTime, 0.30, 0.48)),
-            1 - Self.detent(Self.window(collapseTime, 0.34, 0.52))
-        )
-    }
 
     var settingsDialAngle: Float {
         Self.detent(Self.window(collapseTime, 0.12, 0.44)) * 3.0 * .pi
@@ -422,6 +395,13 @@ struct HistoryTransformerPose: Equatable, Sendable {
             // S2: Full ~86° armored inspection hatch flip on its edge bronze knuckle-hinge pin.
             return (dx: 0, dz: 6.5 * open, rotX: pitchSign * 1.48 * open, rotY: 0)
         }
+    }
+
+    /// A two-stop hinge keeps the lettering facing the viewer until its guide
+    /// approaches the stack. Close the last arc before the lateral slide starts.
+    private func readingPitch(_ shell: Float, latch: Float) -> Float {
+        let tilt = variant.shellStyle == .hingedFlap ? min(0.52, abs(shell)) : abs(shell)
+        return -SwiftalSharedComponents.lerp(tilt, 1.48, latch)
     }
 
     /// Strict v2 invariant builder: EVERY rigid sub-assembly ALWAYS maintains `scale == .one`
@@ -464,13 +444,16 @@ struct HistoryTransformerPose: Equatable, Sendable {
         let dxBoard = (boardFrame.midX - boardDestination.midX) * coreIngest
 
         let tierZ: Float = index == 1 ? 0 : (index == 0 ? -3.0 : -6.0)
-        let zStack = tierZ * upperKeyFold
-        let zIngest = SwiftalSharedComponents.lerp(shell.dz + zStack, -48 + tierZ * 0.5, coreIngest)
-        let rotX = SwiftalSharedComponents.lerp(shell.rotX, 1.48, coreIngest)
+        // Retract along the normal of each tipped key before closing the screw.
+        // Reversing the pitch inside the stack sweeps a key through its neighbours.
+        let guide = tierZ * Self.window(collapseTime, 0.24, 0.33)
+        let zIngest = SwiftalSharedComponents.lerp(shell.dz, -48, coreIngest)
+        let rotX = readingPitch(shell.rotX, latch: Self.window(collapseTime, 0.21, 0.32))
         let rotY = shell.rotY * (1 - upperKeyFold)
 
         return rigidTransform(
-            translation: SIMD3(dxFold + dxBoard + shell.dx * (1 - upperKeyFold), dyCrown + dyIngest, zIngest),
+            translation: SIMD3(dxFold + dxBoard + shell.dx * (1 - upperKeyFold), dyCrown + dyIngest - sin(rotX) * guide,
+                               zIngest + cos(rotX) * guide),
             rotationEuler: SIMD3(rotX, rotY, 0),
             anchor: anchor
         )
@@ -494,7 +477,7 @@ struct HistoryTransformerPose: Equatable, Sendable {
         let dyIngest = (boardFrame.midY - (boardDestination.y + 8)) * coreIngest
 
         let z = SwiftalSharedComponents.lerp(shell.dz - 4.0 * upperTitleDrop, -51, coreIngest)
-        let rotX = SwiftalSharedComponents.lerp(shell.rotX, 1.48, coreIngest)
+        let rotX = SwiftalSharedComponents.lerp(shell.rotX, -1.48, coreIngest)
         // Edge-on vertical hinge fold runs during `upperTitleDrop` BEFORE shifting onto `boardDestination.midX`,
         // keeping the 266pt rigid nameplate strictly inside panel bounds at `scale == 1.0`.
         let rotY = SwiftalSharedComponents.lerp(shell.rotY, 1.48, upperTitleDrop)
@@ -536,7 +519,7 @@ struct HistoryTransformerPose: Equatable, Sendable {
         let dyIngest = (boardFrame.midY - boardDestination.y) * coreIngest
         let dxBoard = (boardFrame.midX - boardDestination.midX) * coreIngest
         let z = SwiftalSharedComponents.lerp(shell.dz - 2.0 * upperCrownDrop, -47, coreIngest)
-        let rotX = SwiftalSharedComponents.lerp(shell.rotX, 1.48, coreIngest)
+        let rotX = readingPitch(shell.rotX, latch: Self.window(collapseTime, 0.35, 0.46))
 
         return rigidTransform(
             translation: SIMD3(dxBoard + shell.dx * (1 - upperCrownDrop), dyDock + dyIngest, z),
@@ -580,7 +563,8 @@ struct HistoryTransformerPose: Equatable, Sendable {
         stagger: Float,
         slideSign: Float,
         horizontalNestOffset: Float = 0,
-        horizontalNestProgress: Float = 0
+        horizontalNestProgress: Float = 0,
+        recess: Float = 0
     ) -> Transform3D {
         let anchor = SIMD3(restX / panelSize.width, hingeY / panelSize.height, 0)
         let shell = outerShellPose(stagger: stagger, slideSign: slideSign, pitchSign: -1)
@@ -598,11 +582,23 @@ struct HistoryTransformerPose: Equatable, Sendable {
         // Once caught into the telescoping stack, flatten shutter lateral offset and step cleanly in -Z (`-2.4pt/tier`).
         let tierZ = -2.4 * Float(rank) * caughtFrac
         let z = SwiftalSharedComponents.lerp(shell.dz + tierZ, -50 - Float(rank) * 0.4, coreIngest)
-        let rotX = SwiftalSharedComponents.lerp(shell.rotX, -1.48, coreIngest)
-        let rotY = shell.rotY * (1 - caughtFrac)
+        let approach = Self.window(restY - lowerStackFloorY, -70, -18)
+        let latch: Float
+        switch rank {
+        case 9: latch = Self.window(collapseTime, 0.14, 0.21)
+        case 1: latch = Self.window(collapseTime, 0.38, 0.48)
+        default: latch = max(approach, horizontalNestProgress)
+        }
+        let rotX = readingPitch(shell.rotX, latch: latch)
+        let align = rank == 9 ? Self.window(collapseTime, 0.14, 0.22)
+            : rank == 1 ? Self.window(collapseTime, 0.40, 0.50) : 0
+        let rotY = shell.rotY * (1 - caughtFrac) * (1 - align)
 
+        // The outer keys slide behind each other on separate guides. Recess
+        // along the local normal *before* the lateral slide begins.
         return rigidTransform(
-            translation: SIMD3(dxNest + dxBoard + shell.dx * (1 - caughtFrac), dyStack + dyIngest, z),
+            translation: SIMD3(dxNest + dxBoard + shell.dx * (1 - caughtFrac),
+                               dyStack + dyIngest + sin(rotX) * recess, z - cos(rotX) * recess),
             rotationEuler: SIMD3(rotX, rotY, 0),
             anchor: anchor
         )
@@ -626,7 +622,7 @@ struct HistoryTransformerPose: Equatable, Sendable {
 
     /// Span Keys (`0: 15분`, `1: 60분`, `2: 현재 보기`, rank 1).
     func spanKeyTransform(index: Int) -> Transform3D {
-        let xFrac: Float = index == 0 ? 0.16 : (index == 1 ? 0.50 : 0.84)
+        let xFrac: Float = index == 0 ? 0.145 : (index == 1 ? 0.435 : 0.79)
         let restX = boardDestination.x + boardDestination.width * xFrac
         let nestP = Self.detent(Self.window(collapseTime, 0.50, 0.64))
         let nestDX = index == 1 ? 0 : (boardDestination.midX - restX) * 0.55
@@ -634,7 +630,8 @@ struct HistoryTransformerPose: Equatable, Sendable {
             restX: restX, restY: spanRestY, hingeY: pressTop + HistorySheet.row,
             rank: 1, stagger: 0.035 + Float(index) * 0.008,
             slideSign: index == 0 ? -0.6 : (index == 2 ? 0.6 : 0),
-            horizontalNestOffset: nestDX, horizontalNestProgress: nestP
+            horizontalNestOffset: nestDX, horizontalNestProgress: nestP,
+            recess: (index == 1 ? 0 : index == 0 ? 3 : 6) * Self.window(collapseTime, 0.38, 0.49)
         )
     }
 
@@ -643,23 +640,20 @@ struct HistoryTransformerPose: Equatable, Sendable {
     /// Individual Readout Row (`0..<7`, ranks `2...8`):
     /// Row 6 is caught FIRST at the bottom and slides behind Row 5, then `{6+5}` behind Row 4, ...,
     /// all the way up behind Row 0 into a single nested brass drawer cassette!
-    func recordRowTransform(rowIndex: Int, engineTop: Float, readingHeight: Float) -> (transform: Transform3D, flapLag: Float) {
+    func recordRowTransform(rowIndex: Int) -> Transform3D {
         let restY = recordRowRestY(rowIndex)
         let hingeY = restY - 11
         let restX = boardDestination.x + boardDestination.width * 0.38
         let stagger: Float = 0.006 + Float(6 - rowIndex) * 0.004
-        let xf = lowerTelescopingTransform(
+        return lowerTelescopingTransform(
             restX: restX, restY: restY, hingeY: hingeY,
             rank: rowIndex + 2, stagger: stagger,
             slideSign: rowIndex.isMultiple(of: 2) ? -0.7 : 0.7
         )
-        let rowStackFrac = min(1, max(0, (restY - min(restY, lowerStackFloorY)) / 42))
-        let flapLag = max(shellOpen * 0.35, rowStackFrac)
-        return (xf, flapLag)
     }
 
     var engineWingTransform: Transform3D {
-        recordRowTransform(rowIndex: 2, engineTop: engineTop, readingHeight: readingH).transform
+        recordRowTransform(rowIndex: 2)
     }
 
     /// 3-Column Brass Decimal Drum Cage:
@@ -668,18 +662,19 @@ struct HistoryTransformerPose: Equatable, Sendable {
     func differenceCageTransform(engineTop: Float, readingHeight: Float) -> Transform3D {
         let restX = boardDestination.x + boardDestination.width * 0.78
         let restY = engineTop + readingHeight * 0.467
-        let horizontalSlide = Self.detent(Self.window(collapseTime, 0.28, 0.46))
+        let horizontalSlide = Self.detent(Self.window(collapseTime, 0.44, 0.54))
         let nestDX = boardDestination.midX - restX
         return lowerTelescopingTransform(
-            restX: restX, restY: restY, hingeY: engineTop + readingHeight * 0.24,
+            restX: restX, restY: restY, hingeY: restY,
             rank: 5, stagger: 0.04, slideSign: 0.7,
-            horizontalNestOffset: nestDX, horizontalNestProgress: horizontalSlide
+            horizontalNestOffset: nestDX, horizontalNestProgress: horizontalSlide,
+            recess: 21 * Self.window(collapseTime, 0.24, 0.40)
         )
     }
 
     /// Bottom Footer Lock Keys (`0: left peak`, `1: right critical`, rank 9 — VERY FIRST outer rim to fold up!).
     func footerKeyTransform(index: Int) -> Transform3D {
-        let xFrac: Float = index == 0 ? 0.25 : 0.75
+        let xFrac: Float = index == 0 ? 0.225 : 0.725
         let restX = boardDestination.x + boardDestination.width * xFrac
         let nestP = Self.detent(Self.window(collapseTime, 0.22, 0.34))
         let nestDX = (boardDestination.midX - restX) * 0.65
@@ -687,7 +682,8 @@ struct HistoryTransformerPose: Equatable, Sendable {
             restX: restX, restY: footerRestY, hingeY: engineTop + readingH,
             rank: 9, stagger: 0.008 + Float(index) * 0.008,
             slideSign: index == 0 ? -0.6 : 0.6,
-            horizontalNestOffset: nestDX, horizontalNestProgress: nestP
+            horizontalNestOffset: nestDX, horizontalNestProgress: nestP,
+            recess: index == 0 ? 0 : 3 * Self.window(collapseTime, 0.14, 0.22)
         )
     }
 
@@ -697,10 +693,12 @@ struct HistoryTransformerPose: Equatable, Sendable {
     var activityWingTransform: Transform3D {
         let anchor = SIMD3(boardDestination.midX / panelSize.width, HistorySheet.head / panelSize.height, 0)
         let fold = Self.detent(Self.window(collapseTime, 0.14, 0.76))
-        let dy = (boardFrame.midY - (HistorySheet.head + pageHeight * 0.5)) * coreIngest
+        let pitch: Float = -1.48 * fold
+        let projectedMiddle = HistorySheet.head + pageHeight * 0.5 * cos(pitch)
+        let dy = (boardFrame.midY - projectedMiddle) * coreIngest
         return rigidTransform(
             translation: SIMD3((boardFrame.midX - boardDestination.midX) * coreIngest, dy, -50 * coreIngest),
-            rotationEuler: SIMD3(-1.48 * fold, 0, 0),
+            rotationEuler: SIMD3(pitch, 0, 0),
             anchor: anchor
         )
     }
@@ -720,21 +718,23 @@ struct HistoryTransformerView: SwiftalView {
         L10n.withLocale(state.language.rawValue) {
             HistoryRenderMode.$increaseContrast.withValue(state.theme.options.increaseContrast) {
                 HistoryRenderMode.$flat3D.withValue(true) {
-                    HistoryRenderMode.$drumTumble.withValue(pose.drumTumble) {
-                        HistoryRenderMode.$registerColumns.withValue(pose.registerColumns) {
-                            stage
-                        }
-                    }
+                    stage
                 }
             }
         }
     }
 
     private func mountedPart<V: SwiftalView>(_ id: String, transform: Transform3D, top: Float, leading: Float,
-                                             full: Size2D, content: V) -> AnySwiftalView {
+                                             full: Size2D, backing: AnySwiftalView? = nil, content: V) -> AnySwiftalView {
         AnySwiftalView(
             Surface3D(id: id, transform: transform) {
                 ZStack(alignment: .topLeading) {
+                    if let backing {
+                        // Local depth follows the plate normal through the complete hinge arc.
+                        Surface3D(id: id + ".drive", transform: Transform3D(translation: SIMD3(0, 0, -0.25), interactive: false)) {
+                            backing
+                        }.frame(width: full.width, height: full.height)
+                    }
                     content.padding(EdgeInsets(top: top, leading: leading))
                 }.frame(width: full.width, height: full.height, alignment: .topLeading)
             }.frame(width: full.width, height: full.height, alignment: .topLeading)
@@ -744,14 +744,18 @@ struct HistoryTransformerView: SwiftalView {
     private var stage: AnySwiftalView {
         let full = pose.panelSize
         let camera = Camera3D.standard2D(viewport: full, fovDegrees: 32)
-        let page = max(618, full.height - HistorySheet.head - 14)
+        let page = HistorySheet.pageHeight(full.height)
         let readingH = HistorySheet.readingHeight(page)
         let plot = state.history.map { panel.makeHistoryPlot($0) }
         let board = boardCarriage()
+        let machinery = HistoryMachinery(panel: state, plot: plot)
         let inset = Float(S.panelInset)
         let keyW = state.contentWidth / 3
         let pressTop = HistorySheet.stageTop + HistorySheet.stageHeight
         let engineTop = pressTop + 2 * HistorySheet.row
+        func register(_ mount: HistoryMachinery.RegisterMount) -> AnySwiftalView {
+            AnySwiftalView(machinery.mounted(size: full, mount: mount))
+        }
 
         // Pre-build all dynamic sub-assemblies synchronously while task-locals are active.
         let modeViews: [AnySwiftalView] = (!state.showSettingsSheet && plot != nil && pose.outerCassettesMounted) ? (0..<3).map { idx in
@@ -769,15 +773,13 @@ struct HistoryTransformerView: SwiftalView {
                 let key = panel.historySpanKeyPart(plot, index: idx)
                 return mountedPart("his.xf.span.\(idx)", transform: pose.spanKeyTransform(index: idx),
                                    top: pressTop + HistorySheet.row, leading: pose.boardDestination.x + key.x,
-                                   full: full, content: key.view)
+                                   full: full, backing: register(.span(idx)), content: key.view)
             }
             rowViews = (0..<7).map { rowIdx in
-                let rowMotion = pose.recordRowTransform(rowIndex: rowIdx, engineTop: engineTop, readingHeight: readingH)
-                let content = HistoryRenderMode.$flapTumble.withValue(rowMotion.flapLag) {
-                    panel.historyRecordRowPart(plot, rowIndex: rowIdx, height: readingH)
-                }
-                return mountedPart("his.xf.row.\(rowIdx)", transform: rowMotion.transform,
-                                   top: engineTop, leading: pose.boardDestination.x, full: full, content: content)
+                let content = panel.historyRecordRowPart(plot, rowIndex: rowIdx, height: readingH)
+                return mountedPart("his.xf.row.\(rowIdx)", transform: pose.recordRowTransform(rowIndex: rowIdx),
+                                   top: engineTop, leading: pose.boardDestination.x, full: full,
+                                   backing: register(.record(rowIdx)), content: content)
             }
             cageView = panel.historyDifferenceCagePart(plot, height: readingH).map { cage in
                 mountedPart("his.xf.cage",
@@ -788,7 +790,7 @@ struct HistoryTransformerView: SwiftalView {
                 let key = panel.historyFooterKeyPart(plot, index: idx)
                 return mountedPart("his.xf.footer.\(idx)", transform: pose.footerKeyTransform(index: idx),
                                    top: engineTop + readingH, leading: pose.boardDestination.x + key.x,
-                                   full: full, content: key.view)
+                                   full: full, backing: register(.footer(idx)), content: key.view)
             }
         } else {
             spanViews = []
@@ -812,7 +814,8 @@ struct HistoryTransformerView: SwiftalView {
         if !state.showSettingsSheet && pose.outerCassettesMounted {
             let nameplate = panel.historyNameplatePart
             nameplateView = mountedPart("his.xf.wing.title", transform: pose.titleWingTransform,
-                                        top: 0, leading: inset, full: full, content: nameplate.view)
+                                        top: 0, leading: inset, full: full,
+                                        backing: AnySwiftalView(machinery.crown.mounted(size: full)), content: nameplate.view)
             dialView = mountedPart("his.xf.dial.settings", transform: pose.settingsDialTransform,
                                    top: 0, leading: inset + nameplate.width, full: full,
                                    content: panel.historySettingsDialPart(angle: pose.settingsDialAngle))
@@ -829,16 +832,20 @@ struct HistoryTransformerView: SwiftalView {
             altSheetView = nil; stampView = nil; pressMechView = nil; pressPlateView = nil
         } else if state.showSettingsSheet {
             altSheetView = mountedPart("his.xf.wing.settings", transform: pose.activityWingTransform,
-                                       top: 0, leading: 0, full: full, content: panel.historySettingsWing)
+                                       top: 0, leading: 0, full: full,
+                                       backing: AnySwiftalView(machinery.mounted(size: full, includeCrown: true)),
+                                       content: panel.historySettingsWing)
             stampView = nil; pressMechView = nil; pressPlateView = nil
         } else if let plot, plot.isActivity {
             altSheetView = mountedPart("his.xf.wing.activity", transform: pose.activityWingTransform,
                                        top: HistorySheet.head, leading: pose.boardDestination.x, full: full,
+                                       backing: AnySwiftalView(machinery.mounted(size: full)),
                                        content: panel.historyActivityWing(plot, height: page))
             stampView = nil; pressMechView = nil; pressPlateView = nil
         } else if state.memoryPanel != .closed {
             altSheetView = mountedPart("his.xf.wing.memory", transform: pose.activityWingTransform,
-                                       top: HistorySheet.head, leading: inset, full: full, content: panel.historyMemoryWing)
+                                       top: HistorySheet.head, leading: inset, full: full,
+                                       backing: AnySwiftalView(machinery.mounted(size: full)), content: panel.historyMemoryWing)
             stampView = nil; pressMechView = nil; pressPlateView = nil
         } else {
             altSheetView = nil
@@ -904,11 +911,6 @@ struct HistoryTransformerView: SwiftalView {
             externalDevices: state.data.screen.externalDevices,
             ice: state.data.screen.iceShield
         )
-        let trainScale = pose.gearTrainScale
-        let trainTransform = Transform3D(
-            scale: SIMD3(trainScale, trainScale, 1),
-            anchor: SIMD3(0.5, 0.5, 0)
-        )
         return Surface3D(id: "his.xf.carriage", transform: pose.carriageTransform) {
             ZStack(alignment: .topLeading) {
                 ZStack(alignment: .topLeading) {
@@ -927,9 +929,13 @@ struct HistoryTransformerView: SwiftalView {
                             return m
                         }.frame(width: boardSize.width, height: boardSize.height, alignment: .topLeading)
                     }
-                    Surface3D(id: "his.xf.train.mount", transform: trainTransform) {
+                    HistoryGearTrain.rim(size: boardSize, instruments: schematic.readings.instruments, options: schematic.options)
+                    Surface3D(id: "his.xf.train.mount", transform: .identity) {
                         HistoryGearTrain(
-                            size: boardSize, reduced: true, compact: false,
+                            size: boardSize, reduced: true, rest: .lifted,
+                            footprints: schematic.historyFootprints(in: boardSize),
+                            contrast: state.theme.options.increaseContrast, compact: false,
+                            includesRim: false,
                             works: pose.works, idPrefix: "his.xf.gear.",
                             torqueTeeth: pose.torqueTeeth,
                             clutchShift: pose.clutchShift
@@ -1017,7 +1023,7 @@ private struct HistoryRevealedChassis: SwiftalView {
         let shellReveal = pose.shellOpen
 
         let record = HistorySheet.readingTop + HistorySheet.head
-        let height = HistorySheet.readingHeight(max(618, h - 102))
+        let height = HistorySheet.readingHeight(HistorySheet.pageHeight(h))
         let middle = HistorySheet.stageTop + HistorySheet.stageHeight / 2
         let boardUnit = HistoryGearTrain.unit(in: Size2D(width: w - pose.rackTargetX - 6 - pose.inset, height: HistorySheet.stageHeight))
         let span = boardUnit * HistoryGearTrain.bearingY

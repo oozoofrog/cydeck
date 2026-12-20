@@ -52,7 +52,14 @@ enum L10n: Sendable {
     }
 
     @TaskLocal private static var override: Language?
+    #if CYDECK_PREVIEW
+    // An unbundled preview has no main-bundle list of supported languages.
+    private static let system = Language(Bundle.preferredLocalizations(
+        from: Language.allCases.map(\.rawValue), forPreferences: Locale.preferredLanguages
+    ).first ?? "en")
+    #else
     private static let system = Language(Bundle.preferredLocalizations(from: Language.allCases.map(\.rawValue)).first ?? "en")
+    #endif
     static var language: Language { override ?? system }
     static var locale: Locale { language.locale }
 

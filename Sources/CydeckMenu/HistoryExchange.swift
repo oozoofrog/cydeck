@@ -28,7 +28,7 @@ struct HistoryExchange: SwiftalView {
     let language: L10n.Language
     let install: @Sendable () -> Void
 
-    private var pose: HistoryPlacement { .init(notice, compact: compact, size: size) }
+    private var pose: HistoryPlacement { .init(notice, compact: compact, size: size, board: schematic.layout.historyBoard) }
 
     var body: some SwiftalView {
         L10n.withLocale(language.rawValue) {
@@ -38,6 +38,12 @@ struct HistoryExchange: SwiftalView {
         }
     }
 
+    private var serviceTools: HistoryMachinery {
+        var signals = schematic.readings.instruments
+        signals.travel = Float(notice.transferPercent)/100
+        return HistoryMachinery(.service, signals, contrast: schematic.options.increaseContrast)
+    }
+
     private var instrument: AnySwiftalView {
         let p = pose
         let mode: String
@@ -45,7 +51,7 @@ struct HistoryExchange: SwiftalView {
         else if schematic.options.reduceMotion { mode = "still" }
         else { mode = p.paused ? "paused" : p.stage.rawValue }
         let stage = p.boardSize
-        let offset = EdgeInsets(top: p.center.y - stage.height/2, leading: p.center.x - stage.width/2)
+        let offset = EdgeInsets(top: p.boardCenter.y - stage.height/2, leading: p.boardCenter.x - stage.width/2)
         var camera = Camera3D.standard2D(viewport: size)
         camera.orthographic = true
         let title = notice.canInstall ? L10n.text("update.installAction") : notice.phase.title
@@ -60,7 +66,10 @@ struct HistoryExchange: SwiftalView {
         return AnySwiftalView(Viewport3D(id: "his.exchange." + mode, camera: camera, depthBuffer: .automatic) {
             Surface3D(id: "his.instrument", transform: Transform3D(opacity: notice.isPrimingHistory ? 0 : 1)) {
                 ZStack(alignment: .topLeading) {
-                    Surface3D(id: "his.sheet", transform: Transform3D(translation: SIMD3(0,0,-60))) {
+                    Surface3D(id: "his.service.shafts", transform: Transform3D(translation: SIMD3(0,0,-94), interactive: false)) {
+                        serviceTools.mounted(size: size)
+                    }.frame(width: size.width, height: size.height)
+                    Surface3D(id: "his.sheet", transform: Transform3D(translation: SIMD3(0,0,compact ? 8 : -60))) {
                         HistoryCounter(id:"update",size:size,exposed:!compact) { out in
                             let bounds = out.bounds
                             L10n.withLocale(language.rawValue) { drawing(&out, bounds, label) }
@@ -68,7 +77,9 @@ struct HistoryExchange: SwiftalView {
                     }
                     .accessibility(identifier: "update.status", label: summary, role: .staticText)
                     if compact {
-                        HistoryGearTrain(size: stage, compact: true).padding(offset)
+                        HistoryGearTrain(size: stage, reduced: schematic.options.still, pace: schematic.options.historyPace,
+                                         contrast: schematic.options.increaseContrast, compact: true,
+                                         instruments: schematic.readings.instruments).padding(offset)
                         HistoryServiceBayRails(pose: p, contrast: schematic.options.increaseContrast)
                         HistoryParts(scene: schematic, size: stage, exchange: p).padding(offset)
                     } else {
@@ -105,14 +116,15 @@ struct HistoryExchange: SwiftalView {
         }.frame(width: size.width, height: size.height))
     }
 
-    // Both planes leave the same seats as the live board. Only the train
-    // magnifies, so the readouts stay legible at the edges of their travel.
+    // The train and readouts travel together at their installed scale.
     private func carriage(_ p: HistoryPlacement) -> some SwiftalView {
         let stage = p.boardSize
         let origin = EdgeInsets(top: p.home.y-stage.height/2, leading: p.home.x-stage.width/2)
         return ZStack(alignment: .topLeading) {
             Surface3D(id: "his.update.carriage.train.mount", transform: p.carriage(gears: true)) {
-                HistoryGearTrain(size: stage, railSpan: p.stage == .inherit ? stage.width - 12 : size.width - 42, railScale: 1)
+                HistoryGearTrain(size: stage, railSpan: p.stage == .inherit ? stage.width - 12 : size.width - 42, railScale: 1,
+                                 reduced: schematic.options.still, pace: schematic.options.historyPace,
+                                 contrast: schematic.options.increaseContrast, instruments: schematic.readings.instruments)
             }.frame(width: stage.width, height: stage.height)
             Surface3D(id: "his.update.carriage.board.mount", transform: p.carriage(gears: false)) {
                 HistoryParts(scene: schematic, size: stage, exchange: p)
@@ -158,7 +170,7 @@ struct HistoryExchange: SwiftalView {
                 let x = left + Float(i)*pitch
                 let frame = Rect2D(x: x, y: base + 40 + (depressed ? 2 : 0), width: pitch - 2, height: 24)
                 HistoryChassis.key(&out, frame, depressed: depressed)
-                let labelColor = active ? HistoryMechanism.ivory : passed ? Paper.teal : Paper.detail
+                let labelColor = active ? HistoryMechanism.ivory : passed ? RGB(hex: 0x94E0BF).rgba : Paper.ink
                 text(check.name, frame, 10, labelColor, .center)
             }
             if let digest = notice.release?.digest, digest.hasPrefix("sha256:") {
@@ -168,7 +180,8 @@ struct HistoryExchange: SwiftalView {
         let y = compact ? f.maxY - 24 : f.maxY - 54
         let caption = compact ? box(y,21) : box(y,32)
         if compact { out.chamferRect(caption, cut: 3, fill: ink) }
-        let status = notice.inspection.map { title + " · " + $0.name } ?? title
+        var status = notice.inspection.map { title + " · " + $0.name } ?? title
+        if compact, let version = notice.release?.version { status += " · " + version }
         text(status, caption, compact ? 11 : 14, compact ? (notice.canInstall ? HistoryMechanism.ivory : Paper.paper) : accent, .center)
         let track = box(compact ? y-4 : f.maxY-130, 3)
         out.roundedRect(track, fill: rule)
@@ -176,7 +189,7 @@ struct HistoryExchange: SwiftalView {
             out.roundedRect(Rect2D(x: left, y: track.y, width: width*Float(notice.transferPercent)/100, height: 3), fill: accent)
         }
         let r = p.radius
-        guard p.spread > 0.12 else { return }
+        guard !compact && p.spread > 0.12 else { return }
         for i in 0..<60 {
             let angle = Float(i)*Float.pi/30
             let v = SIMD2(cos(angle),sin(angle))
@@ -294,6 +307,7 @@ private struct HistoryCartridge: SwiftalView {
                         }
                         Surface3D(id: "his.update.engraving", transform: Transform3D(translation: SIMD3(0,0,7))) {
                             Canvas(size: size) { _, out in
+                                guard !pose.compact else { return }
                                 let gold = HistoryMechanism.ivory
                                 let text = Rect2D(x: c.x-r*0.48, y: c.y-9, width: r*0.96, height: 18)
                                 out.sheetText(version, text, FontSpec(size: r*0.21, weight: .bold, monospacedDigits: true),

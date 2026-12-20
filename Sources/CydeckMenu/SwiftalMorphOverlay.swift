@@ -293,9 +293,9 @@ private struct UpdateFlight: SwiftalView {
                     .padding(EdgeInsets(top: clip.y, leading: clip.x))
             }
             if let pose = state.updatePose, let notice = state.update, let phase = notice.artworkPhase,
-               let echo = UpdateEcho(phase, reduceMotion: state.theme.options.reduceMotion, transit: notice.transit) {
+               let echo = UpdateEcho(phase, reduceMotion: state.theme.options.still, transit: notice.transit) {
                 UpdateArtwork(echo: echo, pose: pose.moved(x: -clip.x, y: -clip.y), size: clip.size,
-                              animated: true, gain: state.theme.options.gutterEffects ? 1 : 0,
+                              animated: !state.theme.options.still, gain: state.theme.options.gutterEffects ? 1 : 0,
                               pulse: notice.assemblyStart)
                     .clipped()
                     .padding(EdgeInsets(top: clip.y, leading: clip.x))

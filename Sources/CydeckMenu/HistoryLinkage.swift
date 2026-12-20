@@ -69,10 +69,12 @@ struct HistoryLinkage: SwiftalView {
             scale: .one,
             anchor: pivot(elbow)
         )
-        let key = c + pinion * (r / hypot(pinion.x, pinion.y))
-        let stroke: Float = closing ? -0.16 : seated ? 0 : 0.37
+        // The latch hinges are on the diagonal of the cartridge. A variable
+        // gear branch angle would swing a jaw across an adjacent instrument.
+        let key = c + side * (r / Float(2).squareRoot())
+        let stroke: Float = closing ? -0.16 : seated ? 0 : 0.10
         let travel = side * (stroke * r)
-        let pawlZ: Float = folded ? -44 : (pose.emergence > 0 ? (seated ? 34 : 12) : -32)
+        let pawlZ: Float = folded ? -44 : (seated ? 34 : -32)
         let latch = Transform3D(
             translation: SIMD3(travel.x, travel.y, pawlZ),
             rotationEuler: SIMD3(0, seated ? 0 : x * 1.38, seated ? 0 : turn * 0.61),

@@ -9,6 +9,7 @@ import simd
 struct HistoryCase: SwiftalView {
     let size: Size2D
     let reduced: Bool
+    var pace = LoadPace.nominal
     var exchange = false
     var auxiliary = false
     var works: HistoryWorksPlan = .current
@@ -31,13 +32,13 @@ struct HistoryCase: SwiftalView {
 
     var body: some SwiftalView {
         let w = size.width, h = size.height
-        let x = auxiliary ? Float(S.panelInset) - 8 : Float(S.panelInset) + HistorySheet.stripWidth(w - 2 * Float(S.panelInset)) + HistorySheet.gutter / 2
+        let x = auxiliary ? 12 : Float(S.panelInset) + HistorySheet.stripWidth(w - 2 * Float(S.panelInset)) + HistorySheet.gutter / 2
         let axis = x - Self.radius
         let unit = HistoryGearTrain.unit(in: Size2D(width: w - x - 6 - Float(S.panelInset), height: HistorySheet.stageHeight))
         let middle = HistorySheet.stageTop + HistorySheet.stageHeight / 2
         let span = unit * HistoryGearTrain.bearingY
         let record = HistorySheet.readingTop + HistorySheet.head
-        let height = HistorySheet.readingHeight(max(618, h - 102))
+        let height = HistorySheet.readingHeight(HistorySheet.pageHeight(h))
         let start: Float = exchange ? 109 : 22
         let bottom = exchange ? h - 161 : h - 19
         let lo = Int(ceil((start - Self.firstTooth) / Self.pitch))
@@ -48,22 +49,31 @@ struct HistoryCase: SwiftalView {
                record + height * 0.338, record + height * 0.492, record + height * 0.655, record + height * 0.786, record + height * 0.908,
                record + height + 16].filter { $0 < bottom - 4 }
         let stations = works.rackStations(ys: rawStations, exchange: exchange, auxiliary: auxiliary, width: w)
-        return Surface3D(id: reduced ? "his.case.still" : "his.case.live",
-                         transform: Transform3D(translation: SIMD3(0, 0, exchange ? -86 : 0), interactive: false)) {
+        return Surface3D(id: HistoryPace.id("his.case.", reduced: reduced, pace: pace, live: "live"),
+                         transform: Transform3D(translation: SIMD3(0, 0, exchange ? -86 : -8), interactive: false)) {
             ZStack(alignment: .topLeading) {
                 Canvas(size: size) { f, out in
                     func point(_ dx: Float, _ y: Float) -> Point2D { .init(x: f.x + dx, y: f.y + y) }
-                    HistoryChassis.rod(&out, point(axis - 1, start), point(axis - 1, bottom), gauge: 3)
-                    HistoryChassis.rod(&out, point(x + 3, start), point(x + 3, bottom), gauge: 1.8)
+                    // Bolted Heavy Industrial cast-iron vertical spine I-beam & cross-girders
+                    // physically uniting the strip-chart recorder, hardware board, and lower engine.
+                    HistoryFoundry.girder(&out, point(axis - 1, start), point(axis - 1, bottom), width: 5.2)
+                    HistoryFoundry.girder(&out, point(x + 3, start), point(x + 3, bottom), width: 2.6)
                     if !exchange {
-                        HistoryChassis.rod(&out, point(axis - 1, 22), point(w - 29, 22), gauge: 3)
+                        HistoryFoundry.girder(&out, point(axis - 1, 22), point(w - 29, 22), width: 4.4)
+                        HistoryFoundry.rivet(&out, at: point(w - 29, 22), radius: 2.6, cap: HistoryFoundry.copper)
                         if !auxiliary {
+                            // Left & right vertical structural tie-bars framing the open skeleton.
+                            HistoryFoundry.girder(&out, point(12, 66), point(12, h - 32), width: 3.4)
+                            HistoryFoundry.girder(&out, point(w - 14, 66), point(w - 14, h - 32), width: 3.4)
                             for y: Float in [66, 101, 404, h - 32] {
-                                HistoryChassis.rod(&out, point(23, y), point(w - 32, y), gauge: 2.6)
+                                HistoryFoundry.girder(&out, point(12, y), point(w - 14, y), width: 3.6)
+                                HistoryFoundry.rivet(&out, at: point(12, y), radius: 2.4, cap: HistoryFoundry.brass)
+                                HistoryFoundry.rivet(&out, at: point(axis - 1, y), radius: 2.6, cap: HistoryFoundry.copper)
+                                HistoryFoundry.rivet(&out, at: point(w - 14, y), radius: 2.4, cap: HistoryFoundry.brass)
                             }
                         }
                     }
-                    HistoryChassis.journal(&out, point(axis - 1, start), 4)
+                    HistoryChassis.journal(&out, point(axis - 1, start), 4.2)
                     for station in stations {
                         let px = axis + Self.unit * Float(station.teeth)
                         let p = point(px, station.y)
@@ -195,19 +205,28 @@ struct HistoryCase: SwiftalView {
 }
 
 extension HistoryChassis {
-    static let iron = RGB(hex: 0x182427).rgba
-    static let patina = RGB(hex: 0x314440).rgba
-    static let copper = RGB(hex: 0x975634).rgba
-    static let tarnish = RGB(hex: 0x4B321E).rgba
-    static let shadow = RGB(hex: 0x0E1718).rgba
-    static let vellum = RGB(hex: 0xE4D0A9).rgba
+    static let iron = HistoryFoundry.sootCharcoal
+    static let patina = HistoryFoundry.castIron
+    static let copper = HistoryFoundry.copper
+    static let tarnish = HistoryFoundry.walnut
+    static let shadow = HistoryFoundry.rivetShadow
+    static let vellum = HistoryFoundry.parchment
 
     static func key(_ out: inout PrimitiveEmitter, _ f: Rect2D, depressed: Bool) {
         let b = f.expanded(-1)
-        out.chamferRect(b, cut: 4, fill: tarnish)
-        out.chamferRect(b.expanded(-1), cut: 3.5, fill: depressed ? copper : HistoryMechanism.brass)
-        out.chamferRect(b.expanded(-2.3), cut: 3, fill: depressed ? iron : vellum)
-        out.line(from: Point2D(x: b.x + 5, y: b.y + 2), to: Point2D(x: b.maxX - 5, y: b.y + 2),
-                 color: depressed ? shadow : HistoryMechanism.ivory, width: 0.8, glow: 0)
+        HistoryFoundry.rivetedPlate(
+            &out, b, cut: 3.5,
+            fill: depressed ? HistoryFoundry.sootCharcoal : HistoryFoundry.parchment,
+            bevel: depressed ? HistoryFoundry.castIron : HistoryFoundry.walnut,
+            rim: depressed ? HistoryFoundry.amberWarm : HistoryFoundry.brass,
+            doubleHairline: b.height >= 26,
+            rivets: b.width >= 36 && b.height >= 22
+        )
+        if depressed {
+            // Gaslamp amber indicator pilot bar along the bottom lip of the engaged cast plate.
+            let barW = min(22, max(8, b.width * 0.28))
+            out.roundedRect(Rect2D(x: b.midX - barW / 2, y: b.maxY - 3.6, width: barW, height: 1.8),
+                            fill: HistoryFoundry.amber)
+        }
     }
 }

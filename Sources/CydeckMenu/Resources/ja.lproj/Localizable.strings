@@ -423,3 +423,8 @@
 "memory.relief.notificationTitle" = "メモリに余裕ができました";
 "memory.relief.notificationBody" = "macOSでメモリの状態が2回連続で正常と確認されました。";
 "memory.relief.idle" = "メモリ不足時に回復の通知を設定できます";
+
+/* Low Power Mode */
+"lowPower.badge" = "省電力";
+"lowPower.mode" = "低電力モード";
+"lowPower.load" = "負荷 %@";

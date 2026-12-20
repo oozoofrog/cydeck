@@ -220,6 +220,15 @@ final class SoftwareUpdate {
     private static let launchFlag = "--cydeck-update-ready"
     private static let ready = Notification.Name("com.oozoofrog.cydeck.updateReady")
     private static let release = Notification.Name("com.oozoofrog.cydeck.updateRelease")
+    private var effectiveDisplay: DisplayOptions {
+        var options = display()
+        if panel?.lowPower == true {
+            options.lowPower = true
+            options.load = .stasis
+        }
+        return options
+    }
+
     private var usesAltUpdates: Bool {
         (panel?.appearance ?? PanelAppearance.stored(in: defaults)).usesAltUpdates
     }
@@ -240,7 +249,7 @@ final class SoftwareUpdate {
         updateSound = UpdateSoundPlayer(settings: .shared, visible: { [weak panel] in
             guard let window = panel?.window else { return false }
             return window.isVisible && window.occlusionState.contains(.visible)
-        }, now: now)
+        }, now: now, display: { [weak self] in self?.effectiveDisplay ?? .current })
         panel.onUpdate = { [weak self] notice in self?.act(notice) }
         panel.onUpdateAppearanceChange = { [weak self] in
             guard let self else { return }
@@ -613,8 +622,8 @@ final class SoftwareUpdate {
 
     private var assemblyRemaining: Double {
         guard usesAltUpdates, let verifiedAt else { return 0 }
-        let options = display()
-        guard options.gutterEffects && !options.reduceMotion else { return 0 }
+        let options = effectiveDisplay
+        guard options.gutterEffects && !options.still else { return 0 }
         let start = motion?.origin ?? UpdateEcho.assemblyStart(signalAt: signalAt, verifiedAt: verifiedAt)
         return max(0, start + UpdateEcho.assemblyDuration - now())
     }
@@ -710,12 +719,13 @@ final class SoftwareUpdate {
         handoff = nil
         if !usesAltUpdates, let panel, let window = panel.window, window.isVisible {
             let size = Size2D(width: Float(window.frame.width), height: Float(window.frame.height))
-            let pose = HistoryPlacement(presented, compact: panel.deck.isCompact, size: size)
+            let pose = HistoryPlacement(presented, compact: panel.deck.isCompact, size: size,
+                                        board: panel.deck.hud?.presentation.historyBoard)
             handoff = UpdateHandoff(frame: window.frame, focus: pose.center, hud: panel.deck.isCompact, his: true)
         } else if let panel, panel.deck.isCompact, let hud = panel.deck.hud,
            let window = panel.window, window.isVisible {
             handoff = UpdateHandoff(frame: window.frame, focus: hud.updatePose.focus, hud: true)
-        } else if usesAltUpdates, presented.holdsScreen(display()), let panel, panel.isExposed, let frame = panel.window?.frame,
+        } else if usesAltUpdates, presented.holdsScreen(effectiveDisplay), let panel, panel.isExposed, let frame = panel.window?.frame,
                   let flow = panel.swiftalHostView?.engine.latestScene?.particleAttraction {
             handoff = UpdateHandoff(frame: frame, focus: flow.center)
         }
@@ -730,8 +740,8 @@ final class SoftwareUpdate {
     private func install(_ prepared: UpdateInstaller.Prepared, click: UpdateStorage.Approval) -> Task<Void, Never> {
         approval = click
         let commit = min(click.time, now())
-        let options = display()
-        let animate = handoff?.isHistory == true || (usesAltUpdates && handoff != nil && options.gutterEffects && !options.reduceMotion)
+        let options = effectiveDisplay
+        let animate = handoff?.isHistory == true || (usesAltUpdates && handoff != nil && options.gutterEffects && !options.still)
         show(.installing, transit: animate ? .departing(commit: commit, release: nil) : nil)
         return Task {
             do {

@@ -71,6 +71,9 @@ struct SwiftalOverlayHUDView: SwiftalView {
     }
 
     var body: some SwiftalView {
+        if options.lowPower || p.isLowPower {
+            return AnySwiftalView(SwiftalLowPowerHUDView(state: state, onOpenPanel: onOpenPanel, onUpdate: onUpdate))
+        }
         let size = state.viewport
         if let board = p.historyBoard, let notice = state.update, notice.ownsInput {
             let layout = MacAnatomyLayout(p.formFactor, historyBoard: board)
@@ -110,9 +113,9 @@ struct SwiftalOverlayHUDView: SwiftalView {
                         UpdateIntake(notice: notice, pose: state.updatePose, size: size)
                     }
                     if let phase = notice.artworkPhase,
-                       let echo = UpdateEcho(phase, reduceMotion: options.reduceMotion, transit: notice.transit) {
+                       let echo = UpdateEcho(phase, reduceMotion: options.still, transit: notice.transit) {
                         UpdateSignal(echo: echo, pose: state.updatePose, size: size, options: options,
-                                     animated: !options.reduceMotion, install: { onUpdate(notice) },
+                                     animated: !options.still, install: { onUpdate(notice) },
                                      pulse: notice.assemblyStart, assembling: notice.assembling, versionLine: notice.versionLine, status: notice)
                     }
                 }

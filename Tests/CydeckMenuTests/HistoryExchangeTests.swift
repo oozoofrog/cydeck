@@ -168,6 +168,7 @@ extension HistoryExchangeTests {
         var drive = HistoryDrive()
         let rest = try panelScene(nil)
         #expect(rest.meshes3D.filter { $0.id.hasPrefix("his.figure.") }.count == 9)
+        #expect(rest.textRuns.contains { $0.text == "pp" })
         let difference = try #require(rest.accessibilityNodes.first { $0.identifier == "history.difference" }?.label)
         #expect(difference.contains("69%") && difference.contains("82%") && difference.contains("13"))
         #expect(!drive.advance(rest, at: 0).isEmpty)
@@ -357,18 +358,18 @@ extension HistoryExchangeTests {
     }
 
     @Test func decimalCarryTakesOneStepAndKeepsTheLegacyChoice() throws {
-        #expect(PanelAppearance(rawValue: "his")?.title == "Deus Ex")
+        #expect(PanelAppearance(rawValue: "his")?.title == "Deus Ex Machina")
         let early = try panelScene(.downloading(0), bytes: 999)
         let late = try panelScene(.downloading(0), bytes: 1000)
         var drive = HistoryDrive()
         _ = drive.advance(early, at: 0)
         _ = drive.advance(late, at: 1)
         for gear in drive.flights.values where gear.id.hasPrefix("his.figure.") {
-            #expect(abs(gear.from.rotationEuler.y-gear.to.rotationEuler.y) <= Float.pi+0.001)
+            #expect(abs(gear.from.rotationEuler.x-gear.to.rotationEuler.x) <= Float.pi+0.001)
         }
         let units = try #require(drive.flights["his.figure.0.8"])
         let hundreds = try #require(drive.flights["his.figure.0.6"])
-        #expect(abs(units.to.rotationEuler.y - units.from.rotationEuler.y + Float.pi/5) < 0.0001)
+        #expect(abs(units.to.rotationEuler.x - units.from.rotationEuler.x + Float.pi/5) < 0.0001)
         #expect(units.timeline.startTime < hundreds.timeline.startTime)
         #expect(drive.advance(late, at: 1.1).isEmpty)
     }
@@ -550,12 +551,10 @@ extension HistoryExchangeTests {
                                            historyWidth: state.historyWidth, hasAnatomy: true,
                                            isCollapsing: false, variant: variantS1)
         #expect(pose0.pawlOpen == 0 && pose1.pawlOpen == 0)
-        #expect(pose1.drumTumble == 0)
+        #expect(pose1.recordRowTransform(rowIndex: 0).translation == .zero)
         #expect(pose0.boardFrame == hudRect)
-        #expect(abs(pose0.gearTrainScale - 0.81) < 0.001)
         #expect(!pose0.outerCassettesMounted && pose1.outerCassettesMounted)
         #expect(pose1.boardFrame == pose1.boardDestination)
-        #expect(abs(pose1.gearTrainScale - 1.0) < 0.001)
         #expect(pose1.carriageTransform.translation == .zero && pose1.carriageTransform.rotationEuler == .zero)
         #expect(pose1.titleWingTransform.rotationEuler == .zero && pose1.titleWingTransform.opacity == 1)
         #expect(pose1.stripWingTransform.rotationEuler == .zero && pose1.stripWingTransform.opacity == 1)
@@ -577,14 +576,20 @@ extension HistoryExchangeTests {
                 let p = HistoryTransformerPose(progress: 1 - c, panelSize: viewport, hudRect: hudRect,
                                                historyWidth: state.historyWidth, hasAnatomy: true,
                                                isCollapsing: true, variant: variant)
+                // Neither the pinion pitch nor the hub spacing may change in flight.
+                for i in 0..<4 {
+                    let expected = pose1.gearHub(i) - pose1.boardCenter
+                    #expect(simd_length(p.gearHub(i) - p.boardCenter - expected) < 0.001)
+                }
                 let transforms: [Transform3D] = [
+                    p.carriageTransform,
                     p.modeKeyTransform(index: 0), p.modeKeyTransform(index: 1), p.modeKeyTransform(index: 2),
                     p.titleWingTransform, p.settingsDialTransform, p.stripWingTransform, p.stampWingTransform,
                     p.pressWingTransform, p.memoryPlateTransform,
                     p.spanKeyTransform(index: 0), p.spanKeyTransform(index: 1), p.spanKeyTransform(index: 2),
-                    p.recordRowTransform(rowIndex: 0, engineTop: p.engineTop, readingHeight: p.readingH).transform,
-                    p.recordRowTransform(rowIndex: 3, engineTop: p.engineTop, readingHeight: p.readingH).transform,
-                    p.recordRowTransform(rowIndex: 6, engineTop: p.engineTop, readingHeight: p.readingH).transform,
+                    p.recordRowTransform(rowIndex: 0),
+                    p.recordRowTransform(rowIndex: 3),
+                    p.recordRowTransform(rowIndex: 6),
                     p.differenceCageTransform(engineTop: p.engineTop, readingHeight: p.readingH),
                     p.footerKeyTransform(index: 0), p.footerKeyTransform(index: 1),
                 ]
@@ -606,20 +611,32 @@ extension HistoryExchangeTests {
         #expect(s1Stage1.partTransform(.chip(.cpu), sampleRect).translation.z > 30)
         // No vertical stacking yet while outer skin is opening in Stage 1!
         #expect(s1Stage1.footerKeyTransform(index: 0).translation.y == 0)
-        #expect(s1Stage1.recordRowTransform(rowIndex: 6, engineTop: s1Stage1.engineTop, readingHeight: s1Stage1.readingH).transform.translation.y == 0)
+        #expect(s1Stage1.recordRowTransform(rowIndex: 6).translation.y == 0)
         #expect(s1Stage1.titleWingTransform.translation.y == 0)
-        // S1 uses low-profile louver + pocket slide; S2 uses full ~86° hinged hatch flip (`rotX > 1.2`, `dx == 0`).
-        let s1Row2 = s1Stage1.recordRowTransform(rowIndex: 2, engineTop: s1Stage1.engineTop, readingHeight: s1Stage1.readingH).transform
-        let s2Row2 = s2Stage1.recordRowTransform(rowIndex: 2, engineTop: s2Stage1.engineTop, readingHeight: s2Stage1.readingH).transform
+        // S1 uses low-profile louver + pocket slide; S2 holds at the reading stop until the drawer approaches.
+        let s1Row2 = s1Stage1.recordRowTransform(rowIndex: 2)
+        let s2Row2 = s2Stage1.recordRowTransform(rowIndex: 2)
         #expect(abs(s1Row2.rotationEuler.x) < 0.75 && abs(s1Row2.translation.x) > 3.0)
-        #expect(abs(s2Row2.rotationEuler.x) > 1.2 && s2Row2.translation.x == 0)
+        #expect(abs(s2Row2.rotationEuler.x + 0.52) < 0.001 && s2Row2.translation.x == 0)
+        for variant in [variantS1, variantS2] {
+            var previousPitch: Float = 0
+            for i in 0...82 {
+                let pose = HistoryTransformerPose(progress: 1 - Float(i) / 100, panelSize: viewport,
+                    hudRect: hudRect, historyWidth: state.historyWidth, hasAnatomy: true, variant: variant)
+                let pitch = pose.recordRowTransform(rowIndex: 2).rotationEuler.x
+                #expect(pitch <= previousPitch + 0.001 && pitch >= -1.481)
+                #expect(pose.modeKeyTransform(index: 0).rotationEuler.x <= 0)
+                previousPitch = pitch
+            }
+            #expect(abs(previousPitch + 1.48) < 0.001)
+        }
 
         // 4. Stage 2 Outside-In Layer-by-Layer Telescoping Stacking (`c = 0.36` & `c = 0.56`) + zero-slip gears.
         let stage2Early = HistoryTransformerPose(progress: 0.64, panelSize: viewport, hudRect: hudRect,
                                                  historyWidth: state.historyWidth, hasAnatomy: true,
                                                  isCollapsing: true, variant: variantS1)
-        let row6Early = stage2Early.recordRowTransform(rowIndex: 6, engineTop: stage2Early.engineTop, readingHeight: stage2Early.readingH).transform
-        let row0Early = stage2Early.recordRowTransform(rowIndex: 0, engineTop: stage2Early.engineTop, readingHeight: stage2Early.readingH).transform
+        let row6Early = stage2Early.recordRowTransform(rowIndex: 6)
+        let row0Early = stage2Early.recordRowTransform(rowIndex: 0)
         // Outermost bottom rows (`footer`, `row 6`) have already moved upward while inner `row 0` is still anchored!
         #expect(stage2Early.footerKeyTransform(index: 0).translation.y < -40)
         #expect(row6Early.translation.y < -5)
@@ -628,9 +645,9 @@ extension HistoryExchangeTests {
         let stage2Late = HistoryTransformerPose(progress: 0.44, panelSize: viewport, hudRect: hudRect,
                                                 historyWidth: state.historyWidth, hasAnatomy: true,
                                                 isCollapsing: true, variant: variantS1)
-        let row6Late = stage2Late.recordRowTransform(rowIndex: 6, engineTop: stage2Late.engineTop, readingHeight: stage2Late.readingH).transform
-        let row4Late = stage2Late.recordRowTransform(rowIndex: 4, engineTop: stage2Late.engineTop, readingHeight: stage2Late.readingH).transform
-        let row2Late = stage2Late.recordRowTransform(rowIndex: 2, engineTop: stage2Late.engineTop, readingHeight: stage2Late.readingH).transform
+        let row6Late = stage2Late.recordRowTransform(rowIndex: 6)
+        let row4Late = stage2Late.recordRowTransform(rowIndex: 4)
+        let row2Late = stage2Late.recordRowTransform(rowIndex: 2)
         // Strict stepped `-Z` drawer stacking order (outermost rows tuck deepest behind rows above).
         #expect(row6Late.translation.z < row4Late.translation.z && row4Late.translation.z < row2Late.translation.z)
         // Zero-slip involute gear ratio check across the randomized train.

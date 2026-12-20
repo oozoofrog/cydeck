@@ -78,11 +78,14 @@ struct CRTTransitionTests {
             }
             #expect(yellow > 20)
         }
-        for rows in [32..<100, 200..<590, 620..<880, 895..<990, 1070..<1300, 1420..<1500] {
+        // Track the same six bands as the panel gets denser, including the pinned footer.
+        let height = plain.pixelsHigh
+        for band in [32..<100, 200..<590, 620..<880, 895..<990, 1070..<1300, 1420..<1500] {
+            let rows = (band.lowerBound * height / 1520)..<(band.upperBound * height / 1520)
             var scanned = 0
             var torn = 0
             for y in stride(from: rows.lowerBound, to: rows.upperBound, by: 3) {
-                for x in stride(from: 50, to: 710, by: 7) {
+                for x in stride(from: 50, to: plain.pixelsWide - 50, by: 4) {
                     let original = try #require(plain.colorAt(x: x, y: y))
                     guard original.redComponent > 0.6 || original.greenComponent > 0.6 else { continue }
                     let crt = try #require(steady.colorAt(x: x, y: y))

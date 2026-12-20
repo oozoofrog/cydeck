@@ -93,7 +93,7 @@ final class UpdateSoundPlayer: NSObject, AVAudioPlayerDelegate {
         let desired = effect.flatMap { track -> UpdateSound? in
             guard enabled, !asleep, track.schedule(at: now()) != nil, visible() else { return nil }
             let options = display()
-            return options.gutterEffects && !options.reduceMotion ? track : nil
+            return options.gutterEffects && !options.still ? track : nil
         }
         guard active != desired else { return }
         active = desired

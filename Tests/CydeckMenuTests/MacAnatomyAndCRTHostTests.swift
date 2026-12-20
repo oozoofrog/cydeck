@@ -336,7 +336,7 @@ extension MacAnatomyAndCRTHostTests {
         let context = try SwiftalMetalContext.shared()
         for metric in [MetricID.cpu, .gpu] {
             var screen = try PanelFixtures.cyberpsychosisScreen()
-            let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 320, height: 640), selectedMetric: metric)
+            let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 320, height: S.panelHeight - 112), selectedMetric: metric)
             let streams = SwiftalPanelChartStreams(screen)
             let selected = Signal<MetricID?>(nil)
             let root = SwiftalMainPanelView(state: state, actions: .init(onSelectMetric: { selected.value = $0 }),
@@ -387,7 +387,7 @@ extension MacAnatomyAndCRTHostTests {
             #expect(scene.accessibilityNodes.contains { $0.identifier == "metric.cpu" && scrolls($0) })
             #expect(scene.accessibilityNodes.contains { $0.identifier?.hasPrefix("glance.") == true && scrolls($0) })
             #expect(scene.effectiveScrollRegions.map(\.id) == [PanelStratum.system.scrollRegion])
-            // Z0 fits a 760 pt panel even under Overload; this short 640 pt viewport forces the scroll path.
+            // The short viewport must leave space to exercise a full 60 pt scroll, even with compact spacing.
             #expect(host.scrollOverflow >= 60)
             let scroll = ScrollTransition(from: 0, to: 60, timeline: GPUTimeline(startTime: 0, duration: 1))
             host.playScrollTransition(scroll)

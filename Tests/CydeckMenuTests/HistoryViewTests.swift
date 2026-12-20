@@ -127,8 +127,9 @@ extension PanelFixtures {
         #expect(ids == [SwiftalOverlayHUDView.accessibilityID])
         #expect(scene.meshes3D.filter { $0.id == HistoryBoard.meshID }.count == 1)
         #expect(scene.viewports3D.contains { $0.id == HistoryBoard.viewportID && $0.camera.orthographic })
-        #expect(cpuFlaps(scene,row:2) == [2,3])
-        #expect(scene.textRuns.contains { $0.text == "%" })
+        #expect(cpuFlaps(scene, row: 2).isEmpty)
+        #expect(scene.spatialLayers.contains { $0.id.hasPrefix("his.bourdon.cpu") })
+        #expect(scene.textRuns.contains { $0.text == "23%" })
         #expect(scene.textRuns.contains { $0.text == "RPM" })
         #expect(!scene.textRuns.contains { ["HIS", "SYS", "CYDECK"].contains($0.text) })
         let bitmap = NSBitmapImageRep(cgImage: shot.image)
@@ -230,10 +231,10 @@ extension PanelFixtures {
             let w = CoreTextMeasurer.shared.measure(run.text, font: run.font).width
             #expect(w <= run.frame.width + 0.1, "\(run.text) \(w) in \(run.frame.width)")
         }
-        #expect(cpuFlaps(scene,row:2) == [2,3])
-        #expect(scene.textRuns.contains { $0.text == "%" })
-        #expect(cpuFlaps(scene,row:1) == [6,8])
-        #expect(scene.textRuns.contains { $0.text == "°C" })
+        #expect(cpuFlaps(scene, row: 2).isEmpty)
+        #expect(scene.spatialLayers.contains { $0.id.hasPrefix("his.bourdon.cpu") })
+        #expect(scene.textRuns.contains { $0.text == "23%" })
+        #expect(scene.textRuns.contains { $0.text == "68°C" })
         #expect(scene.textRuns.contains { $0.text == "RPM" } == !state.anatomyLayout.fans.isEmpty)
         state.implantBlend = 1
         #expect(state.anatomyLayout.onBoard)
@@ -380,7 +381,9 @@ extension PanelFixtures {
         let hud = SwiftalOverlayState(presentation: presentation, theme: Theme(), fanRotors: bank.rotors)
         let compact = SwiftalEngine(root: SwiftalOverlayHUDView(state: hud), viewport: hud.viewport).buildSceneSync()
         for scene in [expanded, compact] {
-            let blades = scene.primitives.map(\.motion).filter(\.isAnimated)
+            // Fan blades rotate in plane. Belt pitch marks and pulley pins use separate GPU paths.
+            let blades = scene.primitives.filter { !$0.isFlowPoint && !$0.isSpinningPoint }
+                .map(\.motion).filter(\.isAnimated)
             #expect(Set(blades.map(\.pivot)).count == count)
             #expect(blades.allSatisfy { $0.rate < 0 })
         }

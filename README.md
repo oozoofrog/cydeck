@@ -23,7 +23,7 @@ brew install --cask oozoofrog/tap/cydeck && open -a Cydeck
 
 | Get it | Link |
 |---|---|
-| Apple-notarized Universal DMG (Developer ID signed + double-notarized + stapled) | [Cydeck-1.16.0-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v1.16.0/Cydeck-1.16.0-universal.dmg) |
+| Apple-notarized Universal DMG (Developer ID signed + double-notarized + stapled) | [Cydeck-1.17.0-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v1.17.0/Cydeck-1.17.0-universal.dmg) |
 | Landing page | [oozoofrog.dev/cydeck](https://oozoofrog.dev/cydeck/) |
 | Swiftal, the open-source background-layout Metal UI DSL that draws the HUD and charts | [github.com/oozoofrog/Swiftal](https://github.com/oozoofrog/Swiftal) |
 
@@ -165,7 +165,7 @@ Hardware readings, process names and agent activity stay on the Mac. To disable 
 Choose one connection method per client. Your client can read local hardware metrics and information about your processes.
 
 - **VS Code** — Install Cydeck in `/Applications`, then select **Add to VS Code** on the [setup page](https://oozoofrog.dev/cydeck/#connect). Review the local command before accepting.
-- **Claude Desktop without the menu bar app** — Open the [Universal MCP bundle for macOS 14+](https://github.com/oozoofrog/cydeck/releases/download/v1.16.0/Cydeck-1.16.0-universal.mcpb) in Claude Desktop. The bundle contains the same Developer ID signed CLI as the DMG. The extension archive itself is unsigned. Install a new bundle to update this standalone copy. History requires the menu bar app.
+- **Claude Desktop without the menu bar app** — Open the [Universal MCP bundle for macOS 14+](https://github.com/oozoofrog/cydeck/releases/download/v1.17.0/Cydeck-1.17.0-universal.mcpb) in Claude Desktop. The bundle contains the same Developer ID signed CLI as the DMG. The extension archive itself is unsigned. Install a new bundle to update this standalone copy. History requires the menu bar app.
 - **Other stdio clients** — Set the command to `/Applications/Cydeck.app/Contents/MacOS/cydeck` and the arguments to `["mcp"]`. Adjust the path if you moved the app.
 
 Homebrew also installs the CLI on your PATH. To register it from Terminal, run one of the following commands.
@@ -240,15 +240,15 @@ cydeck --help
 ## Build from source
 
 ```sh
-swift build -c release            # builds `cydeck` and `CydeckMenu`
-swift test --no-parallel          # unit tests and subprocess integration tests
+make CONFIGURATION=Release        # builds Cydeck.app with the CLI
+make test                         # unit tests and subprocess integration tests
 scripts/bundle.sh                 # builds and installs /Applications/Cydeck.app
 scripts/bundle.sh /tmp            # stages an independent /tmp/Cydeck.app
 CYDECK_SIGN_IDENTITY=<SHA-1> scripts/bundle.sh
 scripts/smoke-mcp.sh /Applications/Cydeck.app/Contents/MacOS/cydeck
 ```
 
-Open `Cydeck.xcworkspace` in Xcode 27.3 and select **Cydeck App** → **My Mac**. Press ⌘R to build and run the menu bar app. The external build target uses SwiftPM and stages the signed app in Xcode’s build products directory, leaving /Applications untouched. Select `cydeck` for the CLI, or `CydeckMenu` and `CydeckCoreTests` for package tests. You can also open `Package.swift` directly.
+Open `Cydeck.xcworkspace` in Xcode 27.3 and select **Cydeck App** → **My Mac**. Press ⌘R to build and run the menu bar app. The external build target runs Make and stages the signed app in Xcode’s build products directory, leaving /Applications untouched. Make compiles CydeckCore with `swiftc` and links it statically into the CLI, menu and preview. Only external Swiftal products use SwiftPM, via `Dependencies/Package.swift`. Use `make cli` to build just the CLI without fetching Swiftal.
 
 The Swift smoke driver uses a private temporary directory to exercise the CLI and MCP server. With Accessibility access and a running app, `scripts/check-popover.swift com.oozoofrog.cydeck` checks the menu bar button and panel transition.
 

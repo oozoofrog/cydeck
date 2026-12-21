@@ -8,47 +8,52 @@ OUT_DIR="${2:?Usage: scripts/release-dmg.sh <git-ref> <output-dir>}"
 IDENTITY="${CYDECK_SIGN_IDENTITY:-670AE36017DF75E6282F167B3EC174FEE7CEDC68}"
 ASC_HELPER="${CYDECK_ASC_HELPER:-$HOME/.agents/skills/app-store-release/scripts/asc_credentials.py}"
 
-mkdir -p "$OUT_DIR/src" "$OUT_DIR/tmp" "$OUT_DIR/stage"
+mkdir -p "$OUT_DIR/src" "$OUT_DIR/tmp" "$OUT_DIR/stage" "$OUT_DIR/derived"
 git archive "$REF" | tar -x -C "$OUT_DIR/src"
 cd "$OUT_DIR/src"
 
-echo "=== 1. Universal Release Build (arm64 + x86_64) ==="
-TMPDIR="$OUT_DIR/tmp" swift build --scratch-path "$OUT_DIR/univ" -c release --arch arm64 --arch x86_64 --product cydeck
-TMPDIR="$OUT_DIR/tmp" swift build --scratch-path "$OUT_DIR/univ" -c release --arch arm64 --arch x86_64 --product CydeckMenu
-BIN=$(TMPDIR="$OUT_DIR/tmp" swift build --scratch-path "$OUT_DIR/univ" -c release --arch arm64 --arch x86_64 --show-bin-path)
+echo "=== 1. Universal Release Build (arm64 + x86_64) via Xcode ==="
+TMPDIR="$OUT_DIR/tmp" xcodebuild build \
+  -project Cydeck.xcodeproj \
+  -scheme Cydeck \
+  -configuration Release \
+  -destination 'generic/platform=macOS' \
+  ARCHS="arm64 x86_64" \
+  ONLY_ACTIVE_ARCH=NO \
+  CODE_SIGNING_ALLOWED=NO \
+  -derivedDataPath "$OUT_DIR/derived"
 
 echo "=== 2. Stage Universal Cydeck.app ==="
 APP="$OUT_DIR/stage/Cydeck.app"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN/CydeckMenu" "$APP/Contents/MacOS/CydeckMenu"
-cp "$BIN/cydeck" "$APP/Contents/MacOS/cydeck"
-cp -R "$BIN/Cydeck_CydeckMenu.bundle" "$APP/Contents/Resources/"
-if [ -d "$BIN/Swiftal_SwiftalMetal.bundle" ]; then
-  cp -R "$BIN/Swiftal_SwiftalMetal.bundle" "$APP/Contents/Resources/"
-fi
-cp Resources/Info.plist "$APP/Contents/Info.plist"
-cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+ditto "$OUT_DIR/derived/Build/Products/Release/Cydeck.app" "$APP"
+rm -f "$APP/Contents/Resources/Info.plist"
 
 VER=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
-CLI_VER=$("$APP/Contents/MacOS/cydeck" version)
-test "$VER" = "$CLI_VER"
 lipo -archs "$APP/Contents/MacOS/CydeckMenu"
 lipo -archs "$APP/Contents/MacOS/cydeck"
+for fw in "$APP/Contents/Frameworks/"*.framework; do
+  name=$(basename "$fw" .framework)
+  lipo -archs "$fw/$name"
+done
 
 echo "=== 3. Inside-Out Developer ID Signing ==="
-codesign --force --timestamp --sign "$IDENTITY" "$APP/Contents/Resources/Cydeck_CydeckMenu.bundle"
 if [ -d "$APP/Contents/Resources/Swiftal_SwiftalMetal.bundle" ]; then
   codesign --force --timestamp --sign "$IDENTITY" "$APP/Contents/Resources/Swiftal_SwiftalMetal.bundle"
 fi
+for fw in "$APP/Contents/Frameworks/"*.framework; do
+  codesign --force --options runtime --timestamp --sign "$IDENTITY" "$fw"
+done
 codesign --force --options runtime --timestamp --identifier com.oozoofrog.cydeck.cli --sign "$IDENTITY" "$APP/Contents/MacOS/cydeck"
 codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP/Contents/MacOS/CydeckMenu"
 codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
-codesign --verify --strict "$APP/Contents/Resources/Cydeck_CydeckMenu.bundle"
 if [ -d "$APP/Contents/Resources/Swiftal_SwiftalMetal.bundle" ]; then
   codesign --verify --strict "$APP/Contents/Resources/Swiftal_SwiftalMetal.bundle"
 fi
+
+CLI_VER=$("$APP/Contents/MacOS/cydeck" version)
+test "$VER" = "$CLI_VER"
 
 echo "=== 4. Notarize & Staple Cydeck.app (so extracted .app carries offline ticket) ==="
 APP_ZIP="$OUT_DIR/Cydeck-$VER-app.zip"

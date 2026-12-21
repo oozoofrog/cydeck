@@ -3,6 +3,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 build=/Volumes/InternalFast/build/cydeck/preview
-eyebuild lock "cydeck-preview" -- swift build --package-path Previews --build-path "$build" --product CydeckPreview
+eyebuild lock "cydeck-preview" -- xcodebuild build \
+  -project Cydeck.xcodeproj \
+  -scheme CydeckPreview \
+  -configuration Debug \
+  -destination 'platform=macOS' \
+  -derivedDataPath "$build"
 echo "Sharing the Cydeck preview with paired Design Studio devices. Close its window to stop." >&2
-exec "$build/debug/CydeckPreview" --share
+exec "$build/Build/Products/Debug/CydeckPreview.app/Contents/MacOS/CydeckPreview" --share

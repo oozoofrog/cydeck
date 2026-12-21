@@ -65,11 +65,25 @@ with tempfile.TemporaryDirectory(dir=output) as work:
     staged = Path(work) / bundle.name
     with zipfile.ZipFile(staged, "w") as archive:
         for name, data in [("manifest.json", json.dumps(manifest, indent=2).encode()),
-                           ("icon.png", (root / "Resources/AppIcon.png").read_bytes()),
+                           ("icon.png", (root / "Cydeck/AppIcon.png").read_bytes()),
                            ("LICENSE", (root / "LICENSE").read_bytes()),
                            ("server/cydeck", cli.read_bytes())]:
             info = zipfile.ZipInfo(name)
             info.external_attr = (0o100755 if name == "server/cydeck" else 0o100644) << 16
             archive.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
+        core_fw = Path(sys.argv[1]).resolve() / "Contents/Frameworks/CydeckCore.framework"
+        if core_fw.is_dir():
+            for entry in sorted(core_fw.rglob("*")):
+                rel = f"server/CydeckCore.framework/{entry.relative_to(core_fw)}"
+                if entry.is_symlink():
+                    info = zipfile.ZipInfo(rel)
+                    info.create_system = 3
+                    info.external_attr = (0o120777 << 16)
+                    archive.writestr(info, os.readlink(entry))
+                elif entry.is_file():
+                    info = zipfile.ZipInfo(rel)
+                    mode = os.stat(entry).st_mode & 0o777
+                    info.external_attr = (0o100000 | mode) << 16
+                    archive.writestr(info, entry.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
     staged.replace(bundle)
 print(f"{bundle} ({len(tools)} tools)")

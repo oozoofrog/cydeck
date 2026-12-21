@@ -67,59 +67,78 @@ func buildAndInstall(in destination: URL) throws {
 
     let scratch = try temporaryDirectory(in: scratchParent, prefix: "install")
     defer { try? files.removeItem(at: scratch) }
-    let buildTool = eyebuild ?? "/usr/bin/env"
-    let prefix = eyebuild == nil ? [] : ["lock", "cydeck-install", "--"]
-    let buildArgs = prefix + ["swift", "build", "--scratch-path", scratch.path, "-c", "release"]
-    try run(buildTool, buildArgs)
-    let bin = URL(fileURLWithPath: try run(buildTool, buildArgs + ["--show-bin-path"], capture: true))
-    try stageApp(from: bin, in: destination)
+    let buildTool = eyebuild ?? "/usr/bin/xcodebuild"
+    let prefix = eyebuild == nil ? [] : ["lock", "cydeck-install", "--", "xcodebuild"]
+    try run(buildTool, prefix + [
+        "build",
+        "-project", "Cydeck.xcodeproj",
+        "-scheme", "Cydeck",
+        "-configuration", "Release",
+        "-destination", "platform=macOS",
+        "-derivedDataPath", scratch.path,
+        "CODE_SIGNING_ALLOWED=NO",
+    ])
+    let builtApp = scratch.appendingPathComponent("Build/Products/Release/Cydeck.app", isDirectory: true)
+    try stageApp(from: builtApp, in: destination)
 }
 
-func stageApp(from bin: URL, in destination: URL) throws {
-    let fontBundle = bin.appendingPathComponent("Cydeck_CydeckMenu.bundle")
-    var fonts = fontBundle.appendingPathComponent("Contents/Resources/Fonts")
-    if !files.fileExists(atPath: fonts.path) { fonts = fontBundle.appendingPathComponent("Fonts") }
-    for name in ["Orbitron-Black.ttf", "Orbitron-Bold.ttf", "JetBrainsMono-Regular.ttf",
-                 "JetBrainsMono-Bold.ttf", "Orbitron-OFL.txt", "JetBrainsMono-OFL.txt", "NOTICE.md"] {
-        let font = fonts.appendingPathComponent(name)
-        guard (try font.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) > 0 else {
-            throw InstallError("Empty font resource at \(font.path).")
-        }
+func stageApp(from builtApp: URL, in destination: URL) throws {
+    guard files.fileExists(atPath: builtApp.path) else {
+        throw InstallError("Built app not found at \(builtApp.path).")
     }
-
-    // Stage beside the destination so one rename can publish the entire verified bundle.
     let stage = try temporaryDirectory(in: destination, prefix: ".cydeck-install")
     defer { try? files.removeItem(at: stage) }
     let app = stage.appendingPathComponent("Cydeck.app", isDirectory: true)
+    try run("/usr/bin/ditto", [builtApp.path, app.path])
+
     let contents = app.appendingPathComponent("Contents")
     let executables = contents.appendingPathComponent("MacOS")
+    let frameworks = contents.appendingPathComponent("Frameworks")
     let resources = contents.appendingPathComponent("Resources")
-    try files.createDirectory(at: executables, withIntermediateDirectories: true)
-    try files.createDirectory(at: resources, withIntermediateDirectories: true)
-    for name in ["CydeckMenu", "cydeck"] {
-        try files.copyItem(at: bin.appendingPathComponent(name), to: executables.appendingPathComponent(name))
-    }
-    try files.copyItem(at: fontBundle, to: resources.appendingPathComponent(fontBundle.lastPathComponent))
-    let swiftalMetalBundle = bin.appendingPathComponent("Swiftal_SwiftalMetal.bundle")
-    if files.fileExists(atPath: swiftalMetalBundle.path) {
-        try files.copyItem(at: swiftalMetalBundle, to: resources.appendingPathComponent(swiftalMetalBundle.lastPathComponent))
-    }
-    let plist = contents.appendingPathComponent("Info.plist")
-    try files.copyItem(at: project.appendingPathComponent("Resources/Info.plist"), to: plist)
-    try files.copyItem(at: project.appendingPathComponent("Resources/AppIcon.icns"),
-                       to: resources.appendingPathComponent("AppIcon.icns"))
 
+    // Remove stray synchronized-folder Info.plist copy in Resources if present.
+    let strayInfo = resources.appendingPathComponent("Info.plist")
+    if files.fileExists(atPath: strayInfo.path) {
+        try files.removeItem(at: strayInfo)
+    }
+
+    let menuResources = frameworks.appendingPathComponent("CydeckMenu.framework/Versions/A/Resources")
+    for name in ["Orbitron-Black.ttf", "Orbitron-Bold.ttf", "JetBrainsMono-Regular.ttf",
+                 "JetBrainsMono-Bold.ttf", "Orbitron-OFL.txt", "JetBrainsMono-OFL.txt", "NOTICE.md"] {
+        let font = menuResources.appendingPathComponent(name)
+        guard (try font.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) > 0 else {
+            throw InstallError("Empty or missing font resource at \(font.path).")
+        }
+    }
+
+    let plist = contents.appendingPathComponent("Info.plist")
     let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil) as? [String: Any]
     let cli = executables.appendingPathComponent("cydeck")
+    let appBin = executables.appendingPathComponent("CydeckMenu")
+    guard files.isExecutableFile(atPath: cli.path), files.isExecutableFile(atPath: appBin.path) else {
+        throw InstallError("Expected CydeckMenu and cydeck executables inside \(executables.path).")
+    }
+
+    let configuredIdentity = ProcessInfo.processInfo.environment["CYDECK_SIGN_IDENTITY"] ?? ""
+    let identity = configuredIdentity.isEmpty ? "-" : configuredIdentity
+    let swiftalMetal = resources.appendingPathComponent("Swiftal_SwiftalMetal.bundle")
+    if files.fileExists(atPath: swiftalMetal.path) {
+        try run("/usr/bin/codesign", ["--force", "--sign", identity, swiftalMetal.path])
+    }
+    if let fwEntries = try? files.contentsOfDirectory(at: frameworks, includingPropertiesForKeys: nil) {
+        for entry in fwEntries where entry.pathExtension == "framework" {
+            try run("/usr/bin/codesign", ["--force", "--sign", identity, entry.path])
+        }
+    }
+    try run("/usr/bin/codesign", ["--force", "--identifier", "com.oozoofrog.cydeck.cli", "--sign", identity, cli.path])
+    try run("/usr/bin/codesign", ["--force", "--sign", identity, appBin.path])
+    try run("/usr/bin/codesign", ["--force", "--sign", identity, app.path])
+    try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
+
     let version = try run(cli.path, ["version"], capture: true)
     guard let appVersion = info?["CFBundleShortVersionString"] as? String, appVersion == version else {
         throw InstallError("CLI version \(version) does not match the staged Info.plist.")
     }
-    let configuredIdentity = ProcessInfo.processInfo.environment["CYDECK_SIGN_IDENTITY"] ?? ""
-    let identity = configuredIdentity.isEmpty ? "-" : configuredIdentity
-    try run("/usr/bin/codesign", ["--force", "--sign", identity, cli.path])
-    try run("/usr/bin/codesign", ["--force", "--sign", identity, app.path])
-    try run("/usr/bin/codesign", ["--verify", "--strict", app.path])
 
     let installed = destination.appendingPathComponent("Cydeck.app")
     if renamex_np(app.path, installed.path, UInt32(RENAME_EXCL)) != 0 {
@@ -137,11 +156,11 @@ func stageApp(from bin: URL, in destination: URL) throws {
 
 do {
     let args = Array(CommandLine.arguments.dropFirst())
-    if args.first == "--from-bin", args.count == 3 {
+    if args.first == "--from-app", args.count == 3 {
         try stageApp(from: URL(fileURLWithPath: args[1]), in: URL(fileURLWithPath: args[2]))
     } else {
-        guard args.count <= 1, args.first != "--from-bin" else {
-            throw InstallError("Usage: bundle.swift [install-directory] | --from-bin bin-directory destination")
+        guard args.count <= 1, args.first != "--from-app" else {
+            throw InstallError("Usage: bundle.swift [install-directory] | --from-app Cydeck.app destination")
         }
         try buildAndInstall(in: URL(fileURLWithPath: args.first ?? "/Applications", isDirectory: true))
     }

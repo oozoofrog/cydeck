@@ -69,6 +69,23 @@ struct HistoryCase: SwiftalView {
                             HistoryFoundry.girder(&out, point(w - 14, 66), point(w - 14, h - 32), width: 3.4)
                             for y: Float in [66, 101, 404, h - 32] {
                                 HistoryFoundry.girder(&out, point(12, y), point(w - 14, y), width: 3.6)
+                                // Chamfered diagonal knee-braces & bolted depth-vault anchor gussets
+                                // visually tying the horizontal cross-girders into the recessed arches and alcove bosses.
+                                let braceDir: Float = y > h * 0.5 ? -1 : 1
+                                let braceSpan: Float = w < 344 ? 9 : 13
+                                if y + braceDir * braceSpan > 28 && y + braceDir * braceSpan < h - 22 {
+                                    out.line(from: point(12, y + braceDir * braceSpan), to: point(12 + braceSpan, y),
+                                             color: HistoryFoundry.rivetShadow, width: 3.0, glow: 0)
+                                    out.line(from: point(12, y + braceDir * braceSpan), to: point(12 + braceSpan, y),
+                                             color: HistoryFoundry.brassDark.opacity(0.85), width: 1.5, glow: 0)
+                                    out.line(from: point(w - 14, y + braceDir * braceSpan), to: point(w - 14 - braceSpan, y),
+                                             color: HistoryFoundry.rivetShadow, width: 3.0, glow: 0)
+                                    out.line(from: point(w - 14, y + braceDir * braceSpan), to: point(w - 14 - braceSpan, y),
+                                             color: HistoryFoundry.brassDark.opacity(0.85), width: 1.5, glow: 0)
+                                }
+                                let boss = Rect2D(x: f.x + axis - 5.2, y: f.y + y - 4.2, width: 8.4, height: 8.4)
+                                out.chamferRect(boss, cut: 1.8, fill: HistoryFoundry.castIron,
+                                                border: HistoryFoundry.brass.opacity(0.82), borderWidth: 0.9)
                                 HistoryFoundry.rivet(&out, at: point(12, y), radius: 2.4, cap: HistoryFoundry.brass)
                                 HistoryFoundry.rivet(&out, at: point(axis - 1, y), radius: 2.6, cap: HistoryFoundry.copper)
                                 HistoryFoundry.rivet(&out, at: point(w - 14, y), radius: 2.4, cap: HistoryFoundry.brass)

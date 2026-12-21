@@ -171,7 +171,9 @@ enum DeusExPreviewFixtures {
     private static func renderCanvasHost<V: SwiftalView>(root: V, viewport: Size2D) throws -> NSView {
         let host = try SwiftalHostView(root: root, clearColor: .clear, context: SwiftalMetalContext.shared())
         let scene = host.engine.buildSceneSync(viewport: viewport, scale: 2)
-        let image = try host.metalView.renderer.renderOffscreen(scene: scene)
+        var drive = HistoryDrive()
+        let transitions = drive.advance(scene, at: 0)
+        let image = try host.metalView.renderer.renderOffscreen(scene: scene, spatialTransitions: transitions)
         host.wantsLayer = true
         host.layer?.contentsGravity = .resizeAspect
         host.layer?.contents = image

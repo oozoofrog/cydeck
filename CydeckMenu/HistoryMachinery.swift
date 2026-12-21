@@ -310,6 +310,13 @@ struct HistoryMachinery: Sendable {
             limit = 1.05
         }
         let l = x1 + 6, r = x2 - 6
+        // Recessed bolted anchor collars seating each register shaft into the deeper vault bosses.
+        for endX in [l, r] {
+            let collar = Rect2D(x: endX - 3.0, y: y - 3.8, width: 6.0, height: 7.6)
+            out.chamferRect(collar, cut: 1.2, fill: HistoryFoundry.sootCharcoal,
+                            border: HistoryFoundry.brass.opacity(contrast ? 0.42 : 0.68), borderWidth: 0.7)
+            HistoryFoundry.rivet(&out, at: Point2D(x: endX, y: y), radius: 1.2, cap: HistoryFoundry.brass)
+        }
         // Each return runs under its own row between two journal bearings.
         // No drive ever spans a folding seam or stretches during telescoping.
         belt(&out, from: .init(x: l, y: y), to: .init(x: r, y: y), radius: 4.5)
@@ -378,6 +385,13 @@ struct HistoryMachinery: Sendable {
                 stop.pin(&out, 0, 0, r: 1.8)
             }
             let space = min(i > 0 ? y-centers[i-1] : 48, i+1 < centers.count ? centers[i+1]-y : 48)
+            // Bolted arch tie-lug pillow blocks anchoring each cross-shaft into the recessed vault and alcove bosses.
+            for endX in [l, r] {
+                let lug = Rect2D(x: endX - 3.6, y: y - 4.4, width: 7.2, height: 8.8)
+                out.chamferRect(lug, cut: 1.4, fill: HistoryFoundry.sootCharcoal,
+                                border: HistoryFoundry.brass.opacity(contrast ? 0.45 : 0.72), borderWidth: 0.75)
+                HistoryFoundry.rivet(&out, at: Point2D(x: endX, y: y), radius: 1.4, cap: HistoryFoundry.copper)
+            }
             run(rows[i], l, r, y, min(1.92, space/29), strength, &out)
         }
     }

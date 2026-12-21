@@ -52,6 +52,7 @@ extension SwiftalMainPanelView {
         return HistoryRenderMode.$increaseContrast.withValue(state.theme.options.increaseContrast) {
             AnySwiftalView(ZStack(alignment: .topLeading) {
                 if !state.hideSharedElements {
+                    HistoryDepthAbyss(panel: state, plot: plot)
                     Surface3D(id: "his.machinery.bg", transform: Transform3D(translation: SIMD3(0, 0, -12), interactive: false)) {
                         HistoryMachinery(panel: state, plot: plot).mounted(size: Size2D(width: width, height: height), includeCrown: true)
                     }.frame(width: width, height: height)
@@ -93,7 +94,11 @@ extension SwiftalMainPanelView {
                         if let plot {
                             strip(plot, height: page)
                             if plot.usesMill {
-                                HistoryLeadScrew(height: page, index: plot.display.index)
+                                let cpuLoad = Float(min(1, max(0, state.data.metrics[.cpu]?.fraction ?? 0)))
+                                let thermalHeat = Float(min(1, max(0, state.readings.thermalHeat)))
+                                HistoryLeadScrew(height: page, index: plot.display.index,
+                                                 load: cpuLoad, heat: thermalHeat,
+                                                 reduced: state.theme.options.still)
                             } else {
                                 Canvas { _, _ in }.frame(width: Sheet.gutter, height: page)
                             }
@@ -149,7 +154,21 @@ extension SwiftalMainPanelView {
                     actions.setOverlayOptions(next)
                 }
                 Canvas { frame, out in
+                    // Tactile brass detent rivet collar framing the stationary pin hit-target.
+                    HistoryFoundry.rivet(&out, at: Point2D(x: frame.midX, y: frame.y + 4), radius: 1.4, cap: HistoryFoundry.brass)
+                    HistoryFoundry.rivet(&out, at: Point2D(x: frame.midX, y: frame.maxY - 4), radius: 1.4, cap: HistoryFoundry.brass)
                     out.panelPin(frame, color: locked ? Sheet.cursor : Sheet.teal)
+                    if locked {
+                        HistoryPhysicalLoad.drawNodeLoad(
+                            &out,
+                            at: Point2D(x: frame.midX, y: frame.midY),
+                            radius: 3.0,
+                            kind: .cpu,
+                            load: 0.45,
+                            heat: min(1, max(0, state.readings.thermalHeat)),
+                            reduced: state.theme.options.still
+                        )
+                    }
                 }.frame(width: 28, height: 36)
                     .focusable(id: "panel.pin", action: toggle)
                     .cursor(.pointingHand)
@@ -166,12 +185,40 @@ extension SwiftalMainPanelView {
                      size: Float = 12, height: Float = HistorySheet.row,
                      action: @escaping @Sendable () -> Void) -> some SwiftalView {
         let focus = state.focusedID == id
+        let heat = state.readings.thermalHeat
+        let load = state.data.metrics[state.selectedMetric]?.fraction ?? 0
+        let still = state.theme.options.still
         // Static control buttons render as riveted cast-iron/brass plates — never fake split-flaps.
         return HistoryReadout(id, width, height, mechanical: false) { f, out in
             let ink = enabled ? (selected ? Sheet.cursor : color) : Sheet.detail
             if id == PanelFocus.menuBarToggle.id && title == "⚙" {
                 HistoryChassis.dial(&out, center: Point2D(x: f.midX, y: f.midY), radius: 9, angle: 0)
+                HistoryPhysicalLoad.drawNodeLoad(
+                    &out,
+                    at: Point2D(x: f.maxX - 4, y: f.y + 5),
+                    radius: 3.0,
+                    kind: .cpu,
+                    load: load,
+                    heat: heat,
+                    reduced: still
+                )
             } else {
+                if f.width >= 58 && f.height >= 24 {
+                    // Brass detent rivet collars pinned to outer corners (clear of centered text).
+                    HistoryFoundry.rivet(&out, at: Point2D(x: f.x + 5, y: f.y + 5), radius: 1.3, cap: HistoryFoundry.brassDark)
+                    HistoryFoundry.rivet(&out, at: Point2D(x: f.maxX - 5, y: f.y + 5), radius: 1.3, cap: HistoryFoundry.brassDark)
+                    if selected && enabled {
+                        HistoryPhysicalLoad.drawNodeLoad(
+                            &out,
+                            at: Point2D(x: f.x + 7, y: f.midY),
+                            radius: 3.0,
+                            kind: state.selectedMetric,
+                            load: max(0.28, load),
+                            heat: heat,
+                            reduced: still
+                        )
+                    }
+                }
                 out.sheetText(title, f, HistoryFoundry.instrumentFont(size, weight: .semibold), ink, alignment: .center)
             }
             if selected || focus {
@@ -283,8 +330,32 @@ extension SwiftalMainPanelView {
                 }
                 let selected = state.stratum == section
                 let select: @Sendable () -> Void = { actions.onSelectStratum(section) }
+                let (nodeKind, nodeLoad): (MetricID, Double) = switch section {
+                case .system:
+                    (state.selectedMetric, state.data.metrics[state.selectedMetric]?.fraction ?? 0)
+                case .processes:
+                    (.cpu, d.scans.isEmpty ? 0 : min(1, max(0, (d.peakScan?.rows.first?.cpu ?? 0) / 100)))
+                case .agents:
+                    (.network, state.data.screen.agents.isEmpty && d.calls.isEmpty ? 0 : min(1, Double(max(1, state.data.screen.agents.count)) / 4))
+                }
+                let nodeHeat = state.readings.thermalHeat
+                let still = state.theme.options.still
                 return HistoryReadout(id, width, Sheet.head / 2, mechanical: false) { f, out in
                     HistoryChassis.key(&out, f, depressed: selected)
+                    // Detent brass collar rivets & real load micro-indicator tucked clear of title/value text.
+                    HistoryFoundry.rivet(&out, at: Point2D(x: f.maxX - 6, y: f.y + 6), radius: 1.3,
+                                         cap: selected ? HistoryFoundry.amberWarm : HistoryFoundry.brassDark)
+                    if selected || nodeLoad > 0.12 {
+                        HistoryPhysicalLoad.drawNodeLoad(
+                            &out,
+                            at: Point2D(x: f.x + 7, y: f.y + 8),
+                            radius: 3.0,
+                            kind: nodeKind,
+                            load: nodeLoad,
+                            heat: nodeHeat,
+                            reduced: still
+                        )
+                    }
                     let ink = selected ? HistoryFoundry.ivory : HistoryFoundry.sootCharcoal
                     let label = Rect2D(x: f.x + 3, y: f.y + 3, width: f.width - 6, height: 19)
                     let reading = Rect2D(x: f.x + 3, y: f.y + 21, width: f.width - 6, height: 18)
@@ -355,7 +426,8 @@ extension SwiftalMainPanelView {
     }
 
     func mill(_ plot: HistoryPlot, height: Float) -> HistoryCPUEngine {
-        HistoryCPUEngine(sample: state.data.screen.sample, plot: plot, width: state.historyWidth, height: height)
+        HistoryCPUEngine(sample: state.data.screen.sample, plot: plot, width: state.historyWidth, height: height,
+                         reduced: state.theme.options.still)
     }
 
     private func cpuReading(_ plot: HistoryPlot, height: Float) -> some SwiftalView {
@@ -447,7 +519,10 @@ extension SwiftalMainPanelView {
                 plot.drawStripMechanical(f, &out, slatProgress: slatProgress, dialProgress: dialProgress)
             }.frame(width: state.stripWidth, height: height)
             if plot.usesMill {
-                HistoryLeadScrew(height: height, index: plot.display.index, reach: dialProgress)
+                let cpuLoad = Float(min(1, max(0, state.data.metrics[.cpu]?.fraction ?? 0)))
+                let thermalHeat = Float(min(1, max(0, state.readings.thermalHeat)))
+                HistoryLeadScrew(height: height, index: plot.display.index, reach: dialProgress,
+                                 load: cpuLoad, heat: thermalHeat, reduced: state.theme.options.still)
                     .padding(EdgeInsets(leading: state.stripWidth))
             }
             if slatProgress > 0.65 {

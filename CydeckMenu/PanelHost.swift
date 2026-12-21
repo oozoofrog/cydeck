@@ -95,6 +95,7 @@ final class PanelHost {
     let standalone: Bool
     let bezelless: Bool
     private(set) var swiftalHostView: SwiftalHostView?
+    private let historyDrive = OSAllocatedUnfairLock(initialState: HistoryDrive())
     private let id: String
     private let processes: SwiftalProcessController
     private var streams: SwiftalPanelChartStreams?
@@ -780,7 +781,8 @@ final class PanelHost {
         }
         host.frame = controller.view.bounds
         host.autoresizingMask = [.width, .height]
-        let drive = OSAllocatedUnfairLock(initialState: HistoryDrive())
+        let drive = historyDrive
+        drive.withLock { $0 = HistoryDrive() }
         host.engine.onScenePublished = { [weak engine = host.engine] scene in
             guard let engine else { return }
             let changes = drive.withLock { $0.advance(scene, at: GPUMotionClock.now()) }
@@ -919,6 +921,9 @@ final class PanelHost {
             transitions.previousImplant = nil
             animate(.selectionPulse, from: 0, to: 1)
             startInspectorMorph(from: fromInk)
+            triggerHistoryImpulse(.metricSelect(metric))
+        } else {
+            triggerHistoryImpulse(.buttonPress(detentSign: 1))
         }
         render()
     }
@@ -1119,6 +1124,9 @@ final class PanelHost {
         let shown = Self.orphanCardShown(next.screen)
         if shown && !orphanCardShown { animate(.orphanReveal, from: 0, to: 1) }
         orphanCardShown = shown
+        if let surge = Self.detectValueSurge(from: previous, to: next) {
+            triggerHistoryImpulse(.valueSurge(metric: surge.metric, delta: surge.delta))
+        }
         // Direction 3: escalation edges → rate-limited impact flash, EMP shockwave and tag decode.
         let worst = Self.worstFault(next.strain)
         let current = (fault: worst, tier: next.strain.tier)
@@ -1405,11 +1413,74 @@ final class PanelHost {
         }
     }
 
+    // MARK: - Deus Ex Mechanical Coupling Bus
+
+    private func triggerHistoryImpulse(_ event: HistoryMechanicalImpulse) {
+        guard appearance == .his, !lowPower, !theme.options.reduceMotion,
+              let host = swiftalHostView else { return }
+        let scene = host.engine.latestScene
+        let flights = historyDrive.withLock {
+            $0.impulse(event, in: scene, reduced: false, at: GPUMotionClock.now())
+        }
+        for flight in flights {
+            host.engine.playSpatialTransition(flight)
+        }
+    }
+
+    func triggerButtonDetent(_ sign: Float = 1) {
+        triggerHistoryImpulse(.buttonPress(detentSign: sign))
+    }
+
+    private static func detectValueSurge(from previous: PanelData, to next: PanelData) -> (metric: MetricID, delta: Double)? {
+        guard let old = previous.screen.sample, let cur = next.screen.sample else { return nil }
+        var best: (metric: MetricID, delta: Double, score: Double)?
+        func consider(_ metric: MetricID, delta: Double, threshold: Double) {
+            let score = abs(delta) / threshold
+            guard score >= 1 else { return }
+            if best == nil || score > best!.score { best = (metric, delta, score) }
+        }
+        if old.isAvailable("cpu"), cur.isAvailable("cpu") {
+            consider(.cpu, delta: cur.cpu.usagePercent - old.cpu.usagePercent, threshold: 4)
+        }
+        if old.isAvailable("gpu"), cur.isAvailable("gpu"), let og = old.gpu, let cg = cur.gpu {
+            consider(.gpu, delta: cg.usagePercent - og.usagePercent, threshold: 5)
+        }
+        if old.isAvailable("memory"), cur.isAvailable("memory") {
+            consider(.memory, delta: cur.memory.usedPercent - old.memory.usedPercent, threshold: 2)
+        }
+        if old.isAvailable("network"), cur.isAvailable("network") {
+            let oldNet = old.network.receivedBytesPerSecond + old.network.sentBytesPerSecond
+            let curNet = cur.network.receivedBytesPerSecond + cur.network.sentBytesPerSecond
+            let netDelta = curNet - oldNet
+            let surgeFloor = max(1_048_576.0, oldNet * 0.25)
+            if abs(netDelta) >= surgeFloor {
+                consider(.network, delta: max(-25, min(25, netDelta / 262_144.0)), threshold: 4)
+            }
+        }
+        if old.isAvailable("memoryPressure"), cur.isAvailable("memoryPressure"),
+           old.memory.pressure != cur.memory.pressure {
+            let rank = ["normal": 0, "warning": 1, "critical": 2]
+            let diff = (rank[cur.memory.pressure] ?? 0) - (rank[old.memory.pressure] ?? 0)
+            consider(.memory, delta: Double(diff == 0 ? 1 : diff) * 18, threshold: 10)
+        }
+        let oldAgents = previous.agentRows.values.reduce(0) { $0 + $1.sessions }
+        let curAgents = next.agentRows.values.reduce(0) { $0 + $1.sessions }
+        if curAgents != oldAgents {
+            consider(.cpu, delta: Double(curAgents - oldAgents) * 12, threshold: 10)
+        }
+        return best.map { ($0.metric, $0.delta) }
+    }
+
     // MARK: - Causal Z-strata navigation
 
     func memoryAction(_ action: MemoryAction) {
         guard softwareUpdate?.ownsInput != true,
               let effect = viewModel.memoryAction(action) else { return }
+        switch action {
+        case .open: triggerHistoryImpulse(.memoryToggle(opening: true))
+        case .close: triggerHistoryImpulse(.memoryToggle(opening: false))
+        default: triggerHistoryImpulse(.buttonPress(detentSign: 1))
+        }
         switch effect {
         case .focus(let id):
             render()
@@ -1432,7 +1503,18 @@ final class PanelHost {
     }
 
     func historyAction(_ action: HistoryAction) {
+        let previousIndex = viewModel.inspection?.index ?? 0
         guard softwareUpdate?.ownsInput != true, viewModel.historyAction(action) else { return }
+        switch action {
+        case .step(let delta):
+            triggerHistoryImpulse(.timelineStep(deltaBins: delta, pinned: true))
+        case .pin(let index):
+            triggerHistoryImpulse(.timelineStep(deltaBins: index - previousIndex, pinned: true))
+        case .live:
+            triggerHistoryImpulse(.timelineStep(deltaBins: 1, pinned: false))
+        case .span, .page:
+            triggerHistoryImpulse(.buttonPress(detentSign: 1))
+        }
         if case .live = action, let host = swiftalHostView { Self.setScroll(host, stratum.scrollRegion, 0) }
         render()
     }
@@ -1470,6 +1552,7 @@ final class PanelHost {
             restoreScroll(viewModel.stratum)
         }
         playSound(.toggle)
+        triggerHistoryImpulse(.settingsToggle(opening: opening))
         render()
     }
 
@@ -1481,8 +1564,12 @@ final class PanelHost {
         } else if memoryPanel != .closed {
             memoryAction(.close)
         } else if viewModel.reviewingMemoryProcess {
+            triggerHistoryImpulse(.buttonPress(detentSign: -1))
             goBack()
-        } else { dismissPanel() }
+        } else {
+            triggerHistoryImpulse(.buttonPress(detentSign: -1))
+            dismissPanel()
+        }
     }
 
     private func dismissPanel() {
@@ -1669,6 +1756,11 @@ final class PanelHost {
         viewModel.enter(next)
         transitions.stratumFrom = next == from ? nil : Float(from.index)
         playSound(.select)
+        if sheet && next == from {
+            triggerHistoryImpulse(.settingsToggle(opening: false))
+        } else {
+            triggerHistoryImpulse(.stratumSwitch(from: from, to: next))
+        }
         restoreScroll(next)
         animate(.stratum, from: 0, to: 1, animated: animated, duration: duration)
         render()

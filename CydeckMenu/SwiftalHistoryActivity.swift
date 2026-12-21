@@ -61,6 +61,11 @@ extension SwiftalMainPanelView {
         let samples = d.scans
         let calls = d.calls
         let start = d.bin.start, length = max(1, d.selectionEnd.timeIntervalSince(start))
+        let still = state.theme.options.still
+        let thermalHeat = state.readings.thermalHeat
+        let traceLoad: Double = proc
+            ? min(1, max(0, (scan?.rows.first?.cpu ?? 0) / 100))
+            : (d.calls.isEmpty ? 0 : min(1, max(0.25, Double(d.calls.count) / 6)))
         return HistoryReadout("trace",state.historyWidth,112) { f, out in
             let bold = FontSpec(size: 37, weight: .bold, monospacedDigits: true)
             out.sheetText(value, f.slice(0, 48, width: f.width * 0.61), bold, Paper.ink)
@@ -84,6 +89,17 @@ extension SwiftalMainPanelView {
                 out.line(from: a, to: b, color: ink, width: width, glow: 0)
             }
             out.rule(f, y: base)
+            // Brass detent linkage rivets anchoring the seismograph rail.
+            HistoryFoundry.rivet(&out, at: Point2D(x: f.x + 3, y: base), radius: 1.7, cap: HistoryFoundry.brass)
+            HistoryPhysicalLoad.drawNodeLoad(
+                &out,
+                at: Point2D(x: f.maxX - 4, y: base),
+                radius: 3.1,
+                kind: proc ? .cpu : .network,
+                load: traceLoad,
+                heat: proc ? thermalHeat : 0,
+                reduced: still
+            )
             if proc {
                 for reading in samples {
                     guard let cpu = reading.rows.first?.cpu else { continue }
@@ -131,15 +147,24 @@ extension SwiftalMainPanelView {
                     let pid = "PID \(row.pid)", cpu = percent(row.cpu)
                     let caption = row.agent.map { pid + "     ↳  " + $0 } ?? pid
                     let spoken = [row.name, pid, cpu, row.agent].compactMap { $0 }.joined(separator: ", ")
+                    let rowLoad = min(1, max(0, row.cpu / 100))
+                    let rowHeat = HistoryPhysicalLoad.effectiveHeat(sensorHeat: state.readings.thermalHeat * rowLoad, load: rowLoad)
+                    let still = state.theme.options.still
                     return HistoryReadout("proc.\(index)",w,(height-30)/3) { f, out in
                         out.rule(f)
+                        HistoryFoundry.rivet(&out, at: Point2D(x: f.x + 2.5, y: f.y + 1), radius: 1.5, cap: HistoryFoundry.brassDark)
+                        HistoryFoundry.rivet(&out, at: Point2D(x: f.maxX - 2.5, y: f.y + 1), radius: 1.5, cap: HistoryFoundry.brassDark)
                         let font = FontSpec(size: 15, weight: .bold, monospacedDigits: true)
                         out.sheetText(row.name, f.slice(7, 26, width: f.width - 76), font, Paper.ink)
                         out.sheetText(cpu, f.slice(7, 26, x: f.width - 73), font, Paper.teal, alignment: .trailing)
                         out.sheetText(caption, f.slice(34, 18), FontSpec(size: 11, weight: .medium, monospacedDigits: true), Paper.detail)
                         // Each segment represents one core. Keep the scale common to this scan.
                         let cores = max(1, min(128, Int(ceil(maximum / 100))))
-                        let pitch = f.width / Float(cores)
+                        let trackWidth = max(24, f.width - 12)
+                        let pitch = trackWidth / Float(cores)
+                        let barColor = rowLoad >= 0.75
+                            ? HistoryPhysicalLoad.temperColor(heat: rowHeat, highContrast: state.theme.options.increaseContrast)
+                            : (index == 0 ? Paper.cursor : Paper.teal)
                         for j in 0..<cores {
                             let x = f.x + Float(j) * pitch
                             let extent = max(1, pitch - 2)
@@ -147,9 +172,18 @@ extension SwiftalMainPanelView {
                             out.roundedRect(.init(x: x, y: f.y + 59, width: extent, height: 3), fill: Paper.rule)
                             if filled > 0 {
                                 out.roundedRect(.init(x: x, y: f.y + 59, width: filled, height: 3),
-                                                fill: index == 0 ? Paper.cursor : Paper.teal)
+                                                fill: barColor)
                             }
                         }
+                        HistoryPhysicalLoad.drawNodeLoad(
+                            &out,
+                            at: Point2D(x: f.maxX - 4.5, y: f.y + 60.5),
+                            radius: 3.1,
+                            kind: .cpu,
+                            load: rowLoad,
+                            heat: rowHeat,
+                            reduced: still
+                        )
                     }.frame(width: w, height: (height - 30) / 3)
                         .accessibility(identifier: "history.row.\(index)", label: spoken, role: .staticText)
                 }
@@ -168,9 +202,23 @@ extension SwiftalMainPanelView {
             }
             visible.enumerated().map { i, call in
                 let stamp = clockLabel(call.date), name = call.agent, tool = PanelView.toolLabel(call)
+                let still = state.theme.options.still
+                let isLiveAgent = state.data.screen.agents.contains {
+                    ($0.agentName ?? $0.client ?? $0.name).caseInsensitiveCompare(name) == .orderedSame
+                }
                 return HistoryReadout("agent.\(i)",w,49) { f, out in
                     out.rule(f)
-                    out.circle(.init(x: f.x, y: f.y + 11, width: 5, height: 5), fill: Paper.cursor)
+                    HistoryFoundry.rivet(&out, at: Point2D(x: f.maxX - 3, y: f.y + 1), radius: 1.5, cap: HistoryFoundry.brassDark)
+                    // Grounded telegraph spark-gap tick on active agent call key (never invents ownership).
+                    HistoryPhysicalLoad.drawNodeLoad(
+                        &out,
+                        at: Point2D(x: f.x + 3.5, y: f.y + 13.5),
+                        radius: 3.0,
+                        kind: .network,
+                        load: isLiveAgent ? 0.62 : 0.22,
+                        heat: 0,
+                        reduced: still
+                    )
                     out.sheetText(stamp, f.slice(3, 21, x: 10, width: 62), FontSpec(size: 11, monospacedDigits: true), Paper.detail)
                     out.sheetText(name, f.slice(3, 21, x: 73), FontSpec(size: 13, weight: .bold), Paper.teal)
                     out.sheetText(tool, f.slice(23, 22, x: 10), FontSpec(size: 12, weight: .medium), Paper.ink)

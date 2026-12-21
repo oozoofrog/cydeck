@@ -23,9 +23,28 @@ extension HistorySheet {
             let left: Float = check ? 24 : 0
             if check {
                 HistoryFoundry.knifeSwitch(&out, center: Point2D(x: f.x + 10, y: f.midY), engaged: selected)
+                // Brass linkage tie-bar & power-rail glint coupling engaged switches to the mechanical rail.
+                let railColor = selected && enabled ? HistoryFoundry.amberWarm : HistoryFoundry.brassDark.opacity(0.6)
+                out.line(from: Point2D(x: f.x + 17, y: f.midY), to: Point2D(x: f.x + 21.5, y: f.midY),
+                         color: railColor, width: 1.4, glow: 0)
+                if selected && enabled {
+                    HistoryPhysicalLoad.drawNodeLoad(
+                        &out,
+                        at: Point2D(x: f.maxX - 5, y: f.midY),
+                        radius: 3.0,
+                        kind: .cpu,
+                        load: 0.35,
+                        heat: 0,
+                        reduced: options.still
+                    )
+                }
             } else if role == .radioButton {
                 out.line(from: .init(x: f.x + 3, y: f.maxY - 2), to: .init(x: f.maxX - 3, y: f.maxY - 2),
                          color: selected ? HistoryFoundry.amber : rule, width: selected ? 2.5 : 1, glow: 0)
+                HistoryFoundry.rivet(&out, at: Point2D(x: f.x + 3, y: f.maxY - 2), radius: 1.3,
+                                     cap: selected ? HistoryFoundry.amber : HistoryFoundry.brassDark)
+                HistoryFoundry.rivet(&out, at: Point2D(x: f.maxX - 3, y: f.maxY - 2), radius: 1.3,
+                                     cap: selected ? HistoryFoundry.amber : HistoryFoundry.brassDark)
             }
             let text = Rect2D(x: f.x + left, y: f.y, width: f.width - left, height: role == .radioButton ? max(12, f.height - 4) : f.height)
             out.sheetText(title, text, HistoryFoundry.labelFont(12, weight: selected ? .bold : .medium), color,
@@ -51,8 +70,25 @@ extension SwiftalMainPanelView {
                     UpdateStatus(notice: notice, width: width - 70, history: true, language: state.language,
                                  perform: { actions.onUpdate(notice) })
                 } else {
+                    let cpuLoad = state.data.metrics[.cpu]?.fraction ?? 0
+                    let heat = state.readings.thermalHeat
+                    let still = state.theme.options.still
                     HistoryReadout("settings.title", width - 70, 56, mechanical: false) { f, out in
-                        out.sheetText(title, f, HistoryFoundry.displayFont(21, weight: .bold), HistorySheet.ink)
+                        // Bevel-dial indicator & live power-rail glint linking Settings to the running train.
+                        HistoryChassis.dial(&out, center: Point2D(x: f.x + 10, y: f.midY), radius: 7.5, angle: 0)
+                        out.line(from: Point2D(x: f.x + 18, y: f.midY), to: Point2D(x: f.x + 23, y: f.midY),
+                                 color: HistoryFoundry.brass, width: 1.5, glow: 0)
+                        HistoryPhysicalLoad.drawNodeLoad(
+                            &out,
+                            at: Point2D(x: f.maxX - 10, y: f.midY),
+                            radius: 3.4,
+                            kind: .cpu,
+                            load: cpuLoad,
+                            heat: heat,
+                            reduced: still
+                        )
+                        let box = Rect2D(x: f.x + 25, y: f.y, width: max(40, f.width - 42), height: f.height)
+                        out.sheetText(title, box, HistoryFoundry.displayFont(21, weight: .bold), HistorySheet.ink)
                     }
                         .frame(width: width - 70, alignment: .leading)
                         .accessibility(identifier: "history.settings", label: title, role: .header)
@@ -73,8 +109,10 @@ extension SwiftalMainPanelView {
     func settingsHeading(_ key: String) -> some SwiftalView {
         let title = L10n.text(key)
         return HistoryReadout(key, state.contentWidth, 30, mechanical: false) { f, out in
-            out.line(from: .init(x: f.x, y: f.y + 1), to: .init(x: f.maxX, y: f.y + 1),
-                     color: HistoryFoundry.brass, width: 1.2, glow: 0)
+            out.line(from: .init(x: f.x, y: f.y + 1.5), to: .init(x: f.maxX, y: f.y + 1.5),
+                     color: HistoryFoundry.brass, width: 1.4, glow: 0)
+            HistoryFoundry.rivet(&out, at: Point2D(x: f.x + 3, y: f.y + 1.5), radius: 1.6, cap: HistoryFoundry.copper)
+            HistoryFoundry.rivet(&out, at: Point2D(x: f.maxX - 3, y: f.y + 1.5), radius: 1.6, cap: HistoryFoundry.brass)
             let box = Rect2D(x: f.x, y: f.y + 6, width: f.width, height: f.height - 6)
             out.sheetText(title, box, HistoryFoundry.displayFont(14, weight: .bold), HistorySheet.ink)
         }.frame(width: state.contentWidth, height: 30)

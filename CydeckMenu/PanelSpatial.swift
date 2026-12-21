@@ -5,6 +5,18 @@ import os
 import Swiftal
 import simd
 
+/// Shared recessed Z-planes for the Deus Ex Machina infinite clockwork abyss (`PanelAppearance.his`).
+/// Matches `HistoryDepthLayerID` inside `panel.spatial` without duplicating that enum.
+enum HistoryDepthZ {
+    static let abyss: Float = -92
+    static let roseWheel: Float = -84
+    static let vault: Float = -56
+    static let flywheel: Float = -52
+    static let gallery: Float = -32
+    static let alcoves: Float = -10
+    static let shutter: Float = -4
+}
+
 /// The Main Panel uses recessed planes. Only the HIS internal board also has solid geometry.
 ///
 /// Every recessed plane is placed with a rest-pose compensation (`plane(...)`): at zero head shift it

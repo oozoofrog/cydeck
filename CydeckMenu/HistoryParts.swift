@@ -24,12 +24,80 @@ extension HistoryBoard {
     }
 }
 
+/// Shared physical-load anchor coordinates derived from the exact `HistoryParts` board layout.
+struct HistoryBoardAnchors: Sendable {
+    struct PackageAnchor: Sendable {
+        let rect: CGRect
+        let exhaustVent: Point2D
+        let commutatorCenter: Point2D
+        let busTerminals: [Point2D]
+    }
+
+    struct FanAnchor: Sendable {
+        let rect: CGRect
+        let center: Point2D
+    }
+
+    let packages: [MetricID: PackageAnchor]
+    let fans: [FanAnchor]
+    let leftPins: [CGRect]
+    let rightPins: [CGRect]
+}
+
 struct HistoryParts: SwiftalView {
     let scene: SwiftalMacSchematic
     let size: Size2D
     var exchange: HistoryPlacement? = nil
     var idPrefix: String? = nil
     var transformPose: (@Sendable (HistoryPart, Rect2D) -> Transform3D)? = nil
+
+    /// Computes board-space heat temper, exhaust vent, fan hub, pin, and commutator terminal anchors
+    /// matching the exact frames used by `HistoryComponent` solids and `bourdonNeedleOverlay`.
+    static func boardAnchors(for layout: MacAnatomyLayout, in size: CGSize) -> HistoryBoardAnchors {
+        let map = layout.transform(in: size)
+        var packages: [MetricID: HistoryBoardAnchors.PackageAnchor] = [:]
+        for id in MetricID.allCases {
+            guard let raw = layout.components[id]?.first else { continue }
+            let rect = raw.applying(map)
+            let exhaust = Point2D(x: Float(rect.midX), y: Float(rect.minY))
+            let comm: Point2D
+            if let dial = SwiftalMacSchematic.bourdonDialGeometry(in: rect, id: id) {
+                comm = dial.center
+            } else {
+                comm = Point2D(x: Float(rect.midX), y: Float(rect.midY))
+            }
+            let terminals: [Point2D]
+            if id == .network {
+                let inset = min(Float(rect.width) * 0.22, 16)
+                terminals = [
+                    Point2D(x: Float(rect.midX) - inset, y: Float(rect.maxY) - 2.4),
+                    Point2D(x: Float(rect.midX) + inset, y: Float(rect.maxY) - 2.4)
+                ]
+            } else {
+                terminals = [
+                    Point2D(x: Float(rect.minX) + 5.5, y: Float(rect.maxY) - 1.5),
+                    Point2D(x: Float(rect.maxX) - 5.5, y: Float(rect.maxY) - 1.5)
+                ]
+            }
+            packages[id] = .init(rect: rect, exhaustVent: exhaust, commutatorCenter: comm, busTerminals: terminals)
+        }
+        let fans = layout.fans.map { raw in
+            let rect = raw.applying(map)
+            return HistoryBoardAnchors.FanAnchor(rect: rect, center: Point2D(x: Float(rect.midX), y: Float(rect.midY)))
+        }
+        var leftPins: [CGRect] = []
+        var rightPins: [CGRect] = []
+        if let cpu = layout.components[.cpu]?.first?.applying(map),
+           let side = layout.components[.memory]?.first?.applying(map) {
+            let span = max(1, cpu.minX - side.maxX)
+            for i in 0..<8 {
+                let y = side.minY + (CGFloat(i) + 0.5) * side.height / 8
+                leftPins.append(CGRect(x: side.maxX, y: y, width: span, height: 1.7))
+                rightPins.append(CGRect(x: cpu.maxX, y: y, width: span, height: 1.7))
+            }
+        }
+        return HistoryBoardAnchors(packages: packages, fans: fans, leftPins: leftPins, rightPins: rightPins)
+    }
 
     var body: some SwiftalView {
         let area = CGSize(width: CGFloat(size.width), height: CGFloat(size.height))
@@ -155,10 +223,14 @@ private struct HistoryComponent: SwiftalView {
         case .chip(let key):
             let reading = scene.readings.components[key]
             let active = key == scene.selection
-            let hot = (scene.readings.faults[key] ?? .none) != .none || (reading?.fraction ?? 0) >= 0.80
+            let load = Double(min(1, max(0, reading?.available == true ? (reading?.fraction ?? 0) : 0)))
+            let heat = HistoryPhysicalLoad.effectiveHeat(sensorHeat: scene.readings.componentHeat(key), load: load)
+            let hot = (scene.readings.faults[key] ?? .none) != .none || load >= 0.80 || heat >= 0.65
+            let temper = HistoryPhysicalLoad.temperColor(heat: heat, highContrast: scene.options.increaseContrast)
             let accent = active ? HistoryFoundry.amber
-                : (hot ? HistoryFoundry.rustBright : HistoryFoundry.verdigrisBright)
-            let side = active ? HistoryFoundry.amberWarm : (hot ? HistoryFoundry.rustRed : HistoryFoundry.brass)
+                : (hot ? temper : HistoryFoundry.verdigrisBright)
+            let side = active ? HistoryFoundry.amberWarm
+                : (heat >= 0.30 ? temper : (hot ? HistoryFoundry.rustRed : HistoryFoundry.brass))
             let fill = active ? RGB(hex: 0x361E16).rgba : HistoryFoundry.sootCharcoal
             mesh.block(box.expanded(2), cut: 4, bottom: -12, top: -8, face: HistoryFoundry.castIron, wall: HistoryFoundry.rivetShadow, rim: HistoryFoundry.brass)
             mesh.block(box, cut: 3, bottom: -8, top: -0.35, face: fill, wall: side, rim: side)

@@ -134,20 +134,34 @@ struct HistoryDeviceSurface: SwiftalView {
         return Viewport3D(id: HistoryBoard.viewportID, camera: camera, depthBuffer: .automatic) {
             Surface3D(id: PanelSpatial.coreLayer, transform: transform) {
                 ZStack(alignment: .topLeading) {
+                    if targets == nil {
+                        // Subtle recessed brass cathedral rose-ring visible in the HUD interior gap only.
+                        Canvas(size: size) { f, out in
+                            let cx = f.midX, cy = f.midY
+                            let r = min(f.width, f.height) * 0.31
+                            let a: Float = scene.options.increaseContrast ? 0.14 : 0.26
+                            out.circle(Rect2D(x: cx - r, y: cy - r, width: r * 2, height: r * 2),
+                                       fill: HistoryFoundry.brass.opacity(a), ringWidth: 1.2)
+                            let ir = r * 0.72
+                            out.circle(Rect2D(x: cx - ir, y: cy - ir, width: ir * 2, height: ir * 2),
+                                       fill: HistoryFoundry.verdigrisBright.opacity(a * 0.85), ringWidth: 0.9)
+                        }
+                    }
                     HistoryGearTrain(size: size, reduced: scene.options.still, pace: scene.options.historyPace,
                                      rest: scene.options.restPose, footprints: scene.historyFootprints(in: size),
                                      contrast: scene.options.increaseContrast,
                                      compact: targets == nil, instruments: scene.readings.instruments)
-                    HistoryParts(scene: scene, size: size)
+                    // Draw grounded heat/friction/commutator VFX behind component faceplates so glowing
+                    // plumes and tangential gear sparks emerge cleanly around bezels without ever covering labels.
                     Canvas(size: size) { f, out in
                         var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
-                        if let phase = scene.phase, !scene.readings.faults.isEmpty,
-                           scene.ice != .seal || scene.options.increaseContrast {
-                            scene.faults(&local, phase: phase, size: geo.schematicSize, placement: .identity, miniature: false)
-                        }
-                        scene.empShockwave(&local, transform: scene.layout.transform(in: geo.schematicSize))
+                        let boardSize = CGSize(width: CGFloat(size.width), height: CGFloat(size.height))
+                        HistoryPhysicalLoad.drawBoardLoad(&local, layout: scene.layout, size: boardSize,
+                                                          readings: scene.readings, strainScore: scene.strainScore,
+                                                          options: scene.options)
                         out.emitTranslated(local, dx: f.x, dy: f.y)
                     }
+                    HistoryParts(scene: scene, size: size)
                     if let targets { targets }
                 }.frame(width: size.width, height: size.height)
             }

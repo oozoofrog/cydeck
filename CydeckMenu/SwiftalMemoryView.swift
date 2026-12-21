@@ -90,10 +90,21 @@ extension SwiftalMainPanelView {
     func memoryNameplateOnly() -> some SwiftalView {
         let size = Size2D(width: state.historyWidth, height: HistorySheet.row)
         let title = liveLabel
+        let p = pressureLoadAndHeat
+        let still = state.theme.options.still
         return Canvas(size: size) { f, out in
             let nameplate = Rect2D(x: f.x + 65, y: f.y + 3, width: f.width - 65, height: f.height - 6)
             HistoryChassis.key(&out, nameplate, depressed: true)
-            let rect = Rect2D(x: f.x + 67, y: f.y, width: f.width - 72, height: f.height)
+            HistoryPhysicalLoad.drawNodeLoad(
+                &out,
+                at: Point2D(x: nameplate.maxX - 8, y: nameplate.midY),
+                radius: 3.1,
+                kind: .memory,
+                load: p.load,
+                heat: p.heat,
+                reduced: still
+            )
+            let rect = Rect2D(x: f.x + 67, y: f.y, width: f.width - 78, height: f.height)
             let ink = liveInk == HistorySheet.cursor ? RGB(hex: 0xFFAD73).rgba : HistoryMechanism.ivory
             out.sheetText(title, rect, FontSpec(size: 12, weight: .bold), ink, alignment: .center)
         }.frame(width: size.width, height: size.height)
@@ -104,11 +115,22 @@ extension SwiftalMainPanelView {
         let hint = L10n.text("memory.state.hint") + " " + L10n.text("memory.state.hint2")
         let size = Size2D(width:state.historyWidth,height:HistorySheet.row)
         let title = liveLabel
+        let p = pressureLoadAndHeat
+        let still = state.theme.options.still
         return ZStack(alignment: .topLeading) {
             Canvas(size:size) { f,out in
                 let nameplate = Rect2D(x:f.x+65,y:f.y+3,width:f.width-65,height:f.height-6)
                 HistoryChassis.key(&out,nameplate,depressed:true)
-                let rect = Rect2D(x:f.x+67,y:f.y,width:f.width-72,height:f.height)
+                HistoryPhysicalLoad.drawNodeLoad(
+                    &out,
+                    at: Point2D(x: nameplate.maxX - 8, y: nameplate.midY),
+                    radius: 3.1,
+                    kind: .memory,
+                    load: p.load,
+                    heat: p.heat,
+                    reduced: still
+                )
+                let rect = Rect2D(x:f.x+67,y:f.y,width:f.width-78,height:f.height)
                 let ink = liveInk == HistorySheet.cursor ? RGB(hex:0xFFAD73).rgba : HistoryMechanism.ivory
                 out.sheetText(title,rect,FontSpec(size:12,weight:.bold),ink,alignment:.center)
             }
@@ -121,9 +143,34 @@ extension SwiftalMainPanelView {
             .proximityFocus(id:"history.memory",ink:HistorySheet.teal,cut:3,options:state.theme.options)
     }
 
+    private var pressureLoadAndHeat: (load: Double, heat: Double) {
+        switch state.data.screen.liveMemoryPressure {
+        case .normal: (0.28, 0.0)
+        case .warning: (0.68, 0.56)
+        case .critical: (0.98, 0.86)
+        case nil: (0.0, 0.0)
+        }
+    }
+
     var memoryHeading: some SwiftalView {
-        HStack(spacing: 6) {
-            memoryLine("level", liveLabel, liveInk, width: state.contentWidth - 91, size: 14)
+        let p = pressureLoadAndHeat
+        let still = state.theme.options.still
+        return HStack(spacing: 6) {
+            Canvas { f, out in
+                // Scotch-yoke relief valve collar reflecting real macOS memory pressure only.
+                out.line(from: Point2D(x: f.x + 1, y: f.midY - 7), to: Point2D(x: f.x + 1, y: f.midY + 7),
+                         color: HistoryFoundry.brassDark, width: 1.6, glow: 0)
+                HistoryPhysicalLoad.drawNodeLoad(
+                    &out,
+                    at: Point2D(x: f.midX + 1, y: f.midY),
+                    radius: 4.0,
+                    kind: .memory,
+                    load: p.load,
+                    heat: p.heat,
+                    reduced: still
+                )
+            }.frame(width: 14, height: 22)
+            memoryLine("level", liveLabel, liveInk, width: state.contentWidth - 111, size: 14)
             sheetAction("history.memory.back", L10n.text("memory.state.return"), 85) { actions.onMemory(.close) }
         }.frame(height: HistorySheet.head / 2)
     }
@@ -187,15 +234,43 @@ extension SwiftalMainPanelView {
             if let token = node.startToken { send(.trace(pid, token: token)) }
         }
         let enabled = node.startToken != nil
+        let totalRAM = max(1, state.data.screen.sample?.memory.totalBytes ?? 0)
+        let ownBytes = node.own.memoryBytes ?? 0
+        let barFraction = totalRAM > 0 ? min(1, max(0, Double(ownBytes) / Double(totalRAM))) : 0
+        let pressure = state.data.screen.liveMemoryPressure
+        let (barColor, nodeLoad, nodeHeat): (ColorRGBA, Double, Double) = switch pressure {
+        case .critical: (HistoryFoundry.rustBright, max(barFraction, 0.90), 0.86)
+        case .warning: (HistoryFoundry.amberWarm, max(barFraction, 0.62), 0.56)
+        case .normal: (HistoryFoundry.verdigrisBright, max(barFraction, 0.25), 0.0)
+        case nil: (HistoryFoundry.brassDark, 0.0, 0.0)
+        }
+        let still = state.theme.options.still
         return HistoryReadout(id,state.contentWidth,26) { f, out in
             let face = FontSpec(size: 12, weight: .semibold, monospacedDigits: true)
             out.line(from: Point2D(x: f.x, y: f.y), to: Point2D(x: f.maxX, y: f.y), color: HistorySheet.rule, width: 1, glow: 0)
-            let label = Rect2D(x: f.x + 7, y: f.y + 4, width: f.width - 151, height: 18)
+            HistoryFoundry.rivet(&out, at: Point2D(x: f.maxX - 2.5, y: f.y + 1), radius: 1.3, cap: HistoryFoundry.brassDark)
+            HistoryPhysicalLoad.drawNodeLoad(
+                &out,
+                at: Point2D(x: f.x + 2.8, y: f.midY),
+                radius: 2.6,
+                kind: .memory,
+                load: nodeLoad,
+                heat: nodeHeat,
+                reduced: still
+            )
+            let label = Rect2D(x: f.x + 9, y: f.y + 3, width: f.width - 153, height: 18)
             out.emit(TextRun(text: name, frame: label, font: face, color: HistorySheet.ink, lineLimit: 1))
             out.fitted("PID " + String(pid), Rect2D(x: f.maxX - 140, y: label.y, width: 61, height: 18),
                        FontSpec(size: 11, monospacedDigits: true), HistorySheet.detail)
             out.fitted(size, Rect2D(x: f.maxX - 78, y: label.y, width: 70, height: 18),
                        face, HistorySheet.teal, alignment: .trailing)
+            // Subtle bottom proportional bar colored strictly by live macOS memory pressure.
+            let barW = max(16, f.width - 16)
+            out.roundedRect(Rect2D(x: f.x + 9, y: f.maxY - 3, width: barW, height: 2), fill: HistorySheet.rule.opacity(0.35))
+            if barFraction > 0.005 {
+                out.roundedRect(Rect2D(x: f.x + 9, y: f.maxY - 3, width: max(2, barW * Float(barFraction)), height: 2),
+                                fill: barColor)
+            }
         }.frame(width: state.contentWidth, height: 26)
             .focusable(id: id, action: enabled ? action : nil)
             .cursor(enabled ? .pointingHand : .arrow)

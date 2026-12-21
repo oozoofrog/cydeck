@@ -233,6 +233,36 @@ struct HistoryPlacement: Equatable, Sendable {
     }
 }
 
+/// Layer IDs shared with `HistoryDepthAbyss` inside `panel.spatial`.
+/// Delegates directly to `HistoryDepthLayerID` so layer IDs have a single canonical definition.
+enum HistoryCouplingLayers {
+    static var abyss: String { HistoryDepthLayerID.abyss }
+    static var roseWheel: String { HistoryDepthLayerID.roseWheel }
+    static var vault: String { HistoryDepthLayerID.vault }
+    static var flywheel: String { HistoryDepthLayerID.flywheel }
+    static var gallery: String { HistoryDepthLayerID.gallery }
+    static var alcoves: String { HistoryDepthLayerID.alcoves }
+    static var shutter: String { HistoryDepthLayerID.shutter }
+}
+
+/// One-shot mechanical coupling impulses actuated across Deus Ex depth planes on transitions, touches, and surges.
+enum HistoryMechanicalImpulse: Equatable, Sendable {
+    /// Tactile click: alcove micro-tilt + rack kick + recoil settle.
+    case buttonPress(detentSign: Float = 1)
+    /// Sliding brass shutter sweep + gallery detent shift.
+    case stratumSwitch(from: PanelStratum, to: PanelStratum)
+    /// Bevel-dial swing + twin bridge shutter glide.
+    case settingsToggle(opening: Bool)
+    /// Press yoke clamping kick + relief pulse.
+    case memoryToggle(opening: Bool)
+    /// Turret escapement pulse + alcove sympathetic tilt.
+    case metricSelect(MetricID)
+    /// Lead-screw kick + ruby cursor pawl recoil.
+    case timelineStep(deltaBins: Int, pinned: Bool)
+    /// Live value spike impulse propagating through gallery, alcoves, and shutter.
+    case valueSurge(metric: MetricID, delta: Double)
+}
+
 /// A sensor refresh that leaves a stop unchanged must never restart a flight.
 struct HistoryDrive: Sendable {
     static let returnDuration = 1.12
@@ -272,7 +302,10 @@ struct HistoryDrive: Sendable {
         let board = scene.spatialLayers.first {
             $0.id == "his.train.shafts" || $0.id == "his.train.still" || $0.id.hasPrefix("his.train.shafts.pace.")
         }?.id
-        guard let live = exchange ?? frame ?? board else {
+        let depth = scene.spatialLayers.first {
+            $0.id == HistoryCouplingLayers.abyss || $0.id == HistoryCouplingLayers.vault
+        }?.id
+        guard let live = exchange ?? frame ?? board ?? depth else {
             flights.removeAll()
             lastFlapRowValues.removeAll()
             lastFlapDigits.removeAll()
@@ -305,7 +338,10 @@ struct HistoryDrive: Sendable {
         let yokes = scene.spatialLayers.lazy.map(\.id)
             .filter { $0.hasPrefix("his.case.yoke.") || $0.hasPrefix("his.coupler.") || $0.hasPrefix("his.aux.") }
             .joined(separator: ",")
-        let signature = [next, stable(frame), stable(board), press, String(pins), screws, yokes]
+        let depthSig = scene.spatialLayers.lazy.map(\.id)
+            .filter { $0 == HistoryCouplingLayers.abyss || $0 == HistoryCouplingLayers.vault }
+            .joined(separator: ",")
+        let signature = [next, stable(frame), stable(board), press, String(pins), screws, yokes, depthSig]
             .compactMap { $0 }.joined(separator: "/")
         let changed = viewport != signature
         viewport = signature
@@ -524,6 +560,12 @@ struct HistoryDrive: Sendable {
             let id = layer.id
             if id == "his.mill.bevel" {
                 run(id, layer.declared, turns: 1, teeth: HistoryCase.toothCount)
+            } else if id == HistoryCouplingLayers.roseWheel {
+                // Hub-centered Stained-Glass Rose Window: pace-locked rotation (`24.48s` nominal period).
+                run(id, layer.declared, turns: 1, teeth: 72)
+            } else if id == HistoryCouplingLayers.flywheel {
+                // Hub-centered cathedral ring-gear flywheel (`18.36s` nominal period, counter-rotating).
+                run(id, layer.declared, turns: -1, teeth: 54)
             } else if id.hasPrefix("his.rack.") {
                 run(id, layer.declared, rack: -1)
             } else if id.hasPrefix("his.press."), let index = Int(id.suffix(1)) {
@@ -548,6 +590,111 @@ struct HistoryDrive: Sendable {
             }
         }
         return commands
+    }
+
+    // MARK: - Mechanical Coupling Impulse Bus
+
+    /// Emits spring-damped one-shot `SpatialTransition`s (`0.14s..0.34s`, `repeats: false`) for present
+    /// non-repeating Deus Ex layers without touching continuous `LoadPace` flights (`abyss`, `vault`, `rack`,
+    /// `press`, `yoke`, `aux`, `coupler`). Always preserves `declared.scale` so rigid machinery never stretches.
+    func impulse(
+        _ event: HistoryMechanicalImpulse,
+        in scene: RenderScene?,
+        reduced: Bool,
+        at now: Double = GPUMotionClock.now()
+    ) -> [SpatialTransition] {
+        guard !reduced, let scene else { return [] }
+        let layers = Dictionary(scene.spatialLayers.map { ($0.id, $0.declared) }, uniquingKeysWith: { first, _ in first })
+        let caseID = scene.spatialLayers.first {
+            $0.id == "his.case.live" || $0.id.hasPrefix("his.case.live.pace.") || $0.id == "his.case.still"
+        }?.id
+        var out: [SpatialTransition] = []
+        func kick(
+            _ id: String?,
+            dx: Float = 0,
+            dy: Float = 0,
+            dz: Float = 0,
+            rotZ: Float = 0,
+            glint: Float = 0,
+            duration: Float,
+            curve: GPUTimingCurve = .easeOut
+        ) {
+            guard let id,
+                  id != HistoryCouplingLayers.roseWheel,
+                  id != HistoryCouplingLayers.flywheel,
+                  flights[id]?.timeline.repeats != true,
+                  let declared = layers[id] else { return }
+            var from = declared
+            from.translation.x += dx
+            from.translation.y += dy
+            from.translation.z += dz
+            from.rotationEuler.z += rotZ
+            if glint != 0 {
+                from.depthBrightness = min(1.0, max(0.25, declared.depthBrightness + glint))
+            }
+            // Preserve exact declared rest-pose compensation scale (never magnify/shrink rigid machinery).
+            from.scale = declared.scale
+            out.append(SpatialTransition(
+                id: id,
+                from: from,
+                to: declared,
+                timeline: GPUTimeline(startTime: now, duration: duration, curve: curve, repeats: false)
+            ))
+        }
+        switch event {
+        case .buttonPress(let rawSign):
+            let sign: Float = rawSign < 0 ? -1 : 1
+            kick(HistoryCouplingLayers.alcoves, dy: sign * 1.4, rotZ: sign * 0.022, glint: 0.06, duration: 0.16)
+            kick(HistoryCouplingLayers.shutter, dy: sign * 1.8, duration: 0.14)
+            kick(caseID, dy: sign * 1.1, duration: 0.18)
+
+        case .stratumSwitch(let fromStratum, let toStratum):
+            let dir: Float = toStratum.index >= fromStratum.index ? 1 : -1
+            kick(HistoryCouplingLayers.shutter, dx: dir * 20, dy: -dir * 4, rotZ: dir * 0.04, duration: 0.32, curve: .easeInOut)
+            kick(HistoryCouplingLayers.gallery, dx: -dir * 6, rotZ: dir * 0.028, duration: 0.28)
+            kick(HistoryCouplingLayers.alcoves, dy: dir * 2.5, rotZ: -dir * 0.024, glint: 0.07, duration: 0.24)
+            kick(caseID, dy: dir * 2.2, duration: 0.22)
+
+        case .settingsToggle(let opening):
+            let sign: Float = opening ? 1 : -1
+            kick(HistoryCouplingLayers.shutter, dx: -sign * 8, dy: sign * 14, rotZ: sign * 0.045, duration: 0.34, curve: .easeInOut)
+            kick(HistoryCouplingLayers.gallery, rotZ: sign * 0.09, duration: 0.30, curve: .easeInOut)
+            kick(HistoryCouplingLayers.alcoves, dy: sign * 2.0, rotZ: -sign * 0.036, glint: 0.08, duration: 0.24)
+            kick(caseID, dy: sign * 1.6, duration: 0.20)
+
+        case .memoryToggle(let opening):
+            let sign: Float = opening ? 1 : -1
+            kick(HistoryCouplingLayers.shutter, dy: sign * 10, dz: sign * 1.5, duration: 0.26)
+            kick(HistoryCouplingLayers.gallery, dy: -sign * 4.5, rotZ: sign * 0.032, duration: 0.28)
+            kick(HistoryCouplingLayers.alcoves, rotZ: sign * 0.026, glint: 0.06, duration: 0.22)
+            kick(caseID, dy: sign * 2.4, duration: 0.20)
+
+        case .metricSelect(let metric):
+            let idx = Float(MetricID.allCases.firstIndex(of: metric) ?? 0)
+            let sign: Float = idx.truncatingRemainder(dividingBy: 2) == 0 ? 1 : -1
+            let angle = (idx - 2.5) * 0.014
+            kick(HistoryCouplingLayers.gallery, dx: sign * 2.5, rotZ: angle, duration: 0.22)
+            kick(HistoryCouplingLayers.alcoves, dy: -1.2, rotZ: sign * 0.032, glint: 0.08, duration: 0.20)
+            kick(HistoryCouplingLayers.shutter, dx: sign * 3.0, duration: 0.16)
+            kick(caseID, dy: sign * 0.9, duration: 0.16)
+
+        case .timelineStep(let deltaBins, let pinned):
+            let sign: Float = deltaBins == 0 ? (pinned ? 1 : -1) : (deltaBins > 0 ? 1 : -1)
+            let amp = min(1, max(0.35, Float(abs(deltaBins)) * 0.25))
+            kick(HistoryCouplingLayers.shutter, dy: sign * 3.5 * amp, rotZ: sign * 0.018 * amp, duration: 0.18)
+            kick(HistoryCouplingLayers.gallery, dy: -sign * 2.8 * amp, duration: 0.20)
+            kick(HistoryCouplingLayers.alcoves, rotZ: -sign * 0.020 * amp, glint: 0.05 * amp, duration: 0.16)
+            kick(caseID, dy: sign * 1.4 * amp, duration: 0.16)
+
+        case .valueSurge(_, let delta):
+            let sign: Float = delta >= 0 ? 1 : -1
+            let norm = Float(min(1, max(0.18, abs(delta) / 25.0)))
+            kick(HistoryCouplingLayers.gallery, dy: -sign * 2.2 * norm, rotZ: sign * 0.035 * norm, duration: 0.26)
+            kick(HistoryCouplingLayers.alcoves, dx: sign * 1.5 * norm, rotZ: -sign * 0.028 * norm, glint: 0.09 * norm, duration: 0.22)
+            kick(HistoryCouplingLayers.shutter, dy: sign * 2.6 * norm, duration: 0.18)
+            kick(caseID, dy: -sign * 1.2 * norm, duration: 0.20)
+        }
+        return out
     }
 
     // MARK: - Low-Load Visual Language rest pawl

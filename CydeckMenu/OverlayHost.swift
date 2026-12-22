@@ -216,6 +216,9 @@ final class DeckHost: NSObject, NSWindowDelegate {
     var isMotionRunning: Bool { mode == .compact && (hostingView?.isAnimating ?? false) }
     var currentFanRotors: [GPURotor] { panel.currentFanRotors }
     private var allowsMotion: Bool { !theme.options.reduceMotion && !lowPower && !inactive && !asleep }
+    private var allowsCompactCRT: Bool {
+        panel.appearance == .cydeck && presentation?.appearance == .cydeck && !lowPower
+    }
     private var isCompactVisible: Bool {
         enabled && mode == .compact && !asleep && !inactive && window.isVisible && window.occlusionState.contains(.visible)
     }
@@ -272,6 +275,9 @@ final class DeckHost: NSObject, NSWindowDelegate {
             if self.panel.appearance != lastAppearance {
                 let previous = lastAppearance
                 lastAppearance = self.panel.appearance
+                self.pendingLaunch = false
+                self.cancelHUDTransition()
+                if self.mode == .compact || lastAppearance == .his { self.hostingView?.setScreenEffect(.off) }
                 self.panel.updateAppearanceChanged(from: previous)
             }
             self.sync()
@@ -339,8 +345,10 @@ final class DeckHost: NSObject, NSWindowDelegate {
         defer { restoringMotion = false; checkpoint() }
         let time = GPUMotionClock.now()
         enabled = model.overlayOptions.isEnabled
-        let target = saved.destination(at: time, hud: enabled, motion: allowsMotion)
-        let effect = allowsMotion ? saved.activeCRT(at: time) : nil
+        // A saved power-off can keep a disabled HUD alive solely to finish its beam.
+        let skipClose = !enabled && panel.appearance == .his && saved.crt?.kind == .powerOff
+        let target = skipClose ? .hidden : saved.destination(at: time, hud: enabled, motion: allowsMotion)
+        let effect = panel.appearance == .cydeck && allowsMotion ? saved.activeCRT(at: time) : nil
         panel.restoreMotion(saved.panel, at: time, expanded: target == .expanded || target == .collapsing)
         switch target {
         case .hidden:
@@ -529,7 +537,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         lastSurfaceLock = options.surfaceLock
         if options.surfaceLock != .auto { cancelHoverExpand() }
         if options.surfaceLock == .panel || !enabled { cancelAutoCollapse() }
-        if toggled && !restoring && model.soundEnabled {
+        if toggled && !restoring && model.soundEnabled && panel.appearance == .cydeck && !lowPower {
             CyberSoundPlayer.shared.play(enabled ? .crtOn : .crtOff)
         }
         switch mode {
@@ -554,7 +562,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
             }
             if toggled || !allowsMotion { cancelHUDTransition() }
             // Re-enabled during its power-off: the HUD powers back on in place.
-            if toggled { pendingLaunch = true }
+            if toggled { pendingLaunch = panel.appearance == .cydeck }
             refreshCompact(reposition: reposition)
             if options.surfaceLock == .panel && (restoring || lockChanged) {
                 expand()
@@ -644,7 +652,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         }
         configureCompactSurface(host, next)
         panel.syncWindowShadow()
-        pendingLaunch = launch
+        pendingLaunch = launch && allowsCompactCRT
         window.orderFrontRegardless()
         hudFocus.resetState()
         updateCompactEffect(next)
@@ -692,15 +700,17 @@ final class DeckHost: NSObject, NSWindowDelegate {
             stopCompactMotion()
             return
         }
-        if pendingLaunch && allowsMotion {
+        let cyber = next.appearance == .cydeck && allowsCompactCRT
+        if !cyber { cancelHUDTransition() }
+        if cyber && pendingLaunch && allowsMotion {
             playLaunch(on: host)
         }
         pendingLaunch = false
         let power = transition == .powerOn || transition == .powerOff
         let overdrive = next.strain.tier == .cyberpsychosis
         let viewport = CGSize(width: window.frame.width, height: next.estimatedSize().height)
-        let tear = next.historyBoard == nil && next.style == .xray ? Self.schematicTearRect(viewport: viewport) : .zero
-        host.setScreenEffect(next.historyBoard == nil && !lowPower && model.crtEffectEnabled
+        let tear = cyber && next.style == .xray ? Self.schematicTearRect(viewport: viewport) : .zero
+        host.setScreenEffect(cyber && model.crtEffectEnabled
             ? .overlay(options: theme.options, launching: false,
                        overdrive: overdrive && allowsMotion && !power,
                        strain: power ? nil : next.strain, tearRect: tear,
@@ -730,6 +740,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
     }()
 
     private func playLaunch(on host: SwiftalHostView, resuming: CRTTransition? = nil) {
+        guard allowsCompactCRT, allowsMotion else { return }
         transition = .powerOn
         transitionID &+= 1
         let effect = resuming ?? CRTMath.transition(.powerOn)
@@ -756,14 +767,14 @@ final class DeckHost: NSObject, NSWindowDelegate {
     private func powerOffCompact(resuming: CRTTransition? = nil) {
         resetBloomImmediate()
         model.setOverlayVisible(false)
-        guard allowsMotion, isCompactVisible || window.isVisible && window.occlusionState.contains(.visible),
+        guard allowsCompactCRT, allowsMotion, isCompactVisible || window.isVisible && window.occlusionState.contains(.visible),
               let host = panel.swiftalHostView else {
             finishHide()
             return
         }
         guard transition != .powerOff else { return }
         transition = .powerOff
-        host.setScreenEffect(presentation?.historyBoard == nil && model.crtEffectEnabled
+        host.setScreenEffect(model.crtEffectEnabled
             ? .overlay(options: theme.options, launching: false, overdrive: false) : .off)
         host.animationSuspended = false
         host.frameRatePolicy = .capped(Int(Motion.loopFPS))
@@ -1134,13 +1145,16 @@ final class DeckHost: NSObject, NSWindowDelegate {
         }
     }
 
-    private func landCompact(_ frame: CGRect, _ next: OverlayPresentation) {
+    private func landCompact(_ target: CGRect, _ departure: OverlayPresentation) {
         defer { checkpoint() }
         stopFlight()
         guard enabled, let host = panel.swiftalHostView ?? panel.attachCompactSurface() else {
             finishHide()
             return
         }
+        let changed = departure.appearance != panel.appearance
+        let next = changed ? makePresentation() : departure
+        let frame = changed ? compactFrame(for: next.estimatedSize()) ?? target : target
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         syncDrawableGravity(on: host, corner: model.overlayOptions.corner)

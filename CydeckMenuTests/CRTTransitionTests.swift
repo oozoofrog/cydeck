@@ -1,8 +1,38 @@
 import AppKit
-
+import CydeckCore
 import Swiftal
 import Testing
 @testable import CydeckMenu
+
+@MainActor
+struct ThemeHostFixture {
+    private let suite = "cydeck.test.\(UUID().uuidString)"
+    private let defaults: UserDefaults
+    let directory: URL
+    let model: AppModel
+
+    init(_ appearance: PanelAppearance, hud: Bool = false) throws {
+        _ = NSApplication.shared
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.set(false, forKey: CyberSoundPlayer.defaultsKey)
+        defaults.set(appearance.rawValue, forKey: "panelAppearance")
+        OverlayHUDOptions(isEnabled: hud, style: .xray).save(to: defaults)
+        let sample = try #require(try PanelFixtures.screen().sample)
+        model = AppModel(directory: directory, defaults: defaults,
+                         lanes: .init(fast: { sample }, processes: { _ in .init() }))
+    }
+
+    func tearDown() {
+        defaults.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: directory)
+    }
+}
+
+private final class ExposedCRTPanel: CydeckDeckPanel {
+    override var occlusionState: NSWindow.OcclusionState { .visible }
+}
 
 struct CRTTransitionTests {
     @Test func overlayGlitchUsesGPUClockAndHonorsReduceMotion() {
@@ -41,7 +71,8 @@ struct CRTTransitionTests {
     @MainActor @Test func panelBurstKeepsOneMetalHost() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let model = AppModel(directory: directory)
+        let defaults = UserDefaults(suiteName: "cydeck.test.\(UUID().uuidString)")!
+        let model = AppModel(directory: directory, defaults: defaults)
         let panel = PanelHost(id: "window", model: model, theme: Theme(), confirm: { _, _ in })
         panel.open(on: nil)
         panel.attachExposedContent()
@@ -56,6 +87,142 @@ struct CRTTransitionTests {
         panel.settings(Theme(options: .init(reduceMotion: true)))
         #expect(panel.swiftalHostView === host && host.animationSuspended)
         #expect(panel.crt.phase == .on)
+    }
+
+    @MainActor @Test func hisPanelNeverAppliesCRTOrPowerTransitions() async throws {
+        let fixture = try ThemeHostFixture(.his)
+        defer { fixture.tearDown() }
+        let panel = PanelHost(id: "his", model: fixture.model, theme: Theme(), confirm: { _, _ in })
+        panel.open(on: nil)
+        defer { panel.close() }
+        panel.attachExposedContent()
+        let host = try #require(panel.swiftalHostView)
+        try #require(panel.appliedData?.screen.crtEffectEnabled == true)
+        #expect(panel.crt.phase == .on && panel.activeCRT == nil && panel.motionSnapshot().boot == nil)
+        await host.engine.waitUntilIdle()
+        let point = Point2D(x: 12, y: 12)
+        let hud = OverlayPresentation(screen: fixture.model.screen, agentActiveRecently: false, options: .init())
+        let state = SwiftalOverlayState(presentation: hud, theme: Theme())
+        let targets = panel.extractMorphTargets()
+        let rect = Rect2D(width: state.viewport.width, height: state.viewport.height)
+        for collapsing in [false, true] {
+            panel.setDeck(.init(expansion: 0.5, hud: state, hudRectInPanel: rect,
+                                targets: targets, isCollapsing: collapsing))
+            #expect(panel.deck.isFlying && !host.animationSuspended)
+            #expect(host.metalView.renderer.scenePoint(fromDisplay: point) == point)
+        }
+        var calls = 0
+        panel.requestClose { calls += 1 }
+        #expect(calls == 1 && panel.crt.phase == .off && panel.activeCRT == nil)
+        panel.close()
+        #expect(calls == 1 && panel.swiftalHostView == nil)
+    }
+
+    @MainActor @Test func hisCompactHUDNeverLaunchesOrPowersOffWithCRT() throws {
+        let fixture = try ThemeHostFixture(.his, hud: true)
+        defer { fixture.tearDown() }
+        let deck = DeckHost(model: fixture.model, theme: Theme(), window: ExposedCRTPanel())
+        defer { deck.hide() }
+        deck.restore()
+        let host = try #require(deck.hostingView)
+        #expect(deck.mode == .compact && deck.window.isVisible && deck.transition == nil)
+        fixture.model.setOverlayOptions(.init())
+        #expect(deck.mode == .hidden && deck.transition == nil && deck.hostingView == nil)
+        #expect(!deck.window.isVisible)
+        fixture.model.setPanelAppearance(.cydeck)
+        fixture.model.setOverlayOptions(.init(isEnabled: true, style: .xray))
+        let reopened = try #require(deck.hostingView)
+        #expect(reopened !== host)
+        if !deck.panel.lowPower { #expect(deck.transition == .powerOn) }
+        fixture.model.setPanelAppearance(.his)
+        #expect(deck.transition == nil && deck.presentation?.appearance == .his)
+        #expect(deck.panel.deck.hud?.presentation.appearance == .his)
+
+        // The landing must discard the CYDECK presentation captured at takeoff.
+        fixture.model.setPanelAppearance(.cydeck)
+        deck.expand()
+        deck.completeFlight()
+        deck.collapse(manual: true)
+        if !deck.panel.lowPower { try #require(deck.isFlightRunning) }
+        fixture.model.setPanelAppearance(.his)
+        deck.completeFlight()
+        #expect(deck.mode == .compact && deck.hostingView === reopened)
+        #expect(deck.presentation?.appearance == .his && deck.panel.deck.hud?.presentation.appearance == .his)
+        #expect(deck.transition == nil)
+    }
+
+    @MainActor @Test func switchingAppearanceCancelsActiveCRTAndInvalidatesCallbacks() async throws {
+        let fixture = try ThemeHostFixture(.cydeck)
+        defer { fixture.tearDown() }
+        let crt = CRTController(now: { 0 })
+        let panel = PanelHost(id: "switch", model: fixture.model, theme: Theme(), crt: crt, confirm: { _, _ in })
+        panel.open(on: nil)
+        defer { panel.close() }
+        panel.attachExposedContent()
+        let host = try #require(panel.swiftalHostView)
+        try #require(panel.activeCRT?.kind == .powerOn)
+        fixture.model.setPanelAppearance(.his)
+        #expect(panel.activeCRT == nil && crt.phase == .on)
+        await host.engine.waitUntilIdle()
+        let point = Point2D(x: 12, y: 12)
+        let renderer = host.metalView.renderer
+        #expect(renderer.scenePoint(fromDisplay: point) == point)
+        fixture.model.setPanelAppearance(.cydeck)
+        #expect(fixture.model.crtEffectEnabled && renderer.scenePoint(fromDisplay: point) != point)
+        var calls = 0
+        panel.requestClose { calls += 1 }
+        try #require(panel.activeCRT?.kind == .powerOff && calls == 0)
+        fixture.model.setPanelAppearance(.his)
+        #expect(calls == 1 && !crt.isClosing && panel.activeCRT == nil)
+        #expect(renderer.scenePoint(fromDisplay: point) == point)
+        crt.tick(10)
+        #expect(calls == 1 && panel.swiftalHostView === host)
+    }
+
+    @MainActor @Test func hisRestoreRejectsSavedCRTTransitions() throws {
+        let fixture = try ThemeHostFixture(.his, hud: true)
+        defer { fixture.tearDown() }
+        let panel = PanelHost(id: "restore", model: fixture.model, theme: Theme(), confirm: { _, _ in })
+        let now = GPUMotionClock.now()
+        var saved = panel.motionSnapshot()
+        saved.boot = now
+        saved.tier = now
+        saved.values.empEpoch = now
+        saved.values.sandevistan = 1
+        saved.values.tierScramble = 0
+        let admitted = saved.impact.admit(escalating: true, at: now)
+        try #require(admitted)
+        for channel in [PanelTransitionChannel.tierScramble, .overload, .processTab] {
+            saved.channels.start(channel, from: 0, to: 1, at: now)
+        }
+        panel.restoreMotion(saved, at: now + 0.05, expanded: true)
+        let restored = panel.motionSnapshot()
+        #expect(restored.boot == nil && restored.tier == nil && restored.impact.lastFire == nil)
+        #expect(restored.values.empEpoch == nil && restored.values.tierScramble == 1)
+        #expect(restored.channels.tracks.count == 1 && restored.channels.tracks[.processTab] != nil)
+        #expect(restored.values.sandevistan == 0 && restored.channels.sandevistan(at: now + 0.05) > 0)
+        panel.open(on: nil, suppressCRTTransition: true)
+        panel.attachExposedContent()
+        try #require(panel.isExposed && panel.swiftalHostView != nil)
+        var calls = 0
+        panel.resumeCRT(CRTMath.transition(.powerOn))
+        #expect(panel.activeCRT == nil)
+        panel.resumeCRT(CRTMath.transition(.powerOff)) { calls += 1 }
+        #expect(calls == 1 && panel.activeCRT == nil && !panel.isClosingCRT)
+        panel.close()
+
+        let storage = UpdateStorage(root: fixture.directory)
+        let deck = DeckHost(model: fixture.model, theme: Theme(), window: ExposedCRTPanel())
+        defer { deck.enableContinuity(nil); deck.hide() }
+        deck.enableContinuity(storage)
+        let motion = DeckMotion(mode: .compact, frame: .zero, flightStart: nil, flightScale: 1,
+                                bloom: nil, resize: nil, crt: CRTMath.transition(.powerOn), panel: saved)
+        let journal = MotionJournal(storage)
+        journal.save(motion)
+        try #require(journal.load()?.activeCRT(at: GPUMotionClock.now())?.kind == .powerOn)
+        deck.restore()
+        #expect(deck.mode == .compact && deck.hostingView != nil && deck.transition == nil)
+        deck.flushMotion()
     }
 
     @MainActor @Test func fullPanelShaderChangesHeaderBodyAndFooter() throws {

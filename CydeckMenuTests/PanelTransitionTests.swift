@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import CydeckCore
+import os
 import Swiftal
 import Testing
 @testable import CydeckMenu
@@ -24,6 +25,124 @@ private func eventually(_ condition: () -> Bool, sourceLocation: SourceLocation 
 @MainActor
 private final class ManualClock {
     var now = 1_000.0
+}
+
+@MainActor
+struct PanelTransitionTests {
+    @Test func hisEscalationDoesNotScheduleCyberEffects() throws {
+        let fixture = try ThemeHostFixture(.his)
+        defer { fixture.tearDown() }
+        let clock = ManualClock()
+        let panel = PanelHost(id: "his-escalation", model: fixture.model, theme: Theme(),
+                              clock: { clock.now }, confirm: { _, _ in })
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(try PanelFixtures.screen())
+        panel.open(on: nil)
+        defer { panel.close() }
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        try #require(panel.appliedData?.strain.tier == .nominal)
+        var critical = try PanelFixtures.cyberpsychosisScreen()
+        critical.crtEffectEnabled = true
+        source.send(critical)
+        try #require(panel.appliedData?.strain.tier == .cyberpsychosis)
+        panel.setAnatomyMode(.implants)
+        clock.now += 0.1
+        panel.stepTransitions(at: clock.now)
+        let motion = panel.motionSnapshot()
+        #expect(motion.channels.tracks[.telemetry] != nil && motion.values.smoothedStrain != nil)
+        #expect(motion.channels.sandevistan(at: clock.now) > 0 && motion.values.sandevistan == 0)
+        #expect(motion.channels.tracks[.overload] == nil && motion.channels.tracks[.tierScramble] == nil)
+        #expect(motion.tier == nil && motion.values.empEpoch == nil && motion.impact.lastFire == nil)
+        #expect(panel.activeCRT == nil && panel.impactCount == 0)
+    }
+
+    @Test func liveThemeRoundTripClearsTransientState() throws {
+        let fixture = try ThemeHostFixture(.cydeck)
+        defer { fixture.tearDown() }
+        let clock = ManualClock()
+        let panel = PanelHost(id: "round-trip", model: fixture.model, theme: Theme(),
+                              clock: { clock.now }, confirm: { _, _ in })
+        let calm = try PanelFixtures.screen()
+        var critical = try PanelFixtures.cyberpsychosisScreen()
+        critical.crtEffectEnabled = true
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(calm)
+        panel.open(on: nil, suppressCRTTransition: true)
+        defer { panel.close() }
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        let host = try #require(panel.swiftalHostView)
+        source.send(critical)
+        panel.selectStratum(.agents)
+        panel.toggleSettings()
+        clock.now += 0.08
+        panel.stepTransitions(at: clock.now)
+        let before = panel.motionSnapshot()
+        try #require(before.tier != nil && before.impact.lastFire != nil && before.values.empEpoch != nil)
+        try #require(before.values.sandevistan > 0 && before.rotors.isSpinning && panel.isTransitionTaskRunning)
+        try #require(panel.activeCRT?.kind == .impact)
+        let update = UpdateNotice(phase: .ready, release: nil, attemptID: UUID())
+        panel.softwareUpdate = update
+        for appearance: PanelAppearance in [.his, .cydeck] {
+            panel.chooseAppearance(appearance)
+            let saved = panel.motionSnapshot()
+            #expect(panel.appliedData?.screen.panelAppearance == appearance && panel.swiftalHostView === host)
+            #expect(saved.channels.isIdle && saved.values == .settled && !panel.isTransitionTaskRunning)
+            #expect(saved.tier == nil && saved.boot == nil && saved.impact.lastFire == nil)
+            #expect(saved.results.isEmpty && saved.scroll.isEmpty && saved.settingsScroll == 0)
+            #expect(saved.rotors == before.rotors && saved.stratum == .agents && saved.settings)
+            #expect(panel.softwareUpdate == update && panel.activeCRT == nil)
+        }
+        source.send(critical)
+        #expect(panel.lastImpactTime == nil)
+        source.send(calm)
+        source.send(critical)
+        #expect(panel.lastImpactTime == clock.now && panel.currentEmpEpoch == clock.now)
+    }
+
+    @Test func appearanceChangeCancelsShutterAndDeferredFocus() async throws {
+        let fixture = try ThemeHostFixture(.his)
+        defer { fixture.tearDown() }
+        let panel = PanelHost(id: "shutter-switch", model: fixture.model, theme: Theme(), confirm: { _, _ in })
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(try PanelFixtures.screen())
+        panel.open(on: nil)
+        defer { panel.close() }
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        let host = try #require(panel.swiftalHostView)
+        await host.engine.waitUntilIdle()
+        panel.memoryAction(.open)
+        try #require(panel.isHoldingScreen && !panel.irisFlights.isEmpty && panel.memoryPanel == .details)
+        fixture.model.setPanelAppearance(.cydeck)
+        source.send(source.value)
+        #expect(!panel.isHoldingScreen && panel.irisFlights.isEmpty && panel.memoryPanel == .closed)
+        await host.engine.waitUntilIdle()
+        host.setFocus(id: "panel.mode.internal")
+        try #require(host.focusedID == "panel.mode.internal")
+        try await Task.sleep(for: .milliseconds(320))
+        await host.engine.waitUntilIdle()
+        #expect(host.focusedID == "panel.mode.internal" && panel.irisFlights.isEmpty)
+        #expect(host.engine.latestScene?.accessibilityNodes.contains { $0.identifier == "panel.header" } == true)
+    }
+
+    @Test(arguments: PanelAppearance.allCases, [320, 380])
+    func headerTargetsActivateExactlyOnceInBothThemes(appearance: PanelAppearance, width: Int) throws {
+        var screen = try PanelFixtures.screen()
+        screen.panelAppearance = appearance
+        screen.overlayOptions = .init(isEnabled: true)
+        let events = OSAllocatedUnfairLock(initialState: [String]())
+        let actions = SwiftalPanelActions(setOverlayOptions: { options in
+            events.withLock { $0.append(options.surfaceLock == .panel ? "pin" : "unpin") }
+        }, onClose: { events.withLock { $0.append("close") } })
+        let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: 760), standalone: true)
+        let engine = SwiftalEngine(root: SwiftalMainPanelView(state: state, actions: actions, streams: .init(screen)),
+                                   viewport: Size2D(width: Float(width), height: 760))
+        let scene = engine.buildSceneSync()
+        for id in ["panel.pin", "panel.close"] {
+            let nodes = scene.accessibilityNodes.filter { $0.identifier == id }
+            try #require(nodes.count == 1)
+            let frame = nodes[0].frame
+            #expect(frame.x >= 0 && frame.maxX <= Float(width))
+            #expect(engine.handleTap(at: Point2D(x: frame.midX, y: frame.midY)))
+        }
+        #expect(events.withLock { $0 } == ["pin", "close"])
+    }
 }
 
 // The 11 screen transitions: one shared, short-lived interpolation task per panel host.
@@ -61,7 +180,7 @@ extension PanelLifecycleTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let clock = ManualClock()
-        let model = AppModel(directory: directory)
+        let model = AppModel(directory: directory, defaults: defaults)
         let panel = PanelHost(id: "transitions", model: model, theme: Theme(),
                               starRepository: { completion in Task { @MainActor in completion(.starredViaAPI) } },
                               starDefaults: defaults, clock: { clock.now }, confirm: { _, _ in })
@@ -229,7 +348,8 @@ extension PanelLifecycleTests {
         let directory = try transitionDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let clock = ManualClock()
-        let model = AppModel(directory: directory)
+        let defaults = UserDefaults(suiteName: "cydeck.test.\(UUID().uuidString)")!
+        let model = AppModel(directory: directory, defaults: defaults)
         let panel = PanelHost(id: "impact", model: model, theme: Theme(), clock: { clock.now }, confirm: { _, _ in })
         var calm = try PanelFixtures.screen()
         calm.crtEffectEnabled = true

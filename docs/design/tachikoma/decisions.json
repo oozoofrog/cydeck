@@ -1,0 +1,157 @@
+{
+  "dials" : {
+    "borderClarity" : 48,
+    "density" : 55,
+    "motion" : 0,
+    "roundness" : 80,
+    "warmth" : 28
+  },
+  "lockedAt" : "2026-12-17T12:25:17.984Z",
+  "notes" : "",
+  "project" : {
+    "audience" : "macOS 개발자 · AI 코딩 에이전트 사용자",
+    "constraints" : [
+      "기체, 얼굴, 눈, 포구, 다리를 직접 묘사하지 않는다.",
+      "모따기, 네온, 회로, 기록지, 격자형 카드, 원형 게이지를 쓰지 않는다.",
+      "320pt와 380pt에서 한국어와 영어를 지원한다."
+    ],
+    "name" : "Cydeck · 타치코마",
+    "oneLiner" : "숨틈 · 부하가 높아지면 두 곡면 사이의 정밀한 내부가 드러납니다.",
+    "platforms" : [
+      "apple"
+    ],
+    "references" : [
+      "큰 곡면과 작은 정밀 부품의 비례",
+      "평상시에는 감춰진 기계적 긴장",
+      "세 표시의 길이로 전하는 시선"
+    ],
+    "slug" : "cydeck-tachikoma"
+  },
+  "realContent" : {
+    "appTitle" : "Cydeck",
+    "emptyState" : {
+      "action" : "계보 기록 유지",
+      "body" : "종료된 에이전트 세션이 남긴 고아 프로세스가 없습니다. 12월 14일 00:40 이후 기록 기준 · 공백 0회",
+      "title" : "남은 프로세스 없음"
+    },
+    "errorState" : {
+      "body" : "임계값 도달 알림을 받으려면 시스템 설정 › 알림에서 Cydeck를 허용하세요",
+      "retryLabel" : "알림 설정 열기",
+      "title" : "알림 권한 필요"
+    },
+    "longStringSample" : "claude-code ▸ zsh ▸ swift-package ▸ swift-frontend --module-name AIStatsMenu (PID 9104)",
+    "metrics" : [
+      {
+        "delta" : "12 cores",
+        "label" : "CPU",
+        "value" : "36%"
+      },
+      {
+        "delta" : "16 cores",
+        "label" : "GPU",
+        "value" : "18%"
+      },
+      {
+        "delta" : "19.8 / 32 GB",
+        "label" : "MEM",
+        "value" : "62%"
+      },
+      {
+        "delta" : "RPM",
+        "label" : "FAN",
+        "value" : "1840"
+      }
+    ],
+    "navItems" : [
+      "시스템",
+      "프로세스",
+      "에이전트"
+    ],
+    "primaryAction" : "시스템 상태 확인",
+    "secondaryAction" : "HUD",
+    "workspaceItems" : [
+      {
+        "meta" : "종료…",
+        "status" : "위험",
+        "subtitle" : "PID 4821 · claude-7f3a · 종료 4분 전 · 412 MB",
+        "title" : "node-server (고아)"
+      },
+      {
+        "meta" : "12.3%",
+        "status" : "정상",
+        "subtitle" : "PID 2 · 535 MB · launchd",
+        "title" : "WindowServer"
+      },
+      {
+        "meta" : "88.4%",
+        "status" : "주의",
+        "subtitle" : "PID 9104 · Codex ▸ eyebuild · 1.2 GB",
+        "title" : "swift-frontend"
+      }
+    ],
+    "workspaceTitle" : "프로세스"
+  },
+  "rejectedPatterns" : [
+
+  ],
+  "selectedCandidate" : {
+    "appleNotes" : "패널과 HUD에서 포인터를 따라 곡면이 눌립니다. 클릭 영역은 고정하며 동작 줄이기를 지원합니다.",
+    "defaultDials" : {
+      "borderClarity" : 48,
+      "density" : 55,
+      "motion" : 0,
+      "roundness" : 80,
+      "warmth" : 28
+    },
+    "id" : "side",
+    "layoutProfile" : {
+      "contentLayout" : "master-detail",
+      "navigation" : "floating-toolbar",
+      "surfaceTreatment" : "inset-grouped",
+      "viewportFocus" : "immediate-workspace"
+    },
+    "name" : "품",
+    "palette" : {
+      "dark" : {
+        "accent" : "#B4CBFF",
+        "accentForeground" : "#002545",
+        "border" : "#396383",
+        "borderStrong" : "#88B6DA",
+        "canvas" : "#161C2B",
+        "danger" : "#FFBA83",
+        "success" : "#76F8CE",
+        "surface" : "#27334B",
+        "surfaceElevated" : "#122F4B",
+        "textPrimary" : "#FFFFFF",
+        "textSecondary" : "#B0CEE3",
+        "warning" : "#FFB651"
+      },
+      "light" : {
+        "accent" : "#103DC0",
+        "accentForeground" : "#FFFFFF",
+        "border" : "#A5BBCB",
+        "borderStrong" : "#244565",
+        "canvas" : "#DFE6F2",
+        "danger" : "#B22032",
+        "success" : "#006452",
+        "surface" : "#FCFDFF",
+        "surfaceElevated" : "#E2EDF5",
+        "textPrimary" : "#102456",
+        "textSecondary" : "#3C596D",
+        "warning" : "#934000"
+      }
+    },
+    "rationale" : "흰 여백을 오른쪽에서 감싼 코발트 곡면을 눌러 주 지표를 바꿉니다.",
+    "referenceMetaphor" : "하나의 중심을 감싸는 비대칭 곡면",
+    "tagline" : "흰 여백을 오른쪽에서 감싼 코발트 곡면을 눌러 주 지표를 바꿉니다.",
+    "typography" : {
+      "appleFontDesign" : "rounded",
+      "baseSizePx" : 13,
+      "bodyFont" : "Apple SD Gothic Neo",
+      "displayFont" : "SF Pro Rounded",
+      "monoFont" : "JetBrains Mono",
+      "scaleRatio" : 1.14
+    }
+  },
+  "version" : 1
+}

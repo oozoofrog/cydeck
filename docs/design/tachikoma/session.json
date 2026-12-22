@@ -1,0 +1,221 @@
+{
+  "version": 1,
+  "round": 3,
+  "project": {
+    "name": "Cydeck · 타치코마",
+    "slug": "cydeck-tachikoma",
+    "oneLiner": "숨틈 · 부하가 높아지면 두 곡면 사이의 정밀한 내부가 드러납니다.",
+    "audience": "macOS 개발자 · AI 코딩 에이전트 사용자",
+    "platforms": [
+      "apple"
+    ],
+    "references": [
+      "큰 곡면과 작은 정밀 부품의 비례",
+      "평상시에는 감춰진 기계적 긴장",
+      "세 표시의 길이로 전하는 시선"
+    ],
+    "constraints": [
+      "기체, 얼굴, 눈, 포구, 다리를 직접 묘사하지 않는다.",
+      "모따기, 네온, 회로, 기록지, 격자형 카드, 원형 게이지를 쓰지 않는다.",
+      "320pt와 380pt에서 한국어와 영어를 지원한다."
+    ]
+  },
+  "realContent": {
+    "appTitle": "Cydeck",
+    "primaryAction": "시스템 상태 확인",
+    "secondaryAction": "HUD",
+    "navItems": [
+      "시스템",
+      "프로세스",
+      "에이전트"
+    ],
+    "metrics": [
+      {
+        "label": "CPU",
+        "value": "36%",
+        "delta": "12 cores"
+      },
+      {
+        "label": "GPU",
+        "value": "18%",
+        "delta": "16 cores"
+      },
+      {
+        "label": "MEM",
+        "value": "62%",
+        "delta": "19.8 / 32 GB"
+      },
+      {
+        "label": "FAN",
+        "value": "1840",
+        "delta": "RPM"
+      }
+    ],
+    "workspaceTitle": "프로세스",
+    "workspaceItems": [
+      {
+        "title": "node-server (고아)",
+        "subtitle": "PID 4821 · claude-7f3a · 종료 4분 전 · 412 MB",
+        "status": "위험",
+        "meta": "종료…"
+      },
+      {
+        "title": "WindowServer",
+        "subtitle": "PID 2 · 535 MB · launchd",
+        "status": "정상",
+        "meta": "12.3%"
+      },
+      {
+        "title": "swift-frontend",
+        "subtitle": "PID 9104 · Codex ▸ eyebuild · 1.2 GB",
+        "status": "주의",
+        "meta": "88.4%"
+      }
+    ],
+    "longStringSample": "claude-code ▸ zsh ▸ swift-package ▸ swift-frontend --module-name AIStatsMenu (PID 9104)",
+    "emptyState": {
+      "title": "남은 프로세스 없음",
+      "body": "종료된 에이전트 세션이 남긴 고아 프로세스가 없습니다. 12월 14일 00:40 이후 기록 기준 · 공백 0회",
+      "action": "계보 기록 유지"
+    },
+    "errorState": {
+      "title": "알림 권한 필요",
+      "body": "임계값 도달 알림을 받으려면 시스템 설정 › 알림에서 Cydeck를 허용하세요",
+      "retryLabel": "알림 설정 열기"
+    }
+  },
+  "candidates": [
+    {
+      "id": "cross",
+      "name": "밀물",
+      "tagline": "위에서 감싸는 코발트 곡면 아래로 보조 수치가 물결을 따릅니다.",
+      "rationale": "위에서 감싸는 코발트 곡면 아래로 보조 수치가 물결을 따릅니다.",
+      "referenceMetaphor": "두 곡면이 어긋난 사이로 드러나는 내부",
+      "palette": {
+        "light": {
+          "canvas": "#DFE6F2",
+          "surface": "#FCFDFF",
+          "surfaceElevated": "#E2EDF5",
+          "textPrimary": "#102456",
+          "textSecondary": "#3C596D",
+          "border": "#A5BBCB",
+          "borderStrong": "#244565",
+          "accent": "#103DC0",
+          "accentForeground": "#FFFFFF",
+          "danger": "#B22032",
+          "success": "#006452",
+          "warning": "#934000"
+        },
+        "dark": {
+          "canvas": "#161C2B",
+          "surface": "#27334B",
+          "surfaceElevated": "#122F4B",
+          "textPrimary": "#FFFFFF",
+          "textSecondary": "#B0CEE3",
+          "border": "#396383",
+          "borderStrong": "#88B6DA",
+          "accent": "#B4CBFF",
+          "accentForeground": "#002545",
+          "danger": "#FFBA83",
+          "success": "#76F8CE",
+          "warning": "#FFB651"
+        }
+      },
+      "typography": {
+        "displayFont": "SF Pro Rounded",
+        "bodyFont": "Apple SD Gothic Neo",
+        "monoFont": "JetBrains Mono",
+        "appleFontDesign": "rounded",
+        "baseSizePx": 14,
+        "scaleRatio": 1.18
+      },
+      "defaultDials": {
+        "density": 36,
+        "warmth": 42,
+        "borderClarity": 25,
+        "roundness": 96,
+        "motion": 0
+      },
+      "appleNotes": "패널과 HUD에서 포인터를 따라 곡면이 눌립니다. 클릭 영역은 고정하며 동작 줄이기를 지원합니다.",
+      "layoutProfile": {
+        "navigation": "inline-switcher",
+        "contentLayout": "canvas-stage",
+        "viewportFocus": "canvas-first",
+        "surfaceTreatment": "tonal-flat"
+      }
+    },
+    {
+      "id": "side",
+      "name": "품",
+      "tagline": "흰 여백을 오른쪽에서 감싼 코발트 곡면을 눌러 주 지표를 바꿉니다.",
+      "rationale": "흰 여백을 오른쪽에서 감싼 코발트 곡면을 눌러 주 지표를 바꿉니다.",
+      "referenceMetaphor": "하나의 중심을 감싸는 비대칭 곡면",
+      "palette": {
+        "light": {
+          "canvas": "#DFE6F2",
+          "surface": "#FCFDFF",
+          "surfaceElevated": "#E2EDF5",
+          "textPrimary": "#102456",
+          "textSecondary": "#3C596D",
+          "border": "#A5BBCB",
+          "borderStrong": "#244565",
+          "accent": "#103DC0",
+          "accentForeground": "#FFFFFF",
+          "danger": "#B22032",
+          "success": "#006452",
+          "warning": "#934000"
+        },
+        "dark": {
+          "canvas": "#161C2B",
+          "surface": "#27334B",
+          "surfaceElevated": "#122F4B",
+          "textPrimary": "#FFFFFF",
+          "textSecondary": "#B0CEE3",
+          "border": "#396383",
+          "borderStrong": "#88B6DA",
+          "accent": "#B4CBFF",
+          "accentForeground": "#002545",
+          "danger": "#FFBA83",
+          "success": "#76F8CE",
+          "warning": "#FFB651"
+        }
+      },
+      "typography": {
+        "displayFont": "SF Pro Rounded",
+        "bodyFont": "Apple SD Gothic Neo",
+        "monoFont": "JetBrains Mono",
+        "appleFontDesign": "rounded",
+        "baseSizePx": 13,
+        "scaleRatio": 1.14
+      },
+      "defaultDials": {
+        "density": 55,
+        "warmth": 28,
+        "borderClarity": 48,
+        "roundness": 80,
+        "motion": 0
+      },
+      "appleNotes": "패널과 HUD에서 포인터를 따라 곡면이 눌립니다. 클릭 영역은 고정하며 동작 줄이기를 지원합니다.",
+      "layoutProfile": {
+        "navigation": "floating-toolbar",
+        "contentLayout": "master-detail",
+        "viewportFocus": "immediate-workspace",
+        "surfaceTreatment": "inset-grouped"
+      }
+    }
+  ],
+  "drafts": [
+    {
+      "id": "draft-cross",
+      "path": "cross.html",
+      "label": "A · 밀물",
+      "candidateId": "cross"
+    },
+    {
+      "id": "draft-side",
+      "path": "side.html",
+      "label": "B · 품",
+      "candidateId": "side"
+    }
+  ]
+}

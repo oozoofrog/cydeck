@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cydeck · 숨틈</title>
+<style>
+:root{
+  --finish-seam-edge:rgb(0 19 71);
+  --finish-coat-depth:rgb(2 25 105);
+  --finish-coat-low:rgb(6 47 186);
+  --finish-coat-blue:rgb(8 66 212);
+  --finish-vent-base:rgb(9 16 30);
+  --finish-vent-edge:rgb(16 25 49);
+  --finish-ink:rgb(17 31 57);
+  --finish-shell-shadow:rgb(19 41 81 / 0.160784);
+  --finish-contact-shadow:rgb(21 39 71 / 0.219608);
+  --finish-coat-light:rgb(35 95 244);
+  --finish-vent-rib:rgb(38 52 75);
+  --finish-coat-rim:rgb(53 88 181);
+  --finish-vent-line:rgb(83 96 122);
+  --finish-vent-light:rgb(89 101 128);
+  --finish-coat-highlight:rgb(103 154 255);
+  --finish-pearl-shade:rgb(122 147 188);
+  --finish-seam-glint:rgb(137 186 255);
+  --finish-danger:rgb(173 50 18);
+  --finish-gloss:rgb(176 223 255);
+  --finish-canvas:rgb(217 224 234);
+  --finish-focus:rgb(218 120 44);
+  --finish-pearl:rgb(249 251 255);
+  --finish-heat-stripe:rgb(255 151 58);
+  --finish-warning:rgb(255 187 72);
+  --finish-heat-ink:rgb(255 223 145);
+  --finish-white:rgb(255 255 255);
+}
+:root{--air:var(--dw-color-canvas,var(--finish-canvas));--text:var(--dw-color-text-primary,var(--finish-ink));--milk:var(--dw-color-surface,var(--finish-pearl));--gap:var(--dw-space-row-gap,10px);--alert:var(--dw-color-danger,var(--finish-danger))}
+*{box-sizing:border-box}
+body{margin:0;background:var(--air);color:var(--text);font:14px ui-rounded,"Helvetica Neue",system-ui;font-variant-numeric:tabular-nums}
+main{width:min(380px,100%);margin:15px auto;container-type:inline-size}
+header,nav,.hud,.sub{display:flex;justify-content:space-between;align-items:center}
+button{color:inherit;font:inherit;background:transparent;border:0;cursor:pointer;padding:0}
+button:hover{text-decoration:underline}
+button:focus-visible{outline:2px solid var(--finish-focus);outline-offset:2px}
+header{padding:0 4% 13px;font:600 12px system-ui}
+header button{padding:5px 7px}
+article,.hud{position:relative;isolation:isolate}
+.coat,.skin{position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1}
+.coat{filter:drop-shadow(0 10px 10px var(--finish-shell-shadow)) drop-shadow(0 2px 1px var(--finish-contact-shadow))}
+.skin{background:radial-gradient(ellipse at 52% 46%,var(--milk) 46%,color-mix(in srgb,var(--milk) 80%,var(--finish-pearl-shade)) 92%);box-shadow:inset 0 0 3px white}
+article{height:121cqw;border-radius:17% 17% 24% 24%/14% 14% 19% 19%}
+svg{position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}
+.brand{display:flex;align-items:center;gap:8px;letter-spacing:-.6px;font-weight:850;font-size:5.5cqw}
+.mark{display:inline-flex;gap:3px;align-items:center;transform:skew(-16deg)}
+.mark i{height:10px;width:4px;background:currentColor;border-radius:100% / 60%;opacity:.66}
+.mark i.on{height:18px;width:7px;opacity:1}
+small{font-size:max(11px,3cqw);font-weight:650;letter-spacing:.05em}
+.hero{position:absolute;left:8%;top:20%;line-height:1}
+h1{margin:0;font:650 4.4cqw system-ui;letter-spacing:-.01em}
+strong{display:block;letter-spacing:.012em;font-size:23cqw;font-weight:640;margin-left:-.01em}
+strong span{font-size:.42em;letter-spacing:-.01em;margin-left:4px}
+p{font:620 3.65cqw system-ui;letter-spacing:-.03em;margin:8px 0 0}
+nav{font:650 max(12px,3.5cqw) system-ui}
+nav button{padding:10px 1%;opacity:.72}
+nav [aria-pressed=true]{opacity:1;font-weight:850}
+nav [aria-pressed=true]:after{content:"";display:block;width:70%;height:4px;border-radius:100%;margin:5px auto -9px;background:currentColor}
+.sub{gap:1%;text-align:left}
+.sub button{text-align:inherit;min-height:44px}
+.sub b{display:block;font-size:6.2cqw;letter-spacing:-.01em}
+.sub small{opacity:.85}
+.hot.warning .hero p:before{content:'▲ ';color:var(--finish-warning)}
+.hot:not(.detail) .hero p{font-weight:800}
+.cross .brand{position:absolute;left:8%;top:7%;color:white}
+.cross .hero{color:white}
+.cross .unit{position:absolute;right:9%;top:9%;color:white}
+.cross nav{position:absolute;bottom:5%;left:10%;right:10%}
+.cross .sub{position:absolute;bottom:17%;left:9%;right:9%;align-items:flex-end}
+.cross .sub button:nth-child(2){padding-bottom:4cqw}
+.cross .sub button:nth-child(3){padding-bottom:10cqw}
+.cross .sub button:last-child{padding-bottom:14cqw}
+.cross .sub button:first-child{padding-bottom:1cqw}
+.cross .sub button:only-child{padding:0}
+.cross .sub b{font-size:5.5cqw}
+.cross .sub button:active{color:var(--alert)}
+.side article{border-radius:24% 15% 17% 18% / 21% 12% 14% 15%}
+.side .brand{position:absolute;top:8%;left:10%}
+.side .unit{position:absolute;bottom:9%;left:9%}
+.side .hero{top:31%;left:9%}
+.side .hero p{max-width:43cqw}
+.side .sub{position:absolute;right:8%;top:14%;bottom:12%;color:white;flex-direction:column;align-items:end;text-align:right}
+.side .sub button:nth-child(2),.side .sub button:nth-child(3){margin-right:3cqw}
+.side nav{margin:2% 7% 0}
+.side.hot.warning .hero p{color:var(--alert)}
+.detail .hero h1{font-size:4cqw}
+.detail .hero strong{font-size:15cqw;line-height:1.35}
+.detail .sub small{letter-spacing:0}
+.detail .sub b{font-size:4.8cqw}
+.side.detail .sub{justify-content:center;gap:9cqw}
+.hud{margin:calc(12px + var(--gap)) auto 0;width:96%;padding:4% 7%;border-radius:16% 12% 12% 16% / 62% 50% 50% 62%}
+.hud b{display:block;font-size:5.8cqw;letter-spacing:-.01em}
+.hud > div:first-of-type,.hud .mark{color:white}
+.hud > div:first-of-type{margin-right:11%}
+.hot .hud > div:first-of-type{color:var(--finish-heat-ink)}
+[hidden]{display:none!important}
+.side.detail .hero{max-width:43cqw}
+.side.detail .hero strong{font-size:12.5cqw}
+.side.detail .sub{right:4%;align-items:flex-end}
+.side.detail .sub button{margin-right:0}
+.side.detail .sub small{font-size:max(11px,3.1cqw)}
+.side.detail .sub button:nth-child(2){margin-top:2cqw}
+.side .sub button b{font-size:5.8cqw}
+.side .hero strong{font-size:21cqw}
+.cross .sub button:nth-child(2){padding-bottom:5cqw}
+.cross .sub button:nth-child(3){padding-bottom:11cqw}
+.cross .sub button:last-child{padding-bottom:14cqw}
+.cross.detail .sub button:last-child{padding-bottom:10cqw}
+.mark i{transition:transform var(--dw-duration-fast,150ms) cubic-bezier(.2,.95,.33,1.45)}
+.mark i:nth-child(2){transition-delay:45ms}
+.mark i:last-child{transition-delay:95ms}
+main[data-look] .mark i{transform:translate(var(--dx),var(--dy)) rotate(var(--tip))}
+main[data-look] .mark i:last-child{transform:translate(var(--dx),calc(var(--dy) - 4px)) rotate(var(--tip))}
+.sub button{position:relative;outline-offset:4px}
+.sub button[data-peek]:before{content:"";width:6px;height:9px;position:absolute;left:-10px;top:calc(50% - 5px);border-radius:60% 60% 55% 50%;transform:rotate(28deg);background:currentColor}
+.sub button[data-peek]{text-decoration:none}
+.cross .sub button[data-peek]:before{top:10px}
+.side .sub button[data-peek]:before{left:auto;right:-9px}
+.hero output{display:block;font-size:max(12px,3.6cqw);font-weight:650;line-height:1.35;max-width:44cqw;margin-top:var(--gap)}
+.cross .hero output{position:absolute;left:46cqw;top:2cqw;max-width:35cqw;width:max-content;text-align:right;transform:rotate(-5deg)}
+.detail.cross .hero output{top:-2cqw;left:49cqw;max-width:32cqw}
+.side .hero output{transform:rotate(-4deg);transform-origin:left}
+.hero output:empty{display:none}
+main[data-look] .hero output:before{content:"↗ ";font-weight:800}
+.hot .hero output{transform:none}
+@media(prefers-reduced-motion:reduce){.mark i{transition:none!important}}
+.hot main[data-look] .mark i{transform:none;transition:none}
+.hot main[data-look] .hero output:before{content:""}
+@media(prefers-reduced-motion:reduce){main[data-look] .mark i{transform:none!important}}
+.side .hero output{position:absolute;width:44cqw}
+strong em{display:inline-block;font-style:normal}
+.sub button>b,.sub button>small,.hud>div>b,.hud>div>small,strong em{
+ pointer-events:none;transform:var(--yield,none);transition:transform 285ms cubic-bezier(.22,1.55,.4,1)
+}
+[style*="--yield"]>:is(b,small,em){transition-duration:125ms}
+@media(prefers-reduced-motion:reduce){
+ .sub button>b,.sub button>small,.hud>div>b,.hud>div>small,strong em{transition:none;transform:none}
+}
+</style>
+<body class="cross">
+<main>
+<header><button id="size"></button><button id="lang"></button><button id="load"></button><button id="mode"></button></header>
+<article><div class="coat" aria-hidden="true"><div class="skin"><svg viewBox="0 0 380 460" preserveAspectRatio="none"></svg></div></div><div class="brand"><span class="mark"></span>Cydeck</div><small class="unit">M4 PRO</small><div class="hero" aria-live="polite"></div><div class="sub"></div><nav></nav></article>
+<div class="hud"><section class="coat" aria-hidden="true"><div class="skin"><svg viewBox="0 0 380 80" preserveAspectRatio="none"></svg></div></section><span class="mark"></span><div></div><div></div><div></div></div>
+</main>
+<script>
+const $=s=>document.querySelector(s)
+const side=document.body.classList.contains('side')
+let tab=0,focusIndex=0,hot=false,narrow=false,ko=true,compact=false
+const t=(a,b)=>ko?a:b
+function shell(mini){
+ const id=mini?'h':'p'
+ const offset=mini?(hot?15:4):(hot?35:4)
+ const shift=mini?'translate('+offset+' 0)':side?'translate(-'+offset+' 0)':'translate(0 '+offset+')'
+ const seam=mini?'M194 -5 C163 21 192 57 134 85':side?'M278 -5 C326 143 181 204 244 330 Q286 412 179 470':'M-5 276 C173 334 197 177 390 192'
+ const edge=seam+(mini?'H-5 V-5Z':side?'H390 V-5Z':'V-5 H-5Z')
+ const metal='url(#'+id+'f)'
+ return `<defs>
+ <linearGradient id="${id}blue" x1=".12" y1="0" x2=".42" y2="1">
+ <stop stop-color="var(--finish-coat-highlight)"/><stop offset=".075" stop-color="var(--finish-coat-light)"/><stop offset=".35" stop-color="var(--finish-coat-blue)"/><stop offset=".78" stop-color="var(--finish-coat-low)"/><stop offset=".97" stop-color="var(--finish-coat-depth)"/><stop offset="1" stop-color="var(--finish-coat-rim)"/></linearGradient>
+ <radialGradient id="${id}shine" cx=".38" cy="-.08" r=".73" gradientTransform="scale(1 .45)">
+ <stop stop-color="var(--finish-white)" stop-opacity=".53"/><stop offset=".7" stop-color="var(--finish-gloss)" stop-opacity=".12"/><stop offset=".72" stop-color="white" stop-opacity="0"/></radialGradient>
+ <pattern id="${id}f" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(${side||mini?78:26})">
+ <rect width="7" height="7" fill="var(--finish-vent-base)"/><rect width="3" height="7" fill="var(--finish-vent-rib)"/><rect width="1" height="7" fill="var(--finish-vent-light)"/></pattern>
+ </defs>
+ <path d="${edge}" transform="${shift}" fill="${metal}" stroke="var(--finish-vent-edge)" stroke-width="6"/>
+ <path d="${seam}" transform="${shift}" fill="none" stroke="${hot?'var(--finish-heat-stripe)':'var(--finish-vent-line)'}" stroke-width="${hot?3:1}"/>
+ <path d="${edge}" fill="url(#${id}blue)" stroke="var(--finish-seam-edge)" stroke-width="3"/>
+ <path d="${edge}" fill="url(#${id}shine)"/>
+ <path d="${seam}" fill="none" stroke="var(--finish-seam-glint)" stroke-opacity=".53" stroke-width="1.5" transform="translate(${side&&!mini?3:mini?-3:0} ${side||mini?0:-3})"/>`
+}
+function render(){
+ nudge(null)
+ delete main.dataset.look
+ const cpu=hot?'96':'36',temp=hot?'92':'54'
+ const data=[
+ [['CPU',cpu,'%',hot?t('부하 높음','High load'):t('여유 있음','Low load')],['MEM','62','%','19.8 / 32 GB'],['GPU','18','%','16 cores'],['FAN',hot?'3280':'1840','','RPM'],['TEMP',temp,'°C',hot?t('온도 높음','High temperature'):t('CPU 온도','CPU temp')]],
+ [['swift-frontend',hot?'612':'88.4','%','PID 9104'],['WindowServer','12.3','%','PID 2'],['node-server','1.8',' GB','PID 4821']],
+ [['Codex','1.2',' GB','swift-frontend'],['Claude','931',' MB','Claude Code'],['Antigravity','412',' MB','node-server']]
+ ]
+ const rows=data[tab], [label,val,unit,info]=rows[focusIndex]
+ document.documentElement.lang=ko?'ko':'en'
+ document.body.classList.toggle('hot',hot)
+ document.body.classList.toggle('warning',!tab && (focusIndex===0||focusIndex===4))
+ document.body.classList.toggle('detail',tab!==0||val.length>3)
+ $('main').style.width='min('+(narrow?320:380)+'px,100%)'
+ $('#size').textContent=(narrow?320:380)+' pt'
+ $('#lang').textContent=ko?'한국어':'EN'
+ $('#load').textContent=hot?t('고부하','High load'):t('정상','Normal')
+ $('#mode').textContent=compact?t('패널','Panel'):'HUD'
+ $('article').hidden=compact
+ $('nav').hidden=compact
+ $('article svg').innerHTML=shell(false)
+ $('.hud svg').innerHTML=shell(true)
+ updatePanel();updateHUD()
+ document.querySelectorAll('.mark').forEach(m=>m.innerHTML=[0,1,2].map(i=>'<i class="'+(tab===i?'on':'')+'"></i>').join(''))
+ $('nav').innerHTML=(ko?['시스템','프로세스','에이전트']:['System','Processes','Agents']).map((n,i)=>'<button aria-pressed="'+(tab===i)+'">'+n+'</button>').join('')
+ $('.hero').innerHTML='<h1>'+label+'</h1><strong><em>'+val+'<span>'+unit+'</span></em></strong><p>'+info+'</p><output></output>'
+ $('.sub').innerHTML=rows.map(([name,n,u,detail],i)=>i===focusIndex?'':'<button data-hint="'+(name==="FAN"?n+" RPM":detail)+'" data-index="'+i+'"><small>'+name+'</small><b>'+n+u+'</b></button>').join('')
+ document.querySelectorAll('.hud > div:not(.coat)').forEach((el,i)=>{
+   const [key,v,u]=data[0][[0,1,4][i]]
+   el.innerHTML='<small>'+key+'</small><b>'+v+u+'</b>'
+ })
+}
+$('nav').onclick=e=>{
+ if(!e.target.matches('button'))return
+ tab=[...$('nav').children].indexOf(e.target);focusIndex=0;render();$('nav').children[tab].focus()
+}
+$('.sub').onclick=e=>{
+ const target=e.target.closest('button')
+ if(!target)return
+ const old=focusIndex
+ focusIndex=Number(target.dataset.index);render();$('[data-index="'+old+'"]').focus({preventScroll:true})
+}
+$('#mode').onclick=()=>{compact=!compact;render()}
+$('#size').onclick=()=>{narrow=!narrow;render()}
+$('#lang').onclick=()=>{ko=!ko;render()}
+$('#load').onclick=()=>{hot=!hot;render()}
+const main=$('main')
+function glance(button){
+ const out=$('.hero output')
+ const old=$('[data-peek]')
+ if(old)delete old.dataset.peek
+ if(!button || compact){
+   delete main.dataset.look
+   out.textContent=''
+   return
+ }
+ const pos=button.getBoundingClientRect(),origin=$('.hero').getBoundingClientRect()
+ const x=pos.left+pos.width/2-origin.left-origin.width/2
+ const y=pos.top+pos.height/2-origin.top-origin.height/2
+ const angle=Math.atan2(y,x)
+ button.dataset.peek=''
+ main.dataset.look=''
+ main.style.setProperty('--dx',4*Math.cos(angle)+'px')
+ main.style.setProperty('--dy',3*Math.sin(angle)+'px')
+ main.style.setProperty('--tip',Math.sign(x)*12+'deg')
+ out.textContent=button.dataset.hint
+}
+$('.sub').addEventListener('pointerover',e=>glance(e.target.closest('button')))
+$('.sub').addEventListener('pointerleave',()=>glance(null))
+$('.sub').addEventListener('focusin',e=>{if(e.target.matches(':focus-visible'))glance(e.target)})
+$('.sub').addEventListener('focusout',()=>glance(null))
+
+// Only the painted skin deforms. Controls stay on the original hit plane.
+const reduced=matchMedia('(prefers-reduced-motion: reduce)')
+function softSurface(host,mini){
+ const skin=host.querySelector('.skin')
+ const svg=skin.querySelector('svg')
+ const height=mini?80:460
+ const outline=mini?'M60 0H334Q380 0 380 40Q380 80 334 80H60C-20 80 -20 0 60 0Z':
+   side?'M91 0H323Q380 0 380 55V396Q380 460 315 460H68Q0 460 0 391V97Q0 0 91 0Z':
+   'M65 0H315Q380 0 380 64V373Q380 460 289 460H91Q0 460 0 373V64Q0 0 65 0Z'
+ function sample(d,closed){
+   const path=document.createElementNS(svg.namespaceURI,'path')
+   path.setAttribute('d',d)
+   const length=path.getTotalLength(),count=Math.ceil(length/7)
+   return Array.from({length:count+Number(!closed)},(_,i)=>{
+     const at=length*i/count,{x,y}=path.getPointAtLength(at)
+     const a=path.getPointAtLength(Math.max(0,at-1)),b=path.getPointAtLength(at+1)
+     const angle=Math.atan2(b.y-a.y,b.x-a.x)
+     return {x,y,nx:-Math.sin(angle),ny:Math.cos(angle),depth:0,speed:0,target:0}
+   })
+ }
+ const rim=sample(outline,true)
+ let paths,curve,tail,rest,frame=0,last=0,pressed=false,point=null
+ function bind(){
+   paths=[...svg.querySelectorAll('path')]
+   rest=paths.map(p=>p.getAttribute('d'))
+   tail=rest[0].slice(rest[1].length)
+   if(!curve)curve=sample(rest[1],false)
+   paint()
+   if(!frame&&!point)paths.forEach((path,i)=>path.setAttribute('d',rest[i]))
+ }
+ function paint(){
+   const pos=(p,h)=>h?p.y+p.ny*p.depth:p.x+p.nx*p.depth
+   skin.style.clipPath='polygon('+rim.map(p=>pos(p,false)/3.8+'% '+pos(p,true)*100/height+'%').join(',')+')'
+   const line='M'+curve.map(p=>pos(p,false).toFixed(2)+' '+pos(p,true).toFixed(2)).join('L')
+   paths.forEach((path,i)=>path.setAttribute('d',line+(i===1||i===4?'':tail)))
+ }
+ function tick(time){
+   const dt=Math.min(.034,(time-last)/1000||.016)
+   last=time
+   let moving=false
+   // Substeps keep the spring equally damped at 60 and 120 Hz.
+   const steps=Math.ceil(dt/.006),step=dt/steps
+   for(const nodes of [rim,curve])for(const p of nodes){
+     for(let i=0;i<steps;i++){
+       p.speed+=((p.target-p.depth)*550-p.speed*27)*step
+       p.depth+=p.speed*step
+     }
+     if(Math.abs(p.depth-p.target)>.015||Math.abs(p.speed)>.15)moving=true
+     else {p.depth=p.target;p.speed=0}
+   }
+   paint()
+   frame=moving?requestAnimationFrame(tick):0
+   if(!moving&&!point)paths.forEach((path,i)=>path.setAttribute('d',rest[i]))
+ }
+ function aim(e){
+   if(reduced.matches||document.hidden||host.hidden)return
+   point=e
+   const rect=host.getBoundingClientRect()
+   const x=e?(e.clientX-rect.left)*380/rect.width:0
+   const y=e?(e.clientY-rect.top)*height/rect.height:0
+   const force=(pressed?1.42:1)*(hot?.52:1)
+   for(const nodes of [rim,curve]){
+     const outer=nodes===rim
+     const radius=mini?34:68
+     for(const p of nodes){
+       const dx=x-p.x,dy=y-p.y,d=(dx*dx+dy*dy)/(radius*radius)
+       // A broad, shallow shoulder beside the dent suggests displaced volume.
+       const pressure=Math.exp(-1.35*d)-.24*Math.exp(-.35*d)
+       const direction=outer?1:Math.tanh((-(dx*p.nx+dy*p.ny)+5)/18)
+       p.target=e?force*pressure*direction*(mini?8:outer?15:22):0
+     }
+   }
+   if(!frame){last=performance.now();frame=requestAnimationFrame(tick)}
+ }
+ function reset(){
+   pressed=false;point=null;cancelAnimationFrame(frame);frame=0
+   for(const nodes of [rim,curve])for(const p of nodes)p.depth=p.speed=p.target=0
+   paint()
+   paths.forEach((path,i)=>path.setAttribute('d',rest[i]))
+ }
+ host.addEventListener('pointermove',e=>{if(e.pointerType!=='touch'||pressed)aim(e)})
+ host.addEventListener('pointerdown',e=>{pressed=true;aim(e)})
+ host.addEventListener('pointerup',e=>{pressed=false;aim(e.pointerType==='touch'?null:e)})
+ for(const event of ['pointerleave','pointercancel'])host.addEventListener(event,()=>{pressed=false;aim(null)})
+ window.addEventListener('blur',reset)
+ reduced.addEventListener('change',reset)
+ document.addEventListener('visibilitychange',reset)
+ return ()=>{bind();if(host.hidden||reduced.matches)reset();else if(point)aim(point)}
+}
+const updatePanel=softSurface($('article'),false)
+const updateHUD=softSurface($('.hud'),true)
+
+// A fingertip-sized response even when the cursor is far from the seam.
+function nudge(event,pressed=false){
+ const target=event?.target.closest('.sub button,.hero strong,.hud > div')
+ if(activeLabel!==target){
+   activeLabel?.style.removeProperty('--yield')
+   activeLabel=target
+ }
+ if(!target||reduced.matches)return
+ const r=target.getBoundingClientRect()
+ const dx=r.left+r.width/2-event.clientX,dy=r.top+r.height/2-event.clientY
+ const scale=(pressed?5:3)*(hot?.5:1)/Math.hypot(dx,dy,12)
+ target.style.setProperty('--yield','translate('+dx*scale+'px,'+dy*scale+'px) scale('+(pressed?'.94,1.025':'.98,1.01')+')')
+}
+let activeLabel=null
+main.addEventListener('pointermove',e=>nudge(e,!!e.buttons))
+main.addEventListener('pointerdown',e=>nudge(e,true))
+main.addEventListener('pointerup',e=>nudge(e.pointerType==='touch'?null:e))
+for(const event of ['pointerleave','pointercancel'])main.addEventListener(event,()=>nudge(null))
+window.addEventListener('blur',()=>nudge(null))
+reduced.addEventListener('change',()=>nudge(null))
+
+render()
+</script></body></html>

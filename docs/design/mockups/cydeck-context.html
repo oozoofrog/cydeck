@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cydeck · 한 구간을 따라가는 시스템 분석</title>
+<style>
+@font-face{font-family:Jet;src:url(../../../Sources/CydeckMenu/Fonts/JetBrainsMono-Regular.ttf)}
+@font-face{font-family:Orbit;src:url(../../../Sources/CydeckMenu/Fonts/Orbitron-Black.ttf)}
+:root{color-scheme:dark;--c:#35f6ff;--g:#39ffaa;--y:#fcee09;--m:#ff63bf;--red:#ff858a;--line:#353761;--mut:#b5c1e3;--ink:#e2e6ff;--bg:#090a15;--card:#111631}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 74% 24%,#10172b,transparent 50%),#070912;color:var(--ink);font:14px/1.5 Jet,-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;word-break:keep-all}
+main{margin:auto;max-width:1140px;padding:30px 28px;display:grid;grid-template-columns:1fr 380px;gap:clamp(38px,6vw,94px);align-items:center;min-height:100vh}
+h1,h2,p{margin:0}h1{font:730 clamp(30px,3.1vw,44px)/1.24 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;letter-spacing:-.05em;margin:19px 0 12px}
+h2{font-size:15px;letter-spacing:-.02em}.kicker{font:11px Orbit,Jet;letter-spacing:.15em;color:var(--c)}.kicker:before{content:"";display:inline-block;width:28px;height:8px;margin-right:10px;background:repeating-linear-gradient(115deg,var(--c) 0 3px,transparent 3px 6px)}
+p,small,.dim{color:var(--mut)}small{font-size:11px}button{font:inherit;font-weight:600;color:var(--mut);border:1px solid var(--line);background:#111630;cursor:pointer;padding:4px 10px;border-radius:3px}button:hover{color:white;border-color:var(--c)}button:focus-visible,[tabindex]:focus-visible{outline:2px solid white;outline-offset:2px}button[aria-pressed=true],.primary{background:var(--y);border-color:var(--y);color:var(--bg)}button[aria-pressed=true]:hover,.primary:hover{color:var(--bg);background:white}
+.row{display:flex;align-items:center;justify-content:space-between;gap:6px}.flex{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.yellow{color:var(--y)}.cyan{color:var(--c)}.green{color:var(--g)}.red{color:var(--red)}.magenta{color:var(--m)}
+.case{margin:23px 0 16px;border-block:1px solid var(--line);padding:16px 0}.case h2 span{margin-right:8px}.case .row>strong{font-size:13px}.case p{font-size:12px;margin-top:8px}
+.axis{display:flex;justify-content:space-between;color:var(--mut);font-size:10px}.plot{display:grid;gap:4px;margin:12px 0 4px}.lane{display:grid;grid-template-columns:52px 1fr;align-items:center;gap:5px;font-size:11px}.strip{display:grid;grid-template-columns:repeat(30,1fr);gap:2px;position:relative}.strip i{height:14px;display:grid;place-items:center;font:800 10px/1 Jet;color:var(--bg);background:var(--cell);position:relative}.strip i.pin{outline:1px solid white;outline-offset:1px;z-index:1}.strip i.miss:after{content:"";position:absolute;bottom:0;right:0;width:4px;height:4px;background:white}.strip i.empty{background:repeating-linear-gradient(-55deg,#282c43 0 1px,#101322 1px 4px)}
+#large{cursor:crosshair;touch-action:pan-y}.case .axis{margin-left:57px}.compare{padding:0 0 16px;border-bottom:1px solid var(--line)}
+#steps{margin:18px 0 12px}#steps button{font-size:12px;padding:7px 11px}.note{min-height:58px;font-size:13px}.foot{font-size:11px;color:#8592b4;margin-top:14px}
+#deck{width:min(var(--w,380px),100%);margin:auto;position:relative;display:flex;flex-direction:column;height:760px;padding:16px;background:linear-gradient(#26324a38 1px,transparent 1px),linear-gradient(90deg,#26324a38 1px,transparent 1px),var(--bg);background-size:20px 20px;border-radius:12px;box-shadow:0 0 0 1px #36f5ff58,0 12px 70px #0008;font-size:12px;line-height:1.35}
+#deck button{font-size:11px;min-height:24px;padding:3px 7px}
+.brand,.cell,.cut{clip-path:polygon(9px 0,100% 0,100% calc(100% - 9px),calc(100% - 9px) 100%,0 100%,0 9px)}
+.brand{background:var(--y);color:var(--bg);height:42px;padding:0 12px;flex:none}.brand b{font:20px Orbit,sans-serif;letter-spacing:1.5px}.brand span{background:var(--bg);color:var(--y);font:11px Jet;padding:4px 8px}
+nav{margin:4px 0 12px;display:grid;grid-template-columns:repeat(3,1fr);gap:4px}#deck nav button{height:22px;min-height:22px;font:10px Orbit,Jet;letter-spacing:.07em}
+#panel{height:608px;display:flex;flex-direction:column;gap:10px;padding:4px 0;overflow-y:auto;scrollbar-width:thin}
+#panel>*{flex:none}.unit{font-size:11px;color:var(--mut)}.status{height:24px;font-weight:bold;letter-spacing:.04em}.status span{font-size:11px}.anatomy{display:grid;grid-template-columns:1fr 1.08fr 1fr;gap:6px}
+.bank{display:grid;gap:6px}.cell{height:60px;padding:6px 9px;display:flex;flex-direction:column;justify-content:space-between;background:linear-gradient(135deg,#182046,#111631);border-inline-start:2px solid var(--accent);font-size:10px;color:var(--accent)}.cell b{color:var(--ink);font-size:15px;line-height:1.1;white-space:nowrap}.gauge{height:4px;background:linear-gradient(to right,var(--accent) var(--pct),#353761 var(--pct))}
+svg{width:100%;height:192px}.window{background:#10162cef;border:1px solid #37416a;padding:10px}.window .plot{margin:9px 0 6px;gap:3px;cursor:crosshair;touch-action:pan-y}.window .lane{grid-template-columns:34px 1fr;font-size:10px}.window .axis{margin-left:39px}.window .strip i{height:12px;font-size:9px}.window .strip{gap:2px}
+.box{padding:12px;background:var(--card);border-left:2px solid var(--c)}.box p{font-size:12px;margin-top:6px;line-height:1.5}.box h2{font-size:16px;margin:5px 0 3px}.box .row{font-size:11px}.box button{margin-top:8px}.flag{color:var(--c);font-size:11px}.list{font-size:11px}.list .row{min-height:25px;border-bottom:1px solid #35376188}.list>.row:first-child{color:var(--mut)}.list b{font-size:12px}.rowbar{background:linear-gradient(90deg,#35f6ff16 var(--pct),#11163166 var(--pct));padding:0 7px}
+footer{margin-top:12px;height:28px}footer .flex{gap:4px}footer small{font-size:10px}#deck .switch{min-height:21px;font-size:10px;padding:2px 5px}.flow{display:grid;gap:8px}.flow div{padding:9px;border-left:2px solid var(--line);background:#101631}.flow div:nth-child(2){margin-left:16px}.flow div:nth-child(3){margin-left:32px}
+@media(max-width:960px){main{grid-template-columns:minmax(0,590px);justify-content:center;gap:30px;padding:24px 14px}#deck{max-width:100%}.case h2,.compare h2{font-size:13px}.case .row>strong{font-size:12px}.row{flex-wrap:wrap}}
+.compact{padding:9px 11px}.compact p{margin-top:4px}.compact .row b{font-size:14px}.compact .row button{margin-top:0}.lane>span{white-space:nowrap}
+</style>
+<main>
+<section>
+<div class="kicker">CYDECK &nbsp; / &nbsp; DESIGN STUDY &nbsp; 01</div>
+<h1>CPU가 100%였을 때<br>메모리도 부족했을까?</h1>
+<p>CPU가 100%였던 7개 표본에서 메모리 압력은 모두 정상이었습니다. 압력이 심각했던 8개 표본에서 CPU는 최대 74.7%였습니다.</p>
+<div class="case">
+<div class="row"><h2><span class="dim">A</span> 표본 수로 나눈 30칸</h2><strong>CPU 평균 최고 74.6%</strong></div>
+<div id="avg" class="plot"></div>
+<div class="axis"><span>첫 묶음</span><span>한 칸에 22~23건</span><span>마지막 묶음</span></div>
+<p>각 묶음의 마지막 압력을 표시하면 심각 단계가 모두 사라집니다.</p>
+</div>
+<div class="compare">
+<div class="row"><h2><span class="cyan">B</span> 시간으로 나눈 30칸</h2><strong class="yellow">CPU 최고 100%</strong></div>
+<div id="large" class="plot"></div>
+<div class="axis"><span>+00:00</span><span>+05:00</span><span>+10:00</span><span>+15:00</span></div>
+<p style="font-size:12px;margin-top:10px">30초마다 최고 사용률과 가장 높은 압력을 남기면 심각 단계가 5칸에 보입니다. <span style="color:#ffb000">• 주의</span>　<span class="red">! 심각</span>　◩ 일부 누락</p>
+</div>
+<div id="steps" class="flex"><button data-pick="5">CPU 최고</button><button data-pick="19">압력 심각</button><button data-pick="20">일부 누락</button><button data-pick="29">마지막 구간</button></div>
+<p class="note" id="insight" aria-live="polite"></p>
+<div class="foot">로컬 기록 688건을 상대 시간으로 집계했습니다. 흰 테두리가 선택한 구간입니다.<br>막대를 누르거나 방향키로 이동하세요. ‘현재’ 표시가 붙은 수치와 작업 이름은 가상 예시입니다.</div>
+</section>
+<article id="deck">
+<div class="brand row"><b>CYDECK</b><span>MAC MINI · M4 PRO</span></div>
+<nav aria-label="화면 선택"><button data-tab="0">Z0 SYS</button><button data-tab="1">Z1 PROC</button><button data-tab="2">Z2 AGT</button></nav>
+<div id="panel"></div>
+<footer class="row"><small>CYDECK　/　시안</small><div class="flex"><button data-width="320">320 pt</button><button data-width="380">380 pt</button></div></footer>
+</article>
+</main>
+<script>
+const [a,b]=[[[23.8,0],[24.9,0],[24.7,0],[24.4,0],[24.6,0],[35.9,0],[35.8,0],[74.6,0],[36.6,0],[32.8,0],[23.7,0],[22.3,0],[21.6,0],[22.5,0],[47,1],[37.9,1],[35.4,1],[35.4,0],[29.8,0],[32.9,0],[34.6,0],[26.9,0],[37.5,0],[30.3,0],[29.3,0],[37.5,0],[28.6,0],[32.5,0],[31.2,0],[28.2,0]],[[24.1,36.3,40,80.2,0,30,30,0],[25.4,33.4,44,79.5,0,30,30,0],[23.7,31.4,38,79.1,0,30,30,0],[24.4,33.5,37,78.9,0,30,30,0],[36,70.2,36,82.6,0,30,30,0],[66,100,37,81.7,0,30,30,0],[38.4,76.8,63,78.5,0,30,30,0],[29,48.7,37,79.4,0,30,30,0],[23.2,31.6,37,79.8,0,30,30,0],[21.7,32,37,79.7,0,30,30,0],[23.2,37.2,38,78.9,0,30,30,0],[49.2,98.2,52,87.1,1,30,30,0],[33.1,44.6,70,84.2,1,20,20,0],[37.2,45.8,100,83.2,1,15,15,0],[36.5,66.7,81,92.7,2,15,15,2],[31.6,49.5,94,94.7,2,15,15,1],[28.8,37.1,96,92.9,0,16,16,0],[30.5,90.7,99,94.5,2,30,30,1],[33.3,80.2,98,95.8,2,30,30,1],[36.8,90.3,100,95.8,2,30,30,3],[27.9,43.5,95,95.5,1,22,21,0],[27.3,38.7,100,90.2,0,15,15,0],[37.9,71.4,81,55.6,0,15,15,0],[34.8,91.8,57,61.7,0,15,15,0],[28.1,40,36,64.9,0,15,15,0],[42.1,74.4,33,79.3,0,15,15,0],[21.7,32.9,32,55.6,0,15,15,0],[29.3,37.5,37,56.3,0,15,15,0],[32.9,44.7,31,59.1,0,15,15,0],[27.3,35.8,30,59.3,0,15,15,0]]];
+const $=s=>document.querySelector(s), pressure=['정상','주의','심각'];
+let index=19, tab=0, width=380, live=false;
+function format(t){return '+'+String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0')}
+const range=i=>format(i*30)+' – '+format(i*30+30);
+function lanes(data,keys,selected=-1){
+ const labels=['CPU 평균','CPU','GPU','MEM','압력'];
+ return keys.map(k=>'<div class="lane"><span>'+labels[k]+'</span><div class="strip">'+data.map((r,j)=>{
+ if(!r)return '<i class="empty"></i>';
+ const v=r[k],color=k===4?['#273753','#ffb000','#ff858a'][v]: 'color-mix(in srgb,'+['#fcee09','#fcee09','#ff63bf','#35f6ff'][k]+' '+(v*.92+8)+'%,#121631)';
+ return '<i class="'+(j===selected?'pin ':'')+(k===1&&r[5]!==r[6]?'miss':'')+'" style="--cell:'+color+'">'+(k===4?['','•','!'][v]:'')+'</i>'
+ }).join('')+'</div></div>').join('')
+}
+$('#avg').innerHTML=lanes(a.map(([v,p])=>[v,0,0,0,p]),[0,4]);
+function slider(el,arr,sel){
+ el.innerHTML=lanes(arr,[1,2,3,4],sel);
+ el.setAttribute('role','slider');el.setAttribute('aria-label','기록 구간 선택');el.tabIndex=0;
+ el.setAttribute('aria-valuemin',0);el.setAttribute('aria-valuemax',arr.length-1);el.setAttribute('aria-valuenow',sel<0?arr.length-1:sel);
+ el.setAttribute('aria-valuetext',sel<0?'현재 예시':summary(arr[sel],sel));
+ el.onclick=e=>{const rect=el.querySelector('.strip').getBoundingClientRect();const j=Math.floor((e.clientX-rect.left)/rect.width*arr.length);if(j>=0&&j<arr.length)choose(j,el.id)};
+ el.onkeydown=e=>{let delta={ArrowLeft:-1,ArrowRight:1,ArrowDown:-1,ArrowUp:1}[e.key];if(delta){e.preventDefault();choose(Math.min(arr.length-1,Math.max(0,(sel<0?arr.length-1:sel)+delta)),el.id)}};
+}
+function choose(i,id){index=i;live=false;render();$('#'+id).focus({preventScroll:true})}
+function title(t){return '<div class="status row"><span class="cyan">// '+t+'</span><span class="green">● 현재 · 가상 예시</span></div>'}
+function bank(rows){return '<div class="bank">'+rows.map(([n,v,c,p])=>'<div class="cell" style="--accent:var(--'+c+');--pct:'+p+'%">'+n+'<b>'+v+'</b><div class="gauge"></div></div>').join('')+'</div>'}
+const machine='<div class="anatomy">'+bank([['CPU','24%','y',24],['GPU','31%','m',31],['NET ↓','2 MiB/s','g',20]])+
+`<svg viewBox="0 0 104 192" role="img" aria-label="Mac mini 구조 예시">
+<defs><path id="fin" d="M4-4Q13-10 12-22Q6-18 1-7Z" fill="#35f6ff"/></defs>
+<g fill="#0c1226" stroke="#607fff"><rect x="5" y="17" width="94" height="158" rx="18"/><rect x="9" y="21" width="86" height="150" rx="15" stroke-opacity=".5"/><circle cx="52" cy="66" r="34" stroke-dasharray="1 3"/><circle cx="52" cy="66" r="28"/></g>
+<g transform="translate(52 66)">`+Array.from({length:14},(_,i)=>'<use href="#fin" transform="rotate('+360*i/14+')"/>').join('')+`<circle r="5" stroke="#fcee09" fill="#202643"/></g>
+<g stroke="#353761" fill="none"><path d="M0 30H10L20 40V105H31M0 96H14V118L20 124H35M0 162H12L21 153H60M104 30H93L84 39V106H61M104 96H90V121L81 130H70M104 162H88L79 153H61"/></g>
+<g fill="#121937"><rect x="24" y="106" width="34" height="17" stroke="#fcee09"/><rect x="24" y="127" width="34" height="14" stroke="#ff63bf"/><rect x="62" y="106" width="18" height="35" stroke="#35f6ff"/></g>
+<g font-size="9" font-family="Jet" text-anchor="middle"><text x="41" y="118" fill="#fcee09">P / E</text><text x="41" y="137" fill="#ff63bf">GPU</text><text x="71" y="127" fill="#35f6ff">M</text></g><path d="M30 155H74" stroke="#39ffaa" stroke-width="4" stroke-dasharray="4 5"/></svg>`+
+bank([['MEM','59%','c',59],['DISK 여유','812 GiB','ink',40],['PWR','21 W','c',21]])+'</div>';
+function summary(r,i){return range(i)+' · CPU 최고 '+r[1]+'% · GPU 최고 '+r[2]+'% · 메모리 최고 '+r[3]+'% · 압력 '+pressure[r[4]]}
+function list(head,rows){
+ return '<div class="list"><div class="row">'+head+'</div>'+rows.map(([n,v,p])=>'<div class="row rowbar" style="--pct:'+p+'%"><span>'+n+'</span><b>'+v+'</b></div>').join('')+'</div>'
+}
+function render(){
+ const r=b[index],selected=live?-1:index;
+ $('#deck').style.setProperty('--w',width+'px');
+ for(const [attr,val] of Object.entries({width,tab,pick:selected}))document.querySelectorAll('[data-'+attr+']').forEach(el=>el.setAttribute('aria-pressed',el.dataset[attr]==val));
+ slider($('#large'),b,selected);
+ $('#insight').textContent=live?'현재 상태를 보는 예시입니다. 과거 기록과 연결된 작업으로 해석할 수 없습니다.':summary(r,index)+'. '+(index===19?'압력이 심각했던 3건 중 CPU 최고치는 74.7%입니다.':index===5?'CPU 100% 표본 7건이 모두 이 구간에 있습니다.':index===20?'22건 중 1건은 CPU 값이 없습니다.':'각 최고치는 서로 다른 순간에 측정됐을 수 있습니다.');
+ let chart='<div class="window"><div class="row"><b class="cyan">15분 기록　·　30초씩</b><button class="switch" data-action="live">'+(live?'기록으로':'현재 보기')+'</button></div><div class="plot" id="small"></div><div class="axis"><span>+00:00</span><span>'+(live?'기록 선택':range(index))+'</span><span>+15:00</span></div></div>';
+ const context=live ? title(['내부 구조','프로세스','에이전트'][tab]):'<div class="status row"><span class="cyan">// 구간 고정</span><b>'+range(index)+'</b></div>';
+ const box=(k,h,p,go,label)=>'<div class="box cut"><div class="flag">'+k+'</div><h2>'+h+'</h2><p>'+p+'</p><button data-tab="'+go+'">'+label+'　›</button></div>';
+ const procs=list('<span>현재 예시 · CPU 상위 3</span><span>1코어 = 100%</span>',[['swift-frontend','84%',84],['Xcode','42%',42],['Code','18%',18]]);
+ const missing='<div class="flow"><div><b class="green">✓ 시스템 기록</b><br>메모리 압력 '+pressure[r[4]]+' · '+r[5]+'건</div><div>— 당시 프로세스 사용량 미제공</div><div>— 당시 에이전트 귀속 불가</div></div>';
+ let out='';
+ if(tab===0){
+  out=title('내부 구조')+machine+chart+
+   (live?'<div class="box cut compact"><div class="row"><b>메모리 압력 정상</b><button data-tab="1">프로세스 보기 ›</button></div><p>사용 중 14.2 GiB · 압축 3.4 GiB<br>스왑 사용 2.8 GiB</p></div>':
+    box('고정　/　'+range(index),'메모리 압력 <span class="'+['green','yellow','red'][r[4]]+'">'+pressure[r[4]]+'</span>',
+    'CPU 최고 '+r[1]+'% · MEM 최고 '+r[3]+'%<br>'+(r[5]!==r[6]?'CPU '+r[6]+'/'+r[5]+'건 측정 · 1건 누락':'압력 심각 '+r[7]+'건 / 총 '+r[5]+'건'),1,'이 구간의 프로세스'))+
+   (live?procs:'<div class="unit">위 장치 수치는 현재 예시입니다. 고정한 구간의 값은 시간축 아래에 표시합니다.</div>')
+ }else if(tab===1){
+  out=context+chart+(live?procs+box('TRACE　/　가상 예시','swift-frontend · 0.84코어','관측된 실행 경로<br>Codex → swift build → swift-frontend',2,'에이전트 보기')+list('<span>현재 메모리 · 개별 footprint</span>',[['Xcode','3.8 GiB',76],['Code','2.1 GiB',42],['swift-frontend','1.7 GiB',34]]):
+   box('PROC　/　관측 범위','당시 프로세스 기록 없음','이 예시에 포함된 시스템 기록으로는 당시 어떤 작업이 실행됐는지 알 수 없습니다.',2,'에이전트 기록 확인')+missing);
+ }else{
+  out=context+chart+(live?list('<span>현재 사용자 · 관측한 CPU</span><span>총 2코어</span>',[['Codex','1.00코어',50],['공유 호스트','0.25코어',12.5],['귀속 미확인','0.75코어',37.5]])+
+    box('기준선　/　가상 예시','swift build · 74초 경과','관측 종료 12회 · 중앙값 42초 · P90 68초<br>같은 실행 경로와 하위 명령을 비교했습니다. 다른 프로젝트가 포함될 수 있습니다.',1,'실행 경로 보기')+
+    '<small>여러 세션이 같은 프로세스를 사용해도 한 번만 집계합니다.</small>':
+    box('AGT　/　관측 범위','당시 실행 주체 미확인','이 예시에는 MCP 호출과 실행 계보가 없습니다. 현재 연결된 세션은 과거 사용량의 근거가 될 수 없습니다.',0,'시스템 기록으로')+missing);
+ }
+ $('#panel').innerHTML=out;
+ slider($('#small'),b,selected);
+}
+document.addEventListener('click',e=>{
+ const btn=e.target.closest('button');if(!btn)return;
+ let d=btn.dataset;
+ if(d.tab!=null)tab=Number(d.tab);
+ if(d.pick!=null){index=Number(d.pick);live=false}
+ if(d.action==='live')live=!live;
+ if(d.width)width=Number(d.width);
+ render();
+ if(!btn.isConnected){if(d.action)$('#panel button[data-action]').focus({preventScroll:true});else $('nav [aria-pressed=true]').focus({preventScroll:true})}
+});
+render();
+</script>
+</html>
+

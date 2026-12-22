@@ -234,6 +234,7 @@ extension SwiftalMainPanelView {
             }
         }
         .frame(width: width, height: height)
+        .opacity(enabled ? 1 : 0.5)
         .onTap { if enabled { action() } }
         .focusable(id: id, action: enabled ? action : nil)
         .cursor(enabled ? .pointingHand : .arrow)

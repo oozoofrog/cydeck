@@ -125,7 +125,8 @@ struct MacAnatomyAndCRTHostTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let crt = CRTController(now: { 0 })
-        let host = PanelHost(id: "test", model: AppModel(directory: directory),
+        let defaults = UserDefaults(suiteName: "cydeck.test.\(UUID().uuidString)")!
+        let host = PanelHost(id: "test", model: AppModel(directory: directory, defaults: defaults),
                              theme: Theme(), crt: crt, confirm: { _, _ in })
         var count = 0
         host.open(on: nil)

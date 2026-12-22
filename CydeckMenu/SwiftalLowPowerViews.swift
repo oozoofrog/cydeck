@@ -6,11 +6,18 @@ import Swiftal
 /// Strictly zero 3D layers, zero blur/glass shaders, zero glow, and zero continuous GPU effects.
 struct LowPowerPalette {
     let isHis: Bool
+    let highContrast: Bool
+    let opaqueBackdrop: Bool
     let frameFill: ColorRGBA?
     let plateFill: ColorRGBA
     let plateInsetFill: ColorRGBA
     let border: ColorRGBA
     let activeBorder: ColorRGBA
+    let borderWidth: Float
+    let activeBorderWidth: Float
+    let badgeBorderWidth: Float
+    let focusRing: ColorRGBA
+    let focusKnockout: ColorRGBA
     let accent: ColorRGBA
     let secondaryAccent: ColorRGBA
     let text: ColorRGBA
@@ -23,23 +30,33 @@ struct LowPowerPalette {
     let selectedText: ColorRGBA
     let cut: Float
 
-    init(_ appearance: PanelAppearance) {
+    init(_ appearance: PanelAppearance, options: DisplayOptions = DisplayOptions()) {
+        let hc = options.increaseContrast
+        let rt = options.reduceTransparency
+        highContrast = hc
+        opaqueBackdrop = hc || rt
+        borderWidth = hc ? 2.0 : 1.0
+        activeBorderWidth = hc ? 2.2 : 1.4
+        badgeBorderWidth = hc ? 1.6 : 0.8
+
         if appearance == .his {
             isHis = true
-            // Preserve transparent desktop background on Deus Ex while keeping every plate opaque.
-            frameFill = nil
+            // Preserve transparent desktop background on Deus Ex by default; solidify under HC/RT.
+            frameFill = (hc || rt) ? HistoryFoundry.rivetShadow : nil
             plateFill = HistoryFoundry.sootCharcoal
             plateInsetFill = HistoryFoundry.rivetShadow
-            border = HistoryFoundry.brass
+            border = hc ? HistoryFoundry.brassBright : HistoryFoundry.brass
             activeBorder = HistoryFoundry.amber
+            focusRing = HistoryFoundry.ivory
+            focusKnockout = HistoryFoundry.rivetShadow
             accent = HistoryFoundry.amber
             secondaryAccent = HistoryFoundry.verdigrisBright
             text = HistoryFoundry.ivory
-            muted = HistoryFoundry.parchment
+            muted = hc ? HistoryFoundry.ivory : HistoryFoundry.parchment
             ok = HistoryFoundry.verdigrisBright
             warning = HistoryFoundry.amber
             critical = HistoryFoundry.rustBright
-            buttonFill = HistoryFoundry.castIron
+            buttonFill = hc ? HistoryFoundry.sootCharcoal : HistoryFoundry.castIron
             selectedFill = HistoryFoundry.walnut
             selectedText = HistoryFoundry.ivory
             cut = 4
@@ -48,16 +65,18 @@ struct LowPowerPalette {
             frameFill = Ink.ground.rgba
             plateFill = Ink.surface.rgba
             plateInsetFill = Ink.ground.rgba
-            border = Ink.muted.rgba
-            activeBorder = Ink.cyan.rgba
+            border = hc ? Ink.focus.rgba : Ink.muted.rgba
+            activeBorder = hc ? Ink.focus.rgba : Ink.cyan.rgba
+            focusRing = Ink.focus.rgba
+            focusKnockout = Ink.ground.rgba
             accent = Ink.yellow.rgba
             secondaryAccent = Ink.cyan.rgba
             text = Ink.text.rgba
-            muted = Ink.muted.rgba
+            muted = hc ? Ink.text.rgba : Ink.muted.rgba
             ok = Ink.green.rgba
             warning = Ink.amber.rgba
             critical = Ink.danger.rgba
-            buttonFill = Ink.surface.rgba
+            buttonFill = hc ? Ink.ground.rgba : Ink.surface.rgba
             selectedFill = Ink.cyan.rgba
             selectedText = Ink.ground.rgba
             cut = 6
@@ -95,9 +114,39 @@ struct LowPowerPalette {
     }
 
     func plate(_ out: inout PrimitiveEmitter, _ rect: Rect2D, border customBorder: ColorRGBA? = nil,
-               borderWidth: Float = 1, fill: ColorRGBA? = nil) {
+               borderWidth: Float? = nil, fill: ColorRGBA? = nil) {
         out.chamferRect(rect, cut: cut, fill: fill ?? plateFill,
-                        border: customBorder ?? border, borderWidth: borderWidth, glow: 0)
+                        border: customBorder ?? border, borderWidth: borderWidth ?? self.borderWidth, glow: 0)
+    }
+
+    /// Pure-2D keyboard focus signifier: inner knockout border, >= 2pt outer focus ring, and 4 corner L-brackets.
+    /// Zero 3D, zero glow, zero animation.
+    func focusFrame(_ out: inout PrimitiveEmitter, _ rect: Rect2D, cut: Float? = nil, compact: Bool = false) {
+        let frameCut = cut ?? self.cut
+        let outerWidth: Float = highContrast ? 2.5 : 2.0
+        let inner = rect.expanded(-1.4)
+        if inner.width > 4, inner.height > 4 {
+            out.chamferRect(inner, cut: max(1, frameCut - 1), fill: .clear,
+                            border: focusKnockout, borderWidth: 1.2, glow: 0)
+        }
+        out.chamferRect(rect, cut: frameCut, fill: .clear,
+                        border: focusRing, borderWidth: outerWidth, glow: 0)
+
+        let inset: Float = compact ? 2.5 : 3.0
+        let maxArm = min(rect.width, rect.height) * 0.25
+        let arm = max(3.0, min(compact ? 5.0 : 7.0, maxArm))
+        let stroke: Float = highContrast ? 2.0 : 1.6
+        let bracketColor = isHis ? HistoryFoundry.amber : focusRing
+        for dx: Float in [-1, 1] {
+            for dy: Float in [-1, 1] {
+                let x = dx > 0 ? rect.x + inset : rect.maxX - inset
+                let y = dy > 0 ? rect.y + inset : rect.maxY - inset
+                out.line(from: Point2D(x: x, y: y), to: Point2D(x: x + dx * arm, y: y),
+                         color: bracketColor, width: stroke, glow: 0)
+                out.line(from: Point2D(x: x, y: y), to: Point2D(x: x, y: y + dy * arm),
+                         color: bracketColor, width: stroke, glow: 0)
+            }
+        }
     }
 
     func bar(_ out: inout PrimitiveEmitter, _ rect: Rect2D, fraction: Double?, color: ColorRGBA) {
@@ -131,7 +180,7 @@ struct SwiftalLowPowerHUDView: SwiftalView {
     var body: some SwiftalView {
         L10n.withLocale(state.language.rawValue) {
             let p = state.presentation
-            let palette = LowPowerPalette(p.appearance)
+            let palette = LowPowerPalette(p.appearance, options: state.theme.options)
             let size = state.viewport
             let notice = state.update
             let cpuText = compactValue(p.cutaway.components[.cpu])
@@ -174,8 +223,9 @@ struct SwiftalLowPowerHUDView: SwiftalView {
                             }
                             .padding(EdgeInsets(top: 4, leading: 10))
                         } else {
-                            UpdateStatus(notice: notice, width: max(60, size.width - 16), history: false,
-                                         language: state.language, perform: { onUpdate(notice) })
+                            LowPowerUpdateStatusRow(notice: notice, width: max(60, size.width - 18),
+                                                    palette: palette, focused: false, language: state.language,
+                                                    perform: { onUpdate(notice) })
                                 .padding(EdgeInsets(top: 4, leading: 9))
                         }
                     }
@@ -191,7 +241,7 @@ struct SwiftalLowPowerHUDView: SwiftalView {
                     let badgeW = min(64, max(36, CoreTextMeasurer.shared.measure(badgeText, font: badgeFont).width + 10))
                     let badgeRect = Rect2D(x: f.x + 9, y: f.y + 7, width: badgeW, height: 18)
                     out.chamferRect(badgeRect, cut: 2.5, fill: palette.plateInsetFill,
-                                    border: palette.accent, borderWidth: 0.8, glow: 0)
+                                    border: palette.accent, borderWidth: palette.badgeBorderWidth, glow: 0)
                     out.fitted(badgeText, Rect2D(x: badgeRect.x + 3, y: badgeRect.y + 1, width: badgeRect.width - 6, height: 16),
                                badgeFont, palette.accent, alignment: .center)
 
@@ -229,29 +279,39 @@ struct SwiftalLowPowerHUDView: SwiftalView {
                         let cpuW = max(12, colW - 2)
                         out.fitted("CPU", Rect2D(x: cpuX, y: f.y + 7, width: labelW, height: 18),
                                    valueFont, cpuColor, alignment: .leading)
-                        out.numericText(
-                            numericStreams.lowPowerCPU,
-                            frame: Rect2D(x: cpuX + labelW, y: f.y + 7, width: max(10, cpuW - labelW), height: 18),
-                            font: valueFont,
-                            color: cpuColor,
-                            alignment: .trailing,
-                            maxSlots: numericStreams.lowPowerCPU.maxSlots,
-                            charset: CydeckNumericStreams.hudCharset
-                        )
+                        let cpuRect = Rect2D(x: cpuX + labelW, y: f.y + 7, width: max(10, cpuW - labelW), height: 18)
+                        if CydeckNumericStreams.supportsStream(cpuText, maxSlots: numericStreams.lowPowerCPU.maxSlots) {
+                            out.numericText(
+                                numericStreams.lowPowerCPU,
+                                frame: cpuRect,
+                                font: valueFont,
+                                color: cpuColor,
+                                alignment: .trailing,
+                                maxSlots: numericStreams.lowPowerCPU.maxSlots,
+                                charset: CydeckNumericStreams.hudCharset
+                            )
+                        } else {
+                            out.fitted(cpuText, cpuRect, valueFont, cpuColor, alignment: .trailing)
+                        }
 
                         let memX = x0 + colW * 2
                         let memW = max(12, colW)
                         out.fitted("MEM", Rect2D(x: memX, y: f.y + 7, width: labelW, height: 18),
                                    valueFont, memColor, alignment: .leading)
-                        out.numericText(
-                            numericStreams.lowPowerMEM,
-                            frame: Rect2D(x: memX + labelW, y: f.y + 7, width: max(10, memW - labelW), height: 18),
-                            font: valueFont,
-                            color: memColor,
-                            alignment: .trailing,
-                            maxSlots: numericStreams.lowPowerMEM.maxSlots,
-                            charset: CydeckNumericStreams.hudCharset
-                        )
+                        let memRect = Rect2D(x: memX + labelW, y: f.y + 7, width: max(10, memW - labelW), height: 18)
+                        if CydeckNumericStreams.supportsStream(memText, maxSlots: numericStreams.lowPowerMEM.maxSlots) {
+                            out.numericText(
+                                numericStreams.lowPowerMEM,
+                                frame: memRect,
+                                font: valueFont,
+                                color: memColor,
+                                alignment: .trailing,
+                                maxSlots: numericStreams.lowPowerMEM.maxSlots,
+                                charset: CydeckNumericStreams.hudCharset
+                            )
+                        } else {
+                            out.fitted(memText, memRect, valueFont, memColor, alignment: .trailing)
+                        }
                     } else {
                         out.fitted(loadText, Rect2D(x: x0 + 7, y: f.y + 7, width: max(12, colW - 8), height: 18),
                                    palette.bodyFont(10, weight: .semibold), palette.text, alignment: .leading)
@@ -273,7 +333,7 @@ struct SwiftalLowPowerHUDView: SwiftalView {
     private func drawBarChrome(_ out: inout PrimitiveEmitter, _ f: Rect2D, palette: LowPowerPalette,
                                fault: ComponentFault) {
         let rim = fault == .critical ? palette.critical : fault == .warning ? palette.warning : palette.border
-        palette.plate(&out, f.expanded(-0.5), border: rim, borderWidth: 1, fill: palette.plateFill)
+        palette.plate(&out, f.expanded(-0.5), border: rim, borderWidth: palette.borderWidth, fill: palette.plateFill)
         out.roundedRect(Rect2D(x: f.x + 2, y: f.y + 4, width: 2.5, height: max(4, f.height - 8)),
                         fill: fault == .critical ? palette.critical : palette.accent, cornerRadius: 1, glow: 0)
     }
@@ -281,6 +341,93 @@ struct SwiftalLowPowerHUDView: SwiftalView {
     private func compactValue(_ display: MetricDisplay?) -> String {
         guard let display else { return "—" }
         return display.compactReading ?? display.reading
+    }
+}
+
+/// Pure-2D `LowPowerPalette`-themed update status row preserving `"update.status"` / `"update.retry"` IDs
+/// and `UpdateStatus.height` (`24pt`), with zero 3D, zero glow, and keyboard focus signifier support.
+private struct LowPowerUpdateStatusRow: SwiftalView {
+    let notice: UpdateNotice
+    let width: Float
+    let palette: LowPowerPalette
+    let focused: Bool
+    let language: L10n.Language
+    let perform: @Sendable () -> Void
+
+    var body: some SwiftalView {
+        L10n.withLocale(language.rawValue) {
+            let feedback = Canvas { frame, out in
+                L10n.withLocale(language.rawValue) { draw(&out, frame) }
+            }.frame(width: width, height: UpdateStatus.height)
+            if let retry = notice.retryAction {
+                return AnySwiftalView(
+                    feedback
+                        .onTap(perform)
+                        .focusable(id: "update.retry", action: perform)
+                        .cursor(.pointingHand)
+                        .accessibility(identifier: "update.retry", label: retry,
+                                       help: notice.spokenStatus, role: .button)
+                )
+            }
+            return AnySwiftalView(
+                feedback.accessibility(identifier: "update.status", label: notice.spokenStatus, role: .staticText)
+            )
+        }
+    }
+
+    private func draw(_ out: inout PrimitiveEmitter, _ f: Rect2D) {
+        let phase = notice.phase
+        let ink: ColorRGBA = switch phase {
+        case .failed, .offline, .unavailable: palette.critical
+        case .complete, .current: palette.ok
+        default: palette.secondaryAccent
+        }
+        let rowCut = min(palette.cut, 4)
+        out.chamferRect(f, cut: rowCut, fill: palette.plateInsetFill,
+                        border: ink, borderWidth: palette.borderWidth, glow: 0)
+
+        let version = notice.release?.version ?? CydeckVersion.current
+        let short = "v" + version
+        let innerX = f.x + 6
+        let innerW = max(12, f.width - 12)
+        if case .downloading(let percent) = phase {
+            let ratio = Float(min(100, max(0, percent))) / 100
+            let full = short + " · " + notice.detail
+            let partial = short + "  \(percent)%"
+            let font = palette.bodyFont(10.5, weight: .bold)
+            let text = [full, partial].first {
+                CoreTextMeasurer.shared.measure($0, font: font).width <= innerW
+            } ?? "\(percent)%"
+            out.fitted(text, Rect2D(x: innerX, y: f.y + 2, width: innerW, height: 15),
+                       font, ink, alignment: .leading)
+            out.roundedRect(Rect2D(x: f.x + 4, y: f.maxY - 4, width: max(2, (f.width - 8) * ratio), height: 2),
+                            fill: ink, cornerRadius: 1, glow: 0)
+        } else if let elapsed = notice.waitedSeconds {
+            out.fitted(phase.title + " · \(elapsed)s+", Rect2D(x: innerX, y: f.y + 4, width: innerW, height: 16),
+                       palette.bodyFont(10.5, weight: .bold), ink, alignment: .leading)
+        } else if let retry = notice.retryAction {
+            let small = palette.bodyFont(8.5, weight: .medium)
+            let title = phase.title
+            if CoreTextMeasurer.shared.measure(title, font: small).width <= innerW {
+                out.fitted(title, Rect2D(x: innerX, y: f.y + 1, width: innerW, height: 10),
+                           small, palette.text, alignment: .leading)
+                out.fitted(retry, Rect2D(x: innerX, y: f.y + 11, width: innerW, height: 12),
+                           palette.bodyFont(9.5, weight: .bold), ink, alignment: .leading)
+            } else {
+                out.fitted(retry, Rect2D(x: innerX, y: f.y + 4, width: innerW, height: 16),
+                           palette.bodyFont(10.5, weight: .bold), ink, alignment: .leading)
+            }
+        } else {
+            let font = palette.bodyFont(10.5, weight: .bold)
+            let full = short + " · " + phase.title
+            let text = phase != .checking && CoreTextMeasurer.shared.measure(full, font: font).width <= innerW
+                ? full : phase.title
+            out.fitted(text, Rect2D(x: innerX, y: f.y + 4, width: innerW, height: 16),
+                       font, ink, alignment: .leading)
+        }
+        if focused {
+            palette.focusFrame(&out, f, cut: rowCut, compact: true)
+        }
     }
 }
 
@@ -298,7 +445,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
         self.numericStreams = numericStreams
     }
 
-    private var palette: LowPowerPalette { LowPowerPalette(state.data.screen.panelAppearance) }
+    private var palette: LowPowerPalette { LowPowerPalette(state.data.screen.panelAppearance, options: state.theme.options) }
     private var width: Float { Float(state.size.width) }
     private var height: Float { Float(state.size.height) }
     private var inset: Float { 10 }
@@ -322,7 +469,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                     if let frameFill = palette.frameFill {
                         Canvas(size: Size2D(width: width, height: height)) { f, out in
                             let cut: Float = state.hasRoundedFrame ? 10 : 0
-                            out.chamferRect(f, cut: cut, fill: frameFill, border: palette.border, borderWidth: 1, glow: 0)
+                            out.chamferRect(f, cut: cut, fill: frameFill, border: palette.border, borderWidth: palette.borderWidth, glow: 0)
                             out.roundedRect(Rect2D(x: f.x + cut + 4, y: f.y + 1, width: max(10, f.width - (cut + 4) * 2), height: 2),
                                             fill: palette.accent, cornerRadius: 0.5, glow: 0)
                         }
@@ -362,12 +509,12 @@ struct SwiftalLowPowerPanelView: SwiftalView {
         let overlay = screen.overlayOptions
         let showClose = state.standalone && actions.onClose != nil
         let showPin = showClose && overlay.isEnabled
-        let actionW: Float = 26 + (showPin ? 28 : 0) + (showClose ? 28 : 0)
-        let titleW = max(80, innerWidth - actionW - 14)
+        let buttonCount = 1 + (showPin ? 1 : 0) + (showClose ? 1 : 0)
+        let titleW = max(80, innerWidth - Float(buttonCount) * 30)
 
         return HStack(spacing: 4) {
             Canvas { f, out in
-                palette.plate(&out, f, border: palette.border, borderWidth: 1)
+                palette.plate(&out, f, border: palette.border, borderWidth: palette.borderWidth)
                 out.roundedRect(Rect2D(x: f.x + 1, y: f.y + 6, width: 2.5, height: max(8, f.height - 12)),
                                 fill: palette.accent, cornerRadius: 1, glow: 0)
                 let badgeFont = palette.bodyFont(9.5, weight: .bold)
@@ -380,7 +527,8 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                 out.fitted(subText, Rect2D(x: tx, y: f.y + 24, width: availTitle, height: 14),
                            palette.bodyFont(9.5, weight: .medium), palette.muted, alignment: .leading)
                 let pill = Rect2D(x: f.maxX - badgeW - 7, y: f.midY - 9, width: badgeW, height: 18)
-                out.chamferRect(pill, cut: 2.5, fill: palette.plateInsetFill, border: palette.accent, borderWidth: 0.8, glow: 0)
+                out.chamferRect(pill, cut: 2.5, fill: palette.plateInsetFill, border: palette.accent,
+                                borderWidth: palette.badgeBorderWidth, glow: 0)
                 out.fitted(badge, Rect2D(x: pill.x + 3, y: pill.y + 1, width: pill.width - 6, height: 16),
                            badgeFont, palette.accent, alignment: .center)
             }
@@ -415,7 +563,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
             return AnySwiftalView(
                 HStack(spacing: 6) {
                     Canvas { f, out in
-                        palette.plate(&out, f, border: palette.activeBorder, borderWidth: 1)
+                        palette.plate(&out, f, border: palette.activeBorder, borderWidth: palette.borderWidth)
                         out.fitted(version + " · " + notice.phase.title,
                                    Rect2D(x: f.x + 8, y: f.y + 5, width: max(20, f.width - 16), height: 18),
                                    palette.bodyFont(10.5, weight: .semibold), palette.text, alignment: .leading)
@@ -427,8 +575,9 @@ struct SwiftalLowPowerPanelView: SwiftalView {
             )
         }
         return AnySwiftalView(
-            UpdateStatus(notice: notice, width: innerWidth, history: false, language: state.language,
-                         perform: { actions.onUpdate(notice) })
+            LowPowerUpdateStatusRow(notice: notice, width: innerWidth, palette: palette,
+                                    focused: state.focusedID == "update.retry",
+                                    language: state.language, perform: { actions.onUpdate(notice) })
                 .padding(EdgeInsets(top: 2, leading: 0))
         )
     }
@@ -441,7 +590,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
         let badges = SwiftalMainPanelView.RailBadges(state.data)
         return HStack(spacing: gap) {
             if hasBack {
-                flatIconButton("panel.back", "‹", label: L10n.text("action.back"), height: 28, action: actions.onBack)
+                flatIconButton("panel.back", "‹", label: L10n.text("rail.back"), width: 28, height: 28, action: actions.onBack)
             }
             ForEach(PanelStratum.allCases, id: \.rawValue) { stratum in
                 let selected = state.stratum == stratum && state.memoryPanel == .closed
@@ -453,7 +602,8 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                 let rim: ColorRGBA = selected ? palette.activeBorder
                     : (stratum == .system && badges.severity == .critical) ? palette.critical : palette.border
                 Canvas { f, out in
-                    palette.plate(&out, f, border: rim, borderWidth: selected ? 1.4 : 1,
+                    palette.plate(&out, f, border: rim,
+                                  borderWidth: selected ? palette.activeBorderWidth : palette.borderWidth,
                                   fill: selected ? (palette.isHis ? palette.selectedFill : Ink.surface.rgba) : palette.plateFill)
                     out.fitted(text, Rect2D(x: f.x + 4, y: f.y + 5, width: max(12, f.width - 8), height: 16),
                                palette.bodyFont(11, weight: selected ? .bold : .medium),
@@ -461,6 +611,9 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                     if selected {
                         out.roundedRect(Rect2D(x: f.x + 6, y: f.maxY - 2.5, width: max(8, f.width - 12), height: 2),
                                         fill: palette.accent, cornerRadius: 0.5, glow: 0)
+                    }
+                    if state.focusedID == stratum.focusID {
+                        palette.focusFrame(&out, f, compact: true)
                     }
                 }
                 .frame(width: segW, height: 28)
@@ -478,15 +631,37 @@ struct SwiftalLowPowerPanelView: SwiftalView {
             ? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String : nil
         let status = screen.sample == nil ? L10n.text("metric.loading") : state.data.strain.tier.label
         let title = "Cydeck" + (version.map { " v" + $0 } ?? "") + " · " + status
-        let quitW: Float = 70
+        let starTitle: String
+        let starHelp: String
+        let starInk: ColorRGBA
+        switch state.gitHubStarState {
+        case .idle:
+            starTitle = L10n.text("action.star")
+            starHelp = L10n.text("action.starHelp")
+            starInk = palette.accent
+        case .starring:
+            starTitle = L10n.text("action.starring")
+            starHelp = L10n.text("action.starHelp")
+            starInk = palette.secondaryAccent
+        case .starred:
+            starTitle = L10n.text("action.starred")
+            starHelp = L10n.text("action.starredHelp")
+            starInk = palette.ok
+        }
+        let starW: Float = 74
+        let quitW: Float = 62
+        let statusW = max(60, innerWidth - starW - quitW - 12)
         return HStack(spacing: 6) {
             Canvas { f, out in
-                palette.plate(&out, f, border: palette.border, borderWidth: 1)
+                palette.plate(&out, f, border: palette.border, borderWidth: palette.borderWidth)
                 out.fitted(title, Rect2D(x: f.x + 8, y: f.y + 7, width: max(20, f.width - 16), height: 16),
                            palette.bodyFont(10.5, weight: .medium), palette.text, alignment: .leading)
             }
-            .frame(width: max(60, innerWidth - quitW - 6), height: 30)
+            .frame(width: statusW, height: 30)
             .accessibility(identifier: "panel.status", label: title, role: .staticText)
+            flatButton(PanelFocus.starGitHub.id, starTitle, starW, height: 30,
+                       ink: starInk, label: L10n.text("action.starLabel"), help: starHelp,
+                       action: actions.onStarGitHub)
             flatButton(PanelFocus.quit.id, L10n.text("action.quit"), quitW, height: 30,
                        ink: palette.critical, action: actions.onQuit)
         }
@@ -522,7 +697,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
             Canvas { f, out in
                 let faultColor = strain.tier >= .cyberpsychosis ? palette.critical
                     : strain.tier >= .elevated ? palette.warning : palette.ok
-                palette.plate(&out, f, border: strain.tier >= .elevated ? faultColor : palette.border, borderWidth: 1)
+                palette.plate(&out, f, border: strain.tier >= .elevated ? faultColor : palette.border, borderWidth: palette.borderWidth)
                 let summaryW = max(40, f.width * 0.56)
                 if let numericStreams {
                     let loadFont = palette.bodyFont(11, weight: .bold)
@@ -619,9 +794,13 @@ struct SwiftalLowPowerPanelView: SwiftalView {
         let barColor = palette.faultAccent(fault)
         let readingSingleLine = info.reading.replacingOccurrences(of: "\n", with: "  ")
         let detail = info.detail.isEmpty ? label.name : info.detail
+        let cardID = PanelFocus.metric(id).id
+        let selected = state.selectedMetric == id
 
         return Canvas { f, out in
-            palette.plate(&out, f, border: fault == .none ? palette.border : valueColor, borderWidth: 1)
+            let cardBorder = fault != .none ? valueColor : selected ? palette.activeBorder : palette.border
+            palette.plate(&out, f, border: cardBorder,
+                          borderWidth: selected ? palette.activeBorderWidth : palette.borderWidth)
             out.fitted(label.tag, Rect2D(x: f.x + 8, y: f.y + 5, width: max(20, f.width - 16), height: 12),
                        palette.bodyFont(9.5, weight: .bold), fault == .none ? palette.secondaryAccent : valueColor,
                        alignment: .leading)
@@ -651,13 +830,16 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                 palette.bar(&out, Rect2D(x: f.x + 8, y: f.maxY - 6, width: max(12, f.width - 16), height: 3),
                             fraction: info.fraction, color: barColor)
             }
+            if state.focusedID == cardID {
+                palette.focusFrame(&out, f)
+            }
         }
         .frame(width: cardW, height: 59)
         .onTap { actions.onSelectMetric(id) }
-        .focusable(id: PanelFocus.metric(id).id, action: { actions.onSelectMetric(id) })
+        .focusable(id: cardID, action: { actions.onSelectMetric(id) })
         .cursor(.pointingHand)
-        .accessibility(identifier: PanelFocus.metric(id).id, label: label.name + ", " + readingSingleLine,
-                       value: detail, role: .button, isSelected: state.selectedMetric == id)
+        .accessibility(identifier: cardID, label: label.name + ", " + readingSingleLine,
+                       value: detail, role: .button, isSelected: selected)
     }
 
     // MARK: - Processes Stratum
@@ -673,7 +855,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                 ForEach(orphans.prefix(4), id: \.pid) { orphan in
                     HStack(spacing: 4) {
                         Canvas { f, out in
-                            palette.plate(&out, f, border: palette.critical, borderWidth: 1)
+                            palette.plate(&out, f, border: palette.critical, borderWidth: palette.borderWidth)
                             out.fitted(orphan.name, Rect2D(x: f.x + 8, y: f.y + 3, width: max(20, f.width - 78), height: 13),
                                        palette.bodyFont(10.5, weight: .bold), palette.critical, alignment: .leading)
                             out.fitted("PID \(orphan.pid) · \(Format.bytes(orphan.memoryBytes))",
@@ -705,8 +887,9 @@ struct SwiftalLowPowerPanelView: SwiftalView {
     private func processLine(_ row: PanelData.ProcessRow, compact: Bool, streamIndex: Int? = nil) -> some SwiftalView {
         let h: Float = compact ? 24 : 28
         let color = row.isCulprit ? palette.critical : row.fault == .warning ? palette.warning : palette.text
+        let rowID = "lowPower.process.\(row.pid)"
         return Canvas { f, out in
-            palette.plate(&out, f, border: row.isCulprit ? palette.critical : palette.border, borderWidth: 0.9)
+            palette.plate(&out, f, border: row.isCulprit ? palette.critical : palette.border, borderWidth: palette.borderWidth)
             let nameW = max(40, f.width - 118)
             out.fitted(row.name, Rect2D(x: f.x + 8, y: f.y + (compact ? 5 : 3), width: nameW, height: 13),
                        palette.bodyFont(10.5, weight: row.isCulprit ? .bold : .medium), color, alignment: .leading)
@@ -741,12 +924,15 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                 out.fitted(row.cpu, cpuRect, palette.valueFont(10, weight: .semibold), color, alignment: .trailing)
                 out.fitted(row.memory, memRect, palette.valueFont(9.5, weight: .medium), palette.muted, alignment: .trailing)
             }
+            if state.focusedID == rowID {
+                palette.focusFrame(&out, f, compact: compact)
+            }
         }
         .frame(width: innerWidth, height: h)
         .onTap { actions.onTraceProcess(row.pid, row.startToken, .cpu) }
-        .focusable(id: "lowPower.process.\(row.pid)", action: { actions.onTraceProcess(row.pid, row.startToken, .cpu) })
+        .focusable(id: rowID, action: { actions.onTraceProcess(row.pid, row.startToken, .cpu) })
         .cursor(.pointingHand)
-        .accessibility(identifier: "lowPower.process.\(row.pid)", label: row.accessibilityLabel, role: .button)
+        .accessibility(identifier: rowID, label: row.accessibilityLabel, role: .button)
     }
 
     // MARK: - Agents Stratum
@@ -793,16 +979,21 @@ struct SwiftalLowPowerPanelView: SwiftalView {
         }
         let statusText = [row.status, row.operation].compactMap { $0 }.joined(separator: " · ")
         let btnW: Float = btnSpec == nil ? 0 : 76
+        let rowID = PanelFocus.row(target).id
         return HStack(spacing: 4) {
             Canvas { f, out in
-                palette.plate(&out, f, border: row.messageIsError ? palette.critical : palette.border, borderWidth: 1)
+                palette.plate(&out, f, border: row.messageIsError ? palette.critical : palette.border, borderWidth: palette.borderWidth)
                 out.fitted(target.displayName, Rect2D(x: f.x + 8, y: f.y + 4, width: max(20, f.width - 16), height: 14),
                            palette.bodyFont(11, weight: .bold), palette.accent, alignment: .leading)
                 out.fitted(row.message ?? statusText, Rect2D(x: f.x + 8, y: f.y + 19, width: max(20, f.width - 16), height: 13),
                            palette.bodyFont(9.5), row.messageIsError ? palette.critical : palette.muted, alignment: .leading)
+                if state.focusedID == rowID {
+                    palette.focusFrame(&out, f)
+                }
             }
             .frame(width: max(60, innerWidth - (btnSpec == nil ? 0 : btnW + 4)), height: 36)
-            .accessibility(identifier: PanelFocus.row(target).id, label: target.displayName,
+            .focusable(id: rowID)
+            .accessibility(identifier: rowID, label: target.displayName,
                            value: row.operation ?? row.status, role: .group)
             if let btnSpec {
                 let title = L10n.text(btnSpec.key)
@@ -871,7 +1062,19 @@ struct SwiftalLowPowerPanelView: SwiftalView {
         let overlay = screen.overlayOptions
         let login = screen.launchAtLogin
         let half = (innerWidth - 4) / 2
+        let quarter = (innerWidth - 12) / 4
         let fifth = (innerWidth - 16) / 5
+        let corners = OverlayCorner.allCases
+        let cornerFont = palette.bodyFont(10.5, weight: .bold)
+        let cornerQuarterTextW = (innerWidth - 12) / 4 - 12
+        let cornerColumns = corners.allSatisfy {
+            CoreTextMeasurer.shared.measure($0.label, font: cornerFont).width <= cornerQuarterTextW
+        } ? 4 : 2
+        let cornerW = (innerWidth - Float(cornerColumns - 1) * 4) / Float(cornerColumns)
+        let cornerRows = stride(from: 0, to: corners.count, by: cornerColumns).map {
+            Array(corners[$0..<min($0 + cornerColumns, corners.count)])
+        }
+
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
                 sectionHeader(L10n.text("settings.title"), width: max(60, innerWidth - 74))
@@ -902,6 +1105,20 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                 actions.setOverlayOptions(next)
             }
             if overlay.isEnabled {
+                if !state.isHistoryScreen {
+                    HStack(spacing: 4) {
+                        ForEach(OverlayStyle.allCases, id: \.rawValue) { style in
+                            let title = style == .strip ? L10n.text("style.minimal") : style.label
+                            flatButton("cydeck.overlayStyle." + style.rawValue, title, half, height: 24,
+                                       selected: overlay.style == style) {
+                                var next = overlay
+                                next.style = style
+                                actions.setOverlayOptions(next)
+                            }
+                        }
+                    }
+                }
+                sectionHeader(L10n.text("settings.surfaceLock"))
                 let segW = (innerWidth - 8) / 3
                 HStack(spacing: 4) {
                     ForEach(DeckSurfaceLock.allCases, id: \.rawValue) { lock in
@@ -913,6 +1130,17 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                         }
                     }
                 }
+                sectionHeader(L10n.text("settings.corner"))
+                ForEach(cornerRows.indices, id: \.self) { rowIdx in
+                    HStack(spacing: 4) {
+                        ForEach(cornerRows[rowIdx], id: \.rawValue) { corner in
+                            flatButton("cydeck.overlayCorner." + corner.rawValue, corner.label, cornerW, height: 24,
+                                       selected: overlay.preset == corner, help: corner.fullLabel) {
+                                actions.setOverlayOptions(overlay.pinned(to: corner))
+                            }
+                        }
+                    }
+                }
             }
             sectionHeader(L10n.text("settings.behavior"))
             HStack(spacing: 4) {
@@ -921,9 +1149,32 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                 flatButton("cydeck.soundEffects", L10n.text("settings.sound"), half, height: 26,
                            selected: screen.soundEnabled, action: { actions.setSound(!screen.soundEnabled) })
             }
+            sectionHeader(L10n.text("settings.ice"))
+            HStack(spacing: 4) {
+                ForEach(ICEShieldLevel.allCases, id: \.rawValue) { level in
+                    flatButton("cydeck.ice." + level.rawValue, level.title, quarter, height: 24,
+                               selected: screen.iceShield == level, help: L10n.text("settings.iceHelp")) {
+                        actions.setICEShield(level)
+                    }
+                }
+            }
             flatButton("cydeck.launchAtLogin", L10n.text("settings.login"), innerWidth, height: 26,
                        selected: login.isEnabled, enabled: !login.busy,
                        action: { actions.onSetLaunchAtLogin(!login.isEnabled) })
+            if let message = login.message {
+                let msgColor = login.messageIsError ? palette.critical : palette.warning
+                Canvas { f, out in
+                    palette.plate(&out, f, border: msgColor, borderWidth: palette.borderWidth)
+                    out.fitted(message, Rect2D(x: f.x + 8, y: f.y + 5, width: max(20, f.width - 16), height: max(12, f.height - 10)),
+                               palette.bodyFont(9.5, weight: .medium), msgColor, alignment: .leading)
+                }
+                .frame(width: innerWidth, height: 26)
+                .accessibility(identifier: "login.message", label: message, role: .staticText)
+            }
+            if login.offerSettings {
+                flatButton("cydeck.loginSettings", L10n.text("login.settings"), innerWidth, height: 26,
+                           action: actions.openLoginItemsSettings)
+            }
         }
     }
 
@@ -935,7 +1186,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
         return Canvas { f, out in
             if palette.isHis {
                 out.chamferRect(f, cut: 2.5, fill: palette.plateFill,
-                                border: palette.border.opacity(0.75), borderWidth: 0.8, glow: 0)
+                                border: palette.border, borderWidth: palette.borderWidth, glow: 0)
                 out.fitted(text, Rect2D(x: f.x + 6, y: f.y + 3, width: max(20, f.width - 12), height: max(10, f.height - 6)),
                            palette.bodyFont(10, weight: .bold), palette.accent, alignment: .leading)
             } else {
@@ -949,32 +1200,54 @@ struct SwiftalLowPowerPanelView: SwiftalView {
 
     private func flatButton(_ id: String, _ title: String, _ w: Float, height h: Float = 26,
                             selected: Bool = false, enabled: Bool = true,
-                            ink: ColorRGBA? = nil, help: String? = nil,
+                            ink: ColorRGBA? = nil, label: String? = nil, help: String? = nil,
                             action: @escaping @Sendable () -> Void) -> some SwiftalView {
         let border = !enabled ? palette.muted : selected ? palette.activeBorder : (ink ?? palette.border)
         let fill = selected ? palette.selectedFill : palette.buttonFill
         let fg = !enabled ? palette.muted : selected ? palette.selectedText : (ink ?? palette.text)
+        let buttonCut = min(palette.cut, 4)
         return Canvas { f, out in
-            out.chamferRect(f, cut: min(palette.cut, 4), fill: fill, border: border, borderWidth: selected ? 1.2 : 0.9, glow: 0)
+            out.chamferRect(f, cut: buttonCut, fill: fill, border: border,
+                            borderWidth: selected ? palette.activeBorderWidth : palette.borderWidth, glow: 0)
+            if !palette.isHis && selected {
+                let insetRect = f.expanded(-1.2)
+                if insetRect.width > 4, insetRect.height > 4 {
+                    out.chamferRect(insetRect, cut: max(1, buttonCut - 1), fill: .clear,
+                                    border: Ink.ground.rgba, borderWidth: 1.2, glow: 0)
+                }
+            }
             out.fitted(title, Rect2D(x: f.x + 4, y: f.y + 3, width: max(8, f.width - 8), height: max(10, f.height - 6)),
                        palette.bodyFont(10.5, weight: selected ? .bold : .semibold), fg, alignment: .center)
+            if state.focusedID == id {
+                palette.focusFrame(&out, f, cut: buttonCut, compact: h <= 24)
+            }
         }
         .frame(width: w, height: h)
         .onTap { if enabled { action() } }
         .focusable(id: id, action: enabled ? action : nil)
         .cursor(enabled ? .pointingHand : .arrow)
-        .accessibility(identifier: id, label: title, help: help, role: .button, isSelected: selected, isEnabled: enabled)
+        .accessibility(identifier: id, label: label ?? title, help: help, role: .button, isSelected: selected, isEnabled: enabled)
     }
 
     private func flatIconButton(_ id: String, _ symbol: String, label: String,
-                                selected: Bool = false, height h: Float = 44,
+                                selected: Bool = false, width w: Float = 26, height h: Float = 44,
                                 action: @escaping @Sendable () -> Void) -> some SwiftalView {
-        let w: Float = 26
         return Canvas { f, out in
             out.chamferRect(f, cut: 3, fill: selected ? palette.selectedFill : palette.buttonFill,
-                            border: selected ? palette.activeBorder : palette.border, borderWidth: 1, glow: 0)
+                            border: selected ? palette.activeBorder : palette.border,
+                            borderWidth: selected ? palette.activeBorderWidth : palette.borderWidth, glow: 0)
+            if !palette.isHis && selected {
+                let insetRect = f.expanded(-1.2)
+                if insetRect.width > 4, insetRect.height > 4 {
+                    out.chamferRect(insetRect, cut: 2, fill: .clear,
+                                    border: Ink.ground.rgba, borderWidth: 1.2, glow: 0)
+                }
+            }
             out.fitted(symbol, Rect2D(x: f.x + 2, y: f.y + 2, width: max(8, f.width - 4), height: max(8, f.height - 4)),
                        palette.bodyFont(14, weight: .bold), selected ? palette.selectedText : palette.text, alignment: .center)
+            if state.focusedID == id {
+                palette.focusFrame(&out, f, cut: 3, compact: true)
+            }
         }
         .frame(width: w, height: h)
         .onTap(action)

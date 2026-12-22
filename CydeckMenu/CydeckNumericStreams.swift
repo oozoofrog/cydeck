@@ -73,11 +73,11 @@ final class CydeckNumericStreams: Sendable {
     }
 
     /// Pushes live Compact HUD + Low-Power HUD numeric readings into the GPU streams.
-    func update(hud presentation: OverlayPresentation) {
-        let palette = LowPowerPalette(presentation.appearance)
+    func update(hud presentation: OverlayPresentation, options: DisplayOptions = DisplayOptions()) {
+        let palette = LowPowerPalette(presentation.appearance, options: options)
         let cpuText = presentation.cutaway.components[.cpu].map { $0.compactReading ?? $0.reading } ?? "—"
         let memText = presentation.cutaway.components[.memory].map { $0.compactReading ?? $0.reading } ?? "—"
-        lowPowerLoad.set(String(presentation.strain.score))
+        lowPowerLoad.set(String(presentation.strain.score), color: palette.text)
         lowPowerCPU.set(cpuText, color: palette.faultColor(presentation.strain.faults[.cpu] ?? .none))
         lowPowerMEM.set(memText, color: palette.faultColor(presentation.strain.faults[.memory] ?? .none))
 
@@ -91,7 +91,7 @@ final class CydeckNumericStreams: Sendable {
 
     /// Pushes live Low-Power Main Panel numeric readings into the GPU streams.
     func update(panel state: SwiftalPanelState) {
-        let palette = LowPowerPalette(state.data.screen.panelAppearance)
+        let palette = LowPowerPalette(state.data.screen.panelAppearance, options: state.theme.options)
         let strain = state.data.strain
         let faultColor = strain.tier >= .cyberpsychosis ? palette.critical
             : strain.tier >= .elevated ? palette.warning : palette.ok
@@ -102,7 +102,7 @@ final class CydeckNumericStreams: Sendable {
             options: state.theme.options,
             panelWidth: state.size.width
         ).telemetry
-        panelTelemetry.set(telemetry)
+        panelTelemetry.set(telemetry, color: palette.muted)
 
         for id in MetricID.allCases {
             let info = id == .battery
@@ -144,6 +144,7 @@ final class CydeckNumericStreams: Sendable {
               a.theme.options.lowPower == b.theme.options.lowPower,
               a.theme.options.reduceMotion == b.theme.options.reduceMotion,
               a.theme.options.increaseContrast == b.theme.options.increaseContrast,
+              a.theme.options.reduceTransparency == b.theme.options.reduceTransparency,
               a.theme.options.gutterEffects == b.theme.options.gutterEffects,
               a.sparkPhaseOverride == b.sparkPhaseOverride,
               a.fanRotors == b.fanRotors else { return false }
@@ -152,18 +153,26 @@ final class CydeckNumericStreams: Sendable {
         guard pa.appearance == pb.appearance,
               pa.style == pb.style,
               pa.isLowPower == pb.isLowPower,
-              pa.formFactor == pb.formFactor,
-              pa.historyBoard == nil && pb.historyBoard == nil else { return false }
+              pa.formFactor == pb.formFactor else { return false }
 
         // Low-Power HUD fast path: only LOAD / CPU / MEM numeric streams change.
         if b.theme.options.lowPower || pb.isLowPower {
+            let paCPU = pa.cutaway.components[.cpu].map { $0.compactReading ?? $0.reading } ?? "—"
+            let paMEM = pa.cutaway.components[.memory].map { $0.compactReading ?? $0.reading } ?? "—"
+            let pbCPU = pb.cutaway.components[.cpu].map { $0.compactReading ?? $0.reading } ?? "—"
+            let pbMEM = pb.cutaway.components[.memory].map { $0.compactReading ?? $0.reading } ?? "—"
             return pa.worstFault == pb.worstFault
                 && pa.strain.tier == pb.strain.tier
-                && supportsStream(pb.cutaway.components[.cpu].map { $0.compactReading ?? $0.reading } ?? "—", maxSlots: 6)
-                && supportsStream(pb.cutaway.components[.memory].map { $0.compactReading ?? $0.reading } ?? "—", maxSlots: 6)
+                && pa.strain.faults[.cpu] == pb.strain.faults[.cpu]
+                && pa.strain.faults[.memory] == pb.strain.faults[.memory]
+                && supportsStream(paCPU, maxSlots: 6)
+                && supportsStream(paMEM, maxSlots: 6)
+                && supportsStream(pbCPU, maxSlots: 6)
+                && supportsStream(pbMEM, maxSlots: 6)
         }
 
         // Standard Compact HUD (Minimal & X-Ray) fast path.
+        guard pa.historyBoard == nil && pb.historyBoard == nil else { return false }
         // X-Ray cutaway draws dynamic component fills/sparks, so keep layout fresh when cutaway readings change.
         if pb.style == .xray {
             guard pa.cutaway == pb.cutaway,
@@ -199,6 +208,10 @@ final class CydeckNumericStreams: Sendable {
     /// and differ only in numeric readouts already pushed to `CydeckNumericStreams`.
     static func canSkipLowPowerPanelLayout(from old: SwiftalPanelState, to next: SwiftalPanelState) -> Bool {
         guard old.theme.options.lowPower, next.theme.options.lowPower,
+              old.theme.options.increaseContrast == next.theme.options.increaseContrast,
+              old.theme.options.reduceTransparency == next.theme.options.reduceTransparency,
+              old.focusedID == next.focusedID,
+              old.gitHubStarState == next.gitHubStarState,
               old.stratum == .system, next.stratum == .system,
               !old.showSettingsSheet, !next.showSettingsSheet,
               old.memoryPanel == .closed, next.memoryPanel == .closed,

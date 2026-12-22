@@ -229,10 +229,10 @@ extension LocalizationTests {
             screen.launchAtLogin.offerSettings = true
             // Settings controls live on the CFG sheet and agent actions on `Z2 AGT`; each is checked where it mounts.
             func scene(_ stratum: PanelStratum, sheet: Bool) -> RenderScene {
-                let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: 760),
+                let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: S.panelHeight),
                                               stratum: stratum, showSettingsSheet: sheet, pinnedPhase: 0)
                 let root = SwiftalMainPanelView(state: state, streams: .init(screen))
-                return SwiftalEngine(root: root, viewport: .init(width: Float(width), height: 760)).buildSceneSync()
+                return SwiftalEngine(root: root, viewport: .init(width: Float(width), height: Float(S.panelHeight))).buildSceneSync()
             }
             let sheet = scene(.system, sheet: true), agents = scene(.agents, sheet: false)
             let all = [(sheet, "cydeck."), (agents, "agent.action.")].map { scene, prefix in

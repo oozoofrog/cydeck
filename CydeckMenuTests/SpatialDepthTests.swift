@@ -64,12 +64,12 @@ import Testing
             // The folding cards are gone before the implant cards start to expand.
             #expect(p.cardFrame == 0 || p.implantExpand == 0)
         }
-        // Parallax per depth at the ±32 pt limit (D = 917.4 pt for the 760 pt panel at 45°).
+        // Parallax per depth at the ±32 pt limit (D = 832.9 pt for the 690 pt panel at 45°).
         let d = PanelSpatial.distance(panelHeight: Float(S.panelHeight))
-        #expect(abs(d - 917.4) < 0.5)
-        #expect(abs(PanelSpatial.parallaxShift(z: PanelSpatial.gridZ, offset: 32, distance: d) - 1.2) < 0.1)
-        #expect(abs(PanelSpatial.parallaxShift(z: -12, offset: 32, distance: d) - 0.41) < 0.05)
-        #expect(abs(PanelSpatial.parallaxShift(z: -86, offset: 32, distance: d) - 2.74) < 0.1)
+        #expect(abs(d - 832.9) < 0.5)
+        #expect(abs(PanelSpatial.parallaxShift(z: PanelSpatial.gridZ, offset: 32, distance: d) - 1.33) < 0.05)
+        #expect(abs(PanelSpatial.parallaxShift(z: -12, offset: 32, distance: d) - 0.45) < 0.05)
+        #expect(abs(PanelSpatial.parallaxShift(z: -86, offset: 32, distance: d) - 2.99) < 0.05)
         // Process tab elevation lands exactly on identity.
         #expect(PanelSpatial.processTransform(reveal: 1) == .identity)
         let hidden = PanelSpatial.processTransform(reveal: 0)
@@ -249,7 +249,7 @@ import Testing
         panel.attachExposedContent(from: source.eraseToAnyPublisher())
         defer { panel.close() }
         let host = try #require(panel.swiftalHostView)
-        // `Z0 SYS` fits a 760 pt panel even with warnings (no banner); a short 640 pt panel (a small display)
+        // `Z0 SYS` fits a 690 pt panel even with warnings (no banner); a short 640 pt panel (a small display)
         // gives it scroll room.
         panel.resize(to: CGSize(width: S.panelWidth, height: 640))
         host.frame.size = panel.size
@@ -435,9 +435,9 @@ import Testing
         for options in [DisplayOptions(), DisplayOptions(reduceTransparency: true), DisplayOptions(increaseContrast: true)] {
             let streams = SwiftalPanelChartStreams(screen)
             let state = SwiftalPanelState(data: PanelData(screen), theme: Theme(options: options),
-                                          size: CGSize(width: 380, height: 760), standalone: true)
+                                          size: CGSize(width: 380, height: S.panelHeight), standalone: true)
             let snapshot = try SwiftalSnapshot.render(root: SwiftalMainPanelView(state: state, streams: streams),
-                viewport: .init(width: 380, height: 760), scale: 2, clearColor: .clear, streams: [streams.cpu, streams.gpu])
+                viewport: .init(width: 380, height: Float(S.panelHeight)), scale: 2, clearColor: .clear, streams: [streams.cpu, streams.gpu])
             let pixels = NSBitmapImageRep(cgImage: snapshot.image)
             let alpha = try #require(pixels.colorAt(x: 21, y: 730)?.alphaComponent)
             #expect(options.gutterEffects ? (0.4..<0.85).contains(alpha) : alpha == 1, "gutter alpha \(alpha)")

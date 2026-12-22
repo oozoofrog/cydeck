@@ -46,7 +46,7 @@ enum PanelSpatial {
     static let parallaxViewports = [viewportID, stageViewportID]
 
     static let fovDegrees: Float = 45
-    /// Head shift at the panel edge. With a 760 pt panel this moves `z = -86` by ~2.7 pt.
+    /// Head shift at the panel edge. With a 690 pt panel this moves `z = -86` by ~2.99 pt.
     static let maxParallax: Float = 32
     static let gridZ: Float = -36
     static let gridBrightness: Float = 0.78

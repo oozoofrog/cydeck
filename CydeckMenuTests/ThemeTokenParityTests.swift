@@ -46,7 +46,7 @@ import Testing
     }
 
     private func expectColor(_ actual: ColorRGBA, hex: String, _ label: String,
-                             tolerance: Float = 1.0 / 255.0,
+                             tolerance: Float = 0.5 / 255.0,
                              sourceLocation: SourceLocation = #_sourceLocation) throws {
         let expected = try hexColor(hex)
         #expect(abs(actual.r - expected.r) <= tolerance
@@ -140,21 +140,22 @@ import Testing
             #expect(try string(faces, key) == "\(face.rawValue).ttf")
         }
 
-        let expectedRoles: [(String, Theme.TypeRole, String)] = [
-            ("wordmark", .wordmark, "orbitronBlack"),
-            ("instrument", .instrument, "orbitronBold"),
-            ("cpu", .cpu, "monoBold"),
-            ("percent", .percent, "monoBold"),
-            ("reading", .reading, "monoBold"),
-            ("data", .data, "monoRegular"),
-            ("heading", .heading, "systemSemibold"),
-            ("body", .body, "systemRegular"),
-            ("dialog", .dialog, "systemBold"),
+        let expectedRoles: [(String, Theme.TypeRole, String, PanelFonts.Face?)] = [
+            ("wordmark", .wordmark, "orbitronBlack", .orbitronBlack),
+            ("instrument", .instrument, "orbitronBold", .orbitronBold),
+            ("cpu", .cpu, "monoBold", .monoBold),
+            ("percent", .percent, "monoBold", .monoBold),
+            ("reading", .reading, "monoBold", .monoBold),
+            ("data", .data, "monoRegular", .monoRegular),
+            ("heading", .heading, "systemSemibold", nil),
+            ("body", .body, "systemRegular", nil),
+            ("dialog", .dialog, "systemBold", nil),
         ]
         #expect(Set(roles.keys) == Set(expectedRoles.map(\.0)))
-        for (key, role, faceName) in expectedRoles {
+        for (key, role, faceName, expectedFace) in expectedRoles {
             let entry = try dict(roles, key)
             #expect(try string(entry, "face") == faceName, "role.\(key).face")
+            #expect(role.face == expectedFace, "role.\(key).face enum mismatch")
             expectFloat(try double(entry, "sizePt"), matches: Double(role.size), "role.\(key).sizePt")
             expectFloat(try double(entry, "trackingPt"), matches: Double(role.tracking), "role.\(key).trackingPt")
         }

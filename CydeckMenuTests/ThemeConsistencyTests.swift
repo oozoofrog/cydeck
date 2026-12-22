@@ -337,4 +337,26 @@ import Testing
             })
         }
     }
+
+    @Test(arguments: PanelAppearance.allCases)
+    func lowPowerDialogEmitsNoGlassEffectsOrGlow(_ appearance: PanelAppearance) {
+        let dialog = DialogContent(
+            title: "Confirm action",
+            message: "Low power confirmation test.",
+            details: [.init(label: "PID: ", value: "12345")],
+            note: "No glass or shader effects allowed.",
+            destructiveLabel: "Quit"
+        )
+        var options = DisplayOptions()
+        options.lowPower = true
+        options.load = .stasis
+        let view = SwiftalDialogView(content: dialog, theme: Theme(options: options), appearance: appearance,
+                                     size: CGSize(width: S.dialogWidth, height: S.dialogHeight),
+                                     cancelLabel: "Cancel", cancel: {}, confirm: {})
+        let scene = SwiftalEngine(root: view, viewport: Size2D(width: Float(S.dialogWidth), height: Float(S.dialogHeight))).buildSceneSync()
+        #expect(!scene.primitives.isEmpty)
+        #expect(!scene.primitives.contains { $0.kind == .glassPanel })
+        #expect(!scene.primitives.contains { $0.effect != nil })
+        #expect(!scene.primitives.contains { $0.glowRadius > 0 })
+    }
 }

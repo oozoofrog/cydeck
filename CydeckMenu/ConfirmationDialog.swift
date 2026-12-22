@@ -178,6 +178,11 @@ struct SwiftalDialogView: SwiftalView {
         let boundary = Float(theme.boundary)
         return ZStack(alignment: .topLeading) {
             Canvas { frame, out in
+                if theme.options.lowPower {
+                    out.chamferRect(frame, cut: Float(S.dialogChamfer), fill: Ink.ground.rgba,
+                                    border: Ink.amber.rgba, borderWidth: boundary, glow: 0)
+                    return
+                }
                 let glass = theme.options.gutterEffects && !theme.options.increaseContrast
                 out.emit(RenderPrimitive(frame: frame, kind: .glassPanel, fill: Ink.ground.rgba,
                                          cornerRadius: 0,
@@ -189,8 +194,12 @@ struct SwiftalDialogView: SwiftalView {
             .frame(width: w, height: h)
             VStack(alignment: .leading, spacing: Float(S.sectionGap)) {
                 Canvas { frame, out in
-                    let hazard = GPUEffectDescriptor(kind: .stripes, parameters: SIMD4(6, 3, 0, 0), speed: 0)
-                    out.effect(hazard, in: frame, color: Ink.amber.rgba)
+                    if theme.options.lowPower {
+                        out.roundedRect(frame, fill: Ink.amber.rgba, cornerRadius: 1, glow: 0)
+                    } else {
+                        let hazard = GPUEffectDescriptor(kind: .stripes, parameters: SIMD4(6, 3, 0, 0), speed: 0)
+                        out.effect(hazard, in: frame, color: Ink.amber.rgba)
+                    }
                 }
                 .frame(width: inner, height: Float(S.hazardHeight))
                 Text(content.title)

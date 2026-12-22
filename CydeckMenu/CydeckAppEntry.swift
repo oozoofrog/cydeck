@@ -79,6 +79,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         DisplayOptions.observeChanges { [weak self] in self?.updateSettings() }
             .store(in: &observers)
+        NotificationCenter.default.publisher(for: NSNotification.Name.NSProcessInfoPowerStateDidChange)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.dialog?.settings(Theme(options: self.deck.panel.effectiveDisplayOptions))
+            }
+            .store(in: &observers)
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
             .sink { [weak self] _ in Task { @MainActor in await self?.updates.didWake() } }
             .store(in: &observers)
@@ -115,7 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         guard theme.options != next else { return }
         theme = Theme(options: next)
         deck.settings(theme)
-        dialog?.settings(theme)
+        dialog?.settings(Theme(options: deck.panel.effectiveDisplayOptions))
         updateButton()
     }
 
@@ -290,8 +297,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Focus returns to the initiating row or action if the Host remains open.
     private func present(_ consent: some Consent, from host: PanelHost) {
         guard !updates.updateOwnsInput, dialog == nil, host.isExposed, !host.isClosingCRT else { return }
-        let modal = ConfirmationDialog(consent.dialog, theme: theme, appearance: host.appearance,
-                                       screen: host.window?.screen)
+        let modal = ConfirmationDialog(consent.dialog, theme: Theme(options: host.effectiveDisplayOptions),
+                                       appearance: host.appearance, screen: host.window?.screen)
         let presentation = host.presentation
         dialog = modal
         deck.setModalSuspended(true)

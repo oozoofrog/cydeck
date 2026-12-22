@@ -426,11 +426,14 @@ struct LowPowerViewTests {
                     #expect(starNode.frame.maxX < quitNode.frame.minX)
                     #expect(quitNode.frame.maxX <= Float(width) + 0.5)
 
-                    // Every textRun lies within [0, width] without horizontal overflow.
+                    // Every textRun lies within [0, width] without horizontal overflow or clipping.
                     #expect(!scene.textRuns.isEmpty)
                     for run in scene.textRuns {
                         #expect(run.frame.minX >= -0.5 && run.frame.maxX <= Float(width) + 0.5,
                                 "\(appearance) sys \(lang) \(Int(width))pt: run '\(run.text)' out of bounds \(run.frame)")
+                        let measured = CoreTextMeasurer.shared.measure(run.text, font: run.font).width
+                        #expect(measured <= run.frame.width + 1.0,
+                                "\(appearance) sys \(lang) \(Int(width))pt: run '\(run.text)' clipped (\(measured) > \(run.frame.width))")
                     }
                 }
 
@@ -528,17 +531,20 @@ struct LowPowerViewTests {
         var pStarred = p0
         pStarred.gitHubStarState = .starred
 
-        #expect(CydeckNumericStreams.canSkipLowPowerPanelLayout(from: p0, to: p0))
-        #expect(CydeckNumericStreams.canSkipLowPowerPanelLayout(from: p0, to: pPaced))
-        #expect(!CydeckNumericStreams.canSkipLowPowerPanelLayout(from: p0, to: pHC))
-        #expect(!CydeckNumericStreams.canSkipLowPowerPanelLayout(from: p0, to: pRT))
-        #expect(!CydeckNumericStreams.canSkipLowPowerPanelLayout(from: p0, to: pFocused))
-        #expect(!CydeckNumericStreams.canSkipLowPowerPanelLayout(from: p0, to: pStarred))
+        #expect(CydeckNumericStreams.canSkipLowPowerPanelLayout(from: p0, to: p0, voiceOverEnabled: false))
+        #expect(!CydeckNumericStreams.canSkipLowPowerPanelLayout(from: p0, to: p0, voiceOverEnabled: true))
+        #expect(CydeckNumericStreams.canSkipLowPowerPanelLayout(from: p0, to: pPaced, voiceOverEnabled: false))
+        #expect(!CydeckNumericStreams.canSkipLowPowerPanelLayout(from: p0, to: pHC, voiceOverEnabled: false))
+        #expect(!CydeckNumericStreams.canSkipLowPowerPanelLayout(from: p0, to: pRT, voiceOverEnabled: false))
+        #expect(!CydeckNumericStreams.canSkipLowPowerPanelLayout(from: p0, to: pFocused, voiceOverEnabled: false))
+        #expect(!CydeckNumericStreams.canSkipLowPowerPanelLayout(from: p0, to: pStarred, voiceOverEnabled: false))
 
-        // 3. Compact Low-Power HUD layout skip guards: RT, per-metric fault changes, and non-streamable readings.
+        // 3. Compact Low-Power HUD layout skip guards: hold GPU at warning so worstFault & tier stay constant
+        // while isolating individual CPU / MEM fault transitions and stream overflow.
         var normalSnap = try screen(.his)
         if var sample = normalSnap.sample {
             sample.cpu.usagePercent = 25
+            sample.gpu?.usagePercent = 96
             sample.memory.usedBytes = 10 * 1_073_741_824
             sample.memory.pressure = "normal"
             normalSnap.sample = sample
@@ -572,12 +578,24 @@ struct LowPowerViewTests {
         let hMemWarn = hudLayer(memWarnSnap, options: baseOpts)
         let hOverflow = hudLayer(overflowSnap, options: baseOpts)
 
-        #expect(CydeckNumericStreams.canSkipCompactHUDLayout(from: h0, to: h0))
-        #expect(!CydeckNumericStreams.canSkipCompactHUDLayout(from: h0, to: hRT))
-        #expect(!CydeckNumericStreams.canSkipCompactHUDLayout(from: h0, to: hCPUWarn))
-        #expect(!CydeckNumericStreams.canSkipCompactHUDLayout(from: h0, to: hMemWarn))
-        #expect(!CydeckNumericStreams.canSkipCompactHUDLayout(from: h0, to: hOverflow))
-        #expect(!CydeckNumericStreams.canSkipCompactHUDLayout(from: hOverflow, to: h0))
+        // Non-vacuous isolation preconditions: keep worstFault and strain.tier constant across fault-only checks.
+        let p0HUD = try #require(h0.hud?.presentation)
+        let pCPUHUD = try #require(hCPUWarn.hud?.presentation)
+        let pMemHUD = try #require(hMemWarn.hud?.presentation)
+        let pOverHUD = try #require(hOverflow.hud?.presentation)
+        #expect(p0HUD.worstFault == pCPUHUD.worstFault && p0HUD.strain.tier == pCPUHUD.strain.tier)
+        #expect(p0HUD.strain.faults[.cpu] != pCPUHUD.strain.faults[.cpu])
+        #expect(p0HUD.worstFault == pMemHUD.worstFault && p0HUD.strain.tier == pMemHUD.strain.tier)
+        #expect(p0HUD.strain.faults[.memory] != pMemHUD.strain.faults[.memory])
+        #expect(p0HUD.worstFault == pOverHUD.worstFault)
+
+        #expect(CydeckNumericStreams.canSkipCompactHUDLayout(from: h0, to: h0, voiceOverEnabled: false))
+        #expect(!CydeckNumericStreams.canSkipCompactHUDLayout(from: h0, to: h0, voiceOverEnabled: true))
+        #expect(!CydeckNumericStreams.canSkipCompactHUDLayout(from: h0, to: hRT, voiceOverEnabled: false))
+        #expect(!CydeckNumericStreams.canSkipCompactHUDLayout(from: h0, to: hCPUWarn, voiceOverEnabled: false))
+        #expect(!CydeckNumericStreams.canSkipCompactHUDLayout(from: h0, to: hMemWarn, voiceOverEnabled: false))
+        #expect(!CydeckNumericStreams.canSkipCompactHUDLayout(from: h0, to: hOverflow, voiceOverEnabled: false))
+        #expect(!CydeckNumericStreams.canSkipCompactHUDLayout(from: hOverflow, to: h0, voiceOverEnabled: false))
 
         // 4. Low-Power HUD falls back from numericText to fitted text when a reading exceeds maxSlots.
         let overflowState = try #require(hOverflow.hud)
@@ -591,6 +609,68 @@ struct LowPowerViewTests {
         let cpuReading = overflowState.presentation.cutaway.components[.cpu].map { $0.compactReading ?? $0.reading } ?? ""
         #expect(!CydeckNumericStreams.supportsStream(cpuReading, maxSlots: streams.lowPowerCPU.maxSlots))
         #expect(overflowScene.textRuns.contains { $0.text == cpuReading })
+    }
+
+    @Test func panelHostPropagatesLiveKeyboardFocusIntoLowPowerScene() async throws {
+        _ = NSApplication.shared
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let panel = PanelHost(id: "lp-focus", model: AppModel(directory: dir), theme: Theme(), confirm: { _, _ in })
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(try screen(.cydeck))
+        panel.open(on: nil)
+        panel.crt.snapOpen()
+        panel.lowPower = true
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        defer { panel.close() }
+        let deadline = ContinuousClock.now + .seconds(10)
+        while panel.appliedData == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let host = try #require(panel.swiftalHostView)
+        await host.engine.waitUntilIdle()
+        let unfocusedCount = try #require(host.engine.latestScene).primitives.count
+
+        panel.setFocus(PanelFocus.quit.id)
+        await host.engine.waitUntilIdle()
+        let focusedScene = try #require(host.engine.latestScene)
+        assertPureFlat2D(focusedScene, label: "host live focus")
+        #expect(host.focusedID == PanelFocus.quit.id)
+        #expect(focusedScene.primitives.count >= unfocusedCount + 9)
+    }
+
+    @Test func increaseContrastDisabledSelectedButtonKeepsReadableContrast() throws {
+        var opts = lowPowerOptions()
+        opts.increaseContrast = true
+        var snap = try screen(.cydeck)
+        snap.launchAtLogin.status = .enabled
+        snap.launchAtLogin.busy = true
+        let state = SwiftalPanelState(data: PanelData(snap), theme: Theme(options: opts),
+                                      size: CGSize(width: 360, height: S.panelHeight),
+                                      showSettingsSheet: true, language: .en)
+        let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: SwiftalPanelChartStreams(snap)),
+                                  viewport: Size2D(width: 360, height: Float(S.panelHeight))).buildSceneSync()
+        assertPureFlat2D(scene, label: "increaseContrast disabled selected button")
+        let loginNode = try #require(scene.accessibilityNodes.first { $0.identifier == "cydeck.launchAtLogin" })
+        #expect(loginNode.isSelected && !loginNode.isEnabled)
+        let plate = try #require(scene.primitives.first {
+            $0.kind == .chamferRect && abs($0.frame.x - loginNode.frame.x) < 1 && abs($0.frame.y - loginNode.frame.y) < 1
+        })
+        let textRun = try #require(scene.textRuns.first {
+            $0.frame.minY >= loginNode.frame.minY && $0.frame.maxY <= loginNode.frame.maxY
+        })
+        #expect(plate.fill != Ink.cyan.rgba)
+        #expect(textRun.color != plate.fill)
+        func lum(_ c: ColorRGBA) -> Double {
+            func ch(_ v: Float) -> Double {
+                let d = Double(v)
+                return d <= 0.04045 ? d / 12.92 : pow((d + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b)
+        }
+        let l1 = max(lum(textRun.color), lum(plate.fill))
+        let l2 = min(lum(textRun.color), lum(plate.fill))
+        let ratio = (l1 + 0.05) / (l2 + 0.05)
+        #expect(ratio >= 4.5, "Expected contrast >= 4.5:1 on disabled selected button, got \(ratio)")
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CYDECK_LOW_POWER_SHOTS"] != nil))

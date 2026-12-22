@@ -1,3 +1,4 @@
+import AppKit
 import CydeckCore
 import Foundation
 import Swiftal
@@ -130,8 +131,10 @@ final class CydeckNumericStreams: Sendable {
 
     /// True when two settled compact HUD layers share identical structure/chrome and differ only
     /// in numeric values already pushed to `CydeckNumericStreams` (allowing 0-layout GPU updates).
-    static func canSkipCompactHUDLayout(from old: SwiftalDeckLayer, to next: SwiftalDeckLayer) -> Bool {
-        guard old.isCompact, next.isCompact,
+    static func canSkipCompactHUDLayout(from old: SwiftalDeckLayer, to next: SwiftalDeckLayer,
+                                        voiceOverEnabled: Bool = NSWorkspace.shared.isVoiceOverEnabled) -> Bool {
+        guard !voiceOverEnabled,
+              old.isCompact, next.isCompact,
               old.corner == next.corner,
               old.startScale == next.startScale,
               old.isCollapsing == next.isCollapsing,
@@ -206,8 +209,10 @@ final class CydeckNumericStreams: Sendable {
 
     /// True when two Low-Power Main Panel states share identical geometry/chrome/bars/identities
     /// and differ only in numeric readouts already pushed to `CydeckNumericStreams`.
-    static func canSkipLowPowerPanelLayout(from old: SwiftalPanelState, to next: SwiftalPanelState) -> Bool {
-        guard old.theme.options.lowPower, next.theme.options.lowPower,
+    static func canSkipLowPowerPanelLayout(from old: SwiftalPanelState, to next: SwiftalPanelState,
+                                           voiceOverEnabled: Bool = NSWorkspace.shared.isVoiceOverEnabled) -> Bool {
+        guard !voiceOverEnabled,
+              old.theme.options.lowPower, next.theme.options.lowPower,
               old.theme.options.increaseContrast == next.theme.options.increaseContrast,
               old.theme.options.reduceTransparency == next.theme.options.reduceTransparency,
               old.focusedID == next.focusedID,

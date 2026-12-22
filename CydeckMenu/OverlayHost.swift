@@ -292,6 +292,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
                 guard let self else { return }
                 self.lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
                 self.panel.lowPower = self.lowPower
+                if self.lowPower && self.flight != nil { self.completeFlight() }
                 self.sync()
             }.store(in: &observers)
         let workspace = NSWorkspace.shared.notificationCenter
@@ -1152,7 +1153,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
             finishHide()
             return
         }
-        let changed = departure.appearance != panel.appearance
+        let changed = departure.appearance != panel.appearance || departure.isLowPower != lowPower
         let next = changed ? makePresentation() : departure
         let frame = changed ? compactFrame(for: next.estimatedSize()) ?? target : target
         CATransaction.begin()

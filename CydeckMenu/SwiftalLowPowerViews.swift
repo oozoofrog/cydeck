@@ -1202,14 +1202,15 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                             selected: Bool = false, enabled: Bool = true,
                             ink: ColorRGBA? = nil, label: String? = nil, help: String? = nil,
                             action: @escaping @Sendable () -> Void) -> some SwiftalView {
-        let border = !enabled ? palette.muted : selected ? palette.activeBorder : (ink ?? palette.border)
-        let fill = selected ? palette.selectedFill : palette.buttonFill
+        let border = !enabled ? (selected ? palette.activeBorder.opacity(0.65) : palette.muted)
+            : selected ? palette.activeBorder : (ink ?? palette.border)
+        let fill = !enabled ? palette.buttonFill : selected ? palette.selectedFill : palette.buttonFill
         let fg = !enabled ? palette.muted : selected ? palette.selectedText : (ink ?? palette.text)
         let buttonCut = min(palette.cut, 4)
         return Canvas { f, out in
             out.chamferRect(f, cut: buttonCut, fill: fill, border: border,
                             borderWidth: selected ? palette.activeBorderWidth : palette.borderWidth, glow: 0)
-            if !palette.isHis && selected {
+            if !palette.isHis && selected && enabled {
                 let insetRect = f.expanded(-1.2)
                 if insetRect.width > 4, insetRect.height > 4 {
                     out.chamferRect(insetRect, cut: max(1, buttonCut - 1), fill: .clear,

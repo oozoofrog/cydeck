@@ -129,11 +129,12 @@ struct CRTTransitionTests {
         fixture.model.setOverlayOptions(.init())
         #expect(deck.mode == .hidden && deck.transition == nil && deck.hostingView == nil)
         #expect(!deck.window.isVisible)
+        deck.panel.lowPower = false
         fixture.model.setPanelAppearance(.cydeck)
         fixture.model.setOverlayOptions(.init(isEnabled: true, style: .xray))
         let reopened = try #require(deck.hostingView)
         #expect(reopened !== host)
-        if !deck.panel.lowPower { #expect(deck.transition == .powerOn) }
+        #expect(deck.transition == .powerOn)
         fixture.model.setPanelAppearance(.his)
         #expect(deck.transition == nil && deck.presentation?.appearance == .his)
         #expect(deck.panel.deck.hud?.presentation.appearance == .his)
@@ -143,7 +144,7 @@ struct CRTTransitionTests {
         deck.expand()
         deck.completeFlight()
         deck.collapse(manual: true)
-        if !deck.panel.lowPower { try #require(deck.isFlightRunning) }
+        try #require(deck.isFlightRunning)
         fixture.model.setPanelAppearance(.his)
         deck.completeFlight()
         #expect(deck.mode == .compact && deck.hostingView === reopened)

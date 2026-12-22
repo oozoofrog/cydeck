@@ -245,6 +245,7 @@ final class PanelHost {
             guard lowPower != oldValue else { return }
             if lowPower {
                 cancelTransition()
+                settleTransitions()
                 bootEpoch = nil
                 if crt.isClosing { crt.snapClosed() }
                 else if shown { crt.snapOpen() }
@@ -759,6 +760,7 @@ final class PanelHost {
         state.softwareUpdate = softwareUpdate
         state.inheritedBoard = inheritedBoard
         state.gitHubStarState = gitHubStarState
+        state.focusedID = swiftalHostView?.focusedID
         state.transitions = transitions
         return state
     }
@@ -860,6 +862,18 @@ final class PanelHost {
             host.onEscape = { [weak self] in self?.handleEscape() }
         }
         processes.attach(to: host) { [weak self] in self?.appliedData?.screen.tree }
+        let previousFocusMove = host.metalView.onFocusMove
+        host.metalView.onFocusMove = { [weak self] backwards in
+            let moved = previousFocusMove?(backwards) ?? false
+            Task { @MainActor [weak self] in self?.syncFocusedID() }
+            return moved
+        }
+        let previousPointerTap = host.metalView.onPointerTap
+        host.metalView.onPointerTap = { [weak self] point in
+            let handled = previousPointerTap?(point) ?? false
+            Task { @MainActor [weak self] in self?.syncFocusedID() }
+            return handled
+        }
         host.onScrollChange = { [weak self] _ in
             // The CRT tear and proximity focus follow the scrolled layout (input-driven, never a timer).
             Task { @MainActor [weak self] in
@@ -1028,7 +1042,7 @@ final class PanelHost {
     private func animate(_ channel: PanelTransitionChannel, from: Float, to: Float, animated: Bool = true,
                          duration: Double? = nil) {
         defer { onMotionChange?() }
-        if !animated || theme.options.reduceMotion || !isExposed {
+        if !animated || theme.options.reduceMotion || lowPower || !isExposed {
             timeline.cancel(channel)
             write(channel, to)
             finish(channel)
@@ -1966,7 +1980,21 @@ final class PanelHost {
             await host.engine.waitUntilIdle()
             guard let self, !Task.isCancelled, self.swiftalHostView === host else { return }
             host.setFocus(id: id)
+            self.syncFocusedID()
         }
+    }
+
+    /// Re-renders only when the live Swiftal focus ID diverges from the published panel state.
+    func syncFocusedID() {
+        guard isExposed, let rendered = root?.peek()?.state,
+              rendered.focusedID != swiftalHostView?.focusedID else { return }
+        render()
+    }
+
+    /// Moves keyboard focus and immediately propagates it into `SwiftalPanelState.focusedID`.
+    func setFocus(_ id: String?) {
+        swiftalHostView?.setFocus(id: id)
+        syncFocusedID()
     }
 
     /// Window-level panel shortcuts. Never bare digits, never vertical scroll.
@@ -2017,6 +2045,7 @@ final class PanelHost {
             guard let self, self.swiftalHostView === host, self.appliedFocusRequest == request, let data = self.appliedData,
                   let focus = PanelFocus.restored(request.target, in: data.screen) else { return }
             host.setFocus(id: focus.id)
+            self.syncFocusedID()
         }
     }
 

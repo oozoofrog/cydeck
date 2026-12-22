@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cydeck  /  알트 조형 비교</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111316;color:#edf0f3;font:14px -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif}main{max-width:1460px;margin:auto;padding:20px 3vw 32px}
+header,.toolbar,.line,.pair,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid #363a41;padding-bottom:15px}h1{margin:0;font-size:20px;letter-spacing:-.6px}h1 small{font:600 13px ui-monospace,monospace;color:#ff6875;letter-spacing:1px;margin-right:18px}.id,.dim{color:#aeb4be;font:12px ui-monospace,monospace}.id:before{content:'GLB  /  ';color:#888e97}
+.toolbar{margin:16px 0;justify-content:space-between}.line{gap:6px}.pair{flex-wrap:nowrap;gap:8px}button,select{font:inherit;font-weight:500;cursor:pointer;background:#22262d;border:1px solid #353c43;color:#cad0d9;padding:9px 14px;border-radius:7px}select{min-width:180px;color:white}button:hover,select:hover{border-color:#99a3b0}button[aria-pressed=true]{background:#e8eef5;color:#13181d;border-color:#e8eef5}input{accent-color:#75dfd9;cursor:pointer}label{display:flex;align-items:center;gap:5px}label[hidden],[hidden]{display:none!important}
+#stage{background:#191d21;position:relative;overflow:hidden;border-radius:10px;touch-action:none}canvas{display:block;width:100%;height:clamp(350px,62vh,880px);cursor:crosshair}.actions{padding:12px 2px;justify-content:space-between;gap:8px;color:#bec5ce}#zoom{width:96px}.legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin:0 6px 0 12px}p{color:#b4bbc3;line-height:1.6;margin:6px 0 10px}
+#metrics{display:flex;flex-wrap:wrap;border-top:1px solid #343940;margin-top:15px;padding-top:16px;gap:16px 32px}#metrics span{display:grid;gap:6px;color:#b6bdc6;font-size:12px}strong{font:600 19px ui-monospace,monospace;color:#8bdbcb}.warn{color:#ffab83}table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:9px;border-bottom:1px solid #343940}td:first-child{cursor:pointer;color:#a1e9e6}details{margin-top:20px;color:#bbc4cf}summary{cursor:pointer;color:#e3eaf2}#loc{min-width:110px}
+@media(max-width:760px){main{padding:14px}header{gap:7px}h1{font-size:17px}button,select{padding:8px 9px;font-size:13px}.toolbar{gap:8px}canvas{height:52vh}.actions{font-size:12px}.id{font-size:11px}}
+</style>
+<main>
+<header><h1><small>CYDECK  /  ALT</small>원화와 3D 조형 비교</h1><div class="id" title="__SHA__"></div></header>
+<div class="toolbar">
+<div class="line"><button id="prev" aria-label="이전 시점">‹</button><select id="view" aria-label="시점"></select><button id="next" aria-label="다음 시점">›</button></div>
+<div class="line" id="modes"><button>나란히</button><button>겹치기</button><button>밀어서 비교</button><button>윤곽 차이</button></div>
+<div class="pair"><label id="faceLabel"><input type="checkbox" id="face"><span id="isolate">얼굴만</span></label><label><input type="checkbox" id="guides" checked>측정선</label></div>
+</div>
+<div id="stage"><canvas id="canvas" aria-label="원화와 실제 모델의 비교 이미지"></canvas></div>
+<div class="actions">
+<div class="pair"><label>확대 <input type="range" min="1" max="5" step=".1" value="1" id="zoom"></label><button id="reset">맞춤</button><span id="loc" class="dim"></span></div>
+<label id="blendLabel" hidden><span id="blendName"></span><input type="range" id="blend" min="0" max="100" value="50"><span id="ratio"></span></label>
+<div class="legend"><i style="background:#ff576e"></i>원화<i style="background:#43e4eb"></i>모델</div>
+</div>
+<p id="note"></p><div id="metrics"></div>
+<details><summary id="all"></summary><p>겹침은 지정한 구역 안에서 두 실루엣의 교집합을 합집합으로 나눈 값입니다. 평균 폭은 같은 높이의 불투명 픽셀 수를 원화와 비교합니다. 최대 폭 변화는 모델에서 인접한 두 줄 사이의 픽셀 수 차이입니다. 옆얼굴은 머리카락을 숨기고 측정선 위아래 두 줄을 포함한 다섯 줄에서 윤곽 위치 차이의 중앙값을 구합니다. 양수는 모델이 오른쪽에 있다는 뜻입니다.</p>
+<p>주황색은 초기 허용 범위를 벗어난 값입니다. 긴 머리, 손과 발, 사선 시점, 조명은 눈으로 확인하세요. 팔을 내린 원화와 큐브를 받치는 모델은 자세가 다릅니다. 전신의 겹침 정도를 하나의 점수로 환산하지 않습니다.</p>
+<table><thead><tr><th>시점</th><th>항목</th><th>측정값</th><th>기준</th></tr></thead><tbody id="rows"></tbody></table></details>
+<p class="dim">← → 시점 이동　·　1–4 비교 방식　·　확대 후 드래그　·　더블클릭 초기화</p>
+</main>
+<script>
+const views=__VIEWS__,results=__RESULTS__,images=__IMAGES__;
+const $=id=>document.getElementById(id), canvas=$('canvas'), ctx=canvas.getContext('2d');
+document.querySelector('.id').textContent='__SHA__'.slice(0,12);
+let mode=0, index=0, src, mesh, diff, offset=[0,0], boxes=[], drag, version=0;
+const buttons=[...$('modes').children];
+const passes=m=>m.minRequired?m.value>=m.limit:Math.abs(m.value)<=m.limit;
+const fmt=m=>m.value.toFixed(1)+m.unit;
+const list=Object.values(results).flat();
+$('all').textContent='전체 측정값 '+list.length+'개  ·  확인 필요 '+list.filter(m=>!passes(m)).length+'개';
+views.forEach((v,i)=>{
+  const checks=results[v.id]; const option=new Option(String(i+1).padStart(2,'0')+'   '+v.name+(checks.some(m=>!passes(m))?'  ●':''),i);
+  $('view').add(option);
+  for(const m of checks) {
+    const r=$('rows').insertRow();
+    r.insertCell().textContent=v.name; r.cells[0].onclick=()=>select(i);
+    r.insertCell().textContent=m.name; r.insertCell().textContent=fmt(m);
+    r.cells[2].className=passes(m)?'':'warn'; r.insertCell().textContent=(m.minRequired?'≥ ':m.name.endsWith('최대 폭 변화')?'≤ ':'± ')+m.limit+m.unit;
+  }
+});
+function makeDiff(a,b){
+  const w=a.width,h=a.height, c=document.createElement('canvas');c.width=w;c.height=h;
+  const g=c.getContext('2d',{willReadFrequently:true});
+  g.drawImage(a,0,0);const r=g.getImageData(0,0,w,h).data;g.clearRect(0,0,w,h);
+  g.drawImage(b,0,0);const m=g.getImageData(0,0,w,h).data, out=g.createImageData(w,h);
+  const mask=new Uint8Array(w*h);
+  for(let i=0;i<mask.length;i++) mask[i]=(r[4*i+1]<120?1:0)+(m[4*i+3]>127?2:0);
+  const colors=[[24,27,33,255],[255,87,110,255],[67,228,235,255],[66,72,83,255]];
+  for(let i=0;i<mask.length;i++) out.data.set(colors[mask[i]],4*i);
+  g.putImageData(out,0,0);return c;
+}
+async function load(key){const img=new Image();img.src=images[key];await img.decode();return img}
+async function select(i,keep=false){
+  const token=++version;
+  index=(i+views.length)%views.length; const v=views[index],id=v.id;
+  $('view').value=index;const canHide=!!images[id+'-only'];$('faceLabel').hidden=!canHide;
+  $('isolate').textContent=v.zones.length?'머리카락 숨김':'얼굴만';
+  if(!keep){$('face').checked=id==='profile';offset=[0,0];$('zoom').value=1}
+  const pair=await Promise.all([load(id+'-ref'),load(canHide&&$('face').checked?id+'-only':id)]);
+  if(token!==version)return;
+  [src,mesh]=pair;diff=null;
+  $('note').textContent=v.note;
+  $('metrics').replaceChildren();
+  for(const m of results[id]){
+    const el=document.createElement('span'),n=document.createElement('strong');
+    el.textContent=m.name;n.textContent=fmt(m);n.className=passes(m)?'':'warn';el.append(n);$('metrics').append(el);
+  }
+  if(v.zones.length)$('note').textContent+=' 폭과 겹침은 모델의 머리카락을 숨기고 측정한다.';
+  if(!results[id].length)$('metrics').textContent='육안 확인 · 수치 판정 제외';
+  setMode(id==='light'&&mode===3?0:mode);
+  document.documentElement.dataset.ready=id;
+}
+function setMode(i){
+  if(!src)return;
+  const light=views[index].id==='light';buttons[3].disabled=light;if(light&&i===3)i=0;
+  mode=i;buttons.forEach((b,j)=>b.setAttribute('aria-pressed',String(j===mode)));
+  $('blendLabel').hidden=i!==1&&i!==2;$('blendName').textContent=i===1?'모델 농도':'분할 위치';draw()
+}
+function draw(){
+  if(!src)return;
+  const dpr=window.devicePixelRatio||1, W=canvas.clientWidth,H=canvas.clientHeight;
+  canvas.width=W*dpr;canvas.height=H*dpr;ctx.scale(dpr,dpr);
+  const v=views[index],w=src.width,h=src.height, columns=mode===0?2:1;
+  const area=W/columns, s=Math.min((area-8)/w,(H-38)/h)*Number($('zoom').value);
+  const split=Number($('blend').value)/100; $('ratio').textContent=Math.round(split*100)+'%';
+  const light=v.id==='light';
+  boxes=[];
+  for(let i=0;i<columns;i++){
+    const x=area*i+(area-s*w)/2+offset[0],y=(H+30-s*h)/2+offset[1];
+    boxes.push({x,y,s});
+    ctx.save();ctx.beginPath();ctx.rect(i*area+2,32,area-4,H-34);ctx.clip();
+    ctx.translate(x,y);ctx.scale(s,s);ctx.fillStyle=light?'#020307':'#28272e';ctx.fillRect(0,0,w,h);
+    if(mode===0)ctx.drawImage(i===0?src:mesh,0,0);
+    if(mode===1){ctx.drawImage(src,0,0);ctx.globalAlpha=split;ctx.fillRect(0,0,w,h);ctx.drawImage(mesh,0,0);ctx.globalAlpha=1}
+    if(mode===2){ctx.drawImage(src,0,0);ctx.save();ctx.beginPath();ctx.rect(split*w,0,w,h);ctx.clip();ctx.fillRect(0,0,w,h);ctx.drawImage(mesh,0,0);ctx.restore();ctx.fillStyle='#49dce4';ctx.fillRect(split*w,0,1.6/s,h)}
+    if(mode===3){if(!diff)diff=makeDiff(src,mesh);ctx.drawImage(diff,0,0)}
+    if($('guides').checked){
+      ctx.strokeStyle='rgba(255,255,255,.65)';ctx.lineWidth=1/s;ctx.setLineDash([4/s,5/s]);ctx.beginPath();
+      ctx.moveTo(v.at[0],0);ctx.lineTo(v.at[0],h);ctx.moveTo(0,v.at[1]);ctx.lineTo(w,v.at[1]);
+      if(v.id==='profile')for(let row of [171,215,273]){ctx.moveTo(0,row);ctx.lineTo(w,row)}
+      ctx.stroke();ctx.setLineDash([]);ctx.strokeStyle='#ffa970';for(const z of v.zones)ctx.strokeRect(...z.box);
+    }
+    ctx.restore();ctx.fillStyle='#ecf1f4';ctx.font='500 13px system-ui';ctx.textAlign='center';
+    ctx.fillText(mode===0?(i===0?'원화':'Swiftal  /  '+(light?'입자':'3D')):buttons[mode].textContent,area*(i+.5),21);
+  }
+}
+function reset(){offset=[0,0];$('zoom').value=1;draw()}
+canvas.onpointerdown=e=>{drag=[e.clientX-offset[0],e.clientY-offset[1]];canvas.setPointerCapture(e.pointerId)};
+canvas.onpointermove=e=>{
+  if(!boxes.length)return;
+  const b=boxes[boxes.length===2&&e.offsetX>canvas.clientWidth/2?1:0];
+  const x=(e.offsetX-b.x)/b.s,y=(e.offsetY-b.y)/b.s;
+  $('loc').textContent=Math.round(x)+' × '+Math.round(y)+' px';
+  if(!drag)return;
+  if(mode===2&&Number($('zoom').value)===1)$('blend').value=x*100/src.width;
+  else offset=[e.clientX-drag[0],e.clientY-drag[1]];draw()
+};
+canvas.onpointerup=canvas.onpointercancel=()=>drag=null;
+canvas.ondblclick=$('reset').onclick=reset;
+$('prev').onclick=()=>select(index-1);$('next').onclick=()=>select(index+1);
+$('face').onchange=()=>select(index,true);$('view').onchange=()=>select(Number($('view').value));
+for(const id of ['zoom','blend','guides'])$(id).oninput=draw;
+buttons.forEach((b,i)=>b.onclick=()=>setMode(i));
+window.addEventListener('resize',draw);
+window.onkeydown=e=>{
+  if(['INPUT','SELECT'].includes(e.target.tagName))return;
+  if(e.key==='ArrowRight')select(index+1);else if(e.key==='ArrowLeft')select(index-1);
+  else if('1234'.includes(e.key))setMode(Number(e.key)-1)
+};
+select(Math.max(0,views.findIndex(v=>v.id===location.hash.slice(1))));
+</script></html>

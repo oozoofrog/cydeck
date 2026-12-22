@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cydeck · 양손과 손가락 검증</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#090c12;color:#ebf0f7;font:15px/1.55 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;font-variant-numeric:tabular-nums;word-break:keep-all}
+main{max-width:1550px;padding:32px 4vw 70px;margin:auto}header,.tools,.bar,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.bar{justify-content:space-between}h1{font-size:clamp(25px,3vw,36px);letter-spacing:-1px;margin:6px 0 2px}h2{font-size:20px;margin:0}
+small,.note{color:#a4b3c6;font-size:13px}.tag{font:600 12px ui-monospace,monospace;letter-spacing:1.6px;color:#6fdad4}
+button,select,label{background:#161d29;border:1px solid #303b4d;border-radius:8px;padding:8px 12px;color:#e8eef8;font-size:14px;cursor:pointer}
+label{display:inline-flex;gap:6px;align-items:center}button:hover,select:hover,label:hover{border-color:#81d1cc}button.on{color:#b6fff6;border-color:#53cdc0;background:#102927}input{accent-color:#62c9c0}
+.tools{margin:22px 0 14px}select:disabled{opacity:.4}#cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px}
+article{overflow:hidden;border:1px solid #273040;background:#101620;border-radius:12px}article.selected{border-color:#57c8ba}article .bar{padding:12px 15px}
+canvas{display:block;width:100%;background:#020307}
+.matrix{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.matrix figure{margin:0;background:#020307;border:1px solid #222b39;display:flex;flex-direction:column;justify-content:center;position:relative}
+.matrix figcaption{position:absolute;left:4px;top:3px;padding:2px 6px;font-size:12px;color:#a4b3c6;background:#020307ba}
+.matrix canvas{max-height:370px;object-fit:contain}
+article button{padding:4px 10px;font-size:12px}dl{margin:0;padding:12px 16px;display:grid;grid-template-columns:auto auto;gap:5px}
+dt{color:#b5c2d5;font-size:14px}dd{margin:0;text-align:right;font:500 14px/1.55 ui-monospace,monospace}section{border-top:1px solid #273040;margin-top:24px;padding-top:22px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px;white-space:nowrap}td,th{text-align:right;padding:9px 12px;border-bottom:1px solid #222b39}
+th{color:#9faec3;font-weight:500;font-size:13px}td:first-child,th:first-child{text-align:left}tr.pick{color:#81e5d9;background:#122326}
+#findings{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:8px}#findings button{display:block;text-align:left;line-height:1.6}#findings small{display:block}
+#findings b{color:#ffc688;font-weight:500}#findings .info b{color:#9eb7f0}#findings .error b{color:#ff919b}
+summary{cursor:pointer;padding:12px 0;font-weight:600}details{margin-top:8px}a{color:#86ded9}p{margin:10px 0}nav{gap:5px}nav button{padding:6px 13px}#meter{font-size:13px;color:#acc3db}
+@media(max-width:740px){main{padding:18px 12px}h1{margin:2px 0}#cards{display:flex;overflow:auto;scroll-snap-type:x mandatory}article{min-width:95%;scroll-snap-align:start}label,select{padding:7px}#meter{font-size:12px}}
+</style>
+<main>
+<header><div><div class="tag">CYDECK　/　HAND STUDY</div><h1>약지와 소지 사이</h1></div><span id="meter"></span></header>
+<p class="note">좌우는 관객 기준입니다. 손을 선택하면 수치와 표시 위치가 함께 바뀝니다. 모든 시안에 같은 배율을 적용했습니다.</p>
+<div class="tools">
+<select id="view" aria-label="시점"><option value="-1">앱 카메라</option><option value="0">정면</option><option value="1">측면</option><option value="2">상면</option><option value="3">왼쪽 45°</option><option value="4">오른쪽 45°</option><option value="5">손바닥</option><option value="6">손등</option><option value="7">손끝에서 손목</option></select>
+<select id="mode" aria-label="표현"><option value="live">Metal 발광</option><option value="no-halo">외곽광 끄기</option><option value="glyph">입자만</option><option value="matte">무광 메시</option><option value="bone">관절과 골격</option><option value="wire">와이어프레임</option><option value="depth">깊이</option><option value="normal">법선</option><option value="groups">손가락별 색상</option><option value="shape">실루엣</option></select>
+<select id="size" aria-label="화면"><option value="panel380">패널 380pt</option><option value="panel320">패널 320pt</option><option value="strip">얇은 HUD 48pt</option><option value="xray">X-Ray HUD</option></select>
+<select id="side" aria-label="손"><option value="L">화면 왼손</option><option value="R">화면 오른손</option></select>
+<label><input id="marks" type="checkbox" checked>검사 위치</label>
+<label><input id="wide" type="checkbox">전체 화면</label>
+</div>
+<nav id="presets" style="margin:0 0 14px"><button>실제 화면</button><button>약지 두께</button><button>손바닥 골격</button><button>측면 가림</button><button>오른손 외곽광 끄기</button><button>얇은 HUD</button></nav>
+<div id="cards"></div>
+<p id="caption" class="note"></p>
+<details id="atlas"><summary>선택한 모델의 아홉 시점 함께 보기</summary>
+<p class="note">표현과 좌우 선택을 공유합니다. 직교 시점의 Metal 화면은 분리한 손에 고정된 입자 재질을 적용합니다. 전체 장면의 외곽광과 입자 비교는 아래 세 화면에서 확인하세요.</p>
+<div id="views" class="matrix"></div></details>
+<details id="lights"><summary>같은 프레임에서 외곽광과 발광면 비교</summary>
+<p>다음 수정의 기준은 약지와 소지 사이의 빛만 줄이고 소지 바깥쪽 잔광은 유지하는 것입니다. 바깥 잔광은 소지 윤곽에서 1~3pt 떨어진 곳에서 외곽광을 켰을 때 늘어난 밝기입니다. 같은 손과 자세, 화면에서 비교하세요.</p>
+<div id="layers" class="matrix"></div></details>
+<section><div class="bar"><h2 id="title"></h2><nav id="digits"></nav></div>
+<p class="note">3D 길이는 손가락 뿌리부터 끝까지 관절 중심을 잇는 선분의 합입니다. 투영 길이는 같은 선분을 앱 카메라에서 잰 값입니다. 가운데로 나온 거리는 중지를 0으로 둡니다.</p>
+<div class="scroll" id="totals"></div>
+<div class="scroll" id="bones"></div>
+<p class="note" id="joint"></p>
+<details><summary>손바닥과 중수골 측정</summary><div id="palm"></div></details>
+<details><summary>손목 회전에 따른 가림 변화</summary><p class="note">손목에서 중지 뿌리로 가는 축을 중심으로 메시만 돌린 결과입니다. 위쪽과 관객 쪽 열은 1에 가까울수록 손바닥이 그 방향을 향합니다. 음수는 손등 쪽입니다. 0°가 앱의 자세입니다.</p><div class="scroll" id="rotation"></div></details>
+<details><summary>손끝의 3D 상대 위치와 가림 순서</summary><div id="offsets" class="scroll"></div></details>
+</section>
+<section><div class="bar"><h2>검사 결과</h2><label><input type="checkbox" id="info">연구값과 정상 단축도 표시</label></div>
+<p class="note">항목을 누르면 해당 위치를 세 시안에 표시합니다. 범위는 모델 비교를 위한 검토 기준입니다. 허용 범위를 벗어난 값에는 경계와의 차이를 표시합니다.</p><div id="findings"></div></section>
+<section>
+<h2>해석할 때</h2>
+<p>큐브를 놓아준 직후에는 손가락 끝과 큐브 사이의 여백, 약지에서 소지로 이어지는 완만한 곡선, 서로 다른 두 손의 높이를 봅니다. 손끝이 큐브를 감싸면 움켜쥐는 인상이, 손목이 나란히 모여 위를 받치면 공손히 전달하는 인상이 강해집니다. 감정과 위상은 사람이 판단합니다.</p>
+<details><summary>측정 기준과 한계</summary>
+<p>앱 시점은 실제 Swiftal 장면을 24초에 2배 해상도로 렌더링했습니다. 나머지 여덟 시점은 같은 자세의 손만 직교 카메라로 렌더링했습니다. 직교 화면에서는 카메라 방향에 따른 모양과 가림을 비교하세요. 수치 표에는 선택한 앱 화면의 투영값이 유지됩니다.</p>
+<p>단면적 비는 마디를 수직으로 자른 세 지점에서 자세 전과 후를 비교한 중앙값입니다. 손가락 사이 피부가 붙은 단면은 제외합니다. 가림은 한 손 안에서 각 손가락의 투영 면적 중 다른 표면 뒤에 숨은 비율입니다. 발광 연결률은 약지와 소지 사이의 유효한 횡단선 중 빛이 끊기지 않는 비율입니다. 대시 표시는 유효한 횡단선 부족을 뜻합니다.</p>
+<p>개인차와 관절 표식 오차를 고려합니다. 동작 범위는 <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC11436331/">손가락 능동 가동 범위 표 2</a>와 <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC3653006/">엄지 가동 범위 연구</a>, 마디 비율은 <a href="https://pubmed.ncbi.nlm.nih.gov/12475513/">관절 중심 거리 연구</a>를 참고했습니다. 한 자세로 실제 근육 긴장이나 운동 범위 전체를 판단할 수 없습니다.</p></details>
+<details><summary>오류 주입과 정상 대조</summary><div id="checks"></div></details>
+</section>
+</main>
+<script type="application/json" id="data">__REVIEW_DATA__</script>
+<script>
+const $=id=>document.getElementById(id), D=JSON.parse($('data').textContent), keys=Object.keys(D.models)
+const names=['엄지','검지','중지','약지','소지'], titles={E:'현재 모델',B:'이전 시안',C:'자세 교정'}
+const colors=['#65788b','#8dcfef','#bb9bec','#80d2c7','#ffaf67','#f57995']
+const ix=[0,4,9,14,19,24], val=(n,d=2)=>n==null?'—':Number(n).toFixed(d),pct=n=>n==null?'—':val(n*100,1)+'%'
+const sign=x=>(x>0?'+':'')+val(x),row=(key,value)=>'<dt>'+key+'</dt><dd>'+value+'</dd>'
+const sub=(a,b)=>a.map((x,i)=>x-b[i]),dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0)
+let chosen=keys[0],digit=4,active=null,version=0
+function table(headers,rows,highlight=-1){
+ return '<table><thead><tr>'+headers.map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+rows.map((r,i)=>'<tr class="'+(i===highlight?'pick':'')+'">'+r.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table>'
+}
+function params(){
+ const side=$('side').value,view=+$('view').value,mode=$('mode').value,key='cydeck-'+$('size').value
+ return {side,view,mode,key}
+}
+function mapping(model,side,view,key,wide){
+ const m=D.geometry[model][side], c=D.models[model].config[key], [w,h]=c.size
+ if(view>=0){
+  const project=p=>m.axes[view].map((axis,i)=>dot(axis,sub(p,m.frame[2]))*20+(i===2?0:220))
+  return {project,box:[0,0,440,440],normal:n=>m.axes[view].map(v=>dot(v,n))}
+ }
+ const project=p=>[(c.focus[0]+c.scale*145*p[0]/(m.frame[3][2]-p[2]))*c.px,(c.focus[1]+c.scale*145*(p[1]-m.frame[4][1])/(m.frame[3][2]-p[2]))*c.px,p[2]]
+ const s=c.scale*c.px, bw=Math.min(w,58*s), bh=h<=100?h:Math.min(h,32*s)
+ const x=Math.max(0,Math.min(w-bw,c.focus[0]*c.px-bw/2)),y=Math.max(0,Math.min(h-bh,c.focus[1]*c.px-7*s))
+ return {project,box:wide?[0,0,w,h]:[x,y,bw,bh],normal:n=>n}
+}
+
+function raster(ctx,m,map,mode,place,depth){
+ const points=m.xyz.map(p=>place(map.project(p))),rgb=colors.map(h=>h.match(/\w\w/g).map(b=>parseInt(b,16)))
+ const W=ctx.canvas.width,H=ctx.canvas.height
+ const image=ctx.getImageData(0,0,W,H),data=image.data
+ const zmin=Math.min(...points.map(p=>p[2])),zmax=Math.max(...points.map(p=>p[2]))
+ for(let k=0;k<m.indices.length;k++){
+  const ids=m.indices[k], [a,b,c]=ids.map(i=>points[i]),u=sub(b,a),v=sub(c,a)
+  const det=u[0]*v[1]-u[1]*v[0]
+  if(Math.abs(det)<1e-7)continue
+  const x0=Math.max(0,Math.ceil(Math.min(a[0],b[0],c[0]))),x1=Math.min(W-1,Math.floor(Math.max(a[0],b[0],c[0])))
+  const y0=Math.max(0,Math.ceil(Math.min(a[1],b[1],c[1]))),y1=Math.min(H-1,Math.floor(Math.max(a[1],b[1],c[1])))
+  const ns=ids.map(i=>map.normal(m.normals[i]))
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+   const i=y*W+x,s=((x-a[0])*v[1]-(y-a[1])*v[0])/det,t=(u[0]*(y-a[1])-u[1]*(x-a[0]))/det
+   if(s<0||t<0||s+t>1)continue
+   let z=a[2]+s*u[2]+t*v[2]
+   if(z<=depth[i])continue
+   depth[i]=z
+   const n=ns[0].map((val,j)=>(1-s-t)*val+s*ns[1][j]+t*ns[2][j])
+   const light=.32+.65*Math.max(0,dot(n,[-.34,-.6,.72]))
+   let fill
+   switch(mode){
+    case 'groups':fill=rgb[m.groups[k]].map(a=>a*(light*.6+.42));break
+    case 'depth':{const f=(z-zmin)/(zmax-zmin);fill=[20+170*f,35+213*f,75+175*f];break}
+    case 'normal':fill=n.map(a=>127.5*(1+a));break
+    case 'shape':fill=[224,234,250];break
+    case 'wire':fill=Math.min(1-s-t,s,t)<.055?[126,191,208]:[16,28,43];break
+    case 'bone':fill=[25,38,56];break
+    default:fill=[180*light,202*light,220*light]
+   }
+   const j=i*4;data[j]=fill[0];data[j+1]=fill[1];data[j+2]=fill[2];data[j+3]=255
+  }
+ }
+ ctx.putImageData(image,0,0)
+}
+function overlay(ctx,m,map,place,side,model,mode){
+ const pts=m.joints.map(p=>place(map.project(p))),selected=side===$('side').value
+ if(mode==='bone'){
+  for(let j=0;j<5;j++){
+   const chain=pts.slice(ix[j],ix[j+1])
+   ctx.strokeStyle=ctx.fillStyle=colors[j+1];ctx.lineWidth=selected&&digit===j?4:2.3
+   ctx.beginPath()
+   for(const p of chain)ctx.lineTo(p[0],p[1])
+   ctx.stroke()
+   for(const p of chain){ctx.beginPath();ctx.arc(p[0],p[1],4.8,0,7);ctx.fill()}
+  }
+ }
+ if(!$('marks').checked||!selected)return
+ let a=active&&active.digit===digit?active:null
+ let first=ix[digit]+1+(a?(digit?a.segment:Math.ceil(a.segment/2)):(digit?2:1))
+ let end=Math.min(ix[digit+1]-1,first+1)
+ const b=pts[first],e=pts[end]
+ let p=[(b[0]+e[0])/2,(b[1]+e[1])/2]
+ if(a&&['palmFacing','pad','wrist'].includes(a.code))p=place(map.project(a.code==='wrist'?m.frame[0]:m.frame[2]))
+ if(a&&a.code==='metacarpal')p=pts[ix[digit]].map((v,i)=>(v+pts[ix[digit]+1][i])/2)
+ if(a&&a.location&&model===chosen)p=place(map.project(a.location))
+ if(a&&a.code==='clip') p=place(map.project(D.models[model][side].frames[params().key].lowest))
+ if(a&&['glow','ink'].includes(a.code)&&digit>0){
+    const q=pts[ix[digit]-2],r=pts[ix[digit+1]-2];p=[(q[0]+r[0])/2,(q[1]+r[1])/2]
+ }
+ const W=ctx.canvas.width,H=ctx.canvas.height
+ const bx=Math.min(W-71,Math.max(5,p[0]+(p[0]<W*.5?-108:40))),by=Math.min(H-31,Math.max(4,p[1]+48))
+ ctx.strokeStyle='#ffd877';ctx.fillStyle='#101621';ctx.lineWidth=1.9
+ ctx.beginPath();ctx.arc(p[0],p[1],12,0,7);ctx.stroke()
+ ctx.beginPath();ctx.moveTo(p[0],p[1]+12);ctx.lineTo(bx+33,by+12);ctx.stroke()
+ ctx.fillRect(bx,by,66,27);ctx.strokeRect(bx,by,66,27);ctx.fillStyle='#ffe39b'
+ ctx.font='600 17px sans-serif';ctx.textAlign='center';ctx.fillText(names[digit],bx+33,by+20)
+}
+async function draw(model,canvas,token,settings=params(),wide=$('wide').checked){
+ const {side,view,mode,key}=settings, hands=view<0?['L','R']:[side]
+ const maps=hands.map(s=>mapping(model,s,view,key,wide))
+ const [x,y,w,h]=maps[0].box
+ canvas.width=720;canvas.height=Math.round(720*h/w)
+ const project=p=>[(p[0]-x)*720/w,(p[1]-y)*720/w,p[2]]
+ const ctx=canvas.getContext('2d');ctx.fillStyle='#020307';ctx.fillRect(0,0,canvas.width,canvas.height)
+ if(['live','no-halo','glyph'].includes(mode)){
+  const img=new Image()
+  img.src=D.photos[model][view<0?key+(mode==='live'?'':'-'+mode):side+'-'+view]
+  await img.decode()
+  if(version!==token)return
+  ctx.drawImage(img,x,y,w,h,0,0,canvas.width,canvas.height)
+ }else{
+  let z=new Float32Array(canvas.width*canvas.height).fill(-Infinity)
+  hands.forEach((s,i)=>raster(ctx,D.geometry[model][s],maps[i],mode,project,z))
+ }
+ hands.forEach((s,i)=>overlay(ctx,D.geometry[model][s],maps[i],project,s,model,mode))
+ canvas.dataset.ready=token
+}
+function extraViews(token){
+ const batch=[], current=params()
+ function tile(grid,title,view,mode){
+  const tile=document.createElement('figure'),caption=document.createElement('figcaption')
+  const canvas=document.createElement('canvas')
+  caption.textContent=title
+  tile.append(canvas,caption);$(grid).append(tile)
+  batch.push(draw(chosen,canvas,token,{...current,view,mode},false))
+ }
+ $('views').replaceChildren();$('layers').replaceChildren()
+ if($('atlas').open)for(const opt of $('view').options){
+   const mode=+opt.value>=0&&['no-halo','glyph'].includes(current.mode)?'live':current.mode
+   tile('views',opt.textContent,+opt.value,mode)
+ }
+ if($('lights').open)for(const opt of [...$('mode').options].slice(0,3))tile('layers',opt.textContent,-1,opt.value)
+ return batch
+}
+function refresh(){
+ const {side,view,key}=params(),token=++version
+ for(const field of ['wide','size'])$(field).disabled=view>=0
+ for(const o of $('mode').options)if(['no-halo','glyph'].includes(o.value))o.disabled=view>=0
+ if($('mode').selectedOptions[0].disabled)$('mode').value='live'
+ $('meter').textContent=keys.length+'개 모델　/　Metal '+keys.length*40+'장　/　대조 검사 '+D.tests.length+'개'
+ const scroll=$('cards').scrollLeft
+ $('cards').innerHTML=keys.map(k=>{
+   const a=D.models[k][side],d=a.digits,f=a.frames[key],gap=f.bridge[3]
+   return '<article class="'+(chosen===k?'selected':'')+'"><div class="bar"><strong>'+k+'　'+titles[k]+'</strong><button data-card="'+k+'">'+(chosen===k?'선택됨':'수치 보기')+'</button></div><canvas id="v'+k+'" aria-label="'+titles[k]+'"></canvas><dl>'+
+   row('약지 끝마디 단면 변화',sign((d[3].areaRatio[2]-1)*100)+'%')+row('소지의 가려진 면적',pct(d[4].hidden))+
+   row('소지 끝의 위치',sign(f.reach[4])+' pt')+row('약지·소지 사이각',val(a.splay[3],1)+'°')+
+   row('빛 연결률　켜기 / 끄기',pct(gap[0])+' / '+pct(gap[1]))+row('소지 바깥 잔광',pct(f.outsideGlow))+row('손끝 아래 여백',val(f.margin)+' pt')+'</dl></article>'
+ }).join('')
+ $('cards').scrollLeft=scroll
+ for(const button of document.querySelectorAll('[data-card]'))button.onclick=()=>{chosen=button.dataset.card;active=null;refresh()}
+ $('caption').textContent=(view<0?'앱 시점 · ':'직교 시점 · 표는 마지막으로 선택한 앱 기준입니다. ')+'손끝 위치가 양수이면 중지보다 패널 중앙에 가깝습니다. 깊이는 밝을수록 관객과 가깝습니다.'
+ const a=D.models[chosen][side],f=a.frames[key],ds=a.digits,d=ds[digit],scale=D.models[chosen].config[key].scale
+ $('title').textContent=chosen+'　'+titles[chosen]+'  /  '+(side==='L'?'화면 왼손':'화면 오른손')
+ $('digits').innerHTML=names.map((x,i)=>'<button class="'+(digit===i?'on':'')+'" style="color:'+colors[i+1]+'">'+x+'</button>').join('')
+ Array.from($('digits').children).forEach((b,i)=>b.onclick=()=>{digit=i;active=null;$('marks').checked=true;refresh()})
+ $('totals').innerHTML=table(['손가락','중지 대비','3D 길이','투영 길이 pt','가림','가운데로 pt','손끝 x · y pt','IK 잔차'],ds.map((g,i)=>[names[i],pct(g.total/ds[2].total),val(g.total),val(g.screen.reduce((a,b)=>a+b)*scale),pct(g.hidden),sign(f.reach[i]),f.tips[i].map(a=>val(a,1)).join(' · '),val(g.rms,3)]),digit)
+ $('bones').innerHTML=table([names[digit]+' 마디','기준 → 현재','굽힘','깊이','국소 배율','직교 길이 비','너비 × 두께','투영 너비 pt','단면적 비','부피 추정비'],d.length.map((l,j)=>[
+    ['기절','중절','말절'][digit===0?j*2:j],val(d.ref[j])+' → '+val(l),val(d.angles[j],1)+'°',val(d.depth[j]),val(d.magnification[j]),pct(d.shortening[j]),d.sections[j][1].slice(0,2).map(n=>val(n)).join(' × '),val(d.sections[j][1][3]*scale),pct(d.areaRatio[j]),pct(d.volumeRatio[j])]))
+ $('joint').textContent=(digit?'벌림 ':'엄지 굽힘면 회전 ')+val(d.splay,1)+'°　·　1.3배 호버 시 큐브 뒤쪽과 손의 최소 깊이 여유 '+val(f.clearance)+'　·　메시 관통 '+Object.keys(a.collisions).length+'쌍　·　3D 단위는 모델 좌표입니다.'
+ $('palm').innerHTML=table(['단면','폭','엄지 쪽 두께','중앙 두께','소지 쪽 두께','단면적'],Object.values(a.palm).map((r,i)=>[['손목','손바닥','손가락 뿌리 앞'][i],...r.map(n=>val(n))]))+
+ '<p>엄지·소지 쪽 손바닥 부피 추정비 '+a.padRatio.map(n=>pct(n)).join(' / ')+'　·　손목에서 손가락으로 이어지는 중앙 두께 '+a.profile.map(n=>val(n,1)).join(' → ')+'</p><p>손목 꺾임 '+val(a.wristAngle,1)+'°　·　중수골 길이 '+ds.map(d=>val(d.mc)).join(' / ')+'　·　검지~소지 MCP 아치 '+a.arch.map(n=>val(n)).join(' / ')+'</p>'+
+ '<p>엄지 CMC 거상 '+val(ds[0].cmc[0],1)+'°　·　방향 '+val(ds[0].cmc[1],1)+'°　·　엄지 끝~소지 뿌리 거리 '+val(a.opposition)+'　·　엄지와 검지 중수골 사이각 '+val(a.web,1)+'°</p>'
+ const issues=a.findings.filter(i=>(!i.view||i.view===key)&&($('info').checked||i.level!=='info'))
+ $('rotation').innerHTML=table(['추가 회전','관객 쪽','위쪽','약지 가림','소지 가림'],a.rollStudy.map(([ang,v,y,r,l])=>[ang+'°',val(v),val(y),pct(r),pct(l)]),0)
+ const xyz=p=>p.map(n=>val(n)).join(' · ')
+ $('offsets').innerHTML=table(['손끝','손목 기준 X · Y · Z','손 중심 기준','큐브 기준','앞에 겹치는 부위와 가려진 비율'],
+ ds.map((g,i)=>[names[i],xyz(g.wristOffset),xyz(g.palmOffset),xyz(g.cubeOffset),g.occludedBy.map((v,j)=>v>.0005?['손바닥',...names][j]+' '+pct(v):'').filter(Boolean).join(', ')||'—']),digit)
+ +'<p>오른쪽과 아래, 관객 쪽이 각각 X·Y·Z 양의 방향입니다. 손 중심은 손목과 중지 끝마디 관절의 중간입니다.</p>'
+ $('findings').innerHTML=issues.map(i=>'<button class="'+i.level+(active===i?' on':'')+'"><b>'+i.category+'　'+names[i.digit]+'</b>　'+i.label+'<br>'+val(i.value)+'　<small>기준 '+val(i.min)+' ~ '+val(i.max)+'　편차 '+sign(i.deviation)+'</small><small>'+i.action+'</small></button>').join('')||'<p>선택한 화면과 손에서 검토 기준을 벗어난 항목이 없습니다.</p>'
+ Array.from($('findings').querySelectorAll('button')).forEach((b,i)=>b.onclick=()=>{active=issues[i];digit=active.digit;$('marks').checked=true;refresh();$('v'+chosen).scrollIntoView({block:'center'})})
+ $('checks').innerHTML=table(['검사 통과','대조 조건'],D.tests)
+ Promise.all([...keys.map(k=>draw(k,$('v'+k),token)),...extraViews(token)]).then(()=>{if(token===version)document.body.dataset.ready=token})
+}
+const presets=[[-1,'live',4,'L'],[-1,'matte',3,'L'],[5,'bone',4,'L'],[1,'groups',4,'R'],[-1,'no-halo',4,'R'],[-1,'live',4,'R','strip']]
+Array.from($('presets').children).forEach((b,i)=>b.onclick=()=>{
+ const [v,m,n,hand,size]=presets[i]; $('view').value=v;$('mode').value=m;digit=n;$('side').value=hand
+ $('size').value=size||'panel380'
+ $('marks').checked=true;$('wide').checked=false;active=null;refresh()
+})
+for(const el of document.querySelectorAll('select,input'))el.onchange=()=>{active=null;refresh()}
+for(const el of [$('atlas'),$('lights')])el.ontoggle=refresh
+refresh()
+</script></html>
+

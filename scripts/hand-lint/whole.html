@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cydeck · 전신과 손의 비례</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#090d14;color:#e6ecf8;font:15px/1.56 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;word-break:keep-all;font-variant-numeric:tabular-nums}
+main{max-width:1530px;margin:auto;padding:29px 3vw 64px}header,.stack,.title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header,.title{justify-content:space-between}
+h1{font-size:32px;letter-spacing:-1px;margin:.1em 0}h2{font-size:20px;margin:0}
+.small{color:#85e2ce;font:600 12px ui-monospace,monospace;letter-spacing:1.5px}
+p,small,output,label{color:#a7b5ca;margin:7px 0}small{font-size:13px}
+button,select{font:inherit;color:#d9e2ef;padding:6px 11px;border:1px solid #293441;background:#101724;border-radius:7px;cursor:pointer}
+button:hover,select:hover{border-color:#7cd8c1}button[aria-pressed=true],tr.selected{color:#92f1dd;background:#122a2c;border-color:#51b097}
+nav,.bar{margin:18px 0 13px}.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
+article{background:#020307;border:1px solid #222d3b;border-radius:12px;overflow:hidden}article .title{padding:11px 15px;border-bottom:1px solid #1b232f}article b{font-size:16px}
+canvas{display:block;width:100%;height:clamp(300px,44vh,555px);cursor:grab;touch-action:none}
+canvas:active{cursor:grabbing}.stats{display:flex;justify-content:space-between;gap:5px;flex-wrap:wrap;color:#b5c4d9;padding:12px;border-top:1px solid #1b232f;font-size:14px}
+.controls{display:flex;gap:13px;align-items:center;flex-wrap:wrap;margin:10px 0}
+label{display:inline-flex;gap:8px;align-items:center}input{accent-color:#72dbc6;width:min(14vw,202px)}
+section{padding-top:22px;margin-top:22px;border-top:1px solid #273242}
+.native{display:block;width:100%;background:#020307}article img{display:block;max-width:100%;margin:auto}
+.metal article img{width:100%;max-width:620px}.metal article img.panel{height:clamp(330px,52vh,650px);width:auto;max-width:100%;object-fit:contain}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}td,th{font-size:14px;text-align:right;padding:9px 11px;border-bottom:1px solid #232e41}td:first-child,th:first-child{text-align:left}th{color:#a7b5ca;font-weight:500}
+a{color:#8ae6d0}summary{cursor:pointer;color:#bef0e5}details{margin:14px 0}
+@media(max-width:740px){main{padding:17px 12px}h1{font-size:25px}.pair{grid-template-columns:1fr}canvas{height:265px}article .title{padding:8px 12px}.stats{font-size:12px}.controls{gap:4px}input{width:22vw}.controls label{font-size:13px;margin:5px}button,select{font-size:14px}article img.panel{max-height:370px}.pair.tall canvas{height:410px}}
+</style>
+<main>
+<header><div><div class="small">CYDECK　/　FORM STUDY</div><h1>전신과 손의 비례</h1></div><div>개발본 E와 <select id="variant" aria-label="비교 모델"></select> 비교</div></header>
+<p>같은 전신 메시에서 시점을 바꿉니다. 어느 쪽이든 드래그하면 두 모델이 함께 회전합니다.</p>
+<div class="stack" id="variants" role="group" aria-label="비교 모델 선택"></div>
+<nav class="stack" id="views"></nav>
+<div class="pair" id="panes">
+<article><div class="title"><b>E　현재 모델</b><small>개발본</small></div><canvas id="a" aria-label="현재 모델 3D"></canvas><div id="ma" class="stats"></div></article>
+<article><div class="title"><b id="bTitle"></b><small>비교용</small></div><canvas id="b" aria-label="비교 모델 3D"></canvas><div id="mb" class="stats"></div></article>
+</div>
+<div class="controls"><select id="hand" aria-label="관찰하는 손"><option value="L">화면 왼손</option><option value="R">화면 오른손</option></select>
+<label>좌우 <input type="range" id="yaw" min="-180" max="180" value="0"><output id="y"></output></label>
+<label>상하 <input type="range" id="pitch" min="-90" max="90" value="0"><output id="p"></output></label>
+<label>확대 <input type="range" id="zoom" min="50" max="260" value="100"><output id="z"></output></label>
+<button id="reset">시점 초기화</button></div>
+<p id="legend"></p>
+<section>
+<div class="title"><h2>실제 Swiftal Metal 화면</h2><div class="stack">
+<select id="screen" aria-label="실제 화면"><option value="cydeck-panel380">기본 380pt</option><option value="cydeck-panel320">기본 320pt</option><option value="cydeck-xray">X-Ray HUD</option><option value="cydeck-strip">기본 48pt HUD</option></select>
+<label><input id="crop" style="width:auto" type="checkbox" checked>손과 큐브 확대</label></div></div>
+<p>검증 후 24초에 고정한 장면입니다. 위에서 시점을 움직여도 앱 카메라는 그대로입니다.</p>
+<div class="pair metal"><article><div class="title">E　현재 모델</div><img id="ai" alt="현재 모델의 앱 화면"></article>
+<article><div class="title" id="frameTitle"></div><img id="bi" alt="비교 모델의 앱 화면"></article></div>
+</section>
+<section><h2>길이와 가림 비교</h2>
+<p>손 길이는 손목에서 중지 뿌리까지의 거리와 세 마디 길이의 합입니다. 단위는 모델 기준 cm입니다. 가림은 같은 손에서 소지가 가려지는 면적 비율입니다.</p>
+<div class="scroll"><table><thead><tr><th>모델</th><th>손 길이</th><th>검지</th><th>중지</th><th>약지</th><th>소지</th><th>소지 가림</th><th>HUD 하단 여백</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p>H는 기존 A에, Q와 D는 C에 길이만 더했습니다. 각 손가락의 중절 길이를 기준으로 늘릴 양을 정해 세 마디에 나눴습니다. 엄지는 그대로입니다. E는 C의 손바닥 세로축을 15% 늘리고 엄지와 나머지 마디의 길이도 함께 조정했습니다.</p>
+<p>음수 여백은 화면 아래로 잘리는 위치입니다. 권장 여백은 1pt 이상입니다. 수치는 화면 왼손 또는 오른손 선택에 맞춰 바뀝니다.</p>
+<details><summary>모델 연결 상태와 검사 범위</summary>
+<p id="info"></p><p>회색 모델은 무광 검사 조명을 사용합니다. 전신 원형은 저장된 GLB 좌표이고 나머지 시점은 앱의 자세 함수를 통과한 좌표입니다. 실제 앱은 허리 아래를 숨기므로 다리의 기울기는 전신 검토를 위해 확장한 결과입니다. 손, 팔, 몸통, 다리는 연결되어 있습니다. 머리와 모발, 옷의 장식에는 같은 GLB 안에 독립된 표면이 있습니다.</p>
+</details>
+</section>
+</main>
+<script id="study" type="application/json">__REVIEW__</script>
+<script>
+/*DRAW*/
+const $=id=>document.getElementById(id),data=JSON.parse($('study').textContent),draw=figureStudy(data)
+const names={A:'이전 모델',H:'A + 반 마디',C:'자세 교정',Q:'C + ¼마디',D:'C + ½마디',E:'현재 모델'}
+const modes={base:'전신 원형',pose:'전신 · 앱 자세',upper:'상반신',arms:'양팔',app:'앱 원근',front:'손 정면',palm:'손바닥',back:'손등',oblique:'사선 45°',edge:'손날',tip:'손끝에서 손목'}
+let view='front',tick,drag
+for(const [k,title] of Object.entries(names))if(k!=='E')$('variant').add(new Option(k+'　'+title,k))
+$('variant').value='A'
+for(const [v,title] of Object.entries(modes)){
+ const b=document.createElement('button');b.textContent=title;b.dataset.mode=v;b.onclick=()=>{view=v;reset()};$('views').append(b)
+}
+const pair=()=>['E',$('variant').value]
+function paint(){
+ const hand=$('hand').value
+ for(const b of $('views').children)b.setAttribute('aria-pressed',b.dataset.mode===view)
+ $('panes').classList.toggle('tall',['base','pose','app'].includes(view))
+ $('y').textContent=$('yaw').value+'°';$('p').textContent=$('pitch').value+'°';$('z').textContent=$('zoom').value+'%'
+ $('legend').textContent=view==='base'?'GLB 기본 자세입니다. 양손이 팔과 이어지는 지점과 전체 비례를 보세요.':view==='app'?'앱과 같은 초점거리로 본 무광 모델입니다. 아래 실제 화면에서 입자와 외곽광을 대조하세요.':'무광 직교 투영입니다. 팔과 머리카락, 반대편 손도 그대로 두어 실제 가림을 확인할 수 있습니다.'
+ pair().forEach((k,i)=>{
+  const id=i?'b':'a',c=$(id),s=data.meta[k][hand],r=c.getBoundingClientRect(),ratio=drag ? .77 : Math.min(2,1250/r.width)
+  c.width=Math.round(r.width*ratio);c.height=Math.round(r.height*ratio)
+  draw(c,k,view,hand,+$('yaw').value,+$('pitch').value,$('zoom').value/100)
+  $('m'+id).innerHTML='<span>손 길이 '+s.handLength.toFixed(2)+' cm</span><span>중지 '+s.digits[2].total.toFixed(2)+' cm</span><span>소지 '+s.digits[4].total.toFixed(2)+' cm</span>'
+ })
+}
+function schedule(){cancelAnimationFrame(tick);tick=requestAnimationFrame(paint)}
+function reset(){ $('yaw').value=$('pitch').value=0;$('zoom').value=100;schedule() }
+function details(){
+ const k=$('variant').value,side=$('hand').value
+ $('bTitle').textContent=$('frameTitle').textContent=k+'　'+names[k]
+ $('rows').innerHTML=Object.keys(names).map(m=>{
+  const s=data.meta[m][side],d=s.digits,f=s.frames['cydeck-strip']
+  return '<tr class="'+(k===m?'selected':'')+'"><td>'+m+'　'+names[m]+'</td><td>'+s.handLength.toFixed(2)+'</td>'+d.slice(1).map(x=>'<td>'+x.total.toFixed(2)+'</td>').join('')+'<td>'+(d[4].hidden*100).toFixed(1)+'%</td><td>'+f.margin.toFixed(2)+' pt</td></tr>'
+ }).join('')
+ const a=data.meta[k].audit
+ $('info').textContent='GLB 노드 1개, 메시 1개, 프리미티브 1개입니다. 연결된 몸 표면에 정점 '+a.bodyVertices.toLocaleString()+'개가 있으며 열 손끝 모두 이 표면에 포함됩니다. 같은 파일의 독립된 표면은 모두 '+a.islands+'개입니다.'
+ const screen=$('screen').value,compact=screen.endsWith('strip'),crop=$('crop').checked&&!compact
+ $('crop').disabled=compact
+ pair().forEach((m,i)=>{
+  const target=$(i?'bi':'ai'),img=new Image()
+  img.onload=()=>{
+   if(k!==$('variant').value||screen!==$('screen').value||crop!==($('crop').checked&&!compact))return
+   target.className=compact||crop?'':'panel'
+   if(!crop){target.src=img.src;return}
+   const canvas=document.createElement('canvas')
+   canvas.width=Math.floor(img.width*.9);canvas.height=Math.floor(canvas.width*.67)
+   canvas.getContext('2d').drawImage(img,(canvas.width-img.width)/2,canvas.height*.42-img.height/2)
+   target.src=canvas.toDataURL()
+  }
+  img.src='data:image/png;base64,'+data.models[m].frames[screen]
+ })
+ schedule()
+}
+// Keep every camera, side and comparison available with a single action.
+for(const id of ['variant','hand','screen']){
+ const select=$(id),group=id==='variant'?$('variants'):document.createElement('div')
+ const entry=document.createElement('span')
+ entry.id=id
+ entry.value=select.value
+ if(id==='variant')select.replaceWith(entry)
+ else {
+  group.className='stack'
+  group.setAttribute('role','group')
+  group.setAttribute('aria-label',select.getAttribute('aria-label'))
+  select.replaceWith(entry,group)
+ }
+ const options=Array.from(select.options)
+ function mark(){
+   if(id==='variant')entry.textContent=options.find(o=>o.value===entry.value).text
+   for(const b of group.children)b.setAttribute('aria-pressed',b.value===entry.value)
+ }
+ for(const o of options){
+  const b=document.createElement('button')
+  b.textContent=o.text
+  b.value=o.value
+  b.onclick=()=>{entry.value=o.value;mark();details()}
+  group.append(b)
+ }
+ mark()
+}
+$('crop').onchange=details
+for(const id of ['yaw','pitch','zoom'])$(id).oninput=schedule
+$('reset').onclick=reset
+for(const c of document.querySelectorAll('#panes canvas')){
+ c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,+$('yaw').value,+$('pitch').value]}
+ c.onpointermove=e=>{if(!drag)return;$('yaw').value=Math.round(drag[2]+(e.clientX-drag[0])*.45);$('pitch').value=Math.round(drag[3]+(e.clientY-drag[1])*.45);schedule()}
+ c.onlostpointercapture=()=>{drag=null;schedule()}
+}
+window.addEventListener('resize',schedule)
+details()
+</script></html>

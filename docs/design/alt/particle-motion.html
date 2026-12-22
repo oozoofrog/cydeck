@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>알트 · 입자 회전과 수직 섬광</title>
+<style>
+  * { box-sizing:border-box }
+  body { margin:0; background:#0b0f16; color:#f3f5fc; font:16px/1.55 system-ui,sans-serif; word-break:keep-all }
+  main { width:min(850px,92%); margin:clamp(18px,5vh,55px) auto }
+  header, section, footer { display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap }
+  small, output { font:12px ui-monospace,monospace; color:#a6d7e9; letter-spacing:.08em }
+  h1 { font-size:clamp(23px,4vw,34px); letter-spacing:-.045em; margin:5px 0 15px }
+  p { margin:0; color:#bbc3d1; font-size:14px }
+  canvas { width:100%; height:clamp(268px,43vh,420px); display:block; background:#06080e; border-block:1px solid #252f40 }
+  section { margin:13px 0 5px; gap:6px }
+  button, select { border:1px solid #394253; padding:9px 14px; color:inherit; font:inherit; font-size:14px; border-radius:6px; background:#141b27; cursor:pointer }
+  button:hover, select:hover { border-color:#bdedff }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline:2px solid #a6d7e9; outline-offset:3px }
+  nav { display:flex; gap:4px }
+  nav button { padding:8px 11px; border-color:transparent; color:#aeb7c7; background:none }
+  nav button[aria-pressed=true] { color:#fff; background:#293444 }
+  output { font-size:14px; font-variant-numeric:tabular-nums }
+  input { width:100%; margin:8px 0 14px; accent-color:#bcf3ff; cursor:ew-resize }
+  #play { background:#bcf3ff; color:#091322; font-weight:650; min-width:96px }
+  #caption { flex:1 1 280px; min-height:3.1em }
+  aside { font-size:13px; color:#919fb3; border-top:1px solid #273142; margin-top:15px; padding-top:12px }
+  @media(max-width:580px) {
+    nav { width:100%; justify-content:space-between }
+    nav button { padding:7px 6px; font-size:13px }
+    #caption { flex-basis:100% }
+    section { justify-content:flex-end }
+  }
+</style>
+<main>
+  <header>
+    <small>CYDECK　/　ALT</small>
+    <p>입자와 큐브의 동작 확대도</p>
+  </header>
+  <h1>붉은 입자가 모여 큐브의 빛과 만나는 순간</h1>
+  <canvas aria-label="여러 붉은 입자가 회전하며 모인다. 과노출된 흰 핵에서 수직 섬광이 뻗었다 사라지면서 흩어졌던 자리에 입자가 돌아온다."></canvas>
+  <section>
+    <nav aria-label="단계 선택">
+      <button data-ms="-1680">떨림</button><button data-ms="-684">회전</button>
+      <button data-ms="-150">응축</button><button data-ms="120">섬광</button>
+      <button data-ms="235">잔광</button><button data-ms="400">회복</button>
+    </nav>
+    <output for="time"></output>
+  </section>
+  <input id="time" type="range" min="-2000" max="1000" step="1" value="120" aria-label="점화 기준 경과 시간">
+  <footer>
+    <p id="caption"></p>
+    <button id="play">재생</button>
+    <select aria-label="재생 속도">
+      <option value="1">기본 속도</option>
+      <option value="0.25" selected>느리게 ×0.25</option>
+    </select>
+  </footer>
+  <aside>오른쪽 두 눈금 사이가 형상 높이의 절반입니다. 입자와 회전 반경을 확대해 한 번의 연출을 보여 줍니다. 앱에서는 형상 완성 후 3.6초에 첫 회전이 시작되고, 다음 회전까지 16~28초 간격을 둡니다.</aside>
+</main>
+<script>
+const canvas = document.querySelector('canvas'), ctx = canvas.getContext('2d')
+const slider = document.querySelector('#time'), play = document.querySelector('#play')
+const speed = document.querySelector('select'), readout = document.querySelector('output')
+const steps = [...document.querySelectorAll('nav button')]
+const captions = [
+  '대부분의 낱자는 멈춰 있습니다. 일부만 자기 칸 안에서 저마다 다르게 떨립니다.',
+  '붉은 입자들이 원래 자리를 비우고 큐브를 중심으로 회전합니다.',
+  '회전 반경이 줄면서 겹친 입자들의 중심이 붉은색에서 흰색으로 달아오릅니다.',
+  '붉은 섬광이 위아래로 뻗습니다. 큐브에서 나온 시안 빛이 그 중심을 가로지릅니다.',
+  '가로로 번진 빛과 흰 핵이 먼저 사라집니다. 가느다란 수직 잔광이 남습니다.',
+  '입자가 빠져나갔던 자리에 붉은 낱자가 돌아옵니다. 형상은 다시 고요해집니다.'
+]
+// Five-bit rows from Swiftal's reliefLetters. One cell leaves space around every stroke.
+const glyphs = [
+  [14,17,17,31,17,17,17], [0,31,17,17,17,31,0], [14,17,19,21,25,17,14],
+  [0,31,1,31,16,31,0], [31,16,16,30,16,16,16], [0,31,4,4,10,17,0],
+  [14,17,1,2,4,8,31], [0,4,4,4,10,17,0], [8,8,8,15,8,8,8], [31,1,2,4,8,8,8]
+]
+const clamp = x => Math.min(1,Math.max(0,x))
+function ease(t) { t=clamp(t); return t*t*(3-2*t) }
+function noise(n) { const v=Math.sin(n*91.207+13.3)*2817; return v-Math.floor(v) }
+function glyph(id,x,y) {
+  glyphs[id].forEach((row,j) => {
+    for (let i=0;i<5;i++) if (row & (16>>i)) ctx.fillRect(x+i-2.5,y+j-3.5,1.025,1.025)
+  })
+}
+function glass(ms) {
+  ctx.save()
+  const pulse=.5-.5*Math.cos(2*Math.PI*(4.8+ms/1000)*.75)
+  function frame(r,hz,color) {
+    const a=ms/1000*hz*2*Math.PI+.55, b=.4+a*.42
+    const corners=Array.from({length:8},(_,i)=>{
+      const x=(i&1)?r:-r, y=(i&2)?r:-r, z=(i&4)?r:-r
+      const u=x*Math.cos(a)-z*Math.sin(a), v=z*Math.cos(a)+x*Math.sin(a)
+      const dy=y*Math.cos(b)-v*Math.sin(b), dz=v*Math.cos(b)+y*Math.sin(b)
+      return [u/(1-dz/30),dy/(1-dz/30),dz]
+    })
+    ctx.lineWidth=.28
+    for (const [i,p] of corners.entries()) for(const step of [1,2,4]) {
+      if(i&step) continue
+      const q=corners[i|step]
+      ctx.globalAlpha=clamp(.71+.08*(p[2]+q[2]))
+      ctx.strokeStyle=(Math.abs(p[2]+q[2])<.55 && r>2)?'#ff2d59':color
+      ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(q[0],q[1]);ctx.stroke()
+    }
+  }
+  frame(3.3+.22*pulse,.2,'#a1faff')
+  frame(1.84,-.32,'#279bff')
+  ctx.globalAlpha=1
+  const halo=ctx.createRadialGradient(0,0,0,0,0,6)
+  halo.addColorStop(0,'white');halo.addColorStop(.13,'#e6ffff')
+  halo.addColorStop(.33,'#008affad');halo.addColorStop(1,'#197dff00')
+  ctx.fillStyle=halo;ctx.fillRect(-6,-6,12,12)
+  ctx.restore()
+}
+function paint(ms) {
+  const w=canvas.width, h=canvas.height, unit=h/104
+  ctx.setTransform(unit,0,0,unit,w/2,h/2)
+  ctx.clearRect(-w/2/unit,-52,w/unit,104)
+  const t=clamp(1+ms/1200), rise=ease(t/.16), collapse=ease((t-.24)/.76)
+  const donors=[]
+  for(let j=-12;j<=12;j++) for(let i=-Math.ceil(w/unit/8);i<=Math.ceil(w/unit/8);i++) {
+    const n=5000+j*159+i, x=4*i+.95*Math.sin(j*.56+i*.4), y=4.5*j+1.1*Math.sin(i*2.32)
+    const r=Math.hypot(x,y)
+    const selected=(r>5 && r<17 && noise(n+24)<.30)
+    const density=.28+.27*Math.sin(i*.25+j*.16)+.16*Math.cos(j*.44-i*.15)
+    if (r < 3 || (!selected && noise(n)>density)) continue
+    const angle=noise(n+431)*Math.PI
+    const move=noise(n+832)<.14 ? .23*Math.sin(ms*(.006+.012*noise(n+83))+n) : 0
+    const id=Math.floor(noise(n+211)*glyphs.length)
+    const origin=[x+move*Math.cos(angle),y+move*Math.sin(angle)]
+    if (selected && ms>=-1200 && ms<400) donors.push({id,n,x,y,r})
+    else {
+      ctx.save();ctx.translate(...origin);ctx.scale(.46,.46)
+      ctx.fillStyle='#ff2b41';glyph(id,0,0);ctx.restore()
+    }
+  }
+  glass(ms)
+  for(const {id,n,x,y,r} of donors) {
+    if (ms>=320) {
+      ctx.save();ctx.translate(x,y);ctx.scale(.46,.46);ctx.globalAlpha=ease((ms-320)/80)
+      ctx.fillStyle='#ff2b41';glyph(id,0,0);ctx.restore()
+    }
+    if (ms>=60) continue
+    const theta=Math.atan2(y,x)+(7+noise(n+17)*1.6)*t*(.45+.55*t)
+    const radius=r+(7.48-.60*r)*ease(t/.32)
+    const depth=Math.sin(theta)*radius/17, tilt=1-.34*rise
+    const distance=radius*(1-collapse)/(1-.18*depth*rise)
+    const heat=ease((t-.65)/.35), flight=rise*(1-ease((t-.6)/.37))
+    ctx.save()
+    ctx.translate(distance*Math.cos(theta),distance*Math.sin(theta)*tilt)
+    ctx.globalAlpha=1-ease(ms/60)
+    ctx.fillStyle='#ff2b41'
+    if(rise<1) {
+      ctx.save();ctx.scale(.46,.46);ctx.globalAlpha=1-rise;glyph(id,0,0);ctx.restore()
+    }
+    const size=.65*(1+.28*depth)
+    ctx.globalAlpha*=rise
+    ctx.rotate(Math.atan2(tilt*Math.cos(theta),-Math.sin(theta)))
+    ctx.fillStyle='rgb(255,'+(78+162*heat)+','+(88+159*heat)+')'
+    ctx.beginPath();ctx.ellipse(0,0,size*(1+1.6*flight),size,0,0,Math.PI*2);ctx.fill()
+    ctx.restore()
+  }
+  if(ms>-240 && ms<320) {
+    const span=26*ease((ms-40)/80), burn=ease((ms+240)/290)*(1-ease((ms-120)/130))
+    const ray=ease((ms-40)/80)*(1-ease((ms-120)/200))
+    const glare=ease((ms-75)/45)*(1-ease((ms-120)/85))
+    ctx.save()
+    ctx.globalCompositeOperation='lighter'
+    const glow=ctx.createRadialGradient(0,0,0,0,0,7)
+    glow.addColorStop(0,'#fff');glow.addColorStop(.28,'#ff314870');glow.addColorStop(1,'#ff293d00')
+    ctx.fillStyle=glow;ctx.globalAlpha=burn;ctx.fillRect(-7,-7,14,14)
+    function streak(x,length,width,opacity,color,rotate=0) {
+      if (length<=0 || opacity<=0) return
+      ctx.save();ctx.translate(x,0);ctx.rotate(rotate)
+      ctx.fillStyle=color;ctx.globalAlpha=opacity
+      ctx.beginPath();ctx.moveTo(0,-length);ctx.lineTo(width,0);ctx.lineTo(0,length);ctx.lineTo(-width,0);ctx.fill()
+      ctx.restore()
+    }
+    streak(-.36,span,.62,glare*.55,'#ff1530')
+    streak(.36,span,.62,glare*.55,'#1adcff')
+    streak(0,span,1.2,.27*ray,'#ff344e')
+    streak(0,span,.44,ray,'#ff415f')
+    streak(0,span*.66,.31,ray,'white')
+    const reach=Math.min(w/unit*.46,79)
+    streak(0,reach,1.3,glare*.52,'#057aff',Math.PI/2)
+    streak(0,reach,.42,glare,'#55faff',Math.PI/2)
+    ctx.fillStyle='white';ctx.globalAlpha=burn
+    ctx.beginPath();ctx.arc(0,0,1.3*burn,0,Math.PI*2);ctx.fill()
+    ctx.restore()
+  }
+  const right=w/unit/2
+  ctx.strokeStyle='#a6d7e9';ctx.lineWidth=.26
+  for(const y of [-26,26]) {
+    ctx.beginPath();ctx.moveTo(right-5,y);ctx.lineTo(right-1,y);ctx.stroke()
+  }
+  const k=ms< -1200?0:ms< -310?1:ms<40?2:ms<=140?3:ms<360?4:5
+  if(phase!==k) {
+    phase=k
+    steps.forEach((b,i)=>b.setAttribute('aria-pressed',i===k))
+    document.querySelector('#caption').textContent=captions[k]
+  }
+  readout.value=(ms>0?'+':'')+ms+' ms'
+  slider.value=ms
+  slider.setAttribute('aria-valuetext',readout.value)
+}
+let raf=0,last=0,phase=-1,preview=true
+let now=matchMedia('(prefers-reduced-motion: reduce)').matches?-1680:120
+function stop() {
+  cancelAnimationFrame(raf); raf=0; play.textContent='재생'
+}
+function seek(ms) { stop(); preview=false; now=ms; paint(ms) }
+function advance(t) {
+  now=Math.min(1000,now+(t-last)*Number(speed.value))
+  last=t; paint(Math.round(now))
+  if (now>=1000) stop()
+  else raf=requestAnimationFrame(advance)
+}
+play.onclick=()=>{
+  if (raf) return stop()
+  if(now>=1000 || preview) now=-2000
+  preview=false
+  last=performance.now(); play.textContent='일시 정지'; raf=requestAnimationFrame(advance)
+}
+slider.oninput=()=>seek(Number(slider.value))
+steps.forEach(b=>b.onclick=()=>seek(Number(b.dataset.ms)))
+document.addEventListener('visibilitychange',()=>{if(document.hidden) stop()})
+new ResizeObserver(()=>{
+  canvas.width=Math.round(canvas.clientWidth*devicePixelRatio)
+  canvas.height=Math.round(canvas.clientHeight*devicePixelRatio)
+  paint(Math.round(now))
+}).observe(canvas)
+</script>
+</html>

@@ -1,0 +1,77 @@
+--- a/scripts/build-alt-model.py
++++ b/scripts/build-alt-model.py
+@@ -74,8 +74,8 @@
+ tags = np.zeros((n, 4), np.uint8)
+ shoulder, elbow, wrist = np.array([[-18, 44.5, 1.5], [-24, 75, 1.5], [-14.8, 68.5, 23]])
+ hand = basis([0.80, -0.33, 0.50], [0.15, 0.8, 0.68])
+-# Direction guides in palm coordinates, from the thumb to the little finger.
+-finger_guides = np.array(
++# Each row has the proximal, distal and tip landmarks in palm coordinates.
++fingers = np.array(
+     [
+         [[4.183, -1.827, 3.62], [6.535, -3.139, 4.12], [8.897, -3.603, 4.042]],
+         [[10.75, -0.469, 2.438], [12.795, -0.944, 2.653], [14.441, -1.611, 2.769]],
+@@ -85,54 +85,20 @@
+     ]
+ )
+ 
+-palm_scale = np.array([1.15, 1, 1])
+-# Proximal, middle and distal lengths in centimetres, from index to little finger.
+-phalanges = np.array([
+-    [2.56, 2.27, 2.37],
+-    [3.32, 2.59, 2.31],
+-    [2.95, 2.39, 2.12],
+-    [2.10, 1.54, 1.77],
+-])
+-
+-
+-def hand_frame(side, sign):
++
++def arm(side, sign):
++    mirror = np.array([sign, 1, 1])
++
+     def joint(name, end="head"):
+-        return base[s["joints"][s["bones"][name + "." + side][end]]].mean(axis=0) * [sign, 1, 1]
+-
+-    origin = joint("wrist")
+-    f = joint("finger3-1") - origin
++        return base[s["joints"][s["bones"][name + "." + side][end]]].mean(axis=0) * mirror
++
++    S, E, W = map(joint, ["upperarm01", "lowerarm01", "wrist"])
++    f = joint("finger3-1") - W
+     across = joint("finger2-1") - joint("finger5-1")
+     palm = basis(f, np.cross(across, f))
+ 
+     def local(q):
+-        return (q - origin) @ palm * 0.795
+-
+-    return joint, palm, local
+-
+-
+-def released_fingers():
+-    # Both hands use the same mirrored guide. Stretch the palm first, then
+-    # advance along the authored directions without scaling finger widths.
+-    joint, _, local = hand_frame("R", 1)
+-    targets = finger_guides.copy()
+-    targets[0] *= palm_scale
+-    for i, lengths in enumerate(phalanges, start=1):
+-        root = local(joint(f"finger{i + 1}-1"))
+-        directions = unit(np.diff(np.vstack([root, finger_guides[i]]), axis=0))
+-        targets[i] = root * palm_scale + np.cumsum(directions * lengths[:, None], axis=0)
+-    return targets
+-
+-
+-fingers = released_fingers()
+-
+-
+-def arm(side, sign):
+-    mirror = np.array([sign, 1, 1])
+-    joint, palm, unscaled = hand_frame(side, sign)
+-    S, E, W = map(joint, ["upperarm01", "lowerarm01", "wrist"])
+-
+-    def local(q):
+-        return unscaled(q) * palm_scale
++        return (q - W) @ palm * 0.795
+ 
+     def place(q):
+         return wrist + q @ hand.T

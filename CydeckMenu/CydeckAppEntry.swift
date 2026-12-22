@@ -290,7 +290,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Focus returns to the initiating row or action if the Host remains open.
     private func present(_ consent: some Consent, from host: PanelHost) {
         guard !updates.updateOwnsInput, dialog == nil, host.isExposed, !host.isClosingCRT else { return }
-        let modal = ConfirmationDialog(consent.dialog, theme: theme, screen: host.window?.screen)
+        let modal = ConfirmationDialog(consent.dialog, theme: theme, appearance: host.appearance,
+                                       screen: host.window?.screen)
         let presentation = host.presentation
         dialog = modal
         deck.setModalSuspended(true)

@@ -55,9 +55,20 @@ extension SwiftalMainPanelView {
     }
 
     private func message(_ text: String, _ id: String, ink: Ink = .text, help: String? = nil) -> some SwiftalView {
-        Text(text).font(FontSpec(size: 12)).foregroundColor(state.isHistoryScreen ? HistorySheet.inkColor(ink) : ink.rgba)
+        if state.isHistoryScreen {
+            // `HistoryReadout` prints one line and recolors its ink; this wraps and keeps warning apart from error.
+            return AnySwiftalView(Text(text).font(HistoryFoundry.labelFont(12, weight: .medium))
+                .foregroundColor(HistorySheet.inkColor(ink))
+                .frame(width: width - 16, alignment: .leading)
+                .padding(horizontal: 8, vertical: 5)
+                .background {
+                    Canvas { f, out in HistoryFoundry.rivetedPlate(&out, f, cut: 2, doubleHairline: false, rivets: false) }
+                }
+                .accessibility(identifier: id, label: text, help: help, role: .staticText))
+        }
+        return AnySwiftalView(Text(text).font(FontSpec(size: 12)).foregroundColor(ink.rgba)
             .frame(width: width, alignment: .leading)
-            .accessibility(identifier: id, label: text, help: help, role: .staticText)
+            .accessibility(identifier: id, label: text, help: help, role: .staticText))
     }
 
     var registrations: some SwiftalView {
@@ -333,13 +344,12 @@ extension SwiftalMainPanelView {
 
     private func settingsCaption(_ key: String, help: String? = nil) -> some SwiftalView {
         let title = L10n.text(key)
-        let font = FontSpec(size: 11, weight: .bold)
         if state.isHistoryScreen {
-            return AnySwiftalView(HistoryReadout(key, width, 16) { f, out in
-                out.sheetText(title, f, font, HistorySheet.ink)
+            return AnySwiftalView(HistoryReadout(key, width, 22, mechanical: false) { f, out in
+                out.sheetText(title, f, HistoryFoundry.labelFont(11, weight: .bold), HistorySheet.ink)
             }.accessibility(identifier: key, label: title, help: help, role: .header))
         }
-        return AnySwiftalView(Text(title, lineLimit: 1).font(font)
+        return AnySwiftalView(Text(title, lineLimit: 1).font(FontSpec(size: 11, weight: .bold))
             .foregroundColor(Ink.cyan.rgba).frame(width: width, height: 14, alignment: .leading)
             .accessibility(identifier: key, label: title, help: help, role: .header))
     }
@@ -386,6 +396,13 @@ extension SwiftalMainPanelView {
             }
     }
 
+    /// Engraved, not mechanical: the digits of a version are a name, not a reading.
+    func statusReadout(_ title: String) -> some SwiftalView {
+        HistoryReadout("settings.status", state.contentWidth - 180, 18, mechanical: false) { f, out in
+            out.sheetText(title, f, HistoryFoundry.labelFont(11), HistorySheet.ink)
+        }
+    }
+
     var footer: some SwiftalView {
         let version = Bundle.main.bundleIdentifier == "com.oozoofrog.cydeck"
             ? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String : nil
@@ -410,9 +427,7 @@ extension SwiftalMainPanelView {
         }
         return HStack(spacing: 6) {
             if state.isHistoryScreen {
-                HistoryReadout("settings.status", width - 180, 18) { f, out in
-                    out.sheetText(title, f, FontSpec(size: 11), HistorySheet.ink)
-                }.accessibility(identifier: "panel.status", label: title, role: .staticText)
+                statusReadout(title).accessibility(identifier: "panel.status", label: title, role: .staticText)
             } else {
                 Text(title).font(FontSpec(size: 11)).foregroundColor(Ink.text.rgba)
                     .accessibility(identifier: "panel.status", label: title, role: .staticText)

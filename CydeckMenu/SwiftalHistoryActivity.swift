@@ -34,7 +34,7 @@ extension SwiftalMainPanelView {
                                 enabled: page > 0, size: 21) { actions.onHistory(.page(page - 1)) }
                     let index = "\(page + 1) / \(pages)"
                     let title = proc ? (scan.map { clockLabel($0.at) } ?? "—") + "    ·    " + index : index
-                    activityLine("page", title, width: w - 72, height: 36, centered: true)
+                    activityLine("page", title, width: w - 72, height: 36, centered: true, mechanical: true)
                     sheetAction("history.next", "›", 36, label: L10n.text("history.next"),
                                 enabled: page + 1 < pages, size: 21) { actions.onHistory(.page(page + 1)) }
                 }
@@ -226,7 +226,7 @@ extension SwiftalMainPanelView {
                     .accessibility(identifier: "history.call.\(start + i)", label: stamp + ", " + name + ", " + tool, role: .staticText)
             }
             let stamp = d.peakScan.map { "   " + clockLabel($0.at) } ?? ""
-            activityLine("calls", L10n.text("history.owners") + stamp, width: w, height: 35)
+            activityLine("calls", L10n.text("history.owners") + stamp, width: w, height: 35, mechanical: true)
             if owners.isEmpty {
                 activityLine("owner", L10n.text("history.noOwner"), width: w, height: 28)
             }
@@ -253,14 +253,15 @@ extension SwiftalMainPanelView {
                 .accessibility(identifier: "history.sessions", label: title, role: .header)
             groups.keys.sorted().prefix(3).enumerated().map { i, name in
                 let text = name + "    " + L10n.text("client.sessions", groups[name]?.count ?? 0)
-                return activityLine("session.\(i)", text, width: w, height: 23)
+                return activityLine("session.\(i)", text, width: w, height: 23, mechanical: true)
             }
         }
     }
 
+    /// `mechanical` only for a live clock, page or count. Prose, headers and process names stay engraved.
     private func activityLine(_ id: String, _ value: String, width: Float, height: Float,
-                              centered: Bool = false) -> some SwiftalView {
-        HistoryReadout("activity."+id,width,height) { f, out in
+                              centered: Bool = false, mechanical: Bool = false) -> some SwiftalView {
+        HistoryReadout("activity."+id,width,height,mechanical: mechanical) { f, out in
             out.sheetText(value, f, FontSpec(size: 12, weight: .semibold, monospacedDigits: true),
                           id == "calls" || id == "scan" ? Paper.teal : Paper.detail,
                           alignment: centered ? .center : .leading)

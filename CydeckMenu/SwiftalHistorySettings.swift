@@ -4,10 +4,11 @@ import Swiftal
 extension HistorySheet {
     static func inkColor(_ color: Ink) -> ColorRGBA {
         switch color {
-        case .text: HistoryMechanism.ivory
-        case .muted: RGB(hex: 0xC9D7CF).rgba
-        case .danger, .magenta, .amber, .fury, .voidRed: RGB(hex: 0xFF9561).rgba
-        default: RGB(hex: 0x94E0BF).rgba
+        case .text: HistoryFoundry.ivory
+        case .muted: HistoryFoundry.parchment
+        case .amber, .yellow: HistoryFoundry.amberWarm
+        case .danger, .magenta, .fury, .voidRed: HistoryFoundry.rustBright
+        default: HistoryFoundry.verdigrisBright
         }
     }
 
@@ -50,6 +51,7 @@ extension HistorySheet {
             out.sheetText(title, text, HistoryFoundry.labelFont(12, weight: selected ? .bold : .medium), color,
                           alignment: check ? .leading : .center)
         }.frame(width: width, height: height)
+            .opacity(enabled ? 1 : 0.5)
             .onTap { if enabled { action() } }
             .focusable(id: id, action: enabled ? action : nil, onAdjust: enabled ? adjust : nil)
             .cursor(enabled ? .pointingHand : .arrow)

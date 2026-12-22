@@ -105,7 +105,7 @@ extension SwiftalMainPanelView {
                 reduced: still
             )
             let rect = Rect2D(x: f.x + 67, y: f.y, width: f.width - 78, height: f.height)
-            let ink = liveInk == HistorySheet.cursor ? RGB(hex: 0xFFAD73).rgba : HistoryMechanism.ivory
+            let ink = liveInk == HistorySheet.cursor ? HistoryFoundry.rustBright : HistoryMechanism.ivory
             out.sheetText(title, rect, FontSpec(size: 12, weight: .bold), ink, alignment: .center)
         }.frame(width: size.width, height: size.height)
     }
@@ -131,7 +131,7 @@ extension SwiftalMainPanelView {
                     reduced: still
                 )
                 let rect = Rect2D(x:f.x+67,y:f.y,width:f.width-78,height:f.height)
-                let ink = liveInk == HistorySheet.cursor ? RGB(hex:0xFFAD73).rgba : HistoryMechanism.ivory
+                let ink = liveInk == HistorySheet.cursor ? HistoryFoundry.rustBright : HistoryMechanism.ivory
                 out.sheetText(title,rect,FontSpec(size:12,weight:.bold),ink,alignment:.center)
             }
             HistoryPress(size:size,torqueTeeth:torqueTeeth)
@@ -188,7 +188,7 @@ extension SwiftalMainPanelView {
         return VStack(alignment: .leading, spacing: 5) {
             memoryLine("hint", L10n.text("memory.state.hint"), HistorySheet.ink)
             memoryLine("hint2", L10n.text("memory.state.hint2"), HistorySheet.ink)
-            if let readout = screen.memoryReadout { memoryLine("readout", readout, HistorySheet.detail, size: 11) }
+            if let readout = screen.memoryReadout { memoryLine("readout", readout, HistorySheet.detail, size: 11, mechanical: true) }
             memoryLine("top", L10n.text("memory.state.top") + stamp, HistorySheet.teal)
             if rows.isEmpty {
                 memoryLine("empty", L10n.text("memory.state.empty"), HistorySheet.detail)
@@ -215,8 +215,8 @@ extension SwiftalMainPanelView {
     }
 
     private func memoryLine(_ id: String, _ title: String, _ color: ColorRGBA, width: Float? = nil,
-                            size: Float = 12) -> some SwiftalView {
-        HistoryReadout("memory."+id,width ?? state.contentWidth,17) { f, out in
+                            size: Float = 12, mechanical: Bool = false) -> some SwiftalView {
+        HistoryReadout("memory."+id,width ?? state.contentWidth,17,mechanical: mechanical) { f, out in
             out.fitted(title, f, FontSpec(size: size, weight: .medium), color)
         }.frame(width: width ?? state.contentWidth, height: 17)
             .accessibility(identifier: "history.memory." + id, label: title, role: .staticText)

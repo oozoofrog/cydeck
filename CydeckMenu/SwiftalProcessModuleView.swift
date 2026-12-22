@@ -154,10 +154,13 @@ struct SwiftalProcessModuleView: SwiftalView {
         panel.isHistoryScreen ? HistorySheet.inkColor(ink) : ink.rgba
     }
 
+    /// Recessed ground behind the threshold, inspector and orphan rows.
+    private var well: ColorRGBA { panel.isHistoryScreen ? HistoryFoundry.rivetShadow : Ink.ground.rgba }
+
     // Live memory review shares TRACE and ORPHAN actions, including identity checks and confirmation.
     var memoryReview: AnySwiftalView {
         let value = controller.state.value
-        return AnySwiftalView(VStack(alignment: .leading, spacing: 12) {
+        let column = VStack(alignment: .leading, spacing: 12) {
             if value.tab == .orphan {
                 orphanSettings(value).padding(horizontal: Float(S.cardInset), vertical: 0)
                 if let report = screen.orphans, OrphanDangerCard.isShown(report, results: screen.terminations) {
@@ -166,7 +169,20 @@ struct SwiftalProcessModuleView: SwiftalView {
             } else {
                 trace(value).padding(horizontal: Float(S.cardInset), vertical: 0)
             }
-        }.padding(horizontal: Float(S.panelInset), vertical: 6))
+        }
+        guard panel.isHistoryScreen else {
+            return AnySwiftalView(column.padding(horizontal: Float(S.panelInset), vertical: 6))
+        }
+        // The panel window is transparent, so the column carries its own opaque plate over the desktop.
+        return AnySwiftalView(column.padding(horizontal: 0, vertical: Float(S.cardInset))
+            .frame(width: panel.contentWidth, alignment: .leading)
+            .background {
+                Canvas { f, out in
+                    HistoryFoundry.rivetedPlate(&out, f, cut: 4, fill: HistoryFoundry.sootCharcoal,
+                                                bevel: HistoryFoundry.castIron, rim: HistoryFoundry.brass)
+                }
+            }
+            .padding(horizontal: Float(S.panelInset), vertical: 6))
     }
 
     /// Whole module (heading, sort, tabs, body and danger card) in one column; used by fixtures and probes.
@@ -332,24 +348,30 @@ struct SwiftalProcessModuleView: SwiftalView {
     }
 
     private func line(_ text: String, _ w: Float, _ color: Ink, bold: Bool = false) -> AnySwiftalView {
+        let font = panel.isHistoryScreen ? HistoryFoundry.labelFont(11, weight: bold ? .bold : .medium)
+            : FontSpec(size: 11, weight: bold ? .bold : .regular, monospacedDigits: true)
         return AnySwiftalView(Text(text, lineLimit: 1, truncationMode: .middle)
-            .font(FontSpec(size: 11, weight: bold ? .bold : .regular, monospacedDigits: true))
+            .font(font)
             .foregroundColor(self.color(color)).frame(width: w, height: 18, alignment: .leading))
     }
 
     private func message(_ text: String, _ color: Ink, id: String, inset: Float = 0, help: String? = nil) -> AnySwiftalView {
-        return AnySwiftalView(Text(text).font(FontSpec(size: 12)).foregroundColor(self.color(color))
+        let font = panel.isHistoryScreen ? HistoryFoundry.labelFont(12, weight: .medium) : FontSpec(size: 12)
+        return AnySwiftalView(Text(text).font(font).foregroundColor(self.color(color))
             .frame(width: width - inset, alignment: .leading)
             .accessibility(identifier: id, label: text, help: help, role: .staticText))
     }
 
     private func heat(_ fraction: Double?, _ w: Float, _ ink: Ink, slots: Int) -> AnySwiftalView {
+        // An unknown reading has a different track from a measured zero.
+        let track = panel.isHistoryScreen ? (fraction == nil ? HistoryFoundry.brassDark : HistoryFoundry.castIron)
+            : (fraction == nil ? detail.rgba : Ink.track.rgba)
         return AnySwiftalView(Canvas { f, out in
             let gap: Float = w >= Float(slots * 3) ? Float(S.slotGap) : 1
             let stride = (w + gap) / Float(slots)
             for i in 0..<slots {
                 var r = Rect2D(x: f.x + Float(i) * stride, y: f.y, width: stride - gap, height: 5)
-                out.roundedRect(r, fill: panel.isHistoryScreen ? HistoryChassis.iron : (fraction == nil ? detail.rgba : Ink.track.rgba))
+                out.roundedRect(r, fill: track)
                 if let fraction {
                     r.width *= Float(HeatBar.fill(fraction, slot: i, of: slots))
                     if r.width > 0 { out.roundedRect(r, fill: color(ink)) }
@@ -429,10 +451,10 @@ struct SwiftalProcessModuleView: SwiftalView {
             line("ALERT", 44, detail, bold: true)
             chip("process.decrease", "◂", 26, label: "− " + label, role: .button,
                  enabled: value.threshold > range.lowerBound) { controller.adjust(-1) }
-            Text(number + " " + metric.thresholdUnit).font(FontSpec(size: 14, weight: .bold))
+            Text(number + " " + metric.thresholdUnit).font(panel.isHistoryScreen ? HistoryFoundry.instrumentFont(14) : FontSpec(size: 14, weight: .bold))
                 .foregroundColor(color(.amber)).frame(width: width - 108, height: 24)
-                .background(panel.isHistoryScreen ? .clear : Ink.ground.rgba)
-                .chamfer(panel.isHistoryScreen ? 0 : 4, border: color(.amber), borderWidth: panel.isHistoryScreen ? 0 : boundary)
+                .background(well)
+                .chamfer(4, border: panel.isHistoryScreen ? HistoryFoundry.brass : Ink.amber.rgba, borderWidth: boundary)
                 .focusable(id: "process.threshold", onAdjust: { controller.adjust($0) })
                 .accessibility(identifier: "process.threshold", label: label,
                                value: number + " " + ThresholdStepper.spokenUnit(metric), help: help, role: .slider)
@@ -512,7 +534,11 @@ struct SwiftalProcessModuleView: SwiftalView {
         let title = role + item.title + (fault == .none ? "" : " ▲")
         let ink: Ink = item.section ? .cyan : ProcessHeat.ink(fault, calm: agent ? .green : .text)
         let prefix = String(item.prefix.suffix(narrow ? 6 : 8))
-        let indent: Float = prefix.isEmpty ? 0 : Float(prefix.count) * 7.5 + 2
+        let prefixFont = panel.isHistoryScreen ? HistoryFoundry.instrumentFont(11, weight: .regular)
+            : FontSpec(family: "JetBrainsMono-Regular", size: 11)
+        // Box-drawing glyphs can come from a fallback face, so the Foundry column never drops below their measured width.
+        let measured = panel.isHistoryScreen ? CoreTextMeasurer.shared.measure(prefix, font: prefixFont).width.rounded(.up) : 0
+        let indent: Float = prefix.isEmpty ? 0 : max(Float(prefix.count) * 7.5, measured) + 2
         let disclosureSlot: Float = 20
         let disclosureGap: Float = 4
         let leadingUsed = indent + disclosureSlot + disclosureGap
@@ -520,7 +546,7 @@ struct SwiftalProcessModuleView: SwiftalView {
         return AnySwiftalView(HStack(spacing: 0) {
             if indent > 0 {
                 Text(prefix, lineLimit: 1, truncationMode: .none)
-                    .font(FontSpec(family: "JetBrainsMono-Regular", size: 11))
+                    .font(prefixFont)
                     .foregroundColor(color(detail))
                     .frame(width: indent, height: 24, alignment: .leading)
             }
@@ -552,7 +578,8 @@ struct SwiftalProcessModuleView: SwiftalView {
         let ink = ProcessHeat.ink(fault, calm: .cyan)
         return AnySwiftalView(VStack(alignment: .leading, spacing: 3) {
             line(heading, width - 16, ink, bold: true)
-            Text("ROUTE  " + route, lineLimit: 3, truncationMode: .middle).font(.caption)
+            Text("ROUTE  " + route, lineLimit: 3, truncationMode: .middle)
+                .font(panel.isHistoryScreen ? HistoryFoundry.labelFont(11, weight: .medium) : .caption)
                 .foregroundColor(color(.cyan)).frame(width: width - 16, alignment: .leading)
             line("UP  " + origin.uptime, width - 16, detail)
             line("ORIGIN  " + origin.origin, width - 16, detail)
@@ -560,8 +587,8 @@ struct SwiftalProcessModuleView: SwiftalView {
             OriginMetric.allCases.map { metric in
                 inspectorMetric(node, metric, scale, fault)
             }
-        }.padding(8).background(panel.isHistoryScreen ? .clear : Ink.ground.rgba)
-            .chamfer(panel.isHistoryScreen ? 0 : 6, border: color(ink), borderWidth: panel.isHistoryScreen ? 0 : boundary)
+        }.padding(8).background(well)
+            .chamfer(6, border: panel.isHistoryScreen ? HistoryFoundry.brass : ink.rgba, borderWidth: boundary)
             .accessibility(identifier: "process.inspector", label: [L10n.text("tree.selected"), heading, route,
                             origin.uptime, origin.origin].joined(separator: ", "), role: .group))
     }
@@ -571,17 +598,21 @@ struct SwiftalProcessModuleView: SwiftalView {
         let id = "process.originAgent"
         let focused = panel.focusedID == id
         let title = "▸ AGENT · " + target.displayName
+        let his = panel.isHistoryScreen
+        let ink = color(.green), hintInk = color(detail)
+        // Swiftal already rings a focused Foundry chip, so only the neon chip restyles its border.
+        let border = his ? HistoryFoundry.brass : focused ? Ink.focus.rgba : ink
         return AnySwiftalView(Canvas { f, out in
-            out.chamferRect(f, cut: 4, fill: Ink.surface.rgba, border: focused ? Ink.focus.rgba : Ink.green.rgba,
-                            borderWidth: focused ? 2 : boundary)
+            out.chamferRect(f, cut: 4, fill: his ? HistoryFoundry.sootCharcoal : Ink.surface.rgba, border: border,
+                            borderWidth: focused && !his ? 2 : boundary)
             let hint = PanelStratum.agents.tag + " " + PanelStratum.agents.shortcut
-            let hintFont = FontSpec(family: "Orbitron-Bold", size: 7.5, tracking: 0.3)
+            let hintFont = his ? HistoryFoundry.instrumentFont(8) : FontSpec(family: "Orbitron-Bold", size: 7.5, tracking: 0.3)
             let hintWidth = CoreTextMeasurer.shared.measure(hint, font: hintFont).width + 2
             out.emit(TextRun(text: title, frame: Rect2D(x: f.x + 7, y: f.y + 4, width: f.width - hintWidth - 22, height: 14),
-                             font: FontSpec(size: 11, weight: .bold), color: Ink.green.rgba,
+                             font: his ? HistoryFoundry.labelFont(11, weight: .bold) : FontSpec(size: 11, weight: .bold), color: ink,
                              alignment: .leading, lineLimit: 1, truncationMode: .tail))
             out.fitted(hint, Rect2D(x: f.maxX - hintWidth - 8, y: f.y + 5, width: hintWidth, height: 12),
-                       hintFont, detail.rgba, alignment: .trailing)
+                       hintFont, hintInk, alignment: .trailing)
         }
         .frame(width: width - 16, height: 22)
         .onTap { jump(target) }
@@ -589,7 +620,7 @@ struct SwiftalProcessModuleView: SwiftalView {
         .cursor(.pointingHand)
         .accessibility(identifier: id, label: L10n.text("origin.agentJump", target.displayName),
                        help: L10n.text("rail.help"), role: .button)
-        .proximityFocus(id: id, ink: Ink.green.rgba, cut: 4, options: panel.theme.options))
+        .proximityFocus(id: id, ink: ink, cut: 4, options: panel.theme.options))
     }
 
     private func inspectorMetric(_ node: ProcessTree.Node, _ metric: OriginMetric, _ scale: ProcessScale,
@@ -695,8 +726,8 @@ struct SwiftalProcessModuleView: SwiftalView {
             }
             message(row.summary(at: report.observedAt), detail, id: id + ".details", inset: 12,
                     help: row.endedAt == nil ? L10n.text("orphan.estimate") : nil)
-        }.padding(6).background(panel.isHistoryScreen ? .clear : Ink.ground.rgba)
-            .chamfer(panel.isHistoryScreen ? 0 : 5, border: color(.danger), borderWidth: panel.isHistoryScreen ? 0 : boundary))
+        }.padding(6).background(well)
+            .chamfer(5, border: color(.danger), borderWidth: boundary))
     }
 
     private func outcome(_ result: AppModel.TerminationResult) -> AnySwiftalView {

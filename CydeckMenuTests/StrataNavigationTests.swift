@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import Swiftal
 import Testing
+import os
 @_spi(Fixtures) @testable import CydeckCore
 @testable import CydeckMenu
 
@@ -436,6 +437,110 @@ import Testing
         #expect(panel.memoryPanel == .closed && panel.inspection == cursor)
         panel.close()
         #expect(panel.memoryPanel == .closed && panel.inspection == nil)
+    }
+
+    // MARK: Deus Ex louver shutter
+
+    /// Exposed HIS panel in full motion with a settled first scene, so the shutter can cycle.
+    private func shutterPanel(_ id: String, reduceMotion: Bool = false,
+                              _ body: (PanelHost, SwiftalHostView) async throws -> Void) async throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = AppModel(directory: dir, defaults: defaults)
+        model.setPanelAppearance(.his)
+        let panel = PanelHost(id: id, model: model, theme: Theme(options: .init(reduceMotion: reduceMotion)), confirm: { _, _ in })
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(try PanelFixtures.screen())
+        panel.open(on: nil)
+        defer { panel.close() }
+        panel.crt.snapOpen()
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        let host = try #require(panel.swiftalHostView)
+        await host.engine.waitUntilIdle()
+        try await body(panel, host)
+    }
+
+    private nonisolated static func regions(_ scene: RenderScene?) -> [String] { scene?.scrollRegions.map(\.id) ?? [] }
+
+    @Test func screenChangesUnderTheShutLouverAndNeverBefore() async throws {
+        try await shutterPanel("shutter") { panel, host in
+            let published = OSAllocatedUnfairLock(initialState: [(at: Double, regions: [String])]())
+            let observer = host.engine.onScenePublished
+            host.engine.onScenePublished = { scene in
+                observer?(scene)
+                published.withLock { $0.append((GPUMotionClock.now(), Self.regions(scene))) }
+            }
+            let system = PanelStratum.system.scrollRegion, processes = PanelStratum.processes.scrollRegion
+            let agents = PanelStratum.agents.scrollRegion
+
+            // The model moves on with the click. The panel shows the old screen until the slats are shut.
+            let click = GPUMotionClock.now()
+            panel.selectStratum(.agents)
+            #expect(panel.stratum == .agents && panel.isHoldingScreen)
+            #expect(Self.regions(host.engine.buildSceneSync()) == [system])
+            try await eventually { !panel.isHoldingScreen }
+            await host.engine.waitUntilIdle()
+            #expect(Self.regions(host.engine.latestScene) == [agents])
+            let swap = try #require(published.withLock { $0.first { $0.regions == [agents] } })
+            #expect(swap.at - click >= Double(HistoryIrisShutter.closingDuration))
+            // The curtain is unbroken when the new screen arrives, however long its layout took. Then it opens.
+            #expect(HistoryIrisShutter.closure(of: panel.irisFlights, at: swap.at) == 1)
+            try await eventually { HistoryIrisShutter.closure(of: panel.irisFlights, at: GPUMotionClock.now()) == 0 }
+            let opened = try #require(HistoryIrisShutter.openingTime(of: panel.irisFlights))
+            #expect(opened >= swap.at && opened - click < 1)
+            print("shutter: swap \(Int((swap.at - click) * 1000)) ms, opening \(Int((opened - click) * 1000)) ms after the click")
+
+            // A second click before the lock retargets the hold. The skipped screen is never published.
+            panel.selectStratum(.processes)
+            panel.selectStratum(.system)
+            #expect(panel.isHoldingScreen)
+            try await eventually { !panel.isHoldingScreen }
+            await host.engine.waitUntilIdle()
+            #expect(Self.regions(host.engine.latestScene) == [system])
+            #expect(!published.withLock { $0.contains { $0.regions == [processes] } })
+        }
+    }
+
+    @Test func shutterHoldKeepsFocusDropsStalePressesAndYieldsToTheDeck() async throws {
+        try await shutterPanel("shutter-input") { panel, host in
+            // Focus waits for the control of the new screen.
+            panel.memoryAction(.open)
+            #expect(panel.memoryPanel == .details && panel.isHoldingScreen)
+            try await eventually { host.focusedID == "history.memory.back" }
+            #expect(!panel.isHoldingScreen)
+            panel.memoryAction(.close)
+            try await eventually { host.focusedID == "history.memory" }
+
+            // The second half of a double click lands on a control the slats already cover.
+            await host.engine.waitUntilIdle()
+            let children = try #require(host.metalView.accessibilityChildren() as? [NSAccessibilityElement])
+            let gear = try #require(children.first { $0.accessibilityIdentifier() == PanelFocus.menuBarToggle.id })
+            #expect(gear.accessibilityPerformPress() && gear.accessibilityPerformPress())
+            try await eventually { panel.isSettingsSheetOpen && !panel.isHoldingScreen }
+            #expect(panel.isSettingsSheetOpen)
+
+            // A deck flight reads the live scene, so it ends the hold at once.
+            panel.toggleSettings()
+            #expect(panel.isHoldingScreen)
+            panel.setHideSharedElements(true)
+            #expect(!panel.isHoldingScreen)
+            #expect(Self.regions(host.engine.latestScene) == [PanelStratum.system.scrollRegion])
+            panel.setHideSharedElements(false)
+            await host.engine.waitUntilIdle()
+
+            // Closing drops a pending screen.
+            panel.selectStratum(.agents)
+            #expect(panel.isHoldingScreen)
+            panel.close()
+            #expect(!panel.isHoldingScreen)
+        }
+        try await shutterPanel("shutter-still", reduceMotion: true) { panel, host in
+            panel.selectStratum(.agents)
+            #expect(!panel.isHoldingScreen)
+            #expect(Self.regions(host.engine.buildSceneSync()) == [PanelStratum.agents.scrollRegion])
+        }
     }
 
     // MARK: 3. HUD re-entry and the Z0 return

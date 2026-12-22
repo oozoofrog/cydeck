@@ -448,6 +448,23 @@ struct HistoryIrisShutter: SwiftalView {
         return out
     }
 
+    /// Clock time at which the cycle in `flights` starts to open. All 12 slats are shut for `lockDuration`
+    /// before it. `nil` without a cycle.
+    static func openingTime(of flights: [SpatialTransition]) -> Double? {
+        flights.first { $0.id == ringID }?.timeline.startTime
+    }
+
+    /// The same cycle, opening at `start`: the rack and the slats hold their shut pose until then.
+    static func reopening(_ flights: [SpatialTransition], at start: Double) -> [SpatialTransition] {
+        guard let planned = openingTime(of: flights) else { return flights }
+        return flights.map { flight in
+            guard !flight.id.hasPrefix(camPrefix) else { return flight }
+            var moved = flight
+            moved.timeline.startTime += start - planned
+            return moved
+        }
+    }
+
     /// Shutter closure `0...1` that `flights` show at `time`: `0` with every slat parked, `1` with all 12
     /// shut. The widest slat decides, so `1` means an unbroken curtain.
     static func closure(of flights: [SpatialTransition], at time: Double) -> Float {

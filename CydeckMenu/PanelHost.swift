@@ -716,6 +716,7 @@ final class PanelHost {
         guard let data = appliedData, let streams, let exposure else { return }
         var state = makeState(data)
         applyLoad(to: &state)
+        if holdsScreen(for: state) { return }
         let before = rotors
         let fans = appearance == .his ? state.readings.fans.count : state.anatomyLayout.fans.count
         if !state.isHistoryScreen || data.screen.sample != nil || inheritedBoard == nil {
@@ -845,6 +846,10 @@ final class PanelHost {
                 action(self)
             }
         }
+        /// Controls of one screen act on that screen. A closing shutter covers them, so a second press is dropped.
+        let press: @Sendable (@escaping @MainActor @Sendable (PanelHost) -> Void) -> Void = { action in
+            run { if $0.heldScreen == nil { action($0) } }
+        }
         let onClose: (@Sendable () -> Void)?
         if standalone {
             onClose = { run { $0.dismissPanel() } }
@@ -885,15 +890,15 @@ final class PanelHost {
                 if let embedded = host.embedded { embedded.unavailable() } else { NSApp.terminate(nil) }
             } },
             onTerminateOrphan: { row in run { $0.terminate($0, row) } },
-            onToggleSettings: { run { $0.toggleSettings() } },
+            onToggleSettings: { press { $0.toggleSettings() } },
             onSetLaunchAtLogin: { enabled in run { $0.viewModel.send(.launchAtLogin(enabled)) } },
             onSelectStratum: { stratum in run { $0.railSelect(stratum) } },
-            onHistory: { action in run { $0.historyAction(action) } },
-            onMemory: { action in run { $0.memoryAction(action) } },
-            onBack: { run { $0.goBack() } },
-            onTraceProcess: { pid, token, metric in run { $0.traceProcess(pid, token: token, metric: metric) } },
-            onJumpToAgent: { target in run { $0.jumpToAgent(target) } },
-            onTraceAgent: { target in run { $0.traceAgent(target) } })
+            onHistory: { action in press { $0.historyAction(action) } },
+            onMemory: { action in press { $0.memoryAction(action) } },
+            onBack: { press { $0.goBack() } },
+            onTraceProcess: { pid, token, metric in press { $0.traceProcess(pid, token: token, metric: metric) } },
+            onJumpToAgent: { target in press { $0.jumpToAgent(target) } },
+            onTraceAgent: { target in press { $0.traceAgent(target) } })
     }
 
     func setAnatomyMode(_ mode: AnatomyMode, animated: Bool = true) {
@@ -1074,6 +1079,7 @@ final class PanelHost {
             if let done = stratumCompletion {
                 // Publish the settled stratum before the waiter reads the live scene (HUD morph targets).
                 stratumCompletion = nil
+                releaseScreen()
                 render()
                 done()
             }
@@ -1419,10 +1425,9 @@ final class PanelHost {
 
     // MARK: - Deus Ex Mechanical Coupling Bus
 
-    /// Louver shutter flights of the last screen transition, and the clock time they land.
-    /// A second transition before that time continues from their pose.
-    private var irisFlights: [SpatialTransition] = []
-    private var irisLandsAt: Double = 0
+    /// Louver shutter flights of the last screen transition. A second transition before they land continues
+    /// from their pose.
+    private(set) var irisFlights: [SpatialTransition] = []
     private var lastValueSurgeAt: Double = -.infinity
     /// Live readings arrive once a second. The cooldown only stops a burst of snapshots from stacking ticks.
     private static let valueSurgeCooldown: Double = 0.35
@@ -1432,14 +1437,15 @@ final class PanelHost {
               let host = swiftalHostView else { return }
         let scene = host.engine.latestScene
         let now = GPUMotionClock.now()
-        let cycling = now < irisLandsAt
+        let cycling = irisFlights.contains { $0.timeline.startTime + Double($0.timeline.duration) > now }
         let continuing = cycling ? irisFlights : []
         var flights = historyDrive.withLock {
             $0.impulse(event, in: scene, reduced: false, at: now, continuing: continuing)
         }
         if event.isScreenTransition {
-            irisFlights = flights.filter { HistoryIrisShutter.owns($0.id) }
-            irisLandsAt = irisFlights.map { $0.timeline.startTime + Double($0.timeline.duration) }.max() ?? 0
+            irisFlights = holdScreen(behind: flights.filter { HistoryIrisShutter.owns($0.id) })
+            flights.removeAll { HistoryIrisShutter.owns($0.id) }
+            flights += irisFlights
         } else if cycling {
             // A rack tick would cut the stroke of a cycle still in the air.
             flights.removeAll { HistoryIrisShutter.owns($0.id) }
@@ -1447,6 +1453,77 @@ final class PanelHost {
         for flight in flights {
             host.engine.playSpatialTransition(flight)
         }
+    }
+
+    /// A screen change waiting for the louver shutter. The model has already moved on. The published panel
+    /// keeps the old screen until `lockAt`, when all 12 slats are shut. The slats open once the new screen is
+    /// laid out, `reopenAt` at the earliest, so a slow layout lengthens the lock and never shows the exchange.
+    private struct HeldScreen {
+        let lockAt: Double
+        let reopenAt: Double
+        /// Control of the new screen to focus once it is mounted.
+        var focusID: String?
+    }
+
+    private var heldScreen: HeldScreen?
+    /// Waits for the lock, then for the layout of the new screen.
+    private var holdTask: Task<Void, Never>?
+    /// The slats open by themselves this long after `reopenAt` if the layout never reports back.
+    private static let layoutGrace: Double = 1
+    var isHoldingScreen: Bool { heldScreen != nil }
+
+    /// Starts the hold, or moves it to the lock of a retargeted cycle, and returns the flights to play. The HUD
+    /// collapse (`stratumCompletion`) reads the live scene when it lands, so it never waits for the shutter.
+    private func holdScreen(behind cycle: [SpatialTransition]) -> [SpatialTransition] {
+        cancelHold()
+        guard let reopenAt = HistoryIrisShutter.openingTime(of: cycle), isExposed, root?.peek() != nil,
+              stratumCompletion == nil else { return cycle }
+        let lockAt = reopenAt - Double(HistoryIrisShutter.lockDuration)
+        heldScreen = HeldScreen(lockAt: lockAt, reopenAt: reopenAt)
+        let wait = Duration.seconds(max(0, lockAt - GPUMotionClock.now()))
+        holdTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: wait, tolerance: .zero) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.releaseScreen()
+            self.render()
+        }
+        return HistoryIrisShutter.reopening(cycle, at: reopenAt + Self.layoutGrace)
+    }
+
+    /// True while `next` has to wait for the lock. A new size, a deck flight, another theme or locked motion
+    /// shows at once: the shutter does not cover those changes.
+    private func holdsScreen(for next: SwiftalPanelState) -> Bool {
+        guard let held = heldScreen else { return false }
+        if GPUMotionClock.now() < held.lockAt, let shown = root?.peek()?.state,
+           shown.size == next.size, shown.hideSharedElements == next.hideSharedElements,
+           shown.isHistoryScreen == next.isHistoryScreen, shown.theme.options.still == next.theme.options.still {
+            return true
+        }
+        releaseScreen()
+        return false
+    }
+
+    /// Ends the hold. The caller publishes the new screen right after it, and the slats open over its layout.
+    private func releaseScreen() {
+        guard let held = heldScreen else { return }
+        cancelHold()
+        if let focusID = held.focusID { focusAfterLayout(focusID) }
+        guard let host = swiftalHostView else { return }
+        holdTask = Task { @MainActor [weak self] in
+            await host.engine.waitUntilIdle()
+            guard let self, !Task.isCancelled, self.swiftalHostView === host else { return }
+            self.irisFlights = HistoryIrisShutter.reopening(self.irisFlights,
+                                                            at: max(held.reopenAt, GPUMotionClock.now()))
+            for flight in self.irisFlights where !flight.id.hasPrefix(HistoryIrisShutter.camPrefix) {
+                host.engine.playSpatialTransition(flight)
+            }
+        }
+    }
+
+    private func cancelHold() {
+        holdTask?.cancel()
+        holdTask = nil
+        heldScreen = nil
     }
 
     func triggerButtonDetent(_ sign: Float = 1) {
@@ -1715,6 +1792,7 @@ final class PanelHost {
     /// HUD → Panel: keep the recorded interval in HIS. CYDECK lands on `Z0` at its top with the CFG sheet closed, before morph targets are extracted,
     /// so every shared element starts on its live `Z0` node.
     func prepareForHUDExpand() {
+        releaseScreen()
         stratumCompletion = nil
         timeline.cancel(.stratum)
         timeline.cancel(.settingsReveal)
@@ -1816,6 +1894,10 @@ final class PanelHost {
 
     /// Focuses (and, through Swiftal, scrolls into view) a control of the newly mounted stratum.
     private func focusAfterLayout(_ id: String) {
+        if heldScreen != nil {
+            heldScreen?.focusID = id
+            return
+        }
         guard let host = swiftalHostView else { return }
         Task { @MainActor [weak self] in
             await host.engine.waitUntilIdle()
@@ -1887,6 +1969,7 @@ final class PanelHost {
         }
         updateState()
         guard closing || wasExposed else { return }
+        cancelHold()
         cancelTransition()
         settleTransitions()
         transitions = .settled

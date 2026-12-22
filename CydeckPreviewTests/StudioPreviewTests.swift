@@ -102,7 +102,10 @@ import Testing
         panel.chooseAppearance(.cydeck)
         #expect(panel.appearance == .his)
         try await press("panel.settings")
-        for _ in 0..<40 where !panel.isSettingsSheetOpen { try await Task.sleep(for: .milliseconds(20)) }
+        // The settings controls are mounted once the louver shutter is shut.
+        for _ in 0..<40 where !panel.isSettingsSheetOpen || panel.isHoldingScreen {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         try await press("cydeck.theme.cydeck")
         for _ in 0..<40 where panel.appearance != .cydeck { try await Task.sleep(for: .milliseconds(20)) }
         #expect(panel.appearance == .cydeck)

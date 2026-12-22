@@ -466,7 +466,7 @@ final class PanelHost {
     /// re-renders the panel once (its own bezel and shared elements hand over to the deck view).
     func setDeck(_ next: SwiftalDeckLayer) {
         if let hud = next.hud {
-            numericStreams.update(hud: hud.presentation)
+            numericStreams.update(hud: hud.presentation, options: hud.theme.options)
         }
         let flying = deck.isFlying, compact = deck.isCompact
         let rendered = deckSignal.peek()

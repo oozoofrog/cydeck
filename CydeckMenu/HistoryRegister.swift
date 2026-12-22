@@ -131,10 +131,12 @@ struct HistoryFigureBank: SwiftalView {
         let y: Float = small ? 40 : 160
         let h: Float = 21.0
         let contrast = increaseContrast
-        // Drum radius fits strictly one digit facet inside each viewing slit:
-        // `facetHalfH = 14.8 * tan(18°) ≈ 4.81pt` (9.62pt face) > `apertureHalfH = 4.65pt` (9.3pt slit).
+        // One `36°` digit sector spans `14.8 · π/10 ≈ 4.65pt` of arc each side of centre, the slit half-height.
+        // A numeral is printed in `±3.8pt` of it, so at rest the neighbours' ink projects beyond `±5.0pt`
+        // (behind the mask) and mid-roll the two part-visible numerals stay `≥ 1.7pt` apart.
         let radius: Float = 14.8
-        let wheelWidth = max(6.0, pitch - (dense ? 1.2 : 2.2))
+        // `3pt` (`1.8pt` dense) between drums for the brass separation flange seen through each slit.
+        let wheelWidth = max(6.0, pitch - (dense ? 1.8 : 3.0))
         let face = Self.drum(.zero, r: radius, width: wheelWidth, marked: true, sum: false, contrast: contrast)
         let sum = Self.drum(.zero, r: radius, width: wheelWidth, marked: true, sum: true, contrast: contrast)
         let blank = Self.drum(.zero, r: radius, width: wheelWidth, marked: false, sum: false, contrast: contrast)
@@ -220,7 +222,7 @@ struct HistoryFigureBank: SwiftalView {
             // side labels, unit shutters, rivets, and outer bezel with zero tilt parallax.
             Surface3D(id: "his.register.rulers", transform: Transform3D(translation: SIMD3(0, 0, rulerZ))) {
                 Canvas(size: size) { f, out in
-                    let vignetteAlpha: Float = contrast ? 0.14 : 0.28
+                    let shadowAlpha: Float = contrast ? 0.24 : 0.5
                     let left = f.x + inset, right = f.maxX - inset, cy = f.y + y
                     let box = Rect2D(x: left, y: cy - 40, width: right - left, height: 80)
                     let bankLeft = f.x + axis
@@ -247,11 +249,14 @@ struct HistoryFigureBank: SwiftalView {
                                         fill: HistoryFoundry.sootCharcoal)
                         out.roundedRect(Rect2D(x: bankLeft - 0.5, y: rowCenter + apertureHalfH, width: bankWidth + 1, height: maskH),
                                         fill: HistoryFoundry.sootCharcoal)
-                        // Subtle recessed slit shadow inside the aperture (preserves top/bottom stroke contrast).
-                        out.roundedRect(Rect2D(x: bankLeft, y: rowCenter - apertureHalfH, width: bankWidth, height: 1.0),
-                                        fill: HistoryFoundry.rivetShadow.opacity(vignetteAlpha))
-                        out.roundedRect(Rect2D(x: bankLeft, y: rowCenter + apertureHalfH - 1.0, width: bankWidth, height: 1.0),
-                                        fill: HistoryFoundry.rivetShadow.opacity(vignetteAlpha))
+                        // Recessed slit shadow: a dark `0.5pt` band under each lip and a softer `0.35pt` band
+                        // inside it, both ending at `±3.8pt`, clear of every printed stroke at rest.
+                        for (depth, inset, alpha) in [(Float(0.5), Float(0), shadowAlpha), (0.35, 0.5, shadowAlpha * 0.42)] {
+                            out.roundedRect(Rect2D(x: bankLeft, y: rowCenter - apertureHalfH + inset, width: bankWidth, height: depth),
+                                            fill: HistoryFoundry.rivetShadow.opacity(alpha))
+                            out.roundedRect(Rect2D(x: bankLeft, y: rowCenter + apertureHalfH - inset - depth, width: bankWidth, height: depth),
+                                            fill: HistoryFoundry.rivetShadow.opacity(alpha))
+                        }
                         // Fine brass window bezel lips along the masked boundary.
                         out.line(from: Point2D(x: bankLeft, y: rowCenter - apertureHalfH - 0.4),
                                  to: Point2D(x: bankLeft + bankWidth, y: rowCenter - apertureHalfH - 0.4),
@@ -259,13 +264,6 @@ struct HistoryFigureBank: SwiftalView {
                         out.line(from: Point2D(x: bankLeft, y: rowCenter + apertureHalfH + 0.4),
                                  to: Point2D(x: bankLeft + bankWidth, y: rowCenter + apertureHalfH + 0.4),
                                  color: HistoryFoundry.brassDark.opacity(0.85), width: 0.8, glow: 0)
-                    }
-                    // Column washer dividers drawn on top of the slit mask to separate each wheel cleanly.
-                    for i in 0...digits.count {
-                        let x = bankLeft + Float(i) * pitch
-                        let colW: Float = dense ? 1.1 : 1.8
-                        out.roundedRect(Rect2D(x: x - colW * 0.5, y: cy - 33, width: colW, height: 66),
-                                        fill: HistoryFoundry.castIron)
                     }
                     for i in carry.indices where carry[i] {
                         let x = bankLeft + (Float(i) + 0.5) * pitch
@@ -299,8 +297,160 @@ struct HistoryFigureBank: SwiftalView {
                              color: HistoryFoundry.brassBright.opacity(0.55), width: 0.8, glow: 0)
                 }
             }.frame(width: size.width, height: size.height)
+
+            // Static lit assemblies (no transform, no flight). Each mesh stays outside every
+            // `his.figure.*` slit's printed area and carries no `isUnlit` vertex.
+            let plan = Plan(columns: digits.count, axis: axis, pitch: pitch, y: y, rowPitch: h,
+                            apertureHalfH: apertureHalfH, rulerZ: rulerZ, drumZ: drumZ, radius: radius,
+                            wheelWidth: wheelWidth, carry: carry, contrast: contrast)
+            Scene3D(id: "his.regcage") { f in
+                plan.cage(origin: Point2D(x: f.x, y: f.y))
+            }.frame(width: size.width, height: size.height)
+            if !flat3D {
+                Scene3D(id: "his.regflange") { f in
+                    plan.flanges(origin: Point2D(x: f.x, y: f.y))
+                }.frame(width: size.width, height: size.height)
+            }
+            Scene3D(id: "his.regtrain") { f in
+                plan.carryTrain(origin: Point2D(x: f.x, y: f.y))
+            }.frame(width: size.width, height: size.height)
         }.frame(width: size.width, height: size.height)
         .accessibility(identifier: small ? "history.difference" : "update.bytes", label: summary, role: .staticText)
+    }
+
+    /// Static geometry plan for the coaxial drum register. All three meshes are built from the same
+    /// layout constants the `his.figure.*` drums and the ruler slits use, so they never drift apart.
+    private struct Plan: Sendable {
+        let columns: Int
+        let axis, pitch, y, rowPitch, apertureHalfH, rulerZ, drumZ, radius, wheelWidth: Float
+        let carry: [Bool]
+        let contrast: Bool
+
+        private var glint: Float { contrast ? 0.42 : 0.28 }
+        private var bevel: ColorRGBA { contrast ? HistoryFoundry.brass : HistoryFoundry.brassDark }
+
+        /// `his.regcage`: chamfered cast-iron gallery rims along every slit edge (raised to `rulerZ + 1.6`,
+        /// so each masked band between two slits reads as a framed cutaway window), inward-facing well
+        /// walls from the ruler plane down to `-0.3` (in front of the `-0.6` drum and `-0.48` ink), and
+        /// brass hex corner bolts. The two right-hand bolts beside the top gallery give way to the spur gear.
+        func cage(origin: Point2D) -> Mesh3D {
+            typealias Cast = HistoryNumericCast
+            var m = Mesh3D()
+            let left = origin.x + axis, right = left + Float(columns) * pitch, cy = origin.y + y
+            let wellZ: Float = -0.3
+            for row in -1...1 {
+                let rc = cy + Float(row) * rowPitch
+                for sign: Float in [-1, 1] {
+                    let inner = rc + sign * (apertureHalfH + 0.1), outer = rc + sign * (apertureHalfH + 1.45)
+                    Cast.slab(&m, Rect2D(x: left - 0.6, y: min(inner, outer), width: right - left + 1.2, height: abs(outer - inner)),
+                              z0: rulerZ, z1: rulerZ + 1.6, cut: 0.5, top: HistoryFoundry.castIron, bevel: bevel,
+                              wall: HistoryFoundry.rivetShadow, emissive: glint)
+                    let edge = rc + sign * apertureHalfH
+                    Cast.quad(&m, SIMD3(left, edge, rulerZ), SIMD3(right, edge, rulerZ),
+                              SIMD3(right, edge, wellZ), SIMD3(left, edge, wellZ), HistoryFoundry.rivetShadow)
+                    let besideGear = (row == -1 && sign > 0) || (row == 0 && sign < 0)
+                    for x in besideGear ? [left - 1.3] : [left - 1.3, right + 1.3] {
+                        let bolt = Point2D(x: x, y: rc + sign * (apertureHalfH + 1.75))
+                        Cast.polarPrism(&m, center: bolt, z0: rulerZ, z1: rulerZ + 1.9, hub: 0,
+                                        profile: Cast.ringProfile(sides: 6, radius: 0.95, phase: .pi / 6),
+                                        face: HistoryFoundry.brass, wall: HistoryFoundry.brassDark, emissive: glint)
+                        Cast.polarPrism(&m, center: bolt, z0: rulerZ + 1.9, z1: rulerZ + 2.2, hub: 0,
+                                        profile: Cast.ringProfile(sides: 10, radius: 0.45),
+                                        face: HistoryFoundry.brassBright, wall: HistoryFoundry.brass, emissive: glint)
+                    }
+                }
+                for x in [left, right] {
+                    Cast.quad(&m, SIMD3(x, rc - apertureHalfH, rulerZ), SIMD3(x, rc + apertureHalfH, rulerZ),
+                              SIMD3(x, rc + apertureHalfH, wellZ), SIMD3(x, rc - apertureHalfH, wellZ),
+                              HistoryFoundry.rivetShadow)
+                }
+            }
+            return m
+        }
+
+        /// `his.regflange`: shared X spindle per row plus a smooth brass separation flange in every inter-drum
+        /// gap (`0.85 ×` gap wide, `r + 0.5` radius, front at `drumZ + r + 0.5 = -0.1`). Through each slit the
+        /// flange reads as a curved brass ring between two numerals, never over one. Omitted in `flat3D`.
+        func flanges(origin: Point2D) -> Mesh3D {
+            typealias Cast = HistoryNumericCast
+            var m = Mesh3D()
+            let left = origin.x + axis, cy = origin.y + y
+            let gap = max(0.4, pitch - wheelWidth)
+            for row in -1...1 {
+                let rc = cy + Float(row) * rowPitch
+                Cast.cylinderX(&m, y: rc, z: drumZ, radius: 1.6, from: left - 1, to: left + Float(columns) * pitch + 1,
+                               color: HistoryFoundry.castIron, emissive: glint)
+                for i in 0...columns {
+                    let x = left + Float(i) * pitch
+                    Cast.cylinderX(&m, y: rc, z: drumZ, radius: radius + 0.5, from: x - 0.425 * gap, to: x + 0.425 * gap,
+                                   sides: 24, color: i == columns ? HistoryFoundry.copper : HistoryFoundry.brass,
+                                   emissive: glint)
+                }
+            }
+            return m
+        }
+
+        /// `his.regtrain`, mounted head-on in the top gallery (the masked band between the `t-1` and `Δ+`
+        /// slits): a machined steel carry arbor, a `4`-slot Geneva wheel (`R = min(4, 0.27 · pitch)`) on every
+        /// inter-column boundary with its driver — locking disc, crank and pin — at the `√2 R` centre distance,
+        /// the pin lit amber while `carry[i]` is set (matching `his.regcarry.<i>`), else bright brass; the
+        /// right-hand `12`-tooth spur drive gear; and, in the bottom gallery, the steel lever shaft the
+        /// `his.regcarry.*` levers rock on.
+        func carryTrain(origin: Point2D) -> Mesh3D {
+            typealias Cast = HistoryNumericCast
+            var m = Mesh3D()
+            let left = origin.x + axis, right = left + Float(columns) * pitch
+            let arborY = origin.y + y - rowPitch * 0.5
+            let steel = HistoryNumericCast.steel
+            Cast.slab(&m, Rect2D(x: left - 2.4, y: arborY - 1.6, width: 2.0, height: 3.2), z0: rulerZ, z1: 2.0, cut: 0.4,
+                      top: HistoryFoundry.castIron, bevel: bevel, wall: HistoryFoundry.rivetShadow, emissive: glint)
+            Cast.cylinderX(&m, y: arborY, z: 0.95, radius: 0.7, from: left - 1.2, to: right + 2.2, sides: 12,
+                           color: steel, emissive: glint)
+            let wheelR = min(4.0, pitch * 0.27)
+            // Engagement 35° into the stroke: slot axis at `α`, pin at `d` from the wheel centre with `|pin − driver| = R`.
+            let alpha: Float = 35 * .pi / 180
+            let span = wheelR * Float(2).squareRoot()
+            let d = span * cos(alpha) - (wheelR * wheelR - span * span * sin(alpha) * sin(alpha)).squareRoot()
+            for i in 1..<max(1, columns) {
+                let c = Point2D(x: left + Float(i) * pitch, y: arborY)
+                Cast.polarPrism(&m, center: c, z0: 0.9, z1: 1.55, hub: wheelR * 0.18,
+                                profile: Cast.genevaProfile(radius: wheelR, phase: alpha),
+                                face: HistoryFoundry.brassBright, wall: HistoryFoundry.brass, emissive: glint)
+                Cast.polarPrism(&m, center: c, z0: 1.55, z1: 1.9, hub: 0,
+                                profile: Cast.ringProfile(sides: 6, radius: wheelR * 0.24),
+                                face: HistoryFoundry.copper, wall: HistoryFoundry.brassDark, emissive: glint)
+                let driver = Point2D(x: c.x + span, y: c.y)
+                Cast.polarPrism(&m, center: driver, z0: 0.8, z1: 1.3, hub: 0,
+                                profile: Cast.ringProfile(sides: 20, radius: wheelR * 0.55),
+                                face: HistoryFoundry.brassDark, wall: HistoryFoundry.rivetShadow, emissive: glint)
+                let pin = Point2D(x: c.x + d * cos(alpha), y: c.y + d * sin(alpha))
+                let along = SIMD2(pin.x - driver.x, pin.y - driver.y) / wheelR
+                let side = SIMD2(-along.y, along.x) * 0.45
+                func lift(_ p: SIMD2<Float>) -> SIMD3<Float> { SIMD3(p.x, p.y, 1.62) }
+                let a = SIMD2(driver.x, driver.y), b = SIMD2(pin.x, pin.y)
+                Cast.quad(&m, lift(a - side), lift(b - side), lift(b + side), lift(a + side), HistoryFoundry.brass,
+                          emissive: glint, normal: SIMD3(0, 0, 1))
+                let active = carry.indices.contains(i) && carry[i]
+                Cast.polarPrism(&m, center: pin, z0: 0.9, z1: 2.1, hub: 0,
+                                profile: Cast.ringProfile(sides: 10, radius: min(0.55, wheelR * 0.13)),
+                                face: active ? HistoryFoundry.amber : HistoryFoundry.brassBright,
+                                wall: active ? HistoryFoundry.copper : HistoryFoundry.brass, emissive: active ? 0.85 : glint + 0.2)
+                Cast.polarPrism(&m, center: driver, z0: 1.3, z1: 1.75, hub: 0,
+                                profile: Cast.ringProfile(sides: 6, radius: wheelR * 0.2, phase: .pi / 6),
+                                face: HistoryFoundry.copper, wall: HistoryFoundry.copperDark, emissive: glint)
+            }
+            let drive = Point2D(x: right + 1.5, y: arborY)
+            Cast.polarPrism(&m, center: drive, z0: 0.8, z1: 1.7, hub: 0.6,
+                            profile: Cast.gearProfile(teeth: 12, root: 3.15, tip: 3.85),
+                            face: HistoryFoundry.brass, wall: HistoryFoundry.brassDark, emissive: glint + 0.1)
+            Cast.polarPrism(&m, center: drive, z0: 1.7, z1: 2.1, hub: 0,
+                            profile: Cast.ringProfile(sides: 6, radius: 1.1, phase: .pi / 6),
+                            face: HistoryFoundry.copper, wall: HistoryFoundry.brassDark, emissive: glint)
+            let leverY = origin.y + y + 10
+            Cast.cylinderX(&m, y: leverY, z: 0.95, radius: 0.6, from: left - 1.2, to: right + 0.6, sides: 10,
+                           color: steel, emissive: glint)
+            return m
+        }
     }
 
     // A single-line engraved numeral, in a 4 × 8 grid. Triangles
@@ -312,27 +462,31 @@ struct HistoryFigureBank: SwiftalView {
         [4,34,43,41,30,10,1,3,14,34,43,46,28,8]
     ]
 
-    /// 10-sided horizontal-axis (X-axis) brass/ivory odometer drum with outward radial normals
-    /// (`isUnlit = false`, warm emissive) so the front reading slit catches metallic sheen while
-    /// upper and lower curved facets darken naturally. Engraved charcoal ink stays `isUnlit = true`.
+    /// True cylindrical horizontal-axis (X) odometer drum.
+    ///
+    /// Each `36°` digit sector is `4` smooth-normal strips (`3` on a blank drum) on a radius-`r` cylinder,
+    /// so Blinn-Phong shades a continuous curvature instead of flat facets, and the sector edges dip to
+    /// `86%` albedo as the printed gutter between numerals. Numerals are bent onto radius `r + 0.12`
+    /// (strokes split every `0.9pt`) and confined to `±glyphArc(r)` of arc inside their `±πr/10` sector:
+    /// neighbouring numerals keep a `≥ 2.4pt` gap, so mid-roll the slit shows two whole, separated part
+    /// glyphs and never two colliding ones. The surface is symmetric about the axle, so `mesh.bounds` (the
+    /// `his.figure.*` rotation pivot) stays centred on it. A blank drum stays at `240` indices
+    /// (`10 × (3 strips + 1 dash) × 6`), the size `HistoryContrastTests` uses to skip it.
     static func drum(_ center: Point2D, r: Float, width: Float? = nil,
                      marked: Bool, sum: Bool, contrast: Bool = false) -> Mesh3D {
         var mesh = Mesh3D()
         let face = sum ? HistoryFoundry.ivory : RGB(hex: 0xEDE0C6).rgba
-        let metalEmissive: Float = contrast ? 0.72 : 0.52
+        let metalEmissive: Float = contrast ? 0.55 : 0.24
         let halfW = (width ?? (r * 1.15)) * 0.5
-        let facetHalfH = r * tan(Float.pi / 10)
+        let sector = Float.pi / 5
+        let inkR = r + 0.12
 
-        func point(_ t: Float, _ lx: Float, _ ly: Float, _ lz: Float,
-                   _ ink: ColorRGBA, unlit: Bool, emissive: Float) {
-            // Rotate local `(lx, ly, lz)` around horizontal X-axis by `+t`:
-            // `y' = ly * cos(t) - lz * sin(t)`, `z' = ly * sin(t) + lz * cos(t)`.
-            let ct = cos(t), st = sin(t)
-            let p = SIMD3(center.x + lx,
-                          center.y + ly * ct - lz * st,
-                          ly * st + lz * ct)
-            let n = SIMD3<Float>(0, -st, ct)
-            var v = Vertex3D(position: p, normal: n, color: ink, emissive: emissive)
+        // Point at angular offset `a` from sector `t`'s centre on radius `rad`. Local `(rad·sin a, rad·cos a)`
+        // turned by `t` about X lands at world angle `β = a − t`: `y = rad·sin β`, `z = rad·cos β`.
+        func vertex(_ t: Float, _ x: Float, _ a: Float, _ rad: Float, _ color: ColorRGBA, unlit: Bool, emissive: Float) {
+            let n = SIMD3<Float>(0, sin(a - t), cos(a - t))
+            var v = Vertex3D(position: SIMD3(center.x + x, center.y + rad * n.y, rad * n.z), normal: n,
+                             color: color, emissive: emissive)
             v.isUnlit = unlit
             mesh.vertices.append(v)
         }
@@ -340,30 +494,41 @@ struct HistoryFigureBank: SwiftalView {
             let i = UInt32(mesh.vertices.count - 4)
             mesh.indices += [i, i + 1, i + 2, i, i + 2, i + 3]
         }
+        func seam(_ color: ColorRGBA, _ a: Float) -> ColorRGBA {
+            guard abs(abs(a) - sector / 2) < 1e-4 else { return color }
+            return ColorRGBA(r: color.r * 0.86, g: color.g * 0.86, b: color.b * 0.86, a: color.a)
+        }
+
+        let rim = min(1.3, halfW * 0.16)
+        let bands: [(Float, Float, ColorRGBA)] = marked
+            ? [(-halfW, -halfW + rim, HistoryFoundry.walnut), (-halfW + rim, halfW - rim, face), (halfW - rim, halfW, HistoryFoundry.brass)]
+            : [(-halfW, halfW, face)]
+        let strips = marked ? 4 : 3
+        let glyphHalf = glyphArc(r)
+        let strokeHalf: Float = min(0.62, glyphHalf * 0.17)
+        let usableW = max(1.6, halfW - rim - 0.55)
+        let usableH = glyphHalf - strokeHalf
+        let stepX = min(usableW / 2, usableH * 0.44)
+        let stepY = usableH / 4
+        func xy(_ k: Int) -> SIMD2<Float> {
+            SIMD2(Float(k / 10 - 2) * stepX, Float(k % 10 - 4) * stepY)
+        }
 
         for digit in 0..<10 {
-            let t = Float(digit) * .pi / 5
-            // Left bronze shoulder, brushed parchment/ivory face, right brass rim across wheel width.
-            let rim = min(1.3, halfW * 0.16)
-            for (x0, x1, color) in [(-halfW, -halfW + rim, HistoryFoundry.walnut),
-                                    (-halfW + rim, halfW - rim, face),
-                                    (halfW - rim, halfW, HistoryFoundry.brass)] {
-                point(t, x0, -facetHalfH, r, color, unlit: false, emissive: metalEmissive)
-                point(t, x1, -facetHalfH, r, color, unlit: false, emissive: metalEmissive)
-                point(t, x1,  facetHalfH, r, color, unlit: false, emissive: metalEmissive)
-                point(t, x0,  facetHalfH, r, color, unlit: false, emissive: metalEmissive)
-                quad()
+            let t = Float(digit) * sector
+            for j in 0..<strips {
+                let a0 = -sector / 2 + Float(j) * sector / Float(strips)
+                let a1 = a0 + sector / Float(strips)
+                for (x0, x1, color) in bands {
+                    vertex(t, x0, a0, r, seam(color, a0), unlit: false, emissive: metalEmissive)
+                    vertex(t, x1, a0, r, seam(color, a0), unlit: false, emissive: metalEmissive)
+                    vertex(t, x1, a1, r, seam(color, a1), unlit: false, emissive: metalEmissive)
+                    vertex(t, x0, a1, r, seam(color, a1), unlit: false, emissive: metalEmissive)
+                    quad()
+                }
             }
 
             let mark = marked ? marks[digit] : [4, 44]
-            let usableW = max(1.6, halfW - rim - 0.55)
-            let usableH = max(2.4, facetHalfH - 0.65)
-            let stepX = min(usableW / 2, usableH * 0.34)
-            let stepY = usableH / 4
-            let strokeHalf = min(0.76, max(0.46, stepX * 0.46))
-            func xy(_ k: Int) -> SIMD2<Float> {
-                SIMD2(Float(k / 10 - 2) * stepX, Float(k % 10 - 4) * stepY)
-            }
             for (u, v) in zip(mark, mark.dropFirst()) {
                 let a = xy(u), b = xy(v)
                 let len = hypot(b.x - a.x, b.y - a.y)
@@ -371,13 +536,24 @@ struct HistoryFigureBank: SwiftalView {
                 let d = (b - a) / len
                 let n = SIMD2(-d.y, d.x) * strokeHalf
                 let cap = d * (strokeHalf * 0.45)
-                for p in [a - n - cap, b - n + cap, b + n + cap, a + n - cap] {
-                    point(t, p.x, p.y, r + 0.14, HistoryFoundry.sootCharcoal, unlit: true, emissive: 0)
+                let p0 = a - n - cap, p1 = b - n + cap, p2 = b + n + cap, p3 = a + n - cap
+                let pieces = marked ? max(1, Int((len / 0.9).rounded(.up))) : 1
+                for i in 0..<pieces {
+                    let s0 = Float(i) / Float(pieces), s1 = Float(i + 1) / Float(pieces)
+                    for p in [p0 + (p1 - p0) * s0, p0 + (p1 - p0) * s1, p3 + (p2 - p3) * s1, p3 + (p2 - p3) * s0] {
+                        vertex(t, p.x, p.y / inkR, inkR, HistoryFoundry.sootCharcoal, unlit: true, emissive: 0)
+                    }
+                    quad()
                 }
-                quad()
             }
         }
         return mesh
+    }
+
+    /// Half-height (arc, points) of a drum numeral: `3.8pt` on the `14.8pt` register drum, leaving a
+    /// `≥ 0.85pt` printed gutter to each `±4.65pt` sector edge (`≥ 1.7pt` between neighbouring numerals).
+    static func glyphArc(_ r: Float) -> Float {
+        min(3.8, r * .pi / 10 - 0.85)
     }
 
     /// Single flat `+Z` drum facet for the `flat3D` morph cassette so tilting `his.xf.cage`

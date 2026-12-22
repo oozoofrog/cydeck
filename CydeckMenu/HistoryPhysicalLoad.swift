@@ -20,10 +20,8 @@ struct HistoryLoadSnapshot: Equatable, Sendable {
     let reduced: Bool
     let highContrast: Bool
 
-    /// Normalized electrical draw on the main busbar (0...1, scaled against 90 W ceiling).
-    var powerLoad: Double {
-        powerWatts > 0 ? min(1, max(0, powerWatts / 90)) : 0
-    }
+    var powerLoad: Double { HistoryPhysicalLoad.powerFraction(powerWatts) }
+    var alpha: Float { highContrast ? 0.55 : 1 }
 
     init(readings: CutawayReadings, strainScore: Int, options: DisplayOptions) {
         func fraction(_ id: MetricID) -> Double {
@@ -46,7 +44,7 @@ struct HistoryLoadSnapshot: Equatable, Sendable {
         } else {
             memoryPressure = nil
         }
-        diskLoad = max(fraction(.disk), readings.diskThroughputActive ? 0.65 : 0)
+        diskLoad = fraction(.disk)
         networkLoad = fraction(.network)
         let watts = readings.systemWatts ?? 0
         powerWatts = watts.isFinite && watts > 0 ? watts : 0
@@ -75,76 +73,113 @@ struct HistoryLoadSnapshot: Equatable, Sendable {
     }
 }
 
-/// Pure Swiftal procedural renderer for Deus Ex Machina's 4-channel physical load:
-/// 1) Mechanical Acceleration (centrifugal governor rings & flyball pins, zero `Canvas.rotating`)
-/// 2) Heat (metallurgical temper plate glow + rising `flowPoint` convection/steam wisps)
-/// 3) Friction (heated brass bearing collars + contact-tangent `flowPoint` abrasion micro-sparks)
-/// 4) Grounded Electricity (copper commutator brush glow at busbars, Leyden insulator pulses at pins,
-///    and telegraph spark-gap ticks at NET contact posts)
-///
-/// Strictly zero `.arc` lightning bolts and zero `Canvas.rotating` calls.
-/// All `flowPoint` / `spinningPoint` rates freeze to `0` under `Reduce Motion` / stasis.
+/// All moving contacts use GPU point primitives. A stopped flow becomes a stationary stud in Swiftal.
 enum HistoryPhysicalLoad {
-    // Metallurgical temper stops (cold cast-iron/verdigris -> warm brass -> bronze -> cherry-red -> amber-crimson).
-    private static let coldIronVerdigris = RGB(hex: 0x3A5648)
-    private static let coldContrast = RGB(hex: 0x4A7C59)
-    private static let warmBrass = RGB(hex: 0xB08D57)
-    private static let temperBronze = RGB(hex: 0xC86B2B)
-    private static let cherryRed = RGB(hex: 0xB82E1E)
-    private static let incandescentAmber = RGB(hex: 0xFF9E1B)
-    private static let incandescentContrast = RGB(hex: 0xFFBF3B)
+    private typealias F = HistoryFoundry
 
-    /// Metallurgical temper curve:
-    /// cold cast-iron/verdigris -> warm brass -> bronze temper -> cherry-red -> incandescent amber-crimson.
+    static func powerFraction(_ watts: Double?) -> Double {
+        guard let watts, watts.isFinite else { return 0 }
+        return min(1, max(0, watts / 95))
+    }
+
     static func temperColor(heat: Double, highContrast: Bool = false) -> ColorRGBA {
         let t = min(1, max(0, heat.isFinite ? heat : 0))
-        let cold = highContrast ? coldContrast : coldIronVerdigris
-        let hot = highContrast ? incandescentContrast : incandescentAmber
-        let rgb: RGB
-        if t < 0.25 {
-            rgb = cold.toward(warmBrass, by: t / 0.25)
-        } else if t < 0.50 {
-            rgb = warmBrass.toward(temperBronze, by: (t - 0.25) / 0.25)
-        } else if t < 0.75 {
-            rgb = temperBronze.toward(cherryRed, by: (t - 0.50) / 0.25)
-        } else {
-            rgb = cherryRed.toward(hot, by: (t - 0.75) / 0.25)
+        let cold = RGB(hex: highContrast ? 0x58906F : 0x39564E)
+        let brass = RGB(hex: 0xC19B57), bronze = RGB(hex: 0xD97538)
+        let cherry = RGB(hex: 0xE13A23), amber = RGB(hex: highContrast ? 0xFFBF3B : 0xFF961C)
+        switch t {
+        case ..<0.45: return cold.toward(brass, by: pow(t / 0.45, 2)).rgba
+        case ..<0.68: return brass.toward(bronze, by: (t - 0.45) / 0.23).rgba
+        case ..<0.88: return bronze.toward(cherry, by: (t - 0.68) / 0.20).rgba
+        default: return cherry.toward(amber, by: (t - 0.88) / 0.12).rgba
         }
-        return rgb.rgba
     }
 
-    /// Blends measured component heat with a gentle load-driven thermal floor so hot silicon
-    /// reacts visually even on Macs without per-die temperature sensors.
+    // A visual material response only. Leave the thermometer and all sensor values untouched.
     static func effectiveHeat(sensorHeat: Double, load: Double) -> Double {
         let measured = min(1, max(0, sensorHeat.isFinite ? sensorHeat : 0))
-        let clampedLoad = min(1, max(0, load.isFinite ? load : 0))
-        let inferredWarmth = clampedLoad <= 0.45 ? 0 : min(0.72, (clampedLoad - 0.45) / 0.55 * 0.72)
-        return max(measured, inferredWarmth)
+        let drive = min(1, max(0, load.isFinite ? load : 0))
+        return drive + 0.85 * max(0, measured - drive)
     }
 
-    /// Draws grounded 4-channel physical load on the Deus Ex hardware board (replacing generic lightning sparks).
-    static func drawBoardLoad(
-        _ out: inout PrimitiveEmitter,
-        layout: MacAnatomyLayout,
-        size: CGSize,
-        readings: CutawayReadings,
-        strainScore: Int,
-        options: DisplayOptions
-    ) {
-        guard size.width > 8, size.height > 8 else { return }
+    static func drawBoardLoad(_ out: inout PrimitiveEmitter, layout: MacAnatomyLayout, size: CGSize,
+                              readings: CutawayReadings, strainScore: Int, options: DisplayOptions) {
+        drawBoardCavityLoad(&out, layout: layout, size: size, readings: readings, strainScore: strainScore, options: options)
+        drawBoardSurfaceLoad(&out, layout: layout, size: size, readings: readings, strainScore: strainScore, options: options)
+    }
+
+    static func drawBoardCavityLoad(_ out: inout PrimitiveEmitter, layout: MacAnatomyLayout, size: CGSize,
+                                    readings: CutawayReadings, strainScore: Int, options: DisplayOptions) {
+        guard size.width > 40, size.height > 40 else { return }
         let snap = HistoryLoadSnapshot(readings: readings, strainScore: strainScore, options: options)
         let anchors = HistoryParts.boardAnchors(for: layout, in: size)
-        let paceScale: Double = snap.reduced ? 0 : Double(max(0.25, LoadPace.rate(level: options.historyPace)))
-        let alphaScale: Float = snap.highContrast ? 0.55 : 1.0
+        let pace = snap.reduced ? 0 : LoadPace.rate(level: options.historyPace)
+        for (id, load) in [(MetricID.cpu, snap.cpuLoad), (.gpu, snap.gpuLoad), (.disk, snap.diskLoad),
+                           (.memory, snap.memoryLoad), (.network, snap.networkLoad), (.battery, snap.powerLoad)] {
+            guard let pkg = anchors.packages[id] else { continue }
+            let heat = effectiveHeat(sensorHeat: readings.componentHeat(id), load: load)
+            guard heat > 0 else { continue }
+            let tint = temperColor(heat: heat, highContrast: snap.highContrast)
+            for halo: Float in [2.8, 4.2] {
+                out.chamferRect(Rect2D(pkg.rect).expanded(halo), cut: 5, fill: .clear,
+                                border: tint.opacity(Float(heat) * snap.alpha * (halo < 3 ? 0.74 : 0.26)),
+                                borderWidth: 1.5)
+            }
+            if id == .cpu || id == .gpu || id == .disk {
+                vent(&out, at: pkg.exhaustVent, heat: heat, valve: id == .cpu, pace: pace, alpha: snap.alpha)
+            }
+        }
+        for (index, fan) in anchors.fans.enumerated() where readings.fans.indices.contains(index) {
+            let radius = Float(min(fan.rect.width, fan.rect.height)) / 2
+            let heat = max(snap.thermalHeat, readings.fans[index].fraction)
+            ring(&out, fan.center, radius + 1.5, temperColor(heat: heat).opacity(snap.alpha * Float(heat)), 1.4)
+            vent(&out, at: .init(x: fan.center.x, y: fan.center.y - radius), heat: heat,
+                 valve: true, pace: pace, alpha: snap.alpha)
+        }
+        let pressure: Double = snap.memoryPressure == .critical ? 1 : snap.memoryPressure == .warning ? 0.75 : 0
+        let memory = snap.memoryLoad + pressure * (1 - snap.memoryLoad)
+        let pinColor = pressure == 1 ? F.rustBright : pressure > 0 ? F.amber : F.steamBright
+        pins(&out, anchors.leftPins, load: memory, color: pinColor, direction: 1, pace: pace, alpha: snap.alpha)
+        pins(&out, anchors.rightPins, load: snap.diskLoad, color: F.verdigrisBright, direction: -1,
+             pace: pace, alpha: snap.alpha)
+    }
 
-        drawAccelerationCues(&out, anchors: anchors, readings: readings, snap: snap,
-                             paceScale: paceScale, alphaScale: alphaScale)
-        drawHeatAndConvection(&out, anchors: anchors, readings: readings, snap: snap,
-                              paceScale: paceScale, alphaScale: alphaScale)
-        drawFrictionAndSparks(&out, anchors: anchors, size: size, readings: readings, snap: snap,
-                              paceScale: paceScale, alphaScale: alphaScale)
-        drawGroundedElectricity(&out, anchors: anchors, readings: readings, snap: snap,
-                                paceScale: paceScale, alphaScale: alphaScale)
+    static func drawBoardSurfaceLoad(_ out: inout PrimitiveEmitter, layout: MacAnatomyLayout, size: CGSize,
+                                     readings: CutawayReadings, strainScore: Int, options: DisplayOptions,
+                                     rotors: [GPURotor] = []) {
+        guard size.width > 40, size.height > 40 else { return }
+        let snap = HistoryLoadSnapshot(readings: readings, strainScore: strainScore, options: options)
+        let anchors = HistoryParts.boardAnchors(for: layout, in: size)
+        let pace = snap.reduced ? 0 : LoadPace.rate(level: options.historyPace)
+        let drive = max(snap.cpuLoad, snap.gpuLoad)
+        governor(&out, size: size, anchors: anchors, load: drive, pace: pace, alpha: snap.alpha,
+                 rotor: rotors.first)
+        for (i, fan) in anchors.fans.enumerated() where readings.fans.indices.contains(i) {
+            let reading = readings.fans[i]
+            guard reading.rpm > 0 else { continue }
+            let d = Float(min(fan.rect.width, fan.rect.height)) - 4
+            // The large RPM dial is at most 36 pt. Narrow banks print on rails above and below.
+            let radius = d >= 37 ? min(18, max(15, d * 0.31)) + 2 : max(2, d * 0.27)
+            guard d >= 10, d >= 37 || radius + 2 < Float(fan.rect.height)/2 - 20 else { continue }
+            let stress = Float(reading.fraction)
+            ring(&out, fan.center, radius, F.amberWarm.opacity((0.32 + stress * 0.6) * snap.alpha), 0.85)
+            if stress >= 0.25 {
+                // Top moves left, bottom moves right. Keep both tangent glints beyond the RPM dial.
+                for side: Float in [-1, 1] {
+                    let rim = Point2D(x: fan.center.x, y: fan.center.y + radius * side)
+                    out.flowPoint(at: rim, travel: SIMD2(side * min(radius, 4 + 6*stress), 0),
+                                  rate: pace * (0.7 + 1.6*stress), phase: side < 0 ? 0.1 : 0.6,
+                                  color: F.amber.opacity(stress * snap.alpha), diameter: 1.1 + 0.5*stress, trail: 0.16)
+                }
+            }
+            let phase = rotors.indices.contains(i) ? rotors[i].phase : 0
+            out.spinningPoint(SIMD3(radius, 0, 0), about: fan.center, axis: SIMD3(0, 0, 1),
+                              rate: snap.reduced ? 0 : readings.rotorRate(at: i), phase: phase, focalDistance: 280,
+                              color: F.ivory.opacity(snap.alpha), diameter: 1.2 + stress * 0.6, glow: 0.35)
+        }
+        drawGearFriction(&out, plan: HistoryGearTrain.plan, size: size, occupied: anchors.occupied,
+                         load: drive, pace: pace, alpha: snap.alpha)
+        contacts(&out, anchors: anchors, snap: snap, pace: pace, hasBattery: readings.hasBattery)
     }
 
     /// Compact grounded physical-load coupling node (temper ring + contact-tangent friction spark or telegraph pulse)
@@ -176,337 +211,170 @@ enum HistoryPhysicalLoad {
         out.circle(Rect2D(x: center.x - coreR, y: center.y - coreR, width: coreR * 2, height: coreR * 2),
                    fill: clampedLoad > 0.72 ? temper : HistoryFoundry.brass)
 
-        guard clampedLoad > 0.12 else { return }
+        guard clampedLoad > 0 else { return }
+        let alpha: Float = HistoryRenderMode.increaseContrast ? 0.55 : 1
         let quantizedRate: Float = reduced ? 0 : GPUMotionClock.quantize(rate: 0.45 + clampedLoad * 1.15)
         switch kind {
         case .cpu, .gpu, .battery:
             // Grounded copper commutator bead orbiting strictly along the collar rim.
             out.spinningPoint(SIMD3(radius * 0.78, 0, 0), about: center, axis: SIMD3(0, 0, 1),
                               rate: -Double(quantizedRate), focalDistance: 240,
-                              color: effHeat > 0.60 ? HistoryFoundry.amber : HistoryFoundry.brassBright,
-                              diameter: max(1.2, radius * 0.26), glow: 0.9)
+                              color: (effHeat > 0.60 ? F.amber : F.brassBright).opacity(alpha),
+                              diameter: max(1.2, radius * 0.26), glow: 0.9 * alpha)
         case .memory, .disk:
             // Leyden glass-insulator axial pulse along the vertical contact seat.
             out.flowPoint(at: center, travel: SIMD2(0, -radius * 1.15), rate: quantizedRate * 0.8,
-                          phase: 0.2, color: HistoryFoundry.steamBright,
+                          phase: 0.2, color: F.steamBright.opacity(alpha),
                           diameter: max(1.2, radius * 0.25), trail: 0.14)
         case .network:
             // Telegraph spark-gap tick across horizontal copper binding posts.
             out.flowPoint(at: center, travel: SIMD2(radius * 1.4, 0), rate: quantizedRate * 1.1,
-                          phase: 0.5, color: HistoryFoundry.amber,
+                          phase: 0.5, color: F.amber.opacity(alpha),
                           diameter: max(1.2, radius * 0.24), trail: 0.12)
         }
     }
 
-    // MARK: - Channel 1: Mechanical Acceleration (Centrifugal Governor Rings)
-
-    private static func drawAccelerationCues(
-        _ out: inout PrimitiveEmitter,
-        anchors: HistoryBoardAnchors,
-        readings: CutawayReadings,
-        snap: HistoryLoadSnapshot,
-        paceScale: Double,
-        alphaScale: Float
-    ) {
-        // Centrifugal flyball indicators on CPU, GPU, and PWR/BAT packages.
-        for id in [MetricID.cpu, .gpu, .battery] {
-            guard let pkg = anchors.packages[id] else { continue }
-            let load = id == .cpu ? snap.cpuLoad : (id == .gpu ? snap.gpuLoad : max(snap.powerLoad, Double(readings.components[.battery]?.fraction ?? 0)))
-            guard load > 0.18 else { continue }
-            let hub = pkg.commutatorCenter
-            let baseR = min(8.5, Float(min(pkg.rect.width, pkg.rect.height)) * 0.20)
-            // Radial expansion mirrors centrifugal governor weight spread under load.
-            let spreadR = baseR * Float(0.72 + 0.52 * load)
-            let temper = temperColor(heat: effectiveHeat(sensorHeat: readings.componentHeat(id), load: load),
-                                     highContrast: snap.highContrast)
-            out.circle(Rect2D(x: hub.x - spreadR, y: hub.y - spreadR, width: spreadR * 2, height: spreadR * 2),
-                       fill: temper.opacity(Float(0.28 + 0.28 * load) * alphaScale), ringWidth: 0.75)
-
-            // Twin opposing governor flyballs orbiting smoothly via GPU spinningPoint (never Canvas.rotating).
-            let rawRate = (0.30 + load * 1.15) * paceScale
-            let rate = snap.reduced ? 0 : Double(GPUMotionClock.quantize(rate: rawRate))
-            let ballColor = load > 0.78 ? HistoryFoundry.amber : HistoryFoundry.brassBright
-            for side: Float in [-1, 1] {
-                out.spinningPoint(SIMD3(spreadR * side, 0, 0), about: hub, axis: SIMD3(0, 0, 1),
-                                  rate: -rate, focalDistance: 280,
-                                  color: ballColor.opacity(Float(0.70 + 0.28 * load) * alphaScale),
-                                  diameter: max(1.3, 1.8 + Float(load) * 0.8), glow: 0.65 * alphaScale)
-            }
-        }
-
-        // Fan hub centrifugal speed collars (strictly negative rate to match counterclockwise fan blades).
-        for (i, fan) in anchors.fans.enumerated() {
-            guard let reading = readings.fanReading(at: i), reading.rpm > 0 else { continue }
-            let frac = min(1, max(0, reading.fraction))
-            let hubR = Float(min(fan.rect.width, fan.rect.height)) * 0.19
-            let temper = temperColor(heat: max(snap.thermalHeat * 0.6, frac * 0.55), highContrast: snap.highContrast)
-            out.circle(Rect2D(x: fan.center.x - hubR, y: fan.center.y - hubR, width: hubR * 2, height: hubR * 2),
-                       fill: temper.opacity(Float(0.32 + 0.34 * frac) * alphaScale), ringWidth: 0.9)
-            let rate = snap.reduced ? 0 : readings.rotorRate(at: i) * paceScale
-            out.spinningPoint(SIMD3(hubR * 0.88, 0, 0), about: fan.center, axis: SIMD3(0, 0, 1),
-                              rate: rate, focalDistance: 320,
-                              color: (frac > 0.72 ? HistoryFoundry.amber : HistoryFoundry.brassBright).opacity(0.82 * alphaScale),
-                              diameter: 1.5, glow: 0.55 * alphaScale)
-        }
+    private static func ring(_ out: inout PrimitiveEmitter, _ c: Point2D, _ r: Float,
+                             _ color: ColorRGBA, _ width: Float) {
+        out.circle(.init(x: c.x - r, y: c.y - r, width: 2*r, height: 2*r), fill: color, ringWidth: width)
     }
 
-    // MARK: - Channel 2: Heat (Metallurgical Temper Glow + Convection Wisps)
-
-    private static func drawHeatAndConvection(
-        _ out: inout PrimitiveEmitter,
-        anchors: HistoryBoardAnchors,
-        readings: CutawayReadings,
-        snap: HistoryLoadSnapshot,
-        paceScale: Double,
-        alphaScale: Float
-    ) {
-        let packageLoads: [(MetricID, Double)] = [
-            (.cpu, snap.cpuLoad),
-            (.gpu, snap.gpuLoad),
-            (.disk, snap.diskLoad),
-            (.battery, max(snap.powerLoad, snap.strainScore > 70 ? 0.55 : 0))
-        ]
-        for (id, load) in packageLoads {
-            guard let pkg = anchors.packages[id] else { continue }
-            let heat = effectiveHeat(sensorHeat: readings.componentHeat(id), load: load)
-            guard heat > 0.18 else { continue }
-            let temper = temperColor(heat: heat, highContrast: snap.highContrast)
-            // Outer temper collar sits outside the dark plate border so foreground text stays >= 4.5:1.
-            let collar = Rect2D(pkg.rect).expanded(snap.highContrast ? 1.0 : 1.6)
-            out.chamferRect(collar, cut: 3.6, fill: .clear,
-                            border: temper.opacity(Float(0.32 + 0.58 * heat) * alphaScale),
-                            borderWidth: Float(0.8 + heat * 1.15))
-
-            // Rising convection / steam wisps from top exhaust vents on hot packages.
-            if heat > 0.42 {
-                let wispCount = heat > 0.76 ? 4 : 2
-                let rise = Float(14 + heat * 16)
-                let wispColor = heat > 0.72
-                    ? temperColor(heat: min(1, heat + 0.14), highContrast: snap.highContrast)
-                    : HistoryFoundry.ivory
-                let baseRate = (0.38 + heat * 0.42) * paceScale
-                let rate: Float = snap.reduced ? 0 : GPUMotionClock.quantize(rate: baseRate)
-                for i in 0..<wispCount {
-                    let spread = Float(i) - Float(wispCount - 1) / 2
-                    let vent = Point2D(x: pkg.exhaustVent.x + spread * Float(min(18, pkg.rect.width * 0.24)),
-                                       y: pkg.exhaustVent.y - 1.5)
-                    let sway = spread * 2.6
-                    out.flowPoint(at: vent,
-                                  travel: SIMD2(sway, -rise),
-                                  rate: rate,
-                                  phase: Float(i) * 0.27,
-                                  color: wispColor.opacity(Float(0.42 + 0.36 * heat) * alphaScale),
-                                  diameter: Float(2.1 + heat * 1.4),
-                                  trail: 0.28)
-                }
-            }
+    // Fit the entire orbit above the P meter, beside the first governor on the upper shaft.
+    private static func governor(_ out: inout PrimitiveEmitter, size: CGSize, anchors: HistoryBoardAnchors,
+                                 load: Double, pace: Float, alpha: Float, rotor: GPURotor?) {
+        guard load > 0 else { return }
+        let x = Float(size.width) * 0.22
+        let occupied = anchors.occupied
+        let hub = [Float(15), 11, 7].map { Point2D(x: x, y: $0) }.first { p in
+            let r = CGFloat(min(9, p.y))
+            let orbit = CGRect(x: CGFloat(x) - r, y: CGFloat(p.y) - r, width: 2*r, height: 2*r)
+            return !occupied.contains(where: orbit.intersects)
         }
-
-        // Exhaust steam plumes from cooling fan shrouds when thermal heat or fan RPM climbs.
-        for (i, fan) in anchors.fans.enumerated() {
-            let frac = readings.fanReading(at: i)?.fraction ?? 0
-            let plumeHeat = max(snap.thermalHeat, frac * 0.85)
-            guard plumeHeat > 0.48 else { continue }
-            let rate: Float = snap.reduced ? 0 : GPUMotionClock.quantize(rate: (0.45 + plumeHeat * 0.50) * paceScale)
-            let vent = Point2D(x: fan.center.x, y: Float(fan.rect.minY) + 1.5)
-            let steam = plumeHeat > 0.78 ? HistoryFoundry.amber : HistoryFoundry.parchment
-            for side: Float in [-1, 0, 1] {
-                out.flowPoint(at: Point2D(x: vent.x + side * 7, y: vent.y),
-                              travel: SIMD2(side * 5.0, -(12 + Float(plumeHeat) * 10)),
-                              rate: rate,
-                              phase: (side + 1.0) * 0.31 + 0.12,
-                              color: steam.opacity(Float(0.38 + 0.34 * plumeHeat) * alphaScale),
-                              diameter: 2.3 + Float(plumeHeat) * 0.8,
-                              trail: 0.28)
+        guard let hub else { return }
+        let spreadR = (2.8 + 4.1 * Float(load)) * min(1, hub.y/9)
+        // Gear the governor to a running fan at 2:1, including its phase rebasing at sample changes.
+        let shaft = rotor.flatMap { $0.rate < 0 ? $0 : nil }
+        let rate = pace == 0 ? 0 : shaft.map { 2 * Double($0.rate) } ?? -Double(pace) * (0.48 + 1.32 * load)
+        let phase = 2 * (shaft?.phase ?? 0)
+        ring(&out, hub, spreadR, F.brass.opacity(0.62 * alpha), 0.65)
+        F.rivet(&out, at: hub, radius: 1.65, cap: F.copper)
+        for sign: Float in [-1, 1] {
+            for i in 1...4 {
+                let ball = i == 4
+                out.spinningPoint(SIMD3(sign * spreadR * Float(i)/4, 0, 0), about: hub, axis: SIMD3(0, 0, 1),
+                                  rate: rate, phase: phase, focalDistance: 280, color: (ball ? F.brassBright : F.brass).opacity(alpha),
+                                  diameter: ball ? 2.8 : 1.1, glow: ball ? 0.4 * alpha : 0)
             }
         }
     }
 
-    // MARK: - Channel 3: Friction (Heated Bearing Collars + Tangential Abrasion Micro-Sparks)
-
-    private static func drawFrictionAndSparks(
-        _ out: inout PrimitiveEmitter,
-        anchors: HistoryBoardAnchors,
-        size: CGSize,
-        readings: CutawayReadings,
-        snap: HistoryLoadSnapshot,
-        paceScale: Double,
-        alphaScale: Float
-    ) {
-        let mechanicalLoad = max(snap.cpuLoad, snap.gpuLoad, Double(snap.strainScore) / 100)
-        // Real meshing gear pitch-points derived directly from `HistoryGearTrain.plan`.
-        if mechanicalLoad > 0.52 {
-            let contacts = gearPitchPoints(in: size, limit: 6)
-            let intensity = min(1, (mechanicalLoad - 0.52) / 0.48)
-            let heatColor = temperColor(heat: max(snap.thermalHeat, 0.45 + intensity * 0.50),
-                                        highContrast: snap.highContrast)
-            let rate: Float = snap.reduced ? 0 : GPUMotionClock.quantize(rate: (0.9 + intensity * 1.4) * paceScale)
-            for (idx, contact) in contacts.enumerated() {
-                // Heated brass contact collar right at the meshing tooth pitch point.
-                let cr: Float = 2.8 + Float(intensity) * 1.8
-                out.circle(Rect2D(x: contact.point.x - cr, y: contact.point.y - cr, width: cr * 2, height: cr * 2),
-                           fill: heatColor.opacity(Float(0.38 + 0.42 * intensity) * alphaScale))
-                // Tangential abrasion micro-sparks strictly along the gear tooth tangent vector.
-                let len = Float(10 + intensity * 12)
-                let sparkColor = intensity > 0.50 ? HistoryFoundry.ivory : HistoryFoundry.amber
-                out.flowPoint(at: contact.point,
-                              travel: contact.tangent * len,
-                              rate: rate,
-                              phase: Float(idx) * 0.19,
-                              color: sparkColor.opacity(Float(0.76 + 0.22 * intensity) * alphaScale),
-                              diameter: 1.85 + Float(intensity) * 0.75,
-                              trail: 0.24)
-            }
+    private static func vent(_ out: inout PrimitiveEmitter, at seat: Point2D, heat: Double,
+                             valve: Bool, pace: Float, alpha: Float) {
+        let h = Float(heat)
+        let y = seat.y - (valve ? 4 + max(0, h - 0.5) * 6 : 2)
+        if valve {
+            out.line(from: seat, to: .init(x: seat.x, y: y), color: F.copper.opacity(alpha), width: 2.5, glow: 0)
+            out.chamferRect(.init(x: seat.x - 4, y: y - 1, width: 8, height: 2.5), cut: 0.7,
+                            fill: F.brass.opacity(alpha), border: F.parchment.opacity(alpha), borderWidth: 0.5)
         }
+        guard h >= 0.28 else { return }
+        let steam = RGB(hex: 0xACD8DE).toward(RGB(hex: 0xFFBC60), by: heat * heat).rgba
+        for strand: Float in [-1, 0, 1] {
+            // flowPoint is centered, including its trailing segment. Keep its foot at the valve.
+            let rise = (6 + 13*h) * (1 - abs(strand) * 0.2)
+            out.flowPoint(at: .init(x: seat.x + strand * 4, y: y - rise/2), travel: SIMD2(strand * 4, -rise),
+                          rate: pace * (0.38 + 0.96*h), phase: 0.38 + 0.31*strand,
+                          color: steam.opacity((0.14 + 0.68*h) * alpha), diameter: 1.1 + h, trail: 0.32)
+        }
+    }
 
-        // Fan journal bearing collar heat + twin tangential abrasion sparks at near-max RPM.
-        for (i, fan) in anchors.fans.enumerated() {
-            guard let reading = readings.fanReading(at: i), reading.rpm > 0, reading.fraction > 0.65 else { continue }
-            let stress = min(1, (reading.fraction - 0.65) / 0.35)
-            let hubR = Float(min(fan.rect.width, fan.rect.height)) * 0.21
-            let collarColor = temperColor(heat: 0.55 + stress * 0.40, highContrast: snap.highContrast)
-            out.circle(Rect2D(x: fan.center.x - hubR - 1, y: fan.center.y - hubR - 1,
-                              width: (hubR + 1) * 2, height: (hubR + 1) * 2),
-                       fill: collarColor.opacity(Float(0.25 + 0.32 * stress) * alphaScale), ringWidth: 1.1)
-            let rate: Float = snap.reduced ? 0 : GPUMotionClock.quantize(rate: (1.0 + stress * 1.1) * paceScale)
-            for dir: Float in [-1, 1] {
-                let rim = Point2D(x: fan.center.x, y: fan.center.y + dir * hubR)
-                // Counterclockwise fan tangent at top/bottom of hub: top moves left (-X), bottom moves right (+X).
-                let tangent = SIMD2<Float>(dir, 0)
-                out.flowPoint(at: rim,
-                              travel: tangent * Float(8 + stress * 6),
-                              rate: rate,
-                              phase: dir < 0 ? 0.1 : 0.6,
-                              color: HistoryFoundry.amber.opacity(Float(0.52 + 0.40 * stress) * alphaScale),
-                              diameter: 1.3,
-                              trail: 0.14)
+    private static func pins(_ out: inout PrimitiveEmitter, _ pins: [CGRect], load: Double, color: ColorRGBA,
+                             direction: Float, pace: Float, alpha: Float) {
+        guard load >= 0.25 else { return }
+        let intensity = Float(load)
+        for (i, pin) in pins.enumerated() where i.isMultiple(of: 2) {
+            let c = Point2D(x: Float(pin.midX), y: Float(pin.midY))
+            ring(&out, c, 1.9, color.opacity(0.58 * alpha), 0.6)
+            out.flowPoint(at: c, travel: SIMD2(direction * Float(pin.width) * 0.58, 0),
+                          rate: pace * (0.42 + 1.4 * intensity), phase: Float(i) * 0.13,
+                          color: color.opacity((0.26 + 0.72 * intensity) * alpha), diameter: 1.5, trail: 0.16)
+        }
+    }
+
+    static func drawGearFriction(_ out: inout PrimitiveEmitter, plan: HistoryWorksPlan, size: CGSize,
+                                 occupied: [CGRect], load: Double, pace: Float, alpha: Float) {
+        guard load >= 0.28 else { return }
+        let stress = Float(min(1, (load - 0.28) / 0.70))
+        let board = Size2D(width: Float(size.width), height: Float(size.height))
+        let unit = HistoryGearTrain.unit(in: board)
+        let center = SIMD2(board.width, board.height) * 0.5
+        let bounds = CGRect(origin: .zero, size: size)
+        let byID = Dictionary(uniqueKeysWithValues: plan.wheels.map { ($0.id, $0) })
+        for (i, wheel) in plan.wheels.enumerated() {
+            guard let id = wheel.parent, let parent = byID[id] else { continue }
+            let axis = simd_normalize(wheel.center - parent.center)
+            let tangent = SIMD2(-axis.y, axis.x) * parent.direction
+            let p = center + (parent.center + axis * Float(parent.teeth)) * unit
+            let c = Point2D(x: p.x, y: p.y)
+            // Test the full swept envelope at peak diameter, including the 22% trail.
+            // Shorten strokes in tight gaps without moving their tooth contact.
+            guard let length = [Float(13), 8, 4].first(where: { length in
+                let dx = CGFloat(max(2, abs(tangent.x) * length * 0.72 + 0.9))
+                let dy = CGFloat(max(2, abs(tangent.y) * length * 0.72 + 0.9))
+                let sweep = CGRect(x: CGFloat(p.x) - dx, y: CGFloat(p.y) - dy, width: dx*2, height: dy*2)
+                return bounds.contains(sweep) && !occupied.contains(where: sweep.intersects)
+            }) else { continue }
+            ring(&out, c, 2, F.copper.opacity((0.5 + 0.46 * stress) * alpha), 1.4)
+            for k in 0...2 {
+                let strength = min(1, max(0, 0.45 + 2.55 * stress - Float(k)))
+                guard strength > 0 else { continue }
+                out.flowPoint(at: c, travel: tangent * length,
+                              rate: pace * (0.9 + 2.3 * stress), phase: Float(i) * 0.17 + Float(k) / 3,
+                              color: (k == 0 ? F.ivory : F.amber).opacity(alpha * strength),
+                              diameter: 1.1 + stress * 0.6, trail: 0.22)
             }
         }
     }
 
-    // MARK: - Channel 4: Grounded Electricity (Commutator Brushes, Leyden Insulators, Telegraph Spark-Gap)
-
-    private static func drawGroundedElectricity(
-        _ out: inout PrimitiveEmitter,
-        anchors: HistoryBoardAnchors,
-        readings: CutawayReadings,
-        snap: HistoryLoadSnapshot,
-        paceScale: Double,
-        alphaScale: Float
-    ) {
-        // 4A. Copper commutator brush glow strictly at PWR, CPU, and GPU busbar terminal lugs.
-        let busLoadPairs: [(MetricID, Double)] = [
-            (.battery, max(snap.powerLoad, snap.strainScore >= 60 ? 0.45 : 0)),
-            (.cpu, max(snap.cpuLoad, snap.powerLoad * 0.6)),
-            (.gpu, snap.gpuLoad)
-        ]
-        for (id, load) in busLoadPairs {
-            guard let pkg = anchors.packages[id], load > 0.25 else { continue }
-            let intensity = min(1, (load - 0.25) / 0.75)
-            let brushColor = intensity > 0.68 ? HistoryFoundry.amber : HistoryFoundry.copper
-            let rate: Float = snap.reduced ? 0 : GPUMotionClock.quantize(rate: (0.75 + intensity * 1.35) * paceScale)
-            for (idx, lug) in pkg.busTerminals.enumerated() {
-                // Grounded copper terminal shoe glow.
-                let r: Float = 2.4 + Float(intensity) * 1.4
-                out.circle(Rect2D(x: lug.x - r, y: lug.y - r, width: r * 2, height: r * 2),
-                           fill: brushColor.opacity(Float(0.45 + 0.45 * intensity) * alphaScale))
-                // Tight localized seam pulse along the commutator brush contact edge (never chassis-spanning bolts).
-                out.flowPoint(at: lug,
-                              travel: SIMD2(idx == 0 ? 6.5 : -6.5, 0),
-                              rate: rate,
-                              phase: Float(idx) * 0.5,
-                              color: HistoryFoundry.ivory.opacity(Float(0.62 + 0.36 * intensity) * alphaScale),
-                              diameter: 1.65 + Float(intensity) * 0.55,
-                              trail: 0.20)
+    private static func contacts(_ out: inout PrimitiveEmitter, anchors: HistoryBoardAnchors,
+                                 snap: HistoryLoadSnapshot, pace: Float, hasBattery: Bool) {
+        let alpha = snap.alpha
+        for (id, load) in [(MetricID.cpu, snap.cpuLoad), (.gpu, snap.gpuLoad), (.battery, snap.powerLoad)] {
+            guard let pkg = anchors.packages[id], load >= 0.15 else { continue }
+            let intensity = Float(load)
+            let tip = RGB(hex: 0xDD983E).toward(RGB(hex: 0xDAF7FF), by: min(1, load / 0.85)).rgba
+            for (i, lug) in pkg.busTerminals.enumerated() {
+                let shoe = Rect2D(x: lug.x - 3.5, y: lug.y - 1.8, width: 7, height: 3.6)
+                out.chamferRect(shoe, cut: 1, fill: F.copper.opacity(alpha),
+                                border: F.amber.opacity(alpha * intensity), borderWidth: 0.8)
+                out.flowPoint(at: lug, travel: SIMD2(i == 0 ? 4 : -4, 0),
+                              rate: pace * (0.72 + intensity * 2.1), phase: Float(i) * 0.5,
+                              color: tip.opacity((0.4 + 0.6 * intensity) * alpha), diameter: 1.1 + intensity * 0.6,
+                              trail: 0.15)
             }
         }
-
-        // 4B. Leyden glass-insulator pulses traveling strictly along MEM↔CPU and CPU↔DISK bus pins.
-        let memActive = snap.memoryPressure == .warning || snap.memoryPressure == .critical || snap.memoryLoad > 0.72
-        let memRate: Float = snap.reduced ? 0 : GPUMotionClock.quantize(rate: (snap.memoryPressure == .critical ? 1.55 : 0.85) * paceScale)
-        if memActive {
-            let color: ColorRGBA = snap.memoryPressure == .critical ? HistoryFoundry.rustBright
-                : (snap.memoryPressure == .warning ? HistoryFoundry.amber : HistoryFoundry.steamBright)
-            for (idx, pin) in anchors.leftPins.enumerated() where idx.isMultiple(of: 2) {
-                let start = Point2D(x: Float(pin.minX), y: Float(pin.midY))
-                out.flowPoint(at: start,
-                              travel: SIMD2(Float(pin.width), 0),
-                              rate: memRate,
-                              phase: Float(idx) * 0.13,
-                              color: color.opacity(0.75 * alphaScale),
-                              diameter: 1.4,
-                              trail: 0.18)
+        if !hasBattery, let power = anchors.packages[.battery], power.rect.width >= 52, snap.powerWatts > 0 {
+            // Wind the lower resistor around the existing outboard shaft. The pressure
+            // bellows behind it remain visible below the filament.
+            let c = Point2D(x: Float(power.rect.maxX) - 25, y: Float(power.rect.maxY) + 3.5)
+            let t = min(1, max(0, (snap.powerWatts - 15) / 80))
+            let filament = RGB(hex: 0xB7551C).toward(RGB(hex: 0xFFF2BD), by: t).rgba
+            for j in -5...5 {
+                let x = c.x + Float(j) * 2.4
+                out.line(from: .init(x: x - 1, y: c.y + 2.5), to: .init(x: x + 1, y: c.y - 2.5),
+                         color: F.copper.opacity(alpha), width: 1.35, glow: 0)
             }
+            out.line(from: .init(x: c.x - 15, y: c.y), to: .init(x: c.x + 15, y: c.y),
+                     color: filament.opacity(alpha * Float(0.45 + 0.55*t)), width: 1.25, glow: Float(t) * 1.6 * alpha)
         }
-        if snap.diskLoad > 0.35 || readings.diskThroughputActive {
-            let diskRate: Float = snap.reduced ? 0 : GPUMotionClock.quantize(rate: (0.7 + snap.diskLoad * 1.1) * paceScale)
-            for (idx, pin) in anchors.rightPins.enumerated() where idx.isMultiple(of: 2) {
-                let start = Point2D(x: Float(pin.maxX), y: Float(pin.midY))
-                out.flowPoint(at: start,
-                              travel: SIMD2(-Float(pin.width), 0),
-                              rate: diskRate,
-                              phase: Float(idx) * 0.17,
-                              color: HistoryFoundry.verdigrisBright.opacity(0.72 * alphaScale),
-                              diameter: 1.35,
-                              trail: 0.18)
-            }
+        guard let net = anchors.packages[.network], snap.networkLoad > 0.02 else { return }
+        let a = net.busTerminals[0], b = net.busTerminals[1]
+        for post in net.busTerminals {
+            ring(&out, post, 1.7, F.copper.opacity(alpha), 1.4)
         }
-
-        // 4C. Telegraph spark-gap ticks strictly between the NET package's copper binding posts.
-        if let net = anchors.packages[.network], snap.networkLoad > 0.05 {
-            let posts = net.busTerminals
-            guard posts.count >= 2 else { return }
-            let a = posts[0], b = posts[1]
-            let dx = b.x - a.x
-            let gapMid = Point2D(x: (a.x + b.x) / 2, y: a.y)
-            let intensity = min(1, snap.networkLoad)
-            // Small stationary brass contact studs.
-            for post in posts {
-                out.circle(Rect2D(x: post.x - 1.6, y: post.y - 1.6, width: 3.2, height: 3.2),
-                           fill: HistoryFoundry.copper.opacity(0.9 * alphaScale))
-            }
-            let rate: Float = snap.reduced ? 0 : GPUMotionClock.quantize(rate: (0.85 + intensity * 1.75) * paceScale)
-            out.flowPoint(at: Point2D(x: gapMid.x - dx * 0.35, y: gapMid.y),
-                          travel: SIMD2(dx * 0.7, 0),
-                          rate: rate,
-                          phase: 0.25,
-                          color: HistoryFoundry.steamBright.opacity(Float(0.55 + 0.40 * intensity) * alphaScale),
-                          diameter: 1.35 + Float(intensity) * 0.4,
-                          trail: 0.12)
-        }
-    }
-
-    // MARK: - Meshing Gear Pitch-Point Solver
-
-    private struct PitchContact {
-        let point: Point2D
-        let tangent: SIMD2<Float>
-        let wheelRadius: Float
-    }
-
-    private static func gearPitchPoints(in size: CGSize, limit: Int) -> [PitchContact] {
-        let s = Size2D(width: Float(size.width), height: Float(size.height))
-        let unit = HistoryGearTrain.unit(in: s)
-        let center = SIMD2<Float>(s.width / 2, s.height / 2)
-        let wheels = HistoryGearTrain.plan.wheels
-        let byID = Dictionary(uniqueKeysWithValues: wheels.map { ($0.id, $0) })
-        var contacts: [PitchContact] = []
-        contacts.reserveCapacity(min(limit, wheels.count))
-        for wheel in wheels {
-            guard let parentID = wheel.parent, let parent = byID[parentID] else { continue }
-            let delta = wheel.center - parent.center
-            let dist = simd_length(delta)
-            guard dist > 0.001 else { continue }
-            let dir = delta / dist
-            let pitch = center + unit * (parent.center + dir * Float(parent.teeth))
-            guard pitch.x > 6, pitch.x < s.width - 6, pitch.y > 6, pitch.y < s.height - 6 else { continue }
-            // Contact tangent follows the driver wheel's surface velocity vector at the pitch point.
-            let tangent = SIMD2<Float>(-dir.y, dir.x) * parent.direction
-            contacts.append(PitchContact(point: Point2D(x: pitch.x, y: pitch.y),
-                                         tangent: tangent,
-                                         wheelRadius: Float(parent.teeth) * unit))
-            if contacts.count >= limit { break }
-        }
-        return contacts
+        let intensity = Float(snap.networkLoad)
+        out.flowPoint(at: .init(x: (a.x + b.x)/2, y: a.y), travel: SIMD2((b.x - a.x) * 0.72, 0),
+                      rate: pace * (0.85 + intensity * 1.75), phase: 0.25,
+                      color: F.steamBright.opacity((0.55 + 0.4 * intensity) * alpha), diameter: 1.4, trail: 0.12)
     }
 }

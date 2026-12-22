@@ -78,6 +78,12 @@ extension SwiftalMainPanelView {
                         historyContent(plot, page: page)
                     }
                 }.frame(width: width, height: height, alignment: .top)
+                // Declared after the whole deck, in its own viewport `his.shutter.stage`: a closing slat
+                // covers every reading, drum and row below it. The shutter holds no hit target and no text.
+                if !state.hideSharedElements && !state.theme.options.lowPower {
+                    HistoryIrisShutter(size: Size2D(width: width, height: height),
+                                       contrast: state.theme.options.increaseContrast)
+                }
             }.frame(width: width, height: height))
         }
     }

@@ -48,7 +48,8 @@ struct HistoryNumericVisualLanguageTests {
         prior: Int,
         current: Int,
         reduced: Bool = false,
-        contrast: Bool = false
+        contrast: Bool = false,
+        scale: Float = 2
     ) throws -> RenderScene {
         let patched = try makeHistoryWindow(prior: prior, current: current)
         let display = HistoryDisplay(window: patched, pinned: 1, activity: PanelFixtures.historyActivity(patched))
@@ -66,7 +67,7 @@ struct HistoryNumericVisualLanguageTests {
                 }.frame(width: size.width, height: size.height)
             }.frame(width: size.width, height: size.height)
         }.frame(width: size.width, height: size.height)
-        return SwiftalEngine(root: root, viewport: size, scale: 2, clearColor: .clear).buildSceneSync()
+        return SwiftalEngine(root: root, viewport: size, scale: scale, clearColor: .clear).buildSceneSync()
     }
 
     @Test func decimalCarouselNeverSkipsRepeatsOrReversesPrintedLeaves() {
@@ -637,6 +638,301 @@ struct HistoryNumericVisualLanguageTests {
             HistoryNumericMemory.resolveFlap(id: keyTens, newDigit: 2, rowValue: 20, isTransfer: false)
         }
         #expect(reappeared.oldDigit == 2 && reappeared.newDigit == 2 && !reappeared.changed)
+    }
+
+    // MARK: - 3D mechanical assemblies (`docs/design/NUMERIC_PANEL_3D_MECHANICS.md`)
+
+    private struct Box {
+        var lo = SIMD2<Float>(repeating: .greatestFiniteMagnitude), hi = SIMD2<Float>(repeating: -.greatestFiniteMagnitude)
+        var isEmpty: Bool { lo.x > hi.x }
+        mutating func add(_ p: SIMD3<Float>) { lo = simd_min(lo, SIMD2(p.x, p.y)); hi = simd_max(hi, SIMD2(p.x, p.y)) }
+        func clipped(_ o: Box) -> Box { Box(lo: simd_max(lo, o.lo), hi: simd_min(hi, o.hi)) }
+        /// Strict interior overlap: an edge-on wall lying exactly on a boundary does not count.
+        func overlaps(_ o: Box, eps: Float = 0.02) -> Bool {
+            lo.x < o.hi.x - eps && hi.x > o.lo.x + eps && lo.y < o.hi.y - eps && hi.y > o.lo.y + eps
+        }
+    }
+
+    /// Triangles that sit in front of `frontZ`, face the orthographic camera with non-zero projected
+    /// area (edge-on well walls cover no pixel head-on), and whose XY bounds enter any printed area.
+    private func intrusions(_ mesh: Mesh3D, frontOf frontZ: Float, into areas: [Box]) -> Int {
+        stride(from: 0, to: mesh.indices.count, by: 3).filter { i in
+            let p = (0..<3).map { mesh.vertices[Int(mesh.indices[i + $0])].position }
+            let a = SIMD2(p[1].x - p[0].x, p[1].y - p[0].y), b = SIMD2(p[2].x - p[0].x, p[2].y - p[0].y)
+            guard abs(a.x * b.y - a.y * b.x) > 1e-4, p.contains(where: { $0.z > frontZ }) else { return false }
+            var box = Box()
+            p.forEach { box.add($0) }
+            return areas.contains { box.overlaps($0) }
+        }.count
+    }
+
+    private func assertLitSolid(_ mesh: Mesh3D, _ label: String) {
+        #expect(mesh.triangleCount > 0, "\(label) is empty")
+        #expect(mesh.vertices.allSatisfy { !$0.isUnlit }, "\(label) must never join an ink isolation pass")
+        #expect(mesh.vertices.allSatisfy { abs(simd_length($0.normal) - 1) < 0.001 }, "\(label) needs unit facet normals")
+    }
+
+    @Test func splitFlapBayAssemblyIsLitStaticAndClearOfEveryPrintedStroke() throws {
+        let samples = ["82.0%", "0  6  8  9", "−12.5°C", "↑12.3 MB/s", "↓0.01 KB/s", "10001 RPM", "1,024 GB",
+                       "100.00%", "09:07:30", "9 B", "1234567890123456789"]
+        for text in samples {
+            HistoryNumericMemory.reset()
+            // The fixture's `CPU` caption sits at `width − 54`; give the 19-digit row room to clear it.
+            let scene = buildCounterScene(text: text, size: Size2D(width: text.count > 12 ? 600 : 320, height: 120))
+            let cage = try #require(scene.meshes3D.first { $0.id == "his.fcage.record.0" }, "\(text)")
+            assertLitSolid(cage.mesh, "his.fcage \(text)")
+            #expect(cage.transform == .identity)
+            // Printed areas: every leaf-ink stroke on the static base faces, plus every legend/unit glyph.
+            var printed: [Box] = []
+            for base in scene.meshes3D where base.id.hasPrefix("his.fbase.record.0.") {
+                var box = Box()
+                for v in base.mesh.vertices where v.isUnlit && v.positionEmissive.w == 0
+                    && v.color == HistoryChassis.shadow.simd { box.add(v.position) }
+                if !box.isEmpty { printed.append(box) }
+            }
+            #expect(printed.count == text.filter { $0.isASCII && $0.isNumber }.count, "\(text)")
+            for run in scene.textRuns {
+                let width = min(run.frame.width, CoreTextMeasurer.shared.measure(run.text, font: run.font).width)
+                let start = run.alignment == .leading ? run.frame.x
+                    : run.alignment == .center ? run.frame.midX - width / 2 : run.frame.maxX - width
+                let half = run.font.size * 0.4
+                printed.append(Box(lo: SIMD2(start, run.frame.midY - half), hi: SIMD2(start + width, run.frame.midY + half)))
+            }
+            #expect(intrusions(cage.mesh, frontOf: 0, into: printed) == 0, "\(text): cage covers a printed stroke")
+            print("NUMERIC3D fcage '\(text)' triangles=\(cage.mesh.triangleCount) vertices=\(cage.mesh.vertices.count)")
+        }
+
+        // Static: no flight ever targets the cage, and Reduce Motion leaves it untouched.
+        HistoryNumericMemory.reset()
+        var drive = HistoryDrive()
+        let s0 = HistoryNumericMemory.$clockOverride.withValue(0) { buildCounterScene(text: "82.0%") }
+        _ = drive.advance(s0, at: 0)
+        let s1 = HistoryNumericMemory.$clockOverride.withValue(1) { buildCounterScene(text: "83.0%") }
+        _ = drive.advance(s1, at: 1)
+        let still = HistoryNumericMemory.$clockOverride.withValue(1.1) { buildCounterScene(text: "84.0%", reduced: true) }
+        _ = drive.advance(still, at: 1.1)
+        #expect(!drive.flights.keys.contains { $0.hasPrefix("his.fcage.") })
+        #expect(still.meshes3D.contains { $0.id == "his.fcage.record.0" })
+        #expect(Set(s1.meshes3D.map(\.id)).count == s1.meshes3D.count)
+    }
+
+    @Test func drumRegisterCageGenevaTrainAndFlangesStayClearOfTheSlits() throws {
+        func frontInk(_ scene: RenderScene) -> [Box] {
+            // Rest pose of every drum, clipped to its `±4.65pt` viewing slit (`apertureHalfH`):
+            // the ruler mask hides the near edges of the `±36°` neighbouring facets.
+            scene.meshes3D.filter { $0.id.hasPrefix("his.figure.") }.compactMap { drum in
+                let model = drum.modelMatrix()
+                let (lo, hi) = drum.mesh.bounds
+                let axle = model * SIMD4((lo + hi) * 0.5, 1)
+                let slit = Box(lo: SIMD2(-.greatestFiniteMagnitude, axle.y - 4.65),
+                               hi: SIMD2(.greatestFiniteMagnitude, axle.y + 4.65))
+                var box = Box()
+                for v in drum.mesh.vertices where v.isUnlit && v.emissive == 0 {
+                    let w = model * SIMD4(v.position, 1)
+                    if w.z > -2 { box.add(SIMD3(w.x, w.y, w.z)) }
+                }
+                let seen = box.clipped(slit)
+                return seen.isEmpty ? nil : seen
+            }
+        }
+        func check(_ scene: RenderScene, columns: Int, label: String, flat: Bool = false) throws {
+            #expect(scene.meshes3D.count { $0.id.hasPrefix("his.figure.") } == columns * 3, "\(label)")
+            let ink = frontInk(scene)
+            #expect(!ink.isEmpty)
+            let ids = flat ? ["his.regcage", "his.regtrain"] : ["his.regcage", "his.regflange", "his.regtrain"]
+            for id in ids {
+                let part = try #require(scene.meshes3D.first { $0.id == id }, "\(label) \(id)")
+                assertLitSolid(part.mesh, "\(label) \(id)")
+                #expect(intrusions(part.mesh, frontOf: -0.46, into: ink) == 0, "\(label): \(id) covers a drum numeral")
+                print("NUMERIC3D \(label) \(id) triangles=\(part.mesh.triangleCount) vertices=\(part.mesh.vertices.count)")
+            }
+            #expect(scene.meshes3D.contains { $0.id == "his.regflange" } == !flat)
+            #expect(Set(scene.meshes3D.map(\.id)).count == scene.meshes3D.count)
+        }
+
+        HistoryNumericMemory.reset()
+        try check(try buildRegisterScene(prior: 70, current: 79), columns: 3, label: "diff")
+        let flat = try HistoryRenderMode.$flat3D.withValue(true) { try buildRegisterScene(prior: 70, current: 80) }
+        try check(flat, columns: 3, label: "diff-flat3D", flat: true)
+
+        for (total, width) in [(Int64(23_114_001), Float(320)), (Int64.max, 320), (Int64.max, 380), (1_000_000_000, 380)] {
+            HistoryNumericMemory.reset()
+            let release = UpdateRelease(version: "1.2.3", bytes: total, digest: "")
+            var notice = UpdateNotice(phase: .downloading(51), release: release)
+            notice.receivedBytes = total / 100 * 51
+            let size = Size2D(width: width, height: 690)
+            let bank = HistoryFigureBank(notice: notice, size: size, language: .ko)
+            var camera = Camera3D.standard2D(viewport: size)
+            camera.orthographic = true
+            let root = Viewport3D(id: "his.exchange.ready", camera: camera, depthBuffer: .automatic) { bank }
+                .frame(width: size.width, height: size.height)
+            let scene = SwiftalEngine(root: root, viewport: size).buildSceneSync()
+            try check(scene, columns: max(9, String(total).count), label: "bytes-\(String(total).count)-\(Int(width))")
+        }
+
+        // The Geneva train carries no flight of its own; the existing `his.regcarry.*` levers still rock.
+        HistoryNumericMemory.reset()
+        var drive = HistoryDrive()
+        let r79 = try HistoryNumericMemory.$clockOverride.withValue(0) { try buildRegisterScene(prior: 70, current: 79) }
+        _ = drive.advance(r79, at: 0)
+        let r80 = try HistoryNumericMemory.$clockOverride.withValue(1) { try buildRegisterScene(prior: 70, current: 80) }
+        _ = drive.advance(r80, at: 1)
+        #expect(drive.flights["his.regcarry.2"] != nil)
+        #expect(!drive.flights.keys.contains { ["his.regcage", "his.regflange", "his.regtrain"].contains($0) })
+
+        if let dir = ProcessInfo.processInfo.environment["CYDECK_HIS_NUMERIC_3D_SHOTS"] {
+            let renderer = try MetalBackgroundRenderer()
+            func shot(_ scene: RenderScene, _ name: String) throws {
+                let image = try renderer.renderOffscreen(scene: scene, animationClock: 2)
+                let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+                try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
+            }
+            let size = Size2D(width: 320, height: 120)
+            let view = ZStack(alignment: .topLeading) {
+                Surface3D(id: "his.case.frame", transform: .identity) {
+                    HistoryReadout("record", size.width, size.height) { f, out in
+                        out.fitted("−12.5°C", Rect2D(x: 6, y: 6, width: 150, height: 48),
+                                   FontSpec(size: 34, weight: .bold), HistoryMechanism.ivory, alignment: .leading)
+                        out.fitted("↑12.3 MB/s", Rect2D(x: 6, y: 64, width: 210, height: 48),
+                                   FontSpec(size: 30, weight: .bold), HistoryMechanism.ivory, alignment: .leading)
+                    }
+                }.frame(width: size.width, height: size.height)
+            }.frame(width: size.width, height: size.height)
+            try shot(SwiftalEngine(root: view, viewport: size, scale: 4, clearColor: RGB(hex: 0x020307).rgba).buildSceneSync(),
+                     "counter")
+            try shot(r80, "register-diff")
+        }
+    }
+
+    /// Mid-roll the odometer slit shows at most two numerals, each a whole printed band on the front of the
+    /// cylinder, separated by printed gutter: every ink quad stays inside its own `36°` digit sector, and the
+    /// projected, slit-clipped extents of the visible numerals never touch (gap `≥ 1pt`) at `0.35` / `0.5` roll.
+    @Test func drumNumeralsNeverCollideMidRoll() throws {
+        let radius: Float = 14.8
+        let sector = Float.pi / 5
+        let glyph = HistoryFigureBank.glyphArc(radius) / (radius + 0.12)
+        #expect(HistoryFigureBank.drum(.zero, r: radius, width: 16, marked: false, sum: false).indices.count == 240)
+        for sum in [false, true] {
+            #expect(HistoryFigureBank.drum(.zero, r: radius, width: 16, marked: true, sum: sum).indices.count != 240)
+        }
+
+        for (prior, from, to) in [(58, 94, 95), (70, 79, 80), (58, 40, 49)] {
+            HistoryNumericMemory.reset()
+            var drive = HistoryDrive()
+            let before = try HistoryNumericMemory.$clockOverride.withValue(0) {
+                try buildRegisterScene(prior: prior, current: from)
+            }
+            _ = drive.advance(before, at: 0)
+            let after = try HistoryNumericMemory.$clockOverride.withValue(1) {
+                try buildRegisterScene(prior: prior, current: to)
+            }
+            _ = drive.advance(after, at: 1)
+            var rolled = 0
+            for drum in after.meshes3D where drum.id.hasPrefix("his.figure.") {
+                guard let flight = drive.flights[drum.id] else { continue }
+                let steps = abs(flight.to.rotationEuler.x - flight.from.rotationEuler.x) / sector
+                guard steps > 0.5 else { continue }
+                rolled += 1
+                let (lo, hi) = drum.mesh.bounds
+                let hub = (lo + hi) * 0.5
+                var sectors: [Int: [Int]] = [:]
+                for q in stride(from: 0, to: drum.mesh.indices.count, by: 6) {
+                    let corners = [0, 1, 2, 5].map { Int(drum.mesh.indices[q + $0]) }
+                    let ink = corners.allSatisfy {
+                        let v = drum.mesh.vertices[$0]
+                        return v.isUnlit && v.emissive == 0 && v.color == HistorySheet.ink.simd
+                    }
+                    guard ink else { continue }
+                    // Local angle `β` (vertex(t, …) puts digit `k`'s centre at `β = −k · π/5`).
+                    let angles = corners.map { i -> Float in
+                        let p = drum.mesh.vertices[i].position - hub
+                        return atan2(p.y, p.z)
+                    }
+                    let k = (Int((-angles[0] / sector).rounded()) % 10 + 10) % 10
+                    for a in angles {
+                        var off = a + Float(k) * sector
+                        off = atan2(sin(off), cos(off))
+                        #expect(abs(off) <= glyph + 0.01, "\(drum.id) digit \(k) ink leaves its sector")
+                    }
+                    sectors[k, default: []].append(contentsOf: corners)
+                }
+                #expect(sectors.count == 10, "\(drum.id) prints 10 numerals")
+
+                for phase: Float in [0.35, 0.5] {
+                    let model = drum.modelMatrix(flight.from.interpolated(to: flight.to, t: phase))
+                    let axle = model * SIMD4(hub, 1)
+                    var bands: [(lo: Float, hi: Float)] = []
+                    for (_, corners) in sectors {
+                        var lo = Float.greatestFiniteMagnitude, hi = -Float.greatestFiniteMagnitude
+                        for i in corners {
+                            let w = model * SIMD4(drum.mesh.vertices[i].position, 1)
+                            guard w.z > axle.z else { continue }
+                            let y = min(max(w.y, axle.y - 4.65), axle.y + 4.65)
+                            guard abs(w.y - axle.y) < 4.65 else { continue }
+                            lo = min(lo, y); hi = max(hi, y)
+                        }
+                        if lo < hi { bands.append((lo, hi)) }
+                    }
+                    bands.sort { $0.lo < $1.lo }
+                    #expect(bands.count <= 2, "\(drum.id) @\(phase): \(bands.count) numerals in one slit")
+                    for (a, b) in zip(bands, bands.dropFirst()) {
+                        #expect(b.lo - a.hi >= 1.0, "\(drum.id) @\(phase): numerals \(a) and \(b) collide")
+                    }
+                    if phase == 0.5 && abs(steps - 1) < 0.01 {
+                        #expect(bands.count == 2, "\(drum.id) @0.5: a one-step roll shows two part numerals")
+                    }
+                    print("NUMERIC3D midroll \(prior)/\(from)->\(to) \(drum.id) @\(phase) bands=\(bands.map { String(format: "%.2f…%.2f", $0.lo - axle.y, $0.hi - axle.y) })")
+                }
+            }
+            #expect(rolled >= 2)
+
+            if let dir = ProcessInfo.processInfo.environment["CYDECK_HIS_NUMERIC_3D_SHOTS"] {
+                let renderer = try MetalBackgroundRenderer()
+                func shot(_ scene: RenderScene, _ name: String) throws {
+                    let image = try renderer.renderOffscreen(scene: scene, animationClock: 0)
+                    let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+                    try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
+                }
+                let tag = "\(prior)-\(from)-\(to)"
+                let settled = try HistoryNumericMemory.$clockOverride.withValue(5) {
+                    try buildRegisterScene(prior: prior, current: from, scale: 3)
+                }
+                try shot(settled, "register-settled-\(prior)-\(from)")
+                for phase: Float in [0.35, 0.5] {
+                    var scene = try HistoryNumericMemory.$clockOverride.withValue(5) {
+                        try buildRegisterScene(prior: prior, current: to, scale: 3)
+                    }
+                    for i in scene.meshes3D.indices {
+                        if let flight = drive.flights[scene.meshes3D[i].id], scene.meshes3D[i].id.hasPrefix("his.figure.") {
+                            scene.meshes3D[i].transform = flight.from.interpolated(to: flight.to, t: phase)
+                        }
+                    }
+                    try shot(scene, "register-roll-\(tag)-\(Int(phase * 100))")
+                }
+                if prior == 58 && from == 94 {
+                    let size = Size2D(width: 200, height: 70)
+                    let box = Rect2D(x: 4, y: 8, width: 192, height: 56)
+                    let counter = HistoryCounter(id: "record", size: size, fixedIntegerSlots: 3) { out in
+                        HistoryFoundry.rivetedPlate(&out, box, bevel: HistoryFoundry.brassDark, rivetRadius: 1.3)
+                        out.emit(TextRun(text: "94.8%", frame: box.expanded(-6),
+                                         font: HistoryFoundry.instrumentFont(min(40, box.height * 0.72)),
+                                         color: HistoryFoundry.ivory, alignment: .center, lineLimit: 1))
+                    }
+                    var camera = Camera3D.standard2D(viewport: size)
+                    camera.orthographic = true
+                    let root = Viewport3D(id: "his.window.record", camera: camera, depthBuffer: .automatic) {
+                        ZStack(alignment: .topLeading) {
+                            Surface3D(id: "his.case.frame", transform: .identity) {
+                                counter.frame(width: size.width, height: size.height)
+                            }.frame(width: size.width, height: size.height)
+                        }.frame(width: size.width, height: size.height)
+                    }.frame(width: size.width, height: size.height)
+                    let scene = SwiftalEngine(root: root, viewport: size, scale: 3, clearColor: RGB(hex: 0x020307).rgba).buildSceneSync()
+                    #expect(scene.meshes3D.contains { $0.id == "his.fcage.record.0" })
+                    try shot(scene, "counter-94.8")
+                }
+            }
+        }
     }
 
     @Test func bourdonNeedleOvershootsSettlesAndJittersUnderHighLoad() throws {

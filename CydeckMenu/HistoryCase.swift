@@ -83,6 +83,39 @@ struct HistoryCase: SwiftalView {
                                     out.line(from: point(w - 14, y + braceDir * braceSpan), to: point(w - 14 - braceSpan, y),
                                              color: HistoryFoundry.brassDark.opacity(0.85), width: 1.5, glow: 0)
                                 }
+                                // Skeleton openwork tying the girders down into the 3D watchmaker vault:
+                                // cutaway curved bridge flanges, recessed jewel-bearing pillows and a spine
+                                // knee-brace. Strokes and small bosses only, never an opaque plate.
+                                for (tieX, dir) in [(Float(12), Float(1)), (w - 14, Float(-1))] {
+                                    let arcR = braceSpan + 7
+                                    let corner = SIMD2<Float>(tieX + dir * arcR, y + braceDir * arcR)
+                                    if corner.y > 26 && corner.y < h - 20 {
+                                        var prev = point(tieX, y + braceDir * arcR)
+                                        for k in 1...8 {
+                                            let t = Float(k) / 8 * (.pi / 2)
+                                            let next = point(corner.x - dir * cos(t) * arcR, corner.y - braceDir * sin(t) * arcR)
+                                            out.line(from: prev, to: next, color: HistoryFoundry.rivetShadow, width: 2.4, glow: 0)
+                                            out.line(from: prev, to: next, color: HistoryFoundry.brass.opacity(0.80), width: 0.9, glow: 0)
+                                            prev = next
+                                        }
+                                        // Lightening bore cut through the flange web.
+                                        let bore = point(tieX + dir * arcR * 0.36, y + braceDir * arcR * 0.36)
+                                        out.circle(Rect2D(x: bore.x - 1.9, y: bore.y - 1.9, width: 3.8, height: 3.8),
+                                                   fill: HistoryFoundry.brassDark.opacity(0.9), ringWidth: 0.8)
+                                    }
+                                    let pillowX = tieX + dir * (braceSpan + 5)
+                                    let pillow = Rect2D(x: f.x + pillowX - 3.4, y: f.y + y - 2.5, width: 6.8, height: 5.0)
+                                    out.chamferRect(pillow, cut: 1.3, fill: HistoryFoundry.rivetShadow,
+                                                    border: HistoryFoundry.brass.opacity(0.78), borderWidth: 0.7)
+                                    HistoryChassis.jewel(&out, point(pillowX, y), 1.8)
+                                }
+                                let spineBrace: Float = w < 344 ? 8 : 10
+                                if y + braceDir * spineBrace > 28 && y + braceDir * spineBrace < h - 22 {
+                                    out.line(from: point(x + 3, y + braceDir * spineBrace), to: point(x + 3 + spineBrace, y),
+                                             color: HistoryFoundry.rivetShadow, width: 2.6, glow: 0)
+                                    out.line(from: point(x + 3, y + braceDir * spineBrace), to: point(x + 3 + spineBrace, y),
+                                             color: HistoryFoundry.brass.opacity(0.85), width: 1.1, glow: 0)
+                                }
                                 let boss = Rect2D(x: f.x + axis - 5.2, y: f.y + y - 4.2, width: 8.4, height: 8.4)
                                 out.chamferRect(boss, cut: 1.8, fill: HistoryFoundry.castIron,
                                                 border: HistoryFoundry.brass.opacity(0.82), borderWidth: 0.9)

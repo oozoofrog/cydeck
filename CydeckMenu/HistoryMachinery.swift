@@ -391,6 +391,21 @@ struct HistoryMachinery: Sendable {
                 out.chamferRect(lug, cut: 1.4, fill: HistoryFoundry.sootCharcoal,
                                 border: HistoryFoundry.brass.opacity(contrast ? 0.45 : 0.72), borderWidth: 0.75)
                 HistoryFoundry.rivet(&out, at: Point2D(x: endX, y: y), radius: 1.4, cap: HistoryFoundry.copper)
+                // Recessed jewel-bearing pillow and a slim chamfered knee-brace dropping into the
+                // deeper watchmaker vault, riding the vertical edge shaft (no plate behind the run).
+                let inward: Float = endX == l ? 1 : -1
+                let drop = min(9, space * 0.24)
+                if drop >= 5 {
+                    let pillow = Rect2D(x: endX - 2.6, y: y + drop - 2.2, width: 5.2, height: 4.4)
+                    out.chamferRect(pillow, cut: 1.1, fill: HistoryFoundry.rivetShadow,
+                                    border: HistoryFoundry.brass.opacity(contrast ? 0.42 : 0.70), borderWidth: 0.6)
+                    HistoryChassis.jewel(&out, Point2D(x: endX, y: y + drop), 1.5)
+                    let braceA = Point2D(x: endX, y: y - drop)
+                    let braceB = Point2D(x: endX + inward * drop * 0.8, y: y - 4.4)
+                    out.line(from: braceA, to: braceB, color: HistoryFoundry.rivetShadow, width: 2.2, glow: 0)
+                    out.line(from: braceA, to: braceB,
+                             color: HistoryFoundry.brass.opacity(contrast ? 0.40 : 0.72), width: 0.8, glow: 0)
+                }
             }
             run(rows[i], l, r, y, min(1.92, space/29), strength, &out)
         }

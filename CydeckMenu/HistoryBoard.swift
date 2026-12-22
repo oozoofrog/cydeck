@@ -131,6 +131,7 @@ struct HistoryDeviceSurface: SwiftalView {
         var transform = geo.coreTransform(AnatomyChoreography(0), distance: distance)
         transform.translation.y -= lift
         let size = geo.size
+        let boardSize = CGSize(width: CGFloat(size.width), height: CGFloat(size.height))
         return Viewport3D(id: HistoryBoard.viewportID, camera: camera, depthBuffer: .automatic) {
             Surface3D(id: PanelSpatial.coreLayer, transform: transform) {
                 ZStack(alignment: .topLeading) {
@@ -151,17 +152,22 @@ struct HistoryDeviceSurface: SwiftalView {
                                      rest: scene.options.restPose, footprints: scene.historyFootprints(in: size),
                                      contrast: scene.options.increaseContrast,
                                      compact: targets == nil, instruments: scene.readings.instruments)
-                    // Draw grounded heat/friction/commutator VFX behind component faceplates so glowing
-                    // plumes and tangential gear sparks emerge cleanly around bezels without ever covering labels.
+                    // Only the openwork shows exhaust and pin traffic. Contact glints sit on the outer flanges.
                     Canvas(size: size) { f, out in
                         var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
-                        let boardSize = CGSize(width: CGFloat(size.width), height: CGFloat(size.height))
-                        HistoryPhysicalLoad.drawBoardLoad(&local, layout: scene.layout, size: boardSize,
-                                                          readings: scene.readings, strainScore: scene.strainScore,
-                                                          options: scene.options)
+                        HistoryPhysicalLoad.drawBoardCavityLoad(&local, layout: scene.layout, size: boardSize,
+                                                                readings: scene.readings, strainScore: scene.strainScore,
+                                                                options: scene.options)
                         out.emitTranslated(local, dx: f.x, dy: f.y)
                     }
                     HistoryParts(scene: scene, size: size)
+                    Canvas(size: size) { f, out in
+                        var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
+                        HistoryPhysicalLoad.drawBoardSurfaceLoad(&local, layout: scene.layout, size: boardSize,
+                                                                 readings: scene.readings, strainScore: scene.strainScore,
+                                                                 options: scene.options, rotors: scene.fanRotors)
+                        out.emitTranslated(local, dx: f.x, dy: f.y)
+                    }
                     if let targets { targets }
                 }.frame(width: size.width, height: size.height)
             }

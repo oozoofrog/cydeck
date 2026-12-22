@@ -17,6 +17,18 @@ enum HistoryDepthZ {
     static let shutter: Float = -4
 }
 
+/// Depth budget of the Deus Ex louver shutter (`HistoryIrisShutter`, viewport `his.shutter.stage`).
+/// `PanelSpatial.maxParallax` is not involved: the shutter's camera does not follow the pointer.
+enum HistoryIrisZ {
+    /// Trunnion axes, guide rails and rack lie on the focal plane, so the mounted rails stay pixel-locked.
+    static let trunnion: Float = 0
+    /// Clearance between a slat edge at its forward-most pose and the camera's near plane.
+    static let nearMargin: Float = 16
+    /// Far plane distance in slat reaches. All viewports share one depth attachment, and the deck's
+    /// orthographic windows land near depth `0.05`. This span keeps every shutter fragment below `0.0003`.
+    static let depthSpan: Float = 8192
+}
+
 /// The Main Panel uses recessed planes. Only the HIS internal board also has solid geometry.
 ///
 /// Every recessed plane is placed with a rest-pose compensation (`plane(...)`): at zero head shift it

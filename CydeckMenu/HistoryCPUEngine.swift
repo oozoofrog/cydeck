@@ -49,6 +49,7 @@ struct HistoryCPUEngine {
     let powerWatts: Double?
     let cpuLoadFraction: Double
     let heatFraction: Double
+    let contrast = HistoryRenderMode.increaseContrast
     let reduced: Bool
     let cutoff: Bool
     let mode, interval, live, pinnedLabel, peakLabel: String
@@ -73,7 +74,7 @@ struct HistoryCPUEngine {
         loads = [queue?.loadAverage1m, queue?.loadAverage5m, queue?.loadAverage15m]
         temperature = sample?.sensors?.cpuTempCelsius.flatMap { $0.isFinite ? $0 : nil }
         powerWatts = sample?.sensors?.systemWatts.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
-        let rawLoad = (cpu?.usagePercent ?? value ?? 0) / 100
+        let rawLoad = (cpu?.usagePercent ?? 0) / 100
         cpuLoadFraction = rawLoad.isFinite ? min(1, max(0, rawLoad)) : 0
         let sensorHeat = CutawayReadings.heatFraction(celsius: temperature, thermalState: sample?.thermalState)
         heatFraction = HistoryPhysicalLoad.effectiveHeat(sensorHeat: sensorHeat, load: cpuLoadFraction)
@@ -131,9 +132,9 @@ struct HistoryCPUEngine {
         let size = layout.size
         let y = layout.shaftY
         let width = (size.width - 30) / Float(banks.count)
-        let temper = HistoryPhysicalLoad.temperColor(heat: heatFraction)
-        let highLoad = cpuLoadFraction > 0.65
-        let wattSpike = (powerWatts ?? 0) >= 35 || cutoff
+        let temper = HistoryPhysicalLoad.temperColor(heat: heatFraction, highContrast: contrast)
+        let alpha: Float = contrast ? 0.55 : 1
+        let watts = Float(HistoryPhysicalLoad.powerFraction(powerWatts))
         let heat = heatFraction
         let load = cpuLoadFraction
         let isReduced = reduced
@@ -141,17 +142,17 @@ struct HistoryCPUEngine {
             Canvas(size: size) { f, out in
                 let axis = f.y + y
                 HistoryChassis.rod(&out, .init(x: f.x, y: axis), .init(x: f.maxX - 3, y: axis), gauge: 6)
-                if heat > 0.30 {
+                if heat > 0 {
                     out.stroke(.init(x: f.x + 12, y: axis), .init(x: f.maxX - 12, y: axis),
-                               temper.opacity(Float(0.28 + 0.42 * heat)), 2.2)
+                               temper.opacity(Float(0.28 + 0.42 * heat) * alpha), 2.2)
                 }
                 for x in [f.x + 8, f.maxX - 8] {
                     F.rivetedPlate(&out, .init(x: x - 5, y: axis - 15, width: 10, height: 30),
                                    fill: F.brassDark, doubleHairline: false)
-                    // Subtle copper commutator brush glow on high-wattage spikes at the journal housings.
-                    if wattSpike {
-                        out.disk(.init(x: x, y: axis), 6.2, F.copper.opacity(0.32))
-                        out.disk(.init(x: x, y: axis), 4.6, F.amber.opacity(cutoff ? 0.45 : 0.28))
+                    // Subtle copper commutator brush glow at the journal housings.
+                    if watts > 0 {
+                        out.disk(.init(x: x, y: axis), 6.2, F.copper.opacity(watts * 0.6 * alpha))
+                        out.disk(.init(x: x, y: axis), 4.6, F.amber.opacity(watts * 0.74 * alpha))
                     }
                     HistoryChassis.jewel(&out, .init(x: x, y: axis), 4)
                 }
@@ -161,13 +162,13 @@ struct HistoryCPUEngine {
                     out.chamferRect(box, cut: 3, fill: F.parchment, border: F.brass, borderWidth: 1)
                     let base = axis - 14.4
                     HistoryChassis.rod(&out, .init(x: box.x, y: base), .init(x: box.maxX, y: base), gauge: 1.6)
-                    if heat > 0.35 {
+                    if heat > 0 {
                         out.stroke(.init(x: box.x + 2, y: base), .init(x: box.maxX - 2, y: base),
-                                   temper.opacity(Float(0.35 + 0.45 * heat)), 1.0)
+                                   temper.opacity(Float(0.35 + 0.45 * heat) * alpha), 1.0)
                     }
-                    // Contact-tangent friction micro-sparks strictly along the cam rocker rail under high CPU load.
-                    if highLoad {
-                        let stress = min(1, (load - 0.65) / 0.35)
+                    // Contact-tangent friction micro-sparks strictly along the cam rocker rail.
+                    if load >= 0.25 {
+                        let stress = min(1, (load - 0.25) / 0.73)
                         let rate: Float = isReduced ? 0 : GPUMotionClock.quantize(rate: 0.95 + stress * 1.25)
                         for k in 0..<2 {
                             let sx = box.x + (k == 0 ? box.width * 0.28 : box.width * 0.72)
@@ -175,8 +176,8 @@ struct HistoryCPUEngine {
                                           travel: SIMD2(k == 0 ? -9 : 9, -2.5),
                                           rate: rate,
                                           phase: Float(i) * 0.4 + Float(k) * 0.5,
-                                          color: (stress > 0.5 ? F.amber : F.brassBright).opacity(Float(0.55 + 0.38 * stress)),
-                                          diameter: 1.35, trail: 0.16)
+                                          color: (stress > 0.5 ? F.amber : F.brassBright).opacity(Float(0.28 + 0.7 * stress) * alpha),
+                                          diameter: 1.1 + Float(stress) * 0.6, trail: 0.16)
                         }
                     }
                     let n = bank.columns(in: width)
@@ -214,7 +215,7 @@ struct HistoryCPUEngine {
             let n = bank.columns(in: width)
             let pitch = (width - 8) / Float(max(1, n))
             if !cams {
-                let temper = heatFraction > 0.35 ? HistoryPhysicalLoad.temperColor(heat: heatFraction) : nil
+                let temper = HistoryPhysicalLoad.temperColor(heat: heatFraction, highContrast: contrast)
                 mesh.millCylinder(x, x + width, y, 11, temper: temper)
                 for edge in [x, x + width - 4] {
                     mesh.millCylinder(edge, edge + 4, y, 12.8, collar: true, temper: temper)
@@ -503,6 +504,7 @@ struct HistoryLeadScrew: SwiftalView {
     var load: Float = 0
     var heat: Float = 0
     var reduced: Bool = false
+    private let contrast = HistoryRenderMode.increaseContrast
     var cursor: Float {
         HistorySheet.cursorY(index, height: height)
     }
@@ -514,7 +516,7 @@ struct HistoryLeadScrew: SwiftalView {
         let axis = HistorySheet.readingTop + HistoryCPUEngine.Layout.shaftY(HistorySheet.readingHeight(height))
         let effHeat = HistoryPhysicalLoad.effectiveHeat(sensorHeat: Double(heat), load: Double(load))
         let temper = HistoryPhysicalLoad.temperColor(heat: effHeat)
-        let sparking = load > 0.65
+        let alpha: Float = contrast ? 0.55 : 1
         return ZStack(alignment: .topLeading) {
             Scene3D(id: "his.mill.screw") { f in
                 HistoryMechanism.helicalWorm(origin: .init(x: f.midX, y: f.y + top), length: length,
@@ -528,18 +530,17 @@ struct HistoryLeadScrew: SwiftalView {
                     let drive = Point2D(x: f.midX, y: f.y + axis)
                     HistoryChassis.rod(&out, drive, .init(x: f.maxX, y: drive.y), gauge: 4)
                     let carriage = Rect2D(x: f.x + 0.8, y: f.y + cursor - 6, width: width - 1.6, height: 12)
-                    let borderColor = effHeat > 0.35 ? temper : F.castIron
-                    out.chamferRect(carriage, cut: 2, fill: F.brass, border: borderColor, borderWidth: 1)
+                    out.chamferRect(carriage, cut: 2, fill: F.brass, border: temper, borderWidth: 1)
                     out.stroke(.init(x: f.x, y: carriage.midY), .init(x: f.midX, y: carriage.midY), F.copper, 3)
-                    F.rivet(&out, at: .init(x: f.midX, y: carriage.midY), radius: 2, cap: effHeat > 0.55 ? temper : F.rustRed)
-                    if sparking {
-                        let stress = min(1, (load - 0.65) / 0.35)
+                    F.rivet(&out, at: .init(x: f.midX, y: carriage.midY), radius: 2, cap: temper)
+                    if load >= 0.25 {
+                        let stress = min(1, (load - 0.25) / 0.73)
                         let rate: Float = reduced ? 0 : GPUMotionClock.quantize(rate: Double(1.0 + stress * 1.1))
                         out.flowPoint(at: .init(x: f.midX, y: carriage.midY),
                                       travel: SIMD2(0, -8 - stress * 5),
                                       rate: rate, phase: 0.3,
-                                      color: F.amber.opacity(0.65 + 0.3 * stress),
-                                      diameter: 1.25, trail: 0.16)
+                                      color: F.amber.opacity((0.28 + 0.7 * stress) * alpha),
+                                      diameter: 1.1 + stress * 0.6, trail: 0.16)
                     }
                 }.frame(width: width, height: height)
             }.frame(width: width, height: height)

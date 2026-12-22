@@ -247,20 +247,28 @@ enum HistoryCouplingLayers {
 
 /// One-shot mechanical coupling impulses actuated across Deus Ex depth planes on transitions, touches, and surges.
 enum HistoryMechanicalImpulse: Equatable, Sendable {
-    /// Tactile click: alcove micro-tilt + rack kick + recoil settle.
+    /// Tactile click: rack/case stroke + louver rack tick + alcove and gallery detent recoil.
     case buttonPress(detentSign: Float = 1)
-    /// Sliding brass shutter sweep + gallery detent shift.
+    /// 12-slat louver cycle + sliding brass shutter sweep + gallery detent shift.
     case stratumSwitch(from: PanelStratum, to: PanelStratum)
-    /// Bevel-dial swing + twin bridge shutter glide.
+    /// 12-slat louver cycle + bevel-dial swing + twin bridge shutter glide.
     case settingsToggle(opening: Bool)
-    /// Press yoke clamping kick + relief pulse.
+    /// 12-slat louver cycle + press yoke clamping kick + relief pulse.
     case memoryToggle(opening: Bool)
-    /// Turret escapement pulse + alcove sympathetic tilt.
+    /// Turret escapement pulse + louver rack tick + alcove sympathetic tilt.
     case metricSelect(MetricID)
-    /// Lead-screw kick + ruby cursor pawl recoil.
+    /// Lead-screw kick + ruby cursor pawl recoil + louver rack tick.
     case timelineStep(deltaBins: Int, pinned: Bool)
-    /// Live value spike impulse propagating through gallery, alcoves, and shutter.
+    /// Live value change ticking the louver rack, gallery, alcoves, shutter and chassis rack.
     case valueSurge(metric: MetricID, delta: Double)
+
+    /// Screen transitions cycle the 12-slat louver shutter. Every other impulse only ticks its rack.
+    var isScreenTransition: Bool {
+        switch self {
+        case .stratumSwitch, .settingsToggle, .memoryToggle: true
+        default: false
+        }
+    }
 }
 
 /// A sensor refresh that leaves a stop unchanged must never restart a flight.
@@ -594,20 +602,25 @@ struct HistoryDrive: Sendable {
 
     // MARK: - Mechanical Coupling Impulse Bus
 
-    /// Emits spring-damped one-shot `SpatialTransition`s (`0.14s..0.34s`, `repeats: false`) for present
-    /// non-repeating Deus Ex layers without touching continuous `LoadPace` flights (`abyss`, `vault`, `rack`,
-    /// `press`, `yoke`, `aux`, `coupler`). Always preserves `declared.scale` so rigid machinery never stretches.
+    /// Emits one-shot `SpatialTransition`s (`0.09s..0.34s`, `repeats: false`) for present non-repeating
+    /// Deus Ex layers without touching continuous `LoadPace` flights (`abyss`, `vault`, `rack`, `press`, `yoke`,
+    /// `aux`, `coupler`). Always preserves `declared.scale` so rigid machinery never stretches.
+    ///
+    /// Screen transitions also cycle the louver shutter (`HistoryIrisShutter.bladeTransitions`). `continuing`
+    /// carries the shutter flights still in the air, so a second transition retargets them.
     func impulse(
         _ event: HistoryMechanicalImpulse,
         in scene: RenderScene?,
         reduced: Bool,
-        at now: Double = GPUMotionClock.now()
+        at now: Double = GPUMotionClock.now(),
+        continuing: [SpatialTransition] = []
     ) -> [SpatialTransition] {
         guard !reduced, let scene else { return [] }
         let layers = Dictionary(scene.spatialLayers.map { ($0.id, $0.declared) }, uniquingKeysWith: { first, _ in first })
         let caseID = scene.spatialLayers.first {
             $0.id == "his.case.live" || $0.id.hasPrefix("his.case.live.pace.") || $0.id == "his.case.still"
         }?.id
+        let ringID = HistoryIrisShutter.ringID
         var out: [SpatialTransition] = []
         func kick(
             _ id: String?,
@@ -641,58 +654,78 @@ struct HistoryDrive: Sendable {
                 timeline: GPUTimeline(startTime: now, duration: duration, curve: curve, repeats: false)
             ))
         }
+        /// Escapement tick of the louver rack (`his.iris.ring`): the mounted rack bars in both guide rails
+        /// jump `stroke` pt along the rails and settle back, with a warm brass glint.
+        func tick(_ stroke: Float, glint: Float, duration: Float) {
+            kick(ringID, dy: stroke, glint: glint, duration: duration)
+        }
+        /// The whole shutter: the rack slides, 12 slats close in a wave from the `direction` end and reopen.
+        func iris(_ direction: Float) {
+            out.append(contentsOf: HistoryIrisShutter.bladeTransitions(direction: direction, continuing: continuing,
+                                                                       in: scene, at: now))
+        }
         switch event {
         case .buttonPress(let rawSign):
             let sign: Float = rawSign < 0 ? -1 : 1
-            kick(HistoryCouplingLayers.alcoves, dy: sign * 1.4, rotZ: sign * 0.022, glint: 0.06, duration: 0.16)
-            kick(HistoryCouplingLayers.shutter, dy: sign * 1.8, duration: 0.14)
-            kick(caseID, dy: sign * 1.1, duration: 0.18)
+            kick(caseID, dy: sign * 4.2, duration: 0.20)
+            tick(sign * 3.2, glint: 0.14, duration: 0.18)
+            kick(HistoryCouplingLayers.shutter, dy: sign * 3.6, duration: 0.16)
+            kick(HistoryCouplingLayers.alcoves, dy: sign * 2.6, rotZ: sign * 0.022, glint: 0.08, duration: 0.18)
+            kick(HistoryCouplingLayers.gallery, dy: -sign * 2.2, rotZ: -sign * 0.012, duration: 0.22)
 
         case .stratumSwitch(let fromStratum, let toStratum):
             let dir: Float = toStratum.index >= fromStratum.index ? 1 : -1
-            kick(HistoryCouplingLayers.shutter, dx: dir * 20, dy: -dir * 4, rotZ: dir * 0.04, duration: 0.32, curve: .easeInOut)
-            kick(HistoryCouplingLayers.gallery, dx: -dir * 6, rotZ: dir * 0.028, duration: 0.28)
-            kick(HistoryCouplingLayers.alcoves, dy: dir * 2.5, rotZ: -dir * 0.024, glint: 0.07, duration: 0.24)
-            kick(caseID, dy: dir * 2.2, duration: 0.22)
+            iris(dir)
+            kick(HistoryCouplingLayers.shutter, dx: dir * 20, dy: -dir * 4, rotZ: dir * 0.04, duration: 0.34, curve: .easeInOut)
+            kick(HistoryCouplingLayers.gallery, dx: -dir * 8, rotZ: dir * 0.028, duration: 0.32)
+            kick(HistoryCouplingLayers.alcoves, dy: dir * 3.2, rotZ: -dir * 0.024, glint: 0.08, duration: 0.28)
+            kick(caseID, dy: dir * 4.6, duration: 0.30)
 
         case .settingsToggle(let opening):
             let sign: Float = opening ? 1 : -1
+            iris(sign)
             kick(HistoryCouplingLayers.shutter, dx: -sign * 8, dy: sign * 14, rotZ: sign * 0.045, duration: 0.34, curve: .easeInOut)
-            kick(HistoryCouplingLayers.gallery, rotZ: sign * 0.09, duration: 0.30, curve: .easeInOut)
-            kick(HistoryCouplingLayers.alcoves, dy: sign * 2.0, rotZ: -sign * 0.036, glint: 0.08, duration: 0.24)
-            kick(caseID, dy: sign * 1.6, duration: 0.20)
+            kick(HistoryCouplingLayers.gallery, rotZ: sign * 0.09, duration: 0.32, curve: .easeInOut)
+            kick(HistoryCouplingLayers.alcoves, dy: sign * 3.0, rotZ: -sign * 0.036, glint: 0.08, duration: 0.28)
+            kick(caseID, dy: sign * 4.2, duration: 0.30)
 
         case .memoryToggle(let opening):
             let sign: Float = opening ? 1 : -1
-            kick(HistoryCouplingLayers.shutter, dy: sign * 10, dz: sign * 1.5, duration: 0.26)
-            kick(HistoryCouplingLayers.gallery, dy: -sign * 4.5, rotZ: sign * 0.032, duration: 0.28)
-            kick(HistoryCouplingLayers.alcoves, rotZ: sign * 0.026, glint: 0.06, duration: 0.22)
-            kick(caseID, dy: sign * 2.4, duration: 0.20)
+            iris(sign)
+            kick(HistoryCouplingLayers.shutter, dy: sign * 10, dz: sign * 1.5, duration: 0.30)
+            kick(HistoryCouplingLayers.gallery, dy: -sign * 5.5, rotZ: sign * 0.032, duration: 0.32)
+            kick(HistoryCouplingLayers.alcoves, dy: sign * 2.4, rotZ: sign * 0.026, glint: 0.06, duration: 0.26)
+            kick(caseID, dy: sign * 5.0, duration: 0.30)
 
         case .metricSelect(let metric):
             let idx = Float(MetricID.allCases.firstIndex(of: metric) ?? 0)
             let sign: Float = idx.truncatingRemainder(dividingBy: 2) == 0 ? 1 : -1
             let angle = (idx - 2.5) * 0.014
-            kick(HistoryCouplingLayers.gallery, dx: sign * 2.5, rotZ: angle, duration: 0.22)
-            kick(HistoryCouplingLayers.alcoves, dy: -1.2, rotZ: sign * 0.032, glint: 0.08, duration: 0.20)
-            kick(HistoryCouplingLayers.shutter, dx: sign * 3.0, duration: 0.16)
-            kick(caseID, dy: sign * 0.9, duration: 0.16)
+            kick(caseID, dy: sign * 3.8, duration: 0.20)
+            tick(sign * 3.2, glint: 0.14, duration: 0.20)
+            kick(HistoryCouplingLayers.gallery, dx: sign * 3.5, rotZ: angle, duration: 0.24)
+            kick(HistoryCouplingLayers.alcoves, dy: -2.4, rotZ: sign * 0.032, glint: 0.08, duration: 0.22)
+            kick(HistoryCouplingLayers.shutter, dx: sign * 4.0, duration: 0.18)
 
         case .timelineStep(let deltaBins, let pinned):
             let sign: Float = deltaBins == 0 ? (pinned ? 1 : -1) : (deltaBins > 0 ? 1 : -1)
             let amp = min(1, max(0.35, Float(abs(deltaBins)) * 0.25))
-            kick(HistoryCouplingLayers.shutter, dy: sign * 3.5 * amp, rotZ: sign * 0.018 * amp, duration: 0.18)
-            kick(HistoryCouplingLayers.gallery, dy: -sign * 2.8 * amp, duration: 0.20)
-            kick(HistoryCouplingLayers.alcoves, rotZ: -sign * 0.020 * amp, glint: 0.05 * amp, duration: 0.16)
-            kick(caseID, dy: sign * 1.4 * amp, duration: 0.16)
+            kick(caseID, dy: sign * (3.5 + 1.5 * amp), duration: 0.18)
+            tick(sign * (2.2 + 1.4 * amp), glint: 0.12, duration: 0.16)
+            kick(HistoryCouplingLayers.shutter, dy: sign * (2.6 + 1.6 * amp), rotZ: sign * 0.018 * amp, duration: 0.18)
+            kick(HistoryCouplingLayers.gallery, dy: -sign * (2.0 + 1.4 * amp), duration: 0.20)
+            kick(HistoryCouplingLayers.alcoves, dy: sign * 1.6, rotZ: -sign * 0.020 * amp, glint: 0.05 + 0.03 * amp, duration: 0.16)
 
         case .valueSurge(_, let delta):
             let sign: Float = delta >= 0 ? 1 : -1
-            let norm = Float(min(1, max(0.18, abs(delta) / 25.0)))
-            kick(HistoryCouplingLayers.gallery, dy: -sign * 2.2 * norm, rotZ: sign * 0.035 * norm, duration: 0.26)
-            kick(HistoryCouplingLayers.alcoves, dx: sign * 1.5 * norm, rotZ: -sign * 0.028 * norm, glint: 0.09 * norm, duration: 0.22)
-            kick(HistoryCouplingLayers.shutter, dy: sign * 2.6 * norm, duration: 0.18)
-            kick(caseID, dy: -sign * 1.2 * norm, duration: 0.20)
+            // A `1.5 %p` change still moves every linkage by a readable stroke. `12 %p` saturates it.
+            let norm = Float(min(1, max(0.25, abs(delta) / 12.0)))
+            tick(sign * (1.2 + 1.8 * norm), glint: 0.08 + 0.06 * norm, duration: 0.22)
+            kick(HistoryCouplingLayers.gallery, dy: -sign * (1.2 + 1.6 * norm), rotZ: sign * 0.030 * norm, duration: 0.26)
+            kick(HistoryCouplingLayers.alcoves, dx: sign * (1.0 + 1.2 * norm), rotZ: -sign * 0.024 * norm,
+                 glint: 0.03 + 0.09 * norm, duration: 0.22)
+            kick(HistoryCouplingLayers.shutter, dy: sign * (1.4 + 1.8 * norm), duration: 0.18)
+            kick(caseID, dy: -sign * (1.2 + 2.4 * norm), duration: 0.22)
         }
         return out
     }

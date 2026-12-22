@@ -1125,7 +1125,11 @@ final class PanelHost {
         if shown && !orphanCardShown { animate(.orphanReveal, from: 0, to: 1) }
         orphanCardShown = shown
         if let surge = Self.detectValueSurge(from: previous, to: next) {
-            triggerHistoryImpulse(.valueSurge(metric: surge.metric, delta: surge.delta))
+            let now = GPUMotionClock.now()
+            if now - lastValueSurgeAt >= Self.valueSurgeCooldown {
+                lastValueSurgeAt = now
+                triggerHistoryImpulse(.valueSurge(metric: surge.metric, delta: surge.delta))
+            }
         }
         // Direction 3: escalation edges → rate-limited impact flash, EMP shockwave and tag decode.
         let worst = Self.worstFault(next.strain)
@@ -1415,12 +1419,30 @@ final class PanelHost {
 
     // MARK: - Deus Ex Mechanical Coupling Bus
 
+    /// Louver shutter flights of the last screen transition, and the clock time they land.
+    /// A second transition before that time continues from their pose.
+    private var irisFlights: [SpatialTransition] = []
+    private var irisLandsAt: Double = 0
+    private var lastValueSurgeAt: Double = -.infinity
+    /// Live readings arrive once a second. The cooldown only stops a burst of snapshots from stacking ticks.
+    private static let valueSurgeCooldown: Double = 0.35
+
     private func triggerHistoryImpulse(_ event: HistoryMechanicalImpulse) {
         guard appearance == .his, !lowPower, !theme.options.reduceMotion,
               let host = swiftalHostView else { return }
         let scene = host.engine.latestScene
-        let flights = historyDrive.withLock {
-            $0.impulse(event, in: scene, reduced: false, at: GPUMotionClock.now())
+        let now = GPUMotionClock.now()
+        let cycling = now < irisLandsAt
+        let continuing = cycling ? irisFlights : []
+        var flights = historyDrive.withLock {
+            $0.impulse(event, in: scene, reduced: false, at: now, continuing: continuing)
+        }
+        if event.isScreenTransition {
+            irisFlights = flights.filter { HistoryIrisShutter.owns($0.id) }
+            irisLandsAt = irisFlights.map { $0.timeline.startTime + Double($0.timeline.duration) }.max() ?? 0
+        } else if cycling {
+            // A rack tick would cut the stroke of a cycle still in the air.
+            flights.removeAll { HistoryIrisShutter.owns($0.id) }
         }
         for flight in flights {
             host.engine.playSpatialTransition(flight)
@@ -1429,6 +1451,14 @@ final class PanelHost {
 
     func triggerButtonDetent(_ sign: Float = 1) {
         triggerHistoryImpulse(.buttonPress(detentSign: sign))
+    }
+
+    /// Smallest change between two snapshots that ticks the coupled machinery.
+    private enum ValueSurge {
+        static let cpuPoints = 1.5
+        static let gpuPoints = 2.0
+        static let memoryPoints = 0.8
+        static let networkBytesPerSecond = 262_144.0
     }
 
     private static func detectValueSurge(from previous: PanelData, to next: PanelData) -> (metric: MetricID, delta: Double)? {
@@ -1440,22 +1470,20 @@ final class PanelHost {
             if best == nil || score > best!.score { best = (metric, delta, score) }
         }
         if old.isAvailable("cpu"), cur.isAvailable("cpu") {
-            consider(.cpu, delta: cur.cpu.usagePercent - old.cpu.usagePercent, threshold: 4)
+            consider(.cpu, delta: cur.cpu.usagePercent - old.cpu.usagePercent, threshold: ValueSurge.cpuPoints)
         }
         if old.isAvailable("gpu"), cur.isAvailable("gpu"), let og = old.gpu, let cg = cur.gpu {
-            consider(.gpu, delta: cg.usagePercent - og.usagePercent, threshold: 5)
+            consider(.gpu, delta: cg.usagePercent - og.usagePercent, threshold: ValueSurge.gpuPoints)
         }
         if old.isAvailable("memory"), cur.isAvailable("memory") {
-            consider(.memory, delta: cur.memory.usedPercent - old.memory.usedPercent, threshold: 2)
+            consider(.memory, delta: cur.memory.usedPercent - old.memory.usedPercent, threshold: ValueSurge.memoryPoints)
         }
         if old.isAvailable("network"), cur.isAvailable("network") {
             let oldNet = old.network.receivedBytesPerSecond + old.network.sentBytesPerSecond
             let curNet = cur.network.receivedBytesPerSecond + cur.network.sentBytesPerSecond
-            let netDelta = curNet - oldNet
-            let surgeFloor = max(1_048_576.0, oldNet * 0.25)
-            if abs(netDelta) >= surgeFloor {
-                consider(.network, delta: max(-25, min(25, netDelta / 262_144.0)), threshold: 4)
-            }
+            // `256 KB/s` reads as `1.5 %p`: the stroke grows with the change and saturates at `2 MB/s`.
+            let unit = ValueSurge.networkBytesPerSecond / ValueSurge.cpuPoints
+            consider(.network, delta: max(-25, min(25, (curNet - oldNet) / unit)), threshold: ValueSurge.cpuPoints)
         }
         if old.isAvailable("memoryPressure"), cur.isAvailable("memoryPressure"),
            old.memory.pressure != cur.memory.pressure {

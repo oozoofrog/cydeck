@@ -60,7 +60,7 @@ struct UpdatePreparationTests {
                 }
                 for check in UpdateInstaller.Check.allCases {
                     await inspect(check)
-                    if UserDefaults(suiteName: suite)?.string(forKey: "panelAppearance") == PanelAppearance.his.rawValue {
+                    if UserDefaults(suiteName: suite)?.string(forKey: "panelAppearance") == PanelAppearance.dem.rawValue {
                         #expect(subject.notice?.inspection == check)
                         #expect(subject.notice?.canInstall == false)
                     }
@@ -90,10 +90,10 @@ struct UpdatePreparationTests {
         }
     }
 
-    @Test func hisNeedsAnExplicitInstallButNeverWaitsForAlt() async throws {
+    @Test func demNeedsAnExplicitInstallButNeverWaitsForAlt() async throws {
         let f = try Fixture(animated: true)
         let defaults = try #require(UserDefaults(suiteName: f.suite))
-        defaults.set(PanelAppearance.his.rawValue, forKey: "panelAppearance")
+        defaults.set(PanelAppearance.dem.rawValue, forKey: "panelAppearance")
         let updates = try #require(f.subject)
         await updates.check(manual: true)
         let ready = try #require(updates.notice)
@@ -103,7 +103,7 @@ struct UpdatePreparationTests {
         updates.refreshAssembly()
         #expect(updates.notice?.assembling == true)
         #expect(updates.act(ready) == nil)
-        defaults.set(PanelAppearance.his.rawValue, forKey: "panelAppearance")
+        defaults.set(PanelAppearance.dem.rawValue, forKey: "panelAppearance")
         updates.refreshAssembly()
         let current = try #require(updates.notice)
         #expect(current.canInstall && f.commits == 0 && f.stages == 1)
@@ -280,17 +280,17 @@ struct UpdatePreparationTests {
             defaults.set(appearance.rawValue, forKey: "panelAppearance")
             let updates = try #require(f.subject)
             f.duringLookup = {
-                if appearance == .his {
+                if appearance == .dem {
                     #expect(updates.notice?.phase == .checking)
                     #expect(updates.notice?.signalAt == f.clock)
                     #expect(updates.notice?.canInstall == false)
                 } else { #expect(updates.notice == nil) }
             }
-            if appearance == .his { await updates.receiveReleaseHint("9.0.0") }
+            if appearance == .dem { await updates.receiveReleaseHint("9.0.0") }
             else { await updates.check() }
             let staged = try #require(updates.notice)
             #expect(staged.signalAt != nil)
-            #expect(staged.canInstall == (appearance == .his))
+            #expect(staged.canInstall == (appearance == .dem))
             #expect(f.commits == 0)
             await updates.shutdown()
         }

@@ -223,7 +223,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
         .frame(width: size.width, height: size.height)
         let coreContent = ZStack(alignment: .topLeading) {
             if !layout.onBoard { core }
-            // HIS packages and their focus / pointer targets share one projected surface.
+            // DEM packages and their focus / pointer targets share one projected surface.
             if layout.onBoard {
                 MetricID.allCases.compactMap { id -> AnySwiftalView? in
                     guard let metric = data.display(id) else { return nil }

@@ -98,7 +98,9 @@ import Testing
         let tokens = try loadTokens()
         let palette = try dict(tokens, "palette")
         let themes = try dict(tokens, "themes")
-        let cydeck = try dict(dict(themes, "cydeck"), "palette")
+        let cydeckTheme = try dict(themes, "cydeck")
+        #expect(try string(cydeckTheme, "appearanceKey") == PanelAppearance.cydeck.rawValue)
+        let cydeck = try dict(cydeckTheme, "palette")
 
         let inkCases: [(String, Theme.Ink)] = [
             ("ground", .ground), ("surface", .surface), ("cyan", .cyan), ("amber", .amber),
@@ -202,6 +204,7 @@ import Testing
     @Test func deusExFoundryAndSheetAliasesMatchSource() throws {
         let tokens = try loadTokens()
         let deus = try dict(dict(tokens, "themes"), "deusExMachina")
+        #expect(try string(deus, "appearanceKey") == PanelAppearance.dem.rawValue)
         let foundry = try dict(deus, "foundry")
         let archive = try dict(deus, "archive")
         let machinery = try dict(deus, "machinery")
@@ -273,7 +276,7 @@ import Testing
 
         let cases: [(String, LowPowerPalette)] = [
             ("cydeck", LowPowerPalette(.cydeck)),
-            ("deusExMachina", LowPowerPalette(.his)),
+            ("deusExMachina", LowPowerPalette(.dem)),
         ]
         for (key, p) in cases {
             let entry = try dict(lowPower, key)
@@ -418,5 +421,24 @@ import Testing
         expectFloat(try double(vfx, "empShockwaveSeconds"), matches: Theme.Motion.empShockwave, "vfx.empShockwaveSeconds")
         expectFloat(try double(vfx, "thermalBreathSeconds"), matches: Theme.Motion.thermalBreath, "vfx.thermalBreathSeconds")
         expectFloat(try double(vfx, "sandevistanMax"), matches: Double(CRTScreenEffect.sandevistanPeak), "vfx.sandevistanMax")
+    }
+
+    @Test func panelAppearanceMigratesLegacyHisIdentifier() throws {
+        #expect(PanelAppearance.dem.rawValue == "dem")
+
+        let suite = "cydeck.tests.dem-migration.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        defaults.set("his", forKey: "panelAppearance")
+        #expect(PanelAppearance.stored(in: defaults) == .dem)
+        #expect(defaults.string(forKey: "panelAppearance") == "dem")
+
+        let decodedLegacy = try JSONDecoder().decode(PanelAppearance.self, from: Data("\"his\"".utf8))
+        #expect(decodedLegacy == .dem)
+        let decodedDem = try JSONDecoder().decode(PanelAppearance.self, from: Data("\"dem\"".utf8))
+        #expect(decodedDem == .dem)
+        let encodedDem = String(data: try JSONEncoder().encode(PanelAppearance.dem), encoding: .utf8)
+        #expect(encodedDem == "\"dem\"")
     }
 }

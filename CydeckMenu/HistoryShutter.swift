@@ -16,7 +16,7 @@ struct HistoryShutter: SwiftalView {
                                scale: .one,
                                anchor: SIMD3(c.x / size.width, c.y / size.height, 0),
                                opacity: pose.stage == .inherit ? 0 : 1)
-        return Surface3D(id: "his.update.cam.mount", transform: ring) {
+        return Surface3D(id: "dem.update.cam.mount", transform: ring) {
             ZStack(alignment: .topLeading) {
                 ForEach(0..<7, id: \.self) { i in
                     leaf(i)
@@ -39,9 +39,9 @@ struct HistoryShutter: SwiftalView {
         let angle = pose.stage == .lock ? opening : max(1 - pose.stroke(0.26 + lag, 0.66 + lag), opening)
         let pivot = Transform3D(rotationEuler: SIMD3(0, -1.52 * angle, 0),
                                 anchor: SIMD3((c.x + pose.radius) / size.width, c.y / size.height, 0))
-        return Surface3D(id: "his.cam.seat.\(i)", transform: azimuth) {
-            Surface3D(id: "his.update.leaf.\(i).mount", transform: pivot) {
-                Scene3D(id: "his.cam.leaf.\(i)") { frame in
+        return Surface3D(id: "dem.cam.seat.\(i)", transform: azimuth) {
+            Surface3D(id: "dem.update.leaf.\(i).mount", transform: pivot) {
+                Scene3D(id: "dem.cam.leaf.\(i)") { frame in
                     Self.vane(center: SIMD2(c.x + frame.x, c.y + frame.y), radius: pose.radius,
                               halfSpan: (end - start) * 0.5, palette: palette, ribbed: i % 3 == 1)
                 }.frame(width: size.width, height: size.height)

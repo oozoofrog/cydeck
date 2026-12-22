@@ -6,7 +6,7 @@ import Swiftal
 import Testing
 @testable import CydeckMenu
 
-/// Mechanical and optical checks for the HIS numeric displays.
+/// Mechanical and optical checks for the DEM numeric displays.
 @MainActor
 struct HistoryNumericVisualLanguageTests {
 
@@ -19,7 +19,7 @@ struct HistoryNumericVisualLanguageTests {
     ) -> RenderScene {
         let view = HistoryRenderMode.$increaseContrast.withValue(contrast) {
             ZStack(alignment: .topLeading) {
-                Surface3D(id: reduced ? "his.case.still" : "his.case.frame", transform: .identity) {
+                Surface3D(id: reduced ? "dem.case.still" : "dem.case.frame", transform: .identity) {
                     HistoryReadout(counterID, size.width, size.height) { f, out in
                         out.fitted(text, Rect2D(x: 6, y: 24, width: f.width - 12, height: 48),
                                    FontSpec(size: 36, weight: .bold), HistoryMechanism.ivory, alignment: .leading)
@@ -60,9 +60,9 @@ struct HistoryNumericVisualLanguageTests {
         })
         var camera = Camera3D.standard2D(viewport: size)
         camera.orthographic = true
-        let root = Viewport3D(id: reduced ? "his.exchange.still" : "his.exchange.ready", camera: camera, depthBuffer: .automatic) {
+        let root = Viewport3D(id: reduced ? "dem.exchange.still" : "dem.exchange.ready", camera: camera, depthBuffer: .automatic) {
             ZStack(alignment: .topLeading) {
-                Surface3D(id: reduced ? "his.case.still" : "his.case.frame", transform: .identity) {
+                Surface3D(id: reduced ? "dem.case.still" : "dem.case.frame", transform: .identity) {
                     bank.padding(EdgeInsets(top: 10, leading: 11))
                 }.frame(width: size.width, height: size.height)
             }.frame(width: size.width, height: size.height)
@@ -104,20 +104,20 @@ struct HistoryNumericVisualLanguageTests {
         }
         _ = drive.advance(scene("9%", 0), at: 0)
         _ = drive.advance(scene("8%", 1), at: 1)
-        let final = "his.flap.update.0.3"
+        let final = "dem.flap.update.0.3"
         for i in 0..<8 {
-            let name = "his.fleaf.\(i).update.0.3"
-            let next = i == 7 ? final : "his.fleaf.\(i + 1).update.0.3"
-            let fall = try #require(drive.flights["his.fdrop." + next])
+            let name = "dem.fleaf.\(i).update.0.3"
+            let next = i == 7 ? final : "dem.fleaf.\(i + 1).update.0.3"
+            let fall = try #require(drive.flights["dem.fdrop." + next])
             let face = try #require(drive.flights[name])
             let covered = fall.timeline.startTime + Double(fall.timeline.duration)
             #expect(abs(face.timeline.startTime - covered) < 0.0001)
             #expect(face.from.opacity == 1 && face.to.opacity == 0)
         }
-        let recoil = try #require(drive.flights["his.fstop." + final])
+        let recoil = try #require(drive.flights["dem.fstop." + final])
         #expect(abs(recoil.timeline.startTime + Double(recoil.timeline.duration) - 1.425) < 0.0001)
         _ = drive.advance(scene("8%", 1.1, reduced: true), at: 1.1)
-        for flight in drive.flights.values where flight.id.hasPrefix("his.f") {
+        for flight in drive.flights.values where flight.id.hasPrefix("dem.f") {
             #expect(flight.timeline.duration == 0)
         }
     }
@@ -132,13 +132,13 @@ struct HistoryNumericVisualLanguageTests {
         }
         _ = drive.advance(scene("4%", 0), at: 0)
         _ = drive.advance(scene("5%", 1), at: 1)
-        let finalID = "his.flap.update.0.3"
-        let original = try #require(drive.flights["his.fdrop." + finalID])
+        let finalID = "dem.flap.update.0.3"
+        let original = try #require(drive.flights["dem.fdrop." + finalID])
         let interruption = 1.030
         let reversed = scene("4%", interruption)
-        #expect(reversed.meshes3D.filter { $0.id.hasPrefix("his.fleaf.") }.count == 9)
+        #expect(reversed.meshes3D.filter { $0.id.hasPrefix("dem.fleaf.") }.count == 9)
         _ = drive.advance(reversed, at: interruption)
-        let retained = try #require(drive.flights["his.fdrop.his.fleaf.0.update.0.3"])
+        let retained = try #require(drive.flights["dem.fdrop.dem.fleaf.0.update.0.3"])
         #expect(original.timeline == retained.timeline)
         #expect(original.transform(at: interruption) == retained.transform(at: interruption))
         let final = try #require(drive.flights[finalID])
@@ -146,9 +146,9 @@ struct HistoryNumericVisualLanguageTests {
         let landed = final.timeline.startTime + Double(final.timeline.duration)
         #expect(abs(landed - 1.510) < 0.0001)
         let redraw = scene("4%", 1.46)
-        #expect(redraw.meshes3D.filter { $0.id.hasPrefix("his.fleaf.") }.count == 9)
+        #expect(redraw.meshes3D.filter { $0.id.hasPrefix("dem.fleaf.") }.count == 9)
         #expect(drive.advance(redraw, at: 1.46).isEmpty)
-        #expect(!scene("4%", 1.52).meshes3D.contains { $0.id.hasPrefix("his.fleaf.") })
+        #expect(!scene("4%", 1.52).meshes3D.contains { $0.id.hasPrefix("dem.fleaf.") })
     }
 
     @Test func rapidTransferCoalescesPendingLeavesAndPreservesBothActiveStrokes() throws {
@@ -165,10 +165,10 @@ struct HistoryNumericVisualLanguageTests {
         _ = publish(8, 1)
         let active = drive.flights
         let reversal = publish(0, 1.052)
-        #expect(reversal.meshes3D.filter { $0.id.hasPrefix("his.fleaf.") }.count == 10)
+        #expect(reversal.meshes3D.filter { $0.id.hasPrefix("dem.fleaf.") }.count == 10)
         for index in 0...1 {
             for axis in ["fdrop", "faccel"] {
-                let id = "his.\(axis).his.fleaf.\(index).update.0.3"
+                let id = "dem.\(axis).dem.fleaf.\(index).update.0.3"
                 let before = try #require(active[id])
                 let after = try #require(drive.flights[id])
                 #expect(after.timeline == before.timeline)
@@ -179,8 +179,8 @@ struct HistoryNumericVisualLanguageTests {
             let now = 1.052 + Double(i) * 0.016
             let digit = (7 * i) % 10
             let scene = publish(digit, now)
-            #expect(scene.meshes3D.filter { $0.id.hasPrefix("his.fleaf.") }.count <= 10)
-            let final = try #require(drive.flights["his.flap.update.0.3"])
+            #expect(scene.meshes3D.filter { $0.id.hasPrefix("dem.fleaf.") }.count <= 10)
+            let final = try #require(drive.flights["dem.flap.update.0.3"])
             #expect(abs(final.to.rotationEuler.x + Float(digit) * .pi / 5) < 0.0001)
             #expect(final.timeline.startTime + Double(final.timeline.duration) < now + 0.511)
         }
@@ -195,7 +195,7 @@ struct HistoryNumericVisualLanguageTests {
             }
             _ = drive.advance(scene, at: time)
         }
-        let leaf = try #require(drive.flights["his.flap.update.0.3"])
+        let leaf = try #require(drive.flights["dem.flap.update.0.3"])
         #expect(leaf.timeline.duration == 0)
         #expect(abs(leaf.to.rotationEuler.x + .pi) < 0.0001)
     }
@@ -225,10 +225,10 @@ struct HistoryNumericVisualLanguageTests {
 
         let s1 = HistoryNumericMemory.$clockOverride.withValue(1.0) { buildCounterScene(text: "83.0%") }
         _ = drive.advance(s1, at: 1.0)
-        let onesID = "his.flap.record.0.3" // Units wheel, independent of suffix length.
-        let drop = try #require(drive.flights["his.fdrop." + onesID])
-        let accel = try #require(drive.flights["his.faccel." + onesID])
-        let stop = try #require(drive.flights["his.fstop." + onesID])
+        let onesID = "dem.flap.record.0.3" // Units wheel, independent of suffix length.
+        let drop = try #require(drive.flights["dem.fdrop." + onesID])
+        let accel = try #require(drive.flights["dem.faccel." + onesID])
+        let stop = try #require(drive.flights["dem.fstop." + onesID])
         let leaf = try #require(drive.flights[onesID])
         let targetX = leaf.to.rotationEuler.x
 
@@ -268,15 +268,15 @@ struct HistoryNumericVisualLanguageTests {
         let timing = HistoryNumericPhysics.FlapTiming(count: 6, profile: surge)
         for place in [3, 4] {
             let suffix = "record.0.\(place)"
-            let extras = high.meshes3D.filter { $0.id.hasPrefix("his.fleaf.") && $0.id.hasSuffix(suffix) }
+            let extras = high.meshes3D.filter { $0.id.hasPrefix("dem.fleaf.") && $0.id.hasSuffix(suffix) }
             #expect(extras.count == 5)
             for i in 0...5 {
-                let id = i < 5 ? "his.fleaf.\(i)." + suffix : "his.flap." + suffix
-                let fall = try #require(surgeDrive.flights["his.fdrop." + id])
+                let id = i < 5 ? "dem.fleaf.\(i)." + suffix : "dem.flap." + suffix
+                let fall = try #require(surgeDrive.flights["dem.fdrop." + id])
                 #expect(abs(fall.timeline.startTime - 1 - Double(timing.release(i))) < 0.0001)
                 #expect(abs(fall.timeline.duration - timing.leafDuration * HistoryNumericPhysics.flapDropFraction) < 0.0001)
             }
-            let finalLeaf = try #require(surgeDrive.flights["his.flap." + suffix])
+            let finalLeaf = try #require(surgeDrive.flights["dem.flap." + suffix])
             let landed = finalLeaf.timeline.startTime + Double(finalLeaf.timeline.duration)
             #expect(abs(landed - 1 - Double(timing.duration)) < 0.0001)
         }
@@ -291,7 +291,7 @@ struct HistoryNumericVisualLanguageTests {
         _ = flapDrive.advance(hi, at: 0)
         let lo = HistoryNumericMemory.$clockOverride.withValue(1.0) { buildCounterScene(text: "23%") }
         _ = flapDrive.advance(lo, at: 1.0)
-        let dropDown = try #require(flapDrive.flights["his.fdrop.his.flap.record.0.3"])
+        let dropDown = try #require(flapDrive.flights["dem.fdrop.dem.flap.record.0.3"])
         #expect(dropDown.from.rotationEuler.x > 0 && dropDown.to.rotationEuler.x == 0)
 
         // 2. Drums obey mathematical sign (`2 → 8` turns forward `+6` steps = `-6π/5`, NEVER backward `-4`!).
@@ -308,14 +308,14 @@ struct HistoryNumericVisualLanguageTests {
         let r80 = try HistoryNumericMemory.$clockOverride.withValue(1.0) { try buildRegisterScene(prior: 70, current: 80) }
         _ = drumDrive.advance(r80, at: 1.0)
         // Row 2 is `current` (`79 → 80`, col 2 = ones, col 1 = tens, col 0 = hundreds).
-        let ones = try #require(drumDrive.flights["his.figure.2.2"])
-        let tens = try #require(drumDrive.flights["his.figure.2.1"])
+        let ones = try #require(drumDrive.flights["dem.figure.2.2"])
+        let tens = try #require(drumDrive.flights["dem.figure.2.1"])
         let expectedCarryDelay = Double(HistoryNumericPhysics.profile(magnitude: 1).duration) * 0.75
         #expect(abs(ones.timeline.startTime - 1.0) < 0.0001)
         #expect(abs((tens.timeline.startTime - ones.timeline.startTime) - expectedCarryDelay) < 0.001)
         // Verify Geneva detent snap-back overshoot (`~1.8°`) on ones drum at `82%`.
-        let kick = try #require(drumDrive.flights["his.regkick.2.2"])
-        let detent = try #require(drumDrive.flights["his.regdetent.2.2"])
+        let kick = try #require(drumDrive.flights["dem.regkick.2.2"])
+        let detent = try #require(drumDrive.flights["dem.regdetent.2.2"])
         let sweepEnd = ones.timeline.startTime + Double(ones.timeline.duration)
         let detentOffsetAtEnd = kick.transform(at: sweepEnd).rotationEuler.x + detent.transform(at: sweepEnd).rotationEuler.x
         #expect(abs(detentOffsetAtEnd + HistoryNumericPhysics.profile(magnitude: 1).drumDetentRadians) < 0.002)
@@ -328,7 +328,7 @@ struct HistoryNumericVisualLanguageTests {
         _ = signDrive.advance(r12, at: 0)
         let r18 = try HistoryNumericMemory.$clockOverride.withValue(1.0) { try buildRegisterScene(prior: 10, current: 18) }
         _ = signDrive.advance(r18, at: 1.0)
-        let onesFwd = try #require(signDrive.flights["his.figure.2.2"])
+        let onesFwd = try #require(signDrive.flights["dem.figure.2.2"])
         let deltaX = onesFwd.to.rotationEuler.x - onesFwd.from.rotationEuler.x
         #expect(abs(deltaX - (-6 * Float.pi / 5)) < 0.001)
     }
@@ -362,12 +362,12 @@ struct HistoryNumericVisualLanguageTests {
         let s1 = HistoryNumericMemory.$clockOverride.withValue(1.0) { buildCounterScene(text: "83.0%") }
         _ = drive.advance(s1, at: 1.0)
 
-        let fbot = try #require(drive.flights["his.fbot.record.0.3"])
+        let fbot = try #require(drive.flights["dem.fbot.record.0.3"])
         #expect(fbot.from.opacity == 1 && fbot.to.opacity == 0)
         #expect(fbot.timeline.startTime > 1.08)
 
-        let shdIn = try #require(drive.flights["his.fshdin.record.0.3"])
-        let shdOut = try #require(drive.flights["his.fshd.record.0.3"])
+        let shdIn = try #require(drive.flights["dem.fshdin.record.0.3"])
+        let shdOut = try #require(drive.flights["dem.fshd.record.0.3"])
         #expect(shdIn.from.scale.y < 0.1 && shdIn.to.scale.y == 1.0 && shdIn.to.opacity > 0.5)
         #expect(shdOut.from.opacity == 1 && shdOut.to.opacity == 0)
 
@@ -380,19 +380,19 @@ struct HistoryNumericVisualLanguageTests {
             HistoryRenderMode.$increaseContrast.withValue(true) { buildCounterScene(text: "83.0%", contrast: true) }
         }
         HistoryRenderMode.$increaseContrast.withValue(true) { _ = hcDrive.advance(hc1, at: 1.0) }
-        let hcShd = try #require(hcDrive.flights["his.fshdin.record.0.3"])
+        let hcShd = try #require(hcDrive.flights["dem.fshdin.record.0.3"])
         #expect(hcShd.to.opacity <= 0.25)
 
         // Brass detent pawl kick (`14°` lift during drop, click back to `0°` on landing).
-        let pawlUp = try #require(drive.flights["his.fpawlup.record.0"])
-        let pawlDown = try #require(drive.flights["his.fpawl.record.0"])
+        let pawlUp = try #require(drive.flights["dem.fpawlup.record.0"])
+        let pawlDown = try #require(drive.flights["dem.fpawl.record.0"])
         let pawlMid = pawlUp.transform(at: 1.05).rotationEuler.z + pawlDown.transform(at: 1.05).rotationEuler.z
         #expect(abs(pawlMid - HistoryNumericPhysics.pawlLiftRadians) < 0.01)
         let pawlEnd = pawlUp.transform(at: 1.20).rotationEuler.z + pawlDown.transform(at: 1.20).rotationEuler.z
         #expect(abs(pawlEnd) < 0.001)
 
         // Adjacent inline spindle torque pulse (`+0.42 rad` forward surge around X).
-        let pulse = try #require(drive.flights.values.first { $0.id.hasPrefix("his.spindlepulse.his.spindle.record.") })
+        let pulse = try #require(drive.flights.values.first { $0.id.hasPrefix("dem.spindlepulse.dem.spindle.record.") })
         #expect(abs((pulse.to.rotationEuler.x - pulse.from.rotationEuler.x) - HistoryNumericPhysics.profile(magnitude: 1).spindlePulseRadians) < 0.001)
 
         // 3. Drum detent pawl kick (`~14°`) + Rocking red carry lever (`~18°`) on `79 → 80` carry!
@@ -402,12 +402,12 @@ struct HistoryNumericVisualLanguageTests {
         _ = regDrive.advance(r79, at: 0)
         let r80 = try HistoryNumericMemory.$clockOverride.withValue(1.0) { try buildRegisterScene(prior: 70, current: 80) }
         _ = regDrive.advance(r80, at: 1.0)
-        let regPawlUp = try #require(regDrive.flights["his.regpawlup.2"])
-        let regPawlDown = try #require(regDrive.flights["his.regpawl.2"])
+        let regPawlUp = try #require(regDrive.flights["dem.regpawlup.2"])
+        let regPawlDown = try #require(regDrive.flights["dem.regpawl.2"])
         #expect(abs((regPawlUp.transform(at: 1.04).rotationEuler.z + regPawlDown.transform(at: 1.04).rotationEuler.z)
                     - HistoryNumericPhysics.pawlLiftRadians) < 0.01)
-        let carryUp = try #require(regDrive.flights["his.regcarryup.2"])
-        let carryDown = try #require(regDrive.flights["his.regcarry.2"])
+        let carryUp = try #require(regDrive.flights["dem.regcarryup.2"])
+        let carryDown = try #require(regDrive.flights["dem.regcarry.2"])
         let strikeT = 1.0 + Double(HistoryNumericPhysics.profile(magnitude: 1).duration) * 0.75
         let carryPeak = abs(carryUp.transform(at: strikeT + 0.008).rotationEuler.z
                             + carryDown.transform(at: strikeT + 0.008).rotationEuler.z)
@@ -435,9 +435,9 @@ struct HistoryNumericVisualLanguageTests {
     }
 
     /// Optional zoomed-in close-up Metal movie + storyboard demonstrating all 5 v1.0 numeric physics
-    /// grammars in real-time and 0.20× ultra-slow-motion (`CYDECK_HIS_NUMERIC_MOVIE`).
+    /// grammars in real-time and 0.20× ultra-slow-motion (`CYDECK_DEM_NUMERIC_MOVIE`).
     @Test func renderNumericPhysicsMovie() throws {
-        guard let path = ProcessInfo.processInfo.environment["CYDECK_HIS_NUMERIC_MOVIE"] else { return }
+        guard let path = ProcessInfo.processInfo.environment["CYDECK_DEM_NUMERIC_MOVIE"] else { return }
         let renderer = try MetalBackgroundRenderer()
         let bg = RGB(hex: 0x020307).rgba
         let stageSize = Size2D(width: 268, height: 180)
@@ -452,9 +452,9 @@ struct HistoryNumericVisualLanguageTests {
             }
             var cam = Camera3D.standard2D(viewport: stageSize)
             cam.orthographic = true
-            let root = Viewport3D(id: "his.exchange.ready", camera: cam, depthBuffer: .automatic) {
+            let root = Viewport3D(id: "dem.exchange.ready", camera: cam, depthBuffer: .automatic) {
                 ZStack(alignment: .topLeading) {
-                    Surface3D(id: "his.case.frame", transform: .identity) {
+                    Surface3D(id: "dem.case.frame", transform: .identity) {
                         ZStack(alignment: .topLeading) {
                             HistoryCounter(id: "record", size: stageSize, exposed: true) { out in
                                 out.fitted(text, Rect2D(x: 8, y: 18, width: 146, height: 52),
@@ -551,7 +551,7 @@ struct HistoryNumericVisualLanguageTests {
         }
 
         // Export 6-frame close-up inspection keyframes for `79.0% → 80.0%` (Geneva carry) and `23.0% → 89.0%` (6-leaf cascade).
-        if let cmpDir = ProcessInfo.processInfo.environment["CYDECK_HIS_NUMERIC_COMPARE"] {
+        if let cmpDir = ProcessInfo.processInfo.environment["CYDECK_DEM_NUMERIC_COMPARE"] {
             let cases: [(String, Int, Int, String, Int, Int, String, [Double])] = [
                 ("carry79_80", 70, 79, "79.0%", 70, 80, "80.0%", [0.000, 0.048, 0.072, 0.098, 0.145, 0.230]),
                 ("surge23_89", 20, 23, "23.0%", 20, 89, "89.0%", [0.000, 0.045, 0.095, 0.155, 0.205, 0.275]),
@@ -601,8 +601,8 @@ struct HistoryNumericVisualLanguageTests {
 
     @Test func unitAndPrecisionBoundariesDoNotInflateMagnitudeAndPruneGhostSlots() {
         HistoryNumericMemory.reset()
-        let keyOnes = "his.flap.net.0.3"
-        let keyTens = "his.flap.net.0.4"
+        let keyOnes = "dem.flap.net.0.3"
+        let keyTens = "dem.flap.net.0.4"
 
         // Crossing unit boundary (`KB/s` -> `MB/s`) clamps magnitude to `2` (.medium) rather than raw `990 - 10`.
         _ = HistoryNumericMemory.$clockOverride.withValue(0) {
@@ -679,12 +679,12 @@ struct HistoryNumericVisualLanguageTests {
             HistoryNumericMemory.reset()
             // The fixture's `CPU` caption sits at `width − 54`; give the 19-digit row room to clear it.
             let scene = buildCounterScene(text: text, size: Size2D(width: text.count > 12 ? 600 : 320, height: 120))
-            let cage = try #require(scene.meshes3D.first { $0.id == "his.fcage.record.0" }, "\(text)")
-            assertLitSolid(cage.mesh, "his.fcage \(text)")
+            let cage = try #require(scene.meshes3D.first { $0.id == "dem.fcage.record.0" }, "\(text)")
+            assertLitSolid(cage.mesh, "dem.fcage \(text)")
             #expect(cage.transform == .identity)
             // Printed areas: every leaf-ink stroke on the static base faces, plus every legend/unit glyph.
             var printed: [Box] = []
-            for base in scene.meshes3D where base.id.hasPrefix("his.fbase.record.0.") {
+            for base in scene.meshes3D where base.id.hasPrefix("dem.fbase.record.0.") {
                 var box = Box()
                 for v in base.mesh.vertices where v.isUnlit && v.positionEmissive.w == 0
                     && v.color == HistoryChassis.shadow.simd { box.add(v.position) }
@@ -711,8 +711,8 @@ struct HistoryNumericVisualLanguageTests {
         _ = drive.advance(s1, at: 1)
         let still = HistoryNumericMemory.$clockOverride.withValue(1.1) { buildCounterScene(text: "84.0%", reduced: true) }
         _ = drive.advance(still, at: 1.1)
-        #expect(!drive.flights.keys.contains { $0.hasPrefix("his.fcage.") })
-        #expect(still.meshes3D.contains { $0.id == "his.fcage.record.0" })
+        #expect(!drive.flights.keys.contains { $0.hasPrefix("dem.fcage.") })
+        #expect(still.meshes3D.contains { $0.id == "dem.fcage.record.0" })
         #expect(Set(s1.meshes3D.map(\.id)).count == s1.meshes3D.count)
     }
 
@@ -720,7 +720,7 @@ struct HistoryNumericVisualLanguageTests {
         func frontInk(_ scene: RenderScene) -> [Box] {
             // Rest pose of every drum, clipped to its `±4.65pt` viewing slit (`apertureHalfH`):
             // the ruler mask hides the near edges of the `±36°` neighbouring facets.
-            scene.meshes3D.filter { $0.id.hasPrefix("his.figure.") }.compactMap { drum in
+            scene.meshes3D.filter { $0.id.hasPrefix("dem.figure.") }.compactMap { drum in
                 let model = drum.modelMatrix()
                 let (lo, hi) = drum.mesh.bounds
                 let axle = model * SIMD4((lo + hi) * 0.5, 1)
@@ -736,17 +736,17 @@ struct HistoryNumericVisualLanguageTests {
             }
         }
         func check(_ scene: RenderScene, columns: Int, label: String, flat: Bool = false) throws {
-            #expect(scene.meshes3D.count { $0.id.hasPrefix("his.figure.") } == columns * 3, "\(label)")
+            #expect(scene.meshes3D.count { $0.id.hasPrefix("dem.figure.") } == columns * 3, "\(label)")
             let ink = frontInk(scene)
             #expect(!ink.isEmpty)
-            let ids = flat ? ["his.regcage", "his.regtrain"] : ["his.regcage", "his.regflange", "his.regtrain"]
+            let ids = flat ? ["dem.regcage", "dem.regtrain"] : ["dem.regcage", "dem.regflange", "dem.regtrain"]
             for id in ids {
                 let part = try #require(scene.meshes3D.first { $0.id == id }, "\(label) \(id)")
                 assertLitSolid(part.mesh, "\(label) \(id)")
                 #expect(intrusions(part.mesh, frontOf: -0.46, into: ink) == 0, "\(label): \(id) covers a drum numeral")
                 print("NUMERIC3D \(label) \(id) triangles=\(part.mesh.triangleCount) vertices=\(part.mesh.vertices.count)")
             }
-            #expect(scene.meshes3D.contains { $0.id == "his.regflange" } == !flat)
+            #expect(scene.meshes3D.contains { $0.id == "dem.regflange" } == !flat)
             #expect(Set(scene.meshes3D.map(\.id)).count == scene.meshes3D.count)
         }
 
@@ -764,23 +764,23 @@ struct HistoryNumericVisualLanguageTests {
             let bank = HistoryFigureBank(notice: notice, size: size, language: .ko)
             var camera = Camera3D.standard2D(viewport: size)
             camera.orthographic = true
-            let root = Viewport3D(id: "his.exchange.ready", camera: camera, depthBuffer: .automatic) { bank }
+            let root = Viewport3D(id: "dem.exchange.ready", camera: camera, depthBuffer: .automatic) { bank }
                 .frame(width: size.width, height: size.height)
             let scene = SwiftalEngine(root: root, viewport: size).buildSceneSync()
             try check(scene, columns: max(9, String(total).count), label: "bytes-\(String(total).count)-\(Int(width))")
         }
 
-        // The Geneva train carries no flight of its own; the existing `his.regcarry.*` levers still rock.
+        // The Geneva train carries no flight of its own; the existing `dem.regcarry.*` levers still rock.
         HistoryNumericMemory.reset()
         var drive = HistoryDrive()
         let r79 = try HistoryNumericMemory.$clockOverride.withValue(0) { try buildRegisterScene(prior: 70, current: 79) }
         _ = drive.advance(r79, at: 0)
         let r80 = try HistoryNumericMemory.$clockOverride.withValue(1) { try buildRegisterScene(prior: 70, current: 80) }
         _ = drive.advance(r80, at: 1)
-        #expect(drive.flights["his.regcarry.2"] != nil)
-        #expect(!drive.flights.keys.contains { ["his.regcage", "his.regflange", "his.regtrain"].contains($0) })
+        #expect(drive.flights["dem.regcarry.2"] != nil)
+        #expect(!drive.flights.keys.contains { ["dem.regcage", "dem.regflange", "dem.regtrain"].contains($0) })
 
-        if let dir = ProcessInfo.processInfo.environment["CYDECK_HIS_NUMERIC_3D_SHOTS"] {
+        if let dir = ProcessInfo.processInfo.environment["CYDECK_DEM_NUMERIC_3D_SHOTS"] {
             let renderer = try MetalBackgroundRenderer()
             func shot(_ scene: RenderScene, _ name: String) throws {
                 let image = try renderer.renderOffscreen(scene: scene, animationClock: 2)
@@ -789,7 +789,7 @@ struct HistoryNumericVisualLanguageTests {
             }
             let size = Size2D(width: 320, height: 120)
             let view = ZStack(alignment: .topLeading) {
-                Surface3D(id: "his.case.frame", transform: .identity) {
+                Surface3D(id: "dem.case.frame", transform: .identity) {
                     HistoryReadout("record", size.width, size.height) { f, out in
                         out.fitted("−12.5°C", Rect2D(x: 6, y: 6, width: 150, height: 48),
                                    FontSpec(size: 34, weight: .bold), HistoryMechanism.ivory, alignment: .leading)
@@ -828,7 +828,7 @@ struct HistoryNumericVisualLanguageTests {
             }
             _ = drive.advance(after, at: 1)
             var rolled = 0
-            for drum in after.meshes3D where drum.id.hasPrefix("his.figure.") {
+            for drum in after.meshes3D where drum.id.hasPrefix("dem.figure.") {
                 guard let flight = drive.flights[drum.id] else { continue }
                 let steps = abs(flight.to.rotationEuler.x - flight.from.rotationEuler.x) / sector
                 guard steps > 0.5 else { continue }
@@ -886,7 +886,7 @@ struct HistoryNumericVisualLanguageTests {
             }
             #expect(rolled >= 2)
 
-            if let dir = ProcessInfo.processInfo.environment["CYDECK_HIS_NUMERIC_3D_SHOTS"] {
+            if let dir = ProcessInfo.processInfo.environment["CYDECK_DEM_NUMERIC_3D_SHOTS"] {
                 let renderer = try MetalBackgroundRenderer()
                 func shot(_ scene: RenderScene, _ name: String) throws {
                     let image = try renderer.renderOffscreen(scene: scene, animationClock: 0)
@@ -903,7 +903,7 @@ struct HistoryNumericVisualLanguageTests {
                         try buildRegisterScene(prior: prior, current: to, scale: 3)
                     }
                     for i in scene.meshes3D.indices {
-                        if let flight = drive.flights[scene.meshes3D[i].id], scene.meshes3D[i].id.hasPrefix("his.figure.") {
+                        if let flight = drive.flights[scene.meshes3D[i].id], scene.meshes3D[i].id.hasPrefix("dem.figure.") {
                             scene.meshes3D[i].transform = flight.from.interpolated(to: flight.to, t: phase)
                         }
                     }
@@ -920,15 +920,15 @@ struct HistoryNumericVisualLanguageTests {
                     }
                     var camera = Camera3D.standard2D(viewport: size)
                     camera.orthographic = true
-                    let root = Viewport3D(id: "his.window.record", camera: camera, depthBuffer: .automatic) {
+                    let root = Viewport3D(id: "dem.window.record", camera: camera, depthBuffer: .automatic) {
                         ZStack(alignment: .topLeading) {
-                            Surface3D(id: "his.case.frame", transform: .identity) {
+                            Surface3D(id: "dem.case.frame", transform: .identity) {
                                 counter.frame(width: size.width, height: size.height)
                             }.frame(width: size.width, height: size.height)
                         }.frame(width: size.width, height: size.height)
                     }.frame(width: size.width, height: size.height)
                     let scene = SwiftalEngine(root: root, viewport: size, scale: 3, clearColor: RGB(hex: 0x020307).rgba).buildSceneSync()
-                    #expect(scene.meshes3D.contains { $0.id == "his.fcage.record.0" })
+                    #expect(scene.meshes3D.contains { $0.id == "dem.fcage.record.0" })
                     try shot(scene, "counter-94.8")
                 }
             }
@@ -938,7 +938,7 @@ struct HistoryNumericVisualLanguageTests {
     @Test func bourdonNeedleOvershootsSettlesAndJittersUnderHighLoad() throws {
         func boardScene(cpu: Double, reduced: Bool = false) throws -> RenderScene {
             var screen = try PanelFixtures.screen()
-            screen.panelAppearance = .his
+            screen.panelAppearance = .dem
             screen.sample?.cpu.usagePercent = cpu
             let options = DisplayOptions(reduceMotion: reduced)
             let presentation = OverlayPresentation(screen: screen, agentActiveRecently: false,
@@ -958,7 +958,7 @@ struct HistoryNumericVisualLanguageTests {
 
         let high = try boardScene(cpu: 85)
         _ = drive.advance(high, at: 1.0)
-        let needle = try #require(drive.flights.values.first { $0.id.hasPrefix("his.bourdon.cpu") && !$0.id.hasSuffix(".settle") })
+        let needle = try #require(drive.flights.values.first { $0.id.hasPrefix("dem.bourdon.cpu") && !$0.id.hasSuffix(".settle") })
         let settle = try #require(drive.flights[needle.id + ".settle"])
         #expect(needle.id.hasSuffix(".hot"))
         #expect(needle.to.rotationEuler.z > needle.from.rotationEuler.z)

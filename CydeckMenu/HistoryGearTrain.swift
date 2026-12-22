@@ -32,7 +32,7 @@ struct HistoryGearTrain: SwiftalView {
             self.zOffset = zOffset
         }
 
-        func meshing(_ name: String, teeth n: Int, along angle: Float, prefix: String = "his.train.",
+        func meshing(_ name: String, teeth n: Int, along angle: Float, prefix: String = "dem.train.",
                      style: HistoryWheelStyle = .spoked(count: 6),
                      palette: HistoryMetalPalette? = nil, zOffset: Float = 0) -> Self {
             let axis = SIMD2(cos(angle), sin(angle))
@@ -100,7 +100,7 @@ struct HistoryGearTrain: SwiftalView {
         inputs.speed = options.still ? 0 : LoadPace.rate(level: options.historyPace)
         var machinery = HistoryMachinery(.board, inputs, contrast: options.increaseContrast)
         machinery.powered = options.loops
-        return Surface3D(id: "his.xf.rim", transform: Transform3D(translation: SIMD3(0, 0, -52), interactive: false)) {
+        return Surface3D(id: "dem.xf.rim", transform: Transform3D(translation: SIMD3(0, 0, -52), interactive: false)) {
             machinery.mounted(size: size)
         }.frame(width: size.width, height: size.height)
     }
@@ -110,7 +110,7 @@ struct HistoryGearTrain: SwiftalView {
         let c = Point2D(x: size.width / 2, y: size.height / 2)
         let plate = Transform3D(translation: SIMD3(0, 0, -43))
         return ZStack(alignment: .topLeading) {
-            Surface3D(id: scoped(HistoryPace.id("his.train.", reduced: reduced, pace: pace, live: "shafts")),
+            Surface3D(id: scoped(HistoryPace.id("dem.train.", reduced: reduced, pace: pace, live: "shafts")),
                       transform: Transform3D(translation: SIMD3(0, 0, -52))) {
                 Canvas(size: size) { frame, out in
                     if includesRim {

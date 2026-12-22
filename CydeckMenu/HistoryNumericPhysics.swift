@@ -4,7 +4,7 @@ import Swiftal
 
 /// Physical kinematics, constant-gravity split-flap release cadence, horizontal-axis
 /// odometer Geneva carry causality, damped Bourdon needle springs, and digit-transition
-/// memory for Cydeck's Heavy Industrial Steampunk (`his`) theme.
+/// memory for Cydeck's Heavy Industrial Steampunk (`dem`) theme.
 enum HistoryNumericPhysics {
     /// Drive-motor cadence profile derived from `|Δ|` of the enclosing numeric reading.
     /// Individual split-flap leaves obey constant gravity (`constantFlapRecoilRadians` &
@@ -273,7 +273,7 @@ enum HistoryNumericMemory {
     /// Prunes disappeared leading slots on `(counterID, row)` so a vanished leading digit
     /// (e.g. `10% → 9%`) never leaks a stale memory entry when that place reappears later (`9% → 20%`).
     static func pruneDisappearedFlaps(counterID: String, row: Int, activeKeys: Set<String>) {
-        let prefix = "his.flap.\(counterID).\(row)."
+        let prefix = "dem.flap.\(counterID).\(row)."
         store.withLock { state in
             state.flaps = state.flaps.filter { key, _ in
                 !key.hasPrefix(prefix) || activeKeys.contains(key)

@@ -201,7 +201,7 @@ struct HistoryWorksPlan: Sendable, Equatable {
     let shuttleOffset: SIMD2<Float>
 
     static let defaultSeed: UInt64 = {
-        if let raw = ProcessInfo.processInfo.environment["CYDECK_HIS_SEED"],
+        if let raw = ProcessInfo.processInfo.environment["CYDECK_DEM_SEED"],
            let parsed = UInt64(raw) {
             return parsed
         }
@@ -221,7 +221,7 @@ struct HistoryWorksPlan: Sendable, Equatable {
 
         let driveStyle = Self.pickStyle(&rng, teeth: 36, avoiding: nil, allowCompound: false)
         let drive = HistoryGearTrain.Wheel(
-            id: "his.train.drive", teeth: 36, direction: 1,
+            id: "dem.train.drive", teeth: 36, direction: 1,
             center: .zero, phase: rng.float(in: 0...(2 * .pi / 36)), parent: nil,
             style: driveStyle, palette: .brass, zOffset: 0
         )
@@ -389,7 +389,7 @@ struct HistoryWorksPlan: Sendable, Equatable {
                 usedHosts.insert(host.id)
                 let palette = Self.pickPalette(&rng, avoiding: host.palette, direction: -host.direction)
                 aux.append(HistoryBoardMechanism(
-                    id: "his.aux.piston.\(placedPistons)",
+                    id: "dem.aux.piston.\(placedPistons)",
                     kind: .piston(hostID: host.id, hostTeeth: host.teeth, direction: host.direction,
                                   origin: host.center, angle: phi, crank: crank, rodLength: rodLength,
                                   palette: palette)
@@ -409,7 +409,7 @@ struct HistoryWorksPlan: Sendable, Equatable {
             let satTeeth = rng.int(in: 8...11)
             let palette = Self.pickPalette(&rng, avoiding: host.palette, direction: -host.direction)
             aux.append(HistoryBoardMechanism(
-                id: "his.aux.planet.\(i)",
+                id: "dem.aux.planet.\(i)",
                 kind: .planetary(hostID: host.id, hostTeeth: host.teeth, direction: host.direction,
                                  origin: host.center, orbitRadius: orbit, arms: arms,
                                  satelliteTeeth: satTeeth, palette: palette)
@@ -426,7 +426,7 @@ struct HistoryWorksPlan: Sendable, Equatable {
             let screws = rng.pick([6, 8, 10])
             let palette = Self.pickPalette(&rng, avoiding: host.palette, direction: host.direction)
             aux.append(HistoryBoardMechanism(
-                id: "his.aux.balance.\(i)",
+                id: "dem.aux.balance.\(i)",
                 kind: .balanceRing(hostID: host.id, hostTeeth: host.teeth, direction: host.direction,
                                    origin: host.center, radius: radius, screws: screws, palette: palette)
             ))
@@ -450,7 +450,7 @@ struct HistoryWorksPlan: Sendable, Equatable {
             let palette = rng.pick(HistoryMetalPalette.allCases)
             let teeth = rng.pick([10, 12, 14])
             aux.append(HistoryBoardMechanism(
-                id: "his.aux.worm.\(wormIndex)",
+                id: "dem.aux.worm.\(wormIndex)",
                 kind: .worm(start: start, length: length, vertical: vertical,
                             turns: max(3, Int(length / 7)), teeth: teeth,
                             direction: rng.bool() ? 1 : -1, palette: palette)
@@ -588,7 +588,7 @@ struct HistoryWorksPlan: Sendable, Equatable {
                     let idlerTeeth = rng.pick([11, 13, 15])
                     let idlerStyle = Self.pickStyle(&rng, teeth: idlerTeeth, avoiding: style.familyTag)
                     let idlerPalette = Self.pickPalette(&rng, avoiding: palette, direction: -1)
-                    attachment = .idler(id: "his.case.aux.\(i)", teeth: idlerTeeth,
+                    attachment = .idler(id: "dem.case.aux.\(i)", teeth: idlerTeeth,
                                         angle: rng.float(in: -0.45...0.45), style: idlerStyle, palette: idlerPalette)
                 } else {
                     attachment = .rod(length: width * rng.float(in: 0.22...0.34), angle: rng.float(in: -0.09...0.09))
@@ -605,13 +605,13 @@ struct HistoryWorksPlan: Sendable, Equatable {
                     let idlerTeeth = rng.pick([10, 11, 12, 13])
                     let idlerStyle = Self.pickStyle(&rng, teeth: idlerTeeth, avoiding: style.familyTag)
                     let idlerPalette = Self.pickPalette(&rng, avoiding: palette, direction: -1)
-                    attachment = .idler(id: "his.case.aux.\(i)", teeth: idlerTeeth,
+                    attachment = .idler(id: "dem.case.aux.\(i)", teeth: idlerTeeth,
                                         angle: rng.float(in: -0.35...0.35), style: idlerStyle, palette: idlerPalette)
                     idlerCount += 1
                 } else if openVertical && roll < 0.48 && yokeCount < 2 {
                     // Point along the vertical gutter outside boardZone so text is never crossed.
                     let yokeAngle: Float = boardZone ? rng.float(in: -0.18...0.18) : (rng.bool() ? .pi * 0.46 : -.pi * 0.46)
-                    attachment = .yoke(prefix: "his.case.yoke.\(i).", angle: yokeAngle,
+                    attachment = .yoke(prefix: "dem.case.yoke.\(i).", angle: yokeAngle,
                                        crank: rng.float(in: 2.4...3.2), rodLength: rng.float(in: 11...15),
                                        palette: Self.pickPalette(&rng, avoiding: palette, direction: -1))
                     yokeCount += 1
@@ -621,7 +621,7 @@ struct HistoryWorksPlan: Sendable, Equatable {
                     attachment = .rod(length: rng.float(in: 8...13), angle: rng.float(in: -0.22...0.22))
                 }
             }
-            result.append(HistoryRackStation(index: i, id: "his.case.pin.0.\(i)", y: y,
+            result.append(HistoryRackStation(index: i, id: "dem.case.pin.0.\(i)", y: y,
                                              teeth: teeth, style: style, palette: palette, attachment: attachment))
         }
         return result

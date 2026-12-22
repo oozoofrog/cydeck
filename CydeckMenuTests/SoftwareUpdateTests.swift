@@ -315,15 +315,15 @@ struct SoftwareUpdateTests {
                 func check(_ engine: SwiftalEngine) throws {
                     requests.value = []
                     let scene = engine.buildSceneSync()
-                    if appearance == .his {
+                    if appearance == .dem {
                         #expect(scene.particleAttraction == nil)
                         #expect(!scene.meshes3D.contains { $0.id == UpdateRelief.meshID })
                         #expect(!scene.spatialLayers.contains { $0.id == "update.cube" || $0.id == "update.glow" })
                         #expect(!scene.accessibilityNodes.contains { ($0.help ?? $0.label ?? "").contains(L10n.text("update.cubeHint")) })
-                        #expect(scene.meshes3D.contains { $0.id == "his.update.cpu" && !$0.mesh.isEmpty })
+                        #expect(scene.meshes3D.contains { $0.id == "dem.update.cpu" && !$0.mesh.isEmpty })
                         #expect(scene.hitRegions.count == (phase == .ready ? 1 : 0))
                         if phase == .ready {
-                            #expect(scene.meshes3D.contains { $0.id == "his.update.brass" && !$0.mesh.isEmpty })
+                            #expect(scene.meshes3D.contains { $0.id == "dem.update.brass" && !$0.mesh.isEmpty })
                             let action = try #require(scene.accessibilityNodes.first { $0.identifier == "update.install" })
                             #expect(action.label == L10n.text("update.installAction"))
                             #expect(action.help == notice.versionLine)

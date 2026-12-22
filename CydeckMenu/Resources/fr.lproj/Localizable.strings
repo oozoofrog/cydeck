@@ -220,6 +220,7 @@
 "sensor.power" = "Puissance";
 "settings.corner" = "Coin du HUD";
 "settings.crt" = "Mode CRT";
+"settings.zoneLabels" = "Étiquettes de zones (débogage)";
 "settings.hud" = "HUD superposé";
 "settings.login" = "Lancer au démarrage";
 "settings.behavior" = "Comportement de l’app";

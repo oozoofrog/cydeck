@@ -34,7 +34,7 @@ struct CutawayReadings: Equatable {
     init(_ screen: ScreenSnapshot, strain: SystemStrain, options: DisplayOptions,
          metrics: [MetricID: MetricDisplay]? = nil) {
         let sample = screen.sample
-        instruments = screen.panelAppearance == .his ? HistoryInstruments(screen) : HistoryInstruments()
+        instruments = screen.panelAppearance == .dem ? HistoryInstruments(screen) : HistoryInstruments()
         let sensors = sample?.sensors
         var readings = metrics ?? sample.map(PanelData.readings) ?? [:]
         hasBattery = sample?.battery != nil
@@ -244,7 +244,7 @@ struct OverlayPresentation: Equatable {
         appearance = screen.panelAppearance
         isLowPower = options.lowPower
         let board = screen.sample == nil ? inheritedBoard : nil
-        historyBoard = appearance == .his ? board ?? HistoryBoard(screen.sample) : nil
+        historyBoard = appearance == .dem ? board ?? HistoryBoard(screen.sample) : nil
         historyMetric = metric
         boardWidth = HistorySheet.boardWidth(Float(panelWidth - 2 * S.panelInset))
         let strain = SystemStrain(screen.sample)

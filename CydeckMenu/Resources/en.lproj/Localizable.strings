@@ -220,6 +220,7 @@
 "sensor.power" = "Power";
 "settings.corner" = "HUD Corner";
 "settings.crt" = "CRT Mode";
+"settings.zoneLabels" = "Debug Zone Labels";
 "settings.hud" = "Overlay HUD";
 "settings.login" = "Launch at Login";
 "settings.behavior" = "App behavior";

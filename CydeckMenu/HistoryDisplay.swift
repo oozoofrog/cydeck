@@ -32,15 +32,45 @@ struct HistoryScan: Equatable, Sendable {
 }
 
 enum PanelAppearance: String, Codable, CaseIterable, Sendable {
-    case cydeck, his
+    case cydeck, dem
 
     var usesAltUpdates: Bool { self == .cydeck }
 
-    static func stored(in defaults: UserDefaults) -> Self {
-        Self(rawValue: defaults.string(forKey: "panelAppearance") ?? "") ?? .cydeck
+    init?(persistedValue: String) {
+        switch persistedValue {
+        case "cydeck": self = .cydeck
+        case "dem", "his": self = .dem
+        default: return nil
+        }
     }
 
-    var title: String { self == .his ? "Deus Ex Machina" : "CYDECK" }
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        guard let value = Self(persistedValue: raw) else {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Unknown PanelAppearance '\(raw)'"
+            )
+        }
+        self = value
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    static func stored(in defaults: UserDefaults) -> Self {
+        let raw = defaults.string(forKey: "panelAppearance") ?? ""
+        if raw == "his" {
+            defaults.set(Self.dem.rawValue, forKey: "panelAppearance")
+            return .dem
+        }
+        return Self(persistedValue: raw) ?? .cydeck
+    }
+
+    var title: String { self == .dem ? "Deus Ex Machina" : "CYDECK" }
 }
 
 enum HistoryAction: Sendable {

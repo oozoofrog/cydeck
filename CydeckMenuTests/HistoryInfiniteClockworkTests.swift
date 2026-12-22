@@ -9,7 +9,7 @@ import Testing
 @MainActor @Suite(.serialized) struct HistoryInfiniteClockworkTests {
     private static func overheatScreen() throws -> ScreenSnapshot {
         var screen = try PanelFixtures.cyberpsychosisScreen()
-        screen.panelAppearance = .his
+        screen.panelAppearance = .dem
         screen.overlayOptions.isEnabled = true
         guard var sample = screen.sample else { return screen }
         sample.cpu.usagePercent = 98
@@ -280,7 +280,7 @@ import Testing
         let hudBitmap = NSBitmapImageRep(cgImage: hudShot.raw)
         #expect(hudBitmap.colorAt(x: 2, y: 2)?.alphaComponent == 0, "Compact HUD outer corner (2, 2) must be transparent")
 
-        // 100-cycle Deus Ex (`panelAppearance == .his`) open -> render -> close retains 0 B GPU memory.
+        // 100-cycle Deus Ex (`panelAppearance == .dem`) open -> render -> close retains 0 B GPU memory.
         try await SharedGPUBaseline.exclusive {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent("cydeck-clockwork-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -291,7 +291,7 @@ import Testing
             let panel = PanelHost(id: "clockwork-retention", model: model, theme: Theme(), confirm: { _, _ in })
             defer { panel.close() }
             var screen = panelState.data.screen
-            screen.panelAppearance = .his
+            screen.panelAppearance = .dem
             let source = CurrentValueSubject<ScreenSnapshot, Never>(screen)
             let context = try SwiftalMetalContext.shared()
             let deadline = Date().addingTimeInterval(15)
@@ -674,7 +674,7 @@ extension HistoryInfiniteClockworkTests {
         let viewport = Size2D(width: Float(S.panelWidth), height: Float(S.panelHeight))
         let scene = SwiftalEngine(root: root, viewport: viewport).buildSceneSync()
 
-        let irisLayers = scene.spatialLayers.filter { $0.id.hasPrefix("his.iris.") }
+        let irisLayers = scene.spatialLayers.filter { $0.id.hasPrefix("dem.iris.") }
         #expect(irisLayers.count == 13, "Expected 1 rack + 12 louver slats, found \(irisLayers.count)")
         for layer in irisLayers {
             #expect(layer.declared.interactive == false)
@@ -688,7 +688,7 @@ extension HistoryInfiniteClockworkTests {
         var drive = HistoryDrive()
         _ = drive.advance(scene, at: 0)
         let flights = drive.impulse(.stratumSwitch(from: .system, to: .processes), in: scene, reduced: false, at: 1.0)
-        let irisFlights = flights.filter { $0.id.hasPrefix("his.iris.") }
+        let irisFlights = flights.filter { $0.id.hasPrefix("dem.iris.") }
         #expect(irisFlights.count == 13, "Expected 13 named shutter flights on stratum switch, found \(irisFlights.count)")
         let allShutterFlights = flights.filter { HistoryIrisShutter.owns($0.id) }
         #expect(allShutterFlights.count == 26, "Expected 26 paired cam+slat/rack flights, found \(allShutterFlights.count)")

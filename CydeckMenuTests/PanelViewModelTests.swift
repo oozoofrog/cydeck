@@ -18,7 +18,7 @@ struct PanelViewModelTests {
 
         init() throws {
             screen = try PanelFixtures.screen()
-            screen.panelAppearance = .his
+            screen.panelAppearance = .dem
             let sample = try #require(screen.sample)
             historyPoints = [HistoryPoint(snapshot: sample)]
             historyThrough = sample.timestamp
@@ -35,6 +35,7 @@ struct PanelViewModelTests {
         func setOverlayOptions(_ next: OverlayHUDOptions) {}
         func setPanelAppearance(_ appearance: PanelAppearance) { screen.panelAppearance = appearance }
         func setCRTEffectEnabled(_ enabled: Bool) {}
+        func setDebugZoneLabelsEnabled(_ enabled: Bool) { screen.debugZoneLabelsEnabled = enabled }
         func setICEShield(_ level: ICEShieldLevel) {}
         func setSoundEnabled(_ enabled: Bool) { screen.soundEnabled = enabled }
         func openLoginItemsSettings() {}
@@ -97,7 +98,7 @@ struct PanelViewModelTests {
         panel.close(retireSurface: false)
         #expect(panel.inspection?.index == 7)
         #expect(panel.chooseAppearance(.cydeck) == nil)
-        #expect(source.screen.panelAppearance == .his)
+        #expect(source.screen.panelAppearance == .dem)
         panel.send(.settings(true))
         #expect(!panel.historyAction(.live))
         panel.send(.sound(false))

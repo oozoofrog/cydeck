@@ -1,6 +1,6 @@
 # Numeric Panel 3D Mechanics — Split-Flap Bay & Coaxial Drum Register
 
-Deus Ex Machina (`PanelAppearance.his`) 숫자 패널의 기계 구조(mechanical architecture)와 Swiftal 0.25.0 Metal 3D 구현 방법을 정리한 기술 청사진이다.
+Deus Ex Machina (`PanelAppearance.dem`) 숫자 패널의 기계 구조(mechanical architecture)와 Swiftal 0.25.0 Metal 3D 구현 방법을 정리한 기술 청사진이다.
 Scope: `HistoryCounter` (Solari-style split-flap) and `HistoryFigureBank` (horizontal-axis odometer drum register).
 Rendering authority: `docs/adr/0014-swiftal-pure-metal-and-gpu-motion.md`. Motion grammar: `DEUS_EX_NUMERIC_VISUAL_LANGUAGE.md` v1.0.
 
@@ -14,15 +14,15 @@ v3 기준: 모든 부품은 `360pt` 패널(CPU `record` counter: card 높이 `h 
 
 | 부품 (Part) | 기능 (Function) | 크기 (at `h ≈ 43`, `w ≈ 24`) | Cydeck mesh |
 |---|---|---|---|
-| **Hinge knuckle barrels** (힌지 너클) | card 좌우 notch에 brass barrel이 있고, 양 끝에 bright brass collar가 있다. Leaf는 이 축(`y = center.y`, `z = 1.58`)을 중심으로 넘어간다. | 반경 `min(2.75, 0.064h)` → 높이 `5.5pt`, 폭 `min(3.2, 0.18w − gap − 0.2)` → `3.1pt` | `his.fcage.*` §2 |
-| **Machined steel spindle** (강철 축) | knuckle 바깥 끝에서 card 사이 gutter를 가로지른다. Glyph ink와 겹치지 않는다. | 반경 `min(1.2, 0.028h)` → `1.2pt` | `his.fcage.*` §2 |
-| **Pillow block + crown pinion** (베어링 블록 + 피니언) | 행 양 끝 plate 여백이 `≥ 1.8pt`이면 block을, `≥ 4.2pt`이면 8-tooth pinion도 둔다. | — | `his.fcage.*` §3 |
-| **Side-cutaway leaf deck** (측면 절개 카드 덱) | 앞 leaf 뒤에 쌓인 card 묶음이 좌우에 3단 계단(brass / ivory / bright brass)으로 보인다. 각 단은 walnut chamfer로 윤곽이 있고, Z(`1.8 → 2.5`)와 길이로 부채꼴처럼 펼쳐진다. | `0.36w … 0.5w` (단마다 `≈ 0.9pt`) | `his.fcage.*` §4 |
-| **Stop-comb pawl** (정지 빗 폴) | 위쪽 rail 위의 brass body에서 손가락이 아래로 나와 card 위쪽 lip(bronze band)을 잡는다. Copper hex pivot이 있다. | 손가락 끝 `min(2.7, 0.07h)` → rail 아래 `2.7pt` | `his.fcage.*` §5 |
-| **Chamfered cast-iron housing bezel + hex bolts** (주철 베젤 + 볼트) | 한 줄 전체의 위·아래 rail이다. `wellFloorZ = -2.8`에서 `rimZ = 3.0`까지 올라오고, 안쪽 chamfer는 recessed well의 밝은 lip이다. 네 모서리에 brass hex bolt와 bright cap이 있다. | rail `0.505h … 0.54h + lip`, bolt 반경 `≤ 1.35pt` | `his.fcage.*` §1 |
-| **Hinge cast shadow** (힌지 그림자) | 아래 half의 ivory face가 hinge seam에서 `70%`로 어두워지고 `0.14h`에서 회복된다. 위 leaf가 드리운 그림자다. Ink는 바뀌지 않는다. | `0.14h` | `his.fbase.*` / `his.fbot.*` (`appendHalfFace`) |
-| **Unit-shutter rack-and-rail carrier** (단위 셔터 랙·레일) | 단위 shutter(`%`, `°C`, `RPM`, `KB/s`, `MB/s`, `GB`, `B`) 위에 brass guide rail, 아래에 rack(bright brass 이, `1.8pt` pitch)이 있고 양 끝은 주철 stop이다. Unit plate는 넘어가는 card가 아니라 미끄러지는 slide로 읽힌다. | — | `his.fcage.*` §6 |
-| Leaf stack 3-layer (기존) | `his.fbase.*`, `his.fbot.*`, `his.fshd*`, `his.fleaf.*` / `his.flap.*` | — | 변경 없음 |
+| **Hinge knuckle barrels** (힌지 너클) | card 좌우 notch에 brass barrel이 있고, 양 끝에 bright brass collar가 있다. Leaf는 이 축(`y = center.y`, `z = 1.58`)을 중심으로 넘어간다. | 반경 `min(2.75, 0.064h)` → 높이 `5.5pt`, 폭 `min(3.2, 0.18w − gap − 0.2)` → `3.1pt` | `dem.fcage.*` §2 |
+| **Machined steel spindle** (강철 축) | knuckle 바깥 끝에서 card 사이 gutter를 가로지른다. Glyph ink와 겹치지 않는다. | 반경 `min(1.2, 0.028h)` → `1.2pt` | `dem.fcage.*` §2 |
+| **Pillow block + crown pinion** (베어링 블록 + 피니언) | 행 양 끝 plate 여백이 `≥ 1.8pt`이면 block을, `≥ 4.2pt`이면 8-tooth pinion도 둔다. | — | `dem.fcage.*` §3 |
+| **Side-cutaway leaf deck** (측면 절개 카드 덱) | 앞 leaf 뒤에 쌓인 card 묶음이 좌우에 3단 계단(brass / ivory / bright brass)으로 보인다. 각 단은 walnut chamfer로 윤곽이 있고, Z(`1.8 → 2.5`)와 길이로 부채꼴처럼 펼쳐진다. | `0.36w … 0.5w` (단마다 `≈ 0.9pt`) | `dem.fcage.*` §4 |
+| **Stop-comb pawl** (정지 빗 폴) | 위쪽 rail 위의 brass body에서 손가락이 아래로 나와 card 위쪽 lip(bronze band)을 잡는다. Copper hex pivot이 있다. | 손가락 끝 `min(2.7, 0.07h)` → rail 아래 `2.7pt` | `dem.fcage.*` §5 |
+| **Chamfered cast-iron housing bezel + hex bolts** (주철 베젤 + 볼트) | 한 줄 전체의 위·아래 rail이다. `wellFloorZ = -2.8`에서 `rimZ = 3.0`까지 올라오고, 안쪽 chamfer는 recessed well의 밝은 lip이다. 네 모서리에 brass hex bolt와 bright cap이 있다. | rail `0.505h … 0.54h + lip`, bolt 반경 `≤ 1.35pt` | `dem.fcage.*` §1 |
+| **Hinge cast shadow** (힌지 그림자) | 아래 half의 ivory face가 hinge seam에서 `70%`로 어두워지고 `0.14h`에서 회복된다. 위 leaf가 드리운 그림자다. Ink는 바뀌지 않는다. | `0.14h` | `dem.fbase.*` / `dem.fbot.*` (`appendHalfFace`) |
+| **Unit-shutter rack-and-rail carrier** (단위 셔터 랙·레일) | 단위 shutter(`%`, `°C`, `RPM`, `KB/s`, `MB/s`, `GB`, `B`) 위에 brass guide rail, 아래에 rack(bright brass 이, `1.8pt` pitch)이 있고 양 끝은 주철 stop이다. Unit plate는 넘어가는 card가 아니라 미끄러지는 slide로 읽힌다. | — | `dem.fcage.*` §6 |
+| Leaf stack 3-layer (기존) | `dem.fbase.*`, `dem.fbot.*`, `dem.fshd*`, `dem.fleaf.*` / `dem.flap.*` | — | 변경 없음 |
 
 v3부터 cage는 `exposed` row뿐 아니라 **모든 mechanical row**에 붙는다. CPU engine의 `HistoryCounter(id: "record", …, exposed: false)`가 대표적이다. Plate 여백을 쓰는 부품(pillow, pinion)만 plated row로 제한된다.
 
@@ -30,15 +30,15 @@ v3부터 cage는 `exposed` row뿐 아니라 **모든 mechanical row**에 붙는�
 
 | 부품 (Part) | 기능 (Function) | Cydeck mesh |
 |---|---|---|
-| **True cylindrical drum** (진짜 원통 드럼) | 반경 `14.8`의 원통이다. Digit sector(`36°`)마다 smooth-normal strip 4개가 있다. 위쪽은 key light를 받아 crown highlight가 되고, 아래쪽은 어두워진다. 원통이 휘므로 slit 위·아래 가장자리의 숫자는 짧게 보인다(foreshortening). | `his.figure.<row>.<col>` |
-| **Sector-confined numerals** (섹터 안에 갇힌 숫자) | 숫자는 원통 반경 `r + 0.12`에 휘어서 인쇄된다. 높이는 `±3.8pt` arc이고, `±4.65pt` sector 안에 들어간다. 이웃 숫자 사이에는 `≥ 1.7pt` arc의 인쇄 gutter가 있다. | `his.figure.*` ink |
-| **Recessed slit shadow** (슬릿 그림자) | 각 slit 위·아래 가장자리 안쪽에 진한 `0.5pt` band와 옅은 `0.35pt` band가 있다. 둘 다 `±3.8pt`에서 끝나서 정지 상태의 ink에 닿지 않는다. | `his.register.rulers` |
-| **Gallery rims + viewing cage** (갤러리 테두리) | slit 가장자리마다 주철 rim이 `rulerZ + 1.6`까지 솟는다. 그래서 slit 사이의 masked band는 테두리가 있는 cutaway window로 읽힌다. 안쪽 벽은 `-0.3`까지 내려가고, 모서리에 brass hex bolt가 있다. | `his.regcage` |
-| **Brass separation flanges** (드럼 분리 플랜지) | 드럼 사이 gap(`3pt`, dense `1.8pt`)마다 `0.85 × gap` 폭, 반경 `r + 0.5`의 smooth brass flange가 있다. 오른쪽 끝은 copper다. v2의 주철 washer를 없앴으므로 slit을 통해 **정면에서 보인다**. | `his.regflange` (`flat3D`에서는 생략) |
-| **Steel carry arbor + 4-slot Geneva** (캐리 축 + 제네바) | 위 gallery(`t-1`과 `Δ+` slit 사이)를 steel arbor(반경 `0.7`)가 지난다. 열 경계마다 bright brass Maltese-cross wheel(`R = min(4, 0.27·pitch)`)이 있다. Driver(locking disc, crank, pin)는 `√2·R` 중심거리에 있고 `35°` 맞물림 자세로 놓인다. Pin은 `carry[i]`일 때 amber(emissive `0.85`), 아니면 bright brass다. | `his.regtrain` |
-| **Right-hand 12-tooth spur drive gear** (오른쪽 구동 기어) | `(bankRight + 1.5, arborY)`에 tip `3.85`, root `3.15`인 12-tooth 기어와 copper hex hub가 있다. 겹치는 오른쪽 bolt 두 개는 생략한다. | `his.regtrain` |
-| **Carry-lever shaft** (캐리 레버 축) | 아래 gallery(`y + 10`)를 steel shaft가 지나고, 그 위에서 `his.regcarry.*` lever가 흔들린다. | `his.regtrain` |
-| Detent ratchet & carry lever (기존) | `his.regpawl.<row>`, `his.regcarry.<i>`, `his.regkick.*` / `his.regdetent.*` | 변경 없음 |
+| **True cylindrical drum** (진짜 원통 드럼) | 반경 `14.8`의 원통이다. Digit sector(`36°`)마다 smooth-normal strip 4개가 있다. 위쪽은 key light를 받아 crown highlight가 되고, 아래쪽은 어두워진다. 원통이 휘므로 slit 위·아래 가장자리의 숫자는 짧게 보인다(foreshortening). | `dem.figure.<row>.<col>` |
+| **Sector-confined numerals** (섹터 안에 갇힌 숫자) | 숫자는 원통 반경 `r + 0.12`에 휘어서 인쇄된다. 높이는 `±3.8pt` arc이고, `±4.65pt` sector 안에 들어간다. 이웃 숫자 사이에는 `≥ 1.7pt` arc의 인쇄 gutter가 있다. | `dem.figure.*` ink |
+| **Recessed slit shadow** (슬릿 그림자) | 각 slit 위·아래 가장자리 안쪽에 진한 `0.5pt` band와 옅은 `0.35pt` band가 있다. 둘 다 `±3.8pt`에서 끝나서 정지 상태의 ink에 닿지 않는다. | `dem.register.rulers` |
+| **Gallery rims + viewing cage** (갤러리 테두리) | slit 가장자리마다 주철 rim이 `rulerZ + 1.6`까지 솟는다. 그래서 slit 사이의 masked band는 테두리가 있는 cutaway window로 읽힌다. 안쪽 벽은 `-0.3`까지 내려가고, 모서리에 brass hex bolt가 있다. | `dem.regcage` |
+| **Brass separation flanges** (드럼 분리 플랜지) | 드럼 사이 gap(`3pt`, dense `1.8pt`)마다 `0.85 × gap` 폭, 반경 `r + 0.5`의 smooth brass flange가 있다. 오른쪽 끝은 copper다. v2의 주철 washer를 없앴으므로 slit을 통해 **정면에서 보인다**. | `dem.regflange` (`flat3D`에서는 생략) |
+| **Steel carry arbor + 4-slot Geneva** (캐리 축 + 제네바) | 위 gallery(`t-1`과 `Δ+` slit 사이)를 steel arbor(반경 `0.7`)가 지난다. 열 경계마다 bright brass Maltese-cross wheel(`R = min(4, 0.27·pitch)`)이 있다. Driver(locking disc, crank, pin)는 `√2·R` 중심거리에 있고 `35°` 맞물림 자세로 놓인다. Pin은 `carry[i]`일 때 amber(emissive `0.85`), 아니면 bright brass다. | `dem.regtrain` |
+| **Right-hand 12-tooth spur drive gear** (오른쪽 구동 기어) | `(bankRight + 1.5, arborY)`에 tip `3.85`, root `3.15`인 12-tooth 기어와 copper hex hub가 있다. 겹치는 오른쪽 bolt 두 개는 생략한다. | `dem.regtrain` |
+| **Carry-lever shaft** (캐리 레버 축) | 아래 gallery(`y + 10`)를 steel shaft가 지나고, 그 위에서 `dem.regcarry.*` lever가 흔들린다. | `dem.regtrain` |
+| Detent ratchet & carry lever (기존) | `dem.regpawl.<row>`, `dem.regcarry.<i>`, `dem.regkick.*` / `dem.regdetent.*` | 변경 없음 |
 
 **3–19자리 범위**: 드럼 반경은 수직·깊이 축의 값이다. 그래서 `Int64.max`(19자리)까지 같은 mechanism을 쓴다. `pitch`가 줄면 Geneva 반경과 flange 폭도 같은 layout 상수에서 함께 줄어든다.
 
@@ -50,7 +50,7 @@ v3부터 cage는 `exposed` row뿐 아니라 **모든 mechanical row**에 붙는�
 
 ### 2.1 Viewport and depth (뷰포트와 깊이)
 
-- 각 readout은 전용 orthographic `Viewport3D(id: "his.window.<id>", depthBuffer: .automatic)`를 가진다. Update 화면은 `his.exchange.<mode>`를, CPU diff register는 `history.difference`를 쓴다.
+- 각 readout은 전용 orthographic `Viewport3D(id: "dem.window.<id>", depthBuffer: .automatic)`를 가진다. Update 화면은 `dem.exchange.<mode>`를, CPU diff register는 `history.difference`를 쓴다.
 - `Viewport3D` 안의 2D `Canvas`/`Surface3D`도 **depth-tested plane**이다. 그래서 `z < 0`의 mesh는 plate canvas(`z = 0`)에 가려진다. Well floor `-2.8`은 rail 벽의 발이다. 보이는 recess는 rim `3.0`에서 canvas floor까지이고, 그 깊이를 chamfer와 어두운 벽이 보여 준다.
 - Depth ladder (split-flap, points, `+z` = viewer 쪽):
 
@@ -58,9 +58,9 @@ v3부터 cage는 `exposed` row뿐 아니라 **모든 mechanical row**에 붙는�
   |---|---|
   | `-2.8` | `wellFloorZ` — rail·pillow·gate 벽의 발 (plate 뒤) |
   | `0` | plate canvas, unit text |
-  | `0.12` | `his.fbase.*` face (ink `+0.012`), hinge cast shadow |
-  | `0.24` / `0.34` | `his.fbot.*` / `his.fshd.*` |
-  | `1.58` | `hingeZ` — knuckle·spindle 축 = `his.fdrop.*` pivot |
+  | `0.12` | `dem.fbase.*` face (ink `+0.012`), hinge cast shadow |
+  | `0.24` / `0.34` | `dem.fbot.*` / `dem.fshd.*` |
+  | `1.58` | `hingeZ` — knuckle·spindle 축 = `dem.fdrop.*` pivot |
   | `1.62 … 2.5` | leaf deck 3단 |
   | `2.0 … 3.55` | stop-comb 손가락 |
   | `3.0` | `rimZ` — housing rim, gate rail |
@@ -84,7 +84,7 @@ v3 수정:
 ### 2.3 Lit metal vs unlit ink (조명 금속 vs 비조명 잉크)
 
 - `mesh3DFragment`는 two-sided다. Key light `(-.45, -.75, .55)`, fill `(.65, .3, .4)`, specular 지수 `48`. 모든 cage·register solid는 `isUnlit = false`이며 emissive는 `0.30`(cage) / `0.28`(register)이다. Increase Contrast에서는 `0.42`이고 bevel을 `brass`로 밝힌다. `HistoryNumericCast`는 `isUnlit` vertex를 만들지 않는다.
-- 숫자 ink 규약은 바뀌지 않았다: `isUnlit && positionEmissive.w == 0 && color == HistoryChassis.shadow` (flap) / `HistorySheet.ink` (drum). 새 ID(`his.fcage.`, `his.regcage`, `his.regflange`, `his.regtrain`)는 `HistoryContrastTests.isolate`의 prefix 목록에 들어가지 않는다.
+- 숫자 ink 규약은 바뀌지 않았다: `isUnlit && positionEmissive.w == 0 && color == HistoryChassis.shadow` (flap) / `HistorySheet.ink` (drum). 새 ID(`dem.fcage.`, `dem.regcage`, `dem.regflange`, `dem.regtrain`)는 `HistoryContrastTests.isolate`의 prefix 목록에 들어가지 않는다.
 - Hinge cast shadow는 lit face vertex의 color만 바꾼다(`70%` → `100%` gradient). Ink vertex는 건드리지 않는다.
 
 ### 2.4 Symmetric pivots (대칭 피벗)
@@ -94,9 +94,9 @@ v3 수정:
 ### 2.5 GPU-only motion (`SpatialTransition`)
 
 - 모든 flip, overshoot, settle은 `HistoryDrive`가 기록한 `SpatialTransition`으로 GPU에서 보간한다. Layout pass와 main-thread timer는 `0`이고 `Canvas.rotating(...)`도 `0`이다.
-- 새 mesh는 static이며 flight가 없다. ID는 `HistoryDrive` Reduce Motion prefix(`his.fshd`, `his.fpawl`, `his.regpawl`, `his.regcarry`, …)와 겹치지 않는다.
-- **제한**: stop-comb pawl은 static이다. Flip할 때의 "kick"에는 `HistoryDrive` flight가 필요한데, 이 slice는 그 파일을 소유하지 않는다. 기존 `his.fpawl*` 측면 detent pawl은 계속 kick한다.
-- `flat3D`: drum이 평면 facet(`flatDrum`, 변경 없음)이 되므로 `his.regflange`는 만들지 않는다.
+- 새 mesh는 static이며 flight가 없다. ID는 `HistoryDrive` Reduce Motion prefix(`dem.fshd`, `dem.fpawl`, `dem.regpawl`, `dem.regcarry`, …)와 겹치지 않는다.
+- **제한**: stop-comb pawl은 static이다. Flip할 때의 "kick"에는 `HistoryDrive` flight가 필요한데, 이 slice는 그 파일을 소유하지 않는다. 기존 `dem.fpawl*` 측면 detent pawl은 계속 kick한다.
+- `flat3D`: drum이 평면 facet(`flatDrum`, 변경 없음)이 되므로 `dem.regflange`는 만들지 않는다.
 - **Low Power**: 2D 전용 view를 쓰므로 `HistoryCounter`와 `HistoryFigureBank`가 만들어지지 않는다. mesh `0`, layer `0`.
 
 ### 2.6 0 B hidden-host GPU release
@@ -120,7 +120,7 @@ v3 수정:
 | 26 | `cages: [HistoryFlapCage]` |
 | 158 | `plated` 판정 (plate 여백 부품만 제한) |
 | 178, 191, 241, 248-253 | cage 생성, bay 추가, unit gate 추가, trail 여백, 모든 mechanical row에 cage 추가 |
-| 271-273 | `ForEach(cages)` → `Scene3D(id: "his.fcage.<id>.<row>")` (identity, static) |
+| 271-273 | `ForEach(cages)` → `Scene3D(id: "dem.fcage.<id>.<row>")` (identity, static) |
 | 460-473 | `appendHalfFace` hinge cast shadow (`70%` → `100%`, `0.14h`) |
 | 561 | `buildFallingLeaf` (기존 sentinel pivot) |
 | 633 | `HistoryFlapCage` |
@@ -132,7 +132,7 @@ v3 수정:
 | 738 / 754 / 772 / 795 / 810 | §2 knuckles + spindle / §3 pillow + pinion / §4 leaf deck / §5 stop-comb pawl / §6 rack-and-rail gate |
 | 838-840 | `HistoryNumericCast`, `steel` |
 | 860, 880, 912, 935, 945 | `slab`, `cylinderX`, `polarPrism`, `gearProfile`, `genevaProfile` |
-| 982, 987 | `HistoryReadout` viewport guard (includes `cages`), `Viewport3D(id: "his.window.*")` |
+| 982, 987 | `HistoryReadout` viewport guard (includes `cages`), `Viewport3D(id: "dem.window.*")` |
 
 ### Drum register (`CydeckMenu/HistoryRegister.swift`)
 
@@ -140,10 +140,10 @@ v3 수정:
 |---|---|
 | 137, 139 | `radius 14.8`, `wheelWidth = pitch − 3.0` (dense `1.8`) |
 | 143-146 | `bedZ`, `drumZ`, `rulerZ 0.5`, `apertureHalfH 4.65` |
-| 179, 181 | `his.regkick.*` / `his.figure.*` (기존) |
-| 201, 215, 223 | `his.regcarry.*`, `his.regpawl.*`, `his.register.rulers` (기존) |
+| 179, 181 | `dem.regkick.*` / `dem.figure.*` (기존) |
+| 201, 215, 223 | `dem.regcarry.*`, `dem.regpawl.*`, `dem.register.rulers` (기존) |
 | 225, 252-259 | slit shadow alpha, 2단 shadow band (column washer 제거) |
-| 303-316 | `Plan` 생성, `his.regcage` / `his.regflange` (`!flat3D`) / `his.regtrain` |
+| 303-316 | `Plan` 생성, `dem.regcage` / `dem.regflange` (`!flat3D`) / `dem.regtrain` |
 | 323 | `Plan` |
 | 336 | `cage` — gallery rim, well 벽, hex bolt |
 | 374 | `flanges` — `r + 0.5` brass flange |
@@ -168,14 +168,14 @@ v3 수정:
 
 | Mesh | Triangles |
 |---|---|
-| `his.fcage` `"82.0%"` | 2,982 |
-| `his.fcage` `"−12.5°C"` | 3,032 |
-| `his.fcage` `"↑12.3 MB/s"` | 3,536 |
-| `his.fcage` `"10001 RPM"` | 5,016 |
-| `his.fcage` `"9 B"` | 1,452 |
-| `his.fcage` 19 digits | 14,740 |
-| `his.regcage` | 772 (any width) |
-| `his.regflange` | 1,272 (3 cols) / 3,000 (9) / 3,288 (10) / 5,880 (19) |
-| `his.regtrain` | 918 (3 cols) / 2,706 (9) / 3,004 (10) / 5,686 (19) |
+| `dem.fcage` `"82.0%"` | 2,982 |
+| `dem.fcage` `"−12.5°C"` | 3,032 |
+| `dem.fcage` `"↑12.3 MB/s"` | 3,536 |
+| `dem.fcage` `"10001 RPM"` | 5,016 |
+| `dem.fcage` `"9 B"` | 1,452 |
+| `dem.fcage` 19 digits | 14,740 |
+| `dem.regcage` | 772 (any width) |
+| `dem.regflange` | 1,272 (3 cols) / 3,000 (9) / 3,288 (10) / 5,880 (19) |
+| `dem.regtrain` | 918 (3 cols) / 2,706 (9) / 3,004 (10) / 5,686 (19) |
 
-Close-up을 다시 만들려면 `TEST_RUNNER_CYDECK_HIS_NUMERIC_3D_SHOTS=<dir>`를 준다. `drumNumeralsNeverCollideMidRoll`이 `counter-94.8.png`, `register-settled-58-94.png`, `register-roll-58-94-95-{35,50}.png` 등(scale `3`)을 쓰고, `drumRegisterCageGenevaTrainAndFlangesStayClearOfTheSlits`가 `counter.png`, `register-diff.png`를 쓴다.
+Close-up을 다시 만들려면 `TEST_RUNNER_CYDECK_DEM_NUMERIC_3D_SHOTS=<dir>`를 준다. `drumNumeralsNeverCollideMidRoll`이 `counter-94.8.png`, `register-settled-58-94.png`, `register-roll-58-94-95-{35,50}.png` 등(scale `3`)을 쓰고, `drumRegisterCageGenevaTrainAndFlangesStayClearOfTheSlits`가 `counter.png`, `register-diff.png`를 쓴다.

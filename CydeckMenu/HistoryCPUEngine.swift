@@ -193,10 +193,10 @@ struct HistoryCPUEngine {
                     }
                 }
             }
-            Scene3D(id: "his.spindle.record.barrel") { frame in
+            Scene3D(id: "dem.spindle.record.barrel") { frame in
                 mechanism(frame, cams: false)
             }.frame(width: size.width, height: size.height)
-            Scene3D(id: "his.mill.cams") { frame in
+            Scene3D(id: "dem.mill.cams") { frame in
                 mechanism(frame, cams: true)
             }.frame(width: size.width, height: size.height)
         }.frame(width: size.width, height: size.height)
@@ -518,11 +518,11 @@ struct HistoryLeadScrew: SwiftalView {
         let temper = HistoryPhysicalLoad.temperColor(heat: effHeat)
         let alpha: Float = contrast ? 0.55 : 1
         return ZStack(alignment: .topLeading) {
-            Scene3D(id: "his.mill.screw") { f in
+            Scene3D(id: "dem.mill.screw") { f in
                 HistoryMechanism.helicalWorm(origin: .init(x: f.midX, y: f.y + top), length: length,
                                              vertical: true, turns: Int(length/4), radius: 2.65, palette: .brass)
             }.frame(width: width, height: height)
-            Surface3D(id: "his.mill.carriage", transform: .init(translation: SIMD3(0, 0, 6))) {
+            Surface3D(id: "dem.mill.carriage", transform: .init(translation: SIMD3(0, 0, 6))) {
                 Canvas(size: size) { f, out in
                     for y in [f.y + top, f.maxY - top] {
                         HistoryChassis.journal(&out, .init(x: f.midX, y: y), 4)
@@ -544,7 +544,7 @@ struct HistoryLeadScrew: SwiftalView {
                     }
                 }.frame(width: width, height: height)
             }.frame(width: width, height: height)
-            Surface3D(id: "his.mill.bevel", transform: .init(translation: SIMD3(0, 0, 5), anchor: SIMD3(0.5, axis/height, 0))) {
+            Surface3D(id: "dem.mill.bevel", transform: .init(translation: SIMD3(0, 0, 5), anchor: SIMD3(0.5, axis/height, 0))) {
                 Canvas(size: size) { f, out in
                     HistoryChassis.dial(&out, center: .init(x: f.midX, y: f.y + axis), radius: 4.4, angle: 0)
                 }
@@ -562,7 +562,7 @@ private enum HistoryCPUPreviewFixtures {
     static func panelState(width: CGFloat = 360, pinned: Int? = nil, language: L10n.Language = .ko,
                            intel: Bool = false, hot: Bool = false) throws -> SwiftalPanelState {
         var screen = try PanelFixtures.screen()
-        screen.panelAppearance = .his
+        screen.panelAppearance = .dem
         guard var sample = screen.sample else { throw CocoaError(.fileReadUnknown) }
         sample.cpu.usagePercent = hot ? 100 : 64.2
         sample.cpu.userPercent = hot ? 80 : 48

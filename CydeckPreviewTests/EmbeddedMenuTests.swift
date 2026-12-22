@@ -58,7 +58,7 @@ struct EmbeddedMenuTests {
             panel.deck.hud?.theme.options.load == .active
                 && panel.deck.hud?.presentation.isLowPower == false
         }
-        try await tap(2, 0) { preview.source.screen.panelAppearance == .his }
+        try await tap(2, 0) { preview.source.screen.panelAppearance == .dem }
         try await tap(2, 2) { !panel.deck.isCompact }
         if let directory = ProcessInfo.processInfo.environment["CYDECK_PREVIEW_SNAPSHOTS"] {
             let bar = try #require(panel.embeddedBar)

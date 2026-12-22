@@ -522,7 +522,7 @@ struct OverlayHUDTests {
                 let root = SwiftalDeckView(layer: layer, panel: panel())
                 let scene = SwiftalEngine(root: root, viewport: viewport).buildSceneSync()
                 let cubes = scene.spatialLayers.filter { $0.id == "update.cube" }
-                if appearance == .his {
+                if appearance == .dem {
                     #expect(cubes.isEmpty && scene.particleAttraction == nil)
                     #expect(scene.hitRegions.isEmpty)
                     continue
@@ -540,7 +540,7 @@ struct OverlayHUDTests {
                     mid = box
                 }
             }
-            if appearance == .his { continue }
+            if appearance == .dem { continue }
             state.hideSharedElements = false
             state.transitions.updateFrom = state.updatePose()
             state.stratum = .processes
@@ -609,11 +609,11 @@ struct OverlayHUDTests {
         }
     }
 
-    @MainActor @Test func hisDeviceFollowsPointerInHUD() async throws {
+    @MainActor @Test func demDeviceFollowsPointerInHUD() async throws {
         let fixture = try DeckFixture(options: OverlayHUDOptions(isEnabled: true, style: .xray))
         defer { fixture.tearDown() }
         let model = fixture.model
-        model.setPanelAppearance(.his)
+        model.setPanelAppearance(.dem)
         try await waitUntil { model.screen.sample != nil }
         let window = TestHUDPanel()
         let deck = DeckHost(model: model, theme: Theme(), window: window)
@@ -634,16 +634,16 @@ struct OverlayHUDTests {
         try await waitUntil { hudHost.spatialTransform(forLayer: id) == hud.declared }
     }
 
-    @MainActor @Test func hisPanelPullResistsAndTracksSensorHitsWithoutLayout() async throws {
+    @MainActor @Test func demPanelPullResistsAndTracksSensorHitsWithoutLayout() async throws {
         let fixture = try DeckFixture(options: .init(isEnabled: false))
         defer { fixture.tearDown() }
-        fixture.model.setPanelAppearance(.his)
-        let panel = PanelHost(id: "his-pull", model: fixture.model, theme: Theme(), confirm: { _, _ in })
+        fixture.model.setPanelAppearance(.dem)
+        let panel = PanelHost(id: "dem-pull", model: fixture.model, theme: Theme(), confirm: { _, _ in })
         panel.open(on: nil, suppressCRTTransition: true)
         defer { panel.close() }
         // Freeze telemetry so only pointer motion can affect the layout count.
         var screen = try PanelFixtures.screen()
-        screen.panelAppearance = .his
+        screen.panelAppearance = .dem
         panel.attachExposedContent(from: Just(screen).eraseToAnyPublisher())
         let host = try #require(panel.swiftalHostView)
         let id = PanelSpatial.coreLayer
@@ -700,7 +700,7 @@ struct OverlayHUDTests {
         if let directory = ProcessInfo.processInfo.environment["CYDECK_HISTORY_SNAPSHOTS"] {
             let image = try host.metalView.renderer.renderOffscreen(scene: scene, spatialTransforms: [id: tilted])
             let data = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
-            try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("his-tilt.png"))
+            try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("dem-tilt.png"))
         }
         let spaces = host.engine.currentSpaces()
         for metric in MetricID.allCases {
@@ -716,11 +716,11 @@ struct OverlayHUDTests {
         #expect(host.spatialTransform(forLayer: id) == board.declared)
     }
 
-    @MainActor @Test func hisTransitionCarriesOneDeviceAndNoStandardPanel() async throws {
+    @MainActor @Test func demTransitionCarriesOneDeviceAndNoStandardPanel() async throws {
         let fixture = try DeckFixture(options: OverlayHUDOptions(isEnabled: true, style: .xray))
         defer { fixture.tearDown() }
         let model = fixture.model
-        model.setPanelAppearance(.his)
+        model.setPanelAppearance(.dem)
         try await waitUntil { model.screen.sample != nil }
         let window = TestHUDPanel()
         let deck = DeckHost(model: model, theme: Theme(), window: window)
@@ -759,7 +759,7 @@ struct OverlayHUDTests {
         let fixture = try DeckFixture(options: OverlayHUDOptions(isEnabled: true, style: .strip))
         defer { fixture.tearDown() }
         let model = fixture.model
-        model.setPanelAppearance(.his)
+        model.setPanelAppearance(.dem)
         try await waitUntil { model.screen.sample != nil }
         let window = TestHUDPanel()
         let deck = DeckHost(model: model, theme: Theme(options: .init(reduceMotion: true)), window: window)
@@ -767,7 +767,7 @@ struct OverlayHUDTests {
         defer { deck.hide(); window.orderOut(nil) }
         let host = try #require(deck.hostingView)
         let frame = window.frame
-        #expect(deck.mode == .compact && deck.panel.appearance == .his)
+        #expect(deck.mode == .compact && deck.panel.appearance == .dem)
         #expect(frame.height == CGFloat(HistorySheet.stageHeight))
         deck.expand()
         try await waitUntil { deck.mode == .expanded }
@@ -783,7 +783,7 @@ struct OverlayHUDTests {
         try await waitUntil { deck.mode == .expanded }
         #expect(deck.panel.stratum == .agents && deck.panel.inspection == frozen)
         deck.panel.historyAction(.live)
-        #expect(deck.panel.appearance == .his && deck.panel.inspection == nil)
+        #expect(deck.panel.appearance == .dem && deck.panel.inspection == nil)
         deck.panel.selectStratum(.system, animated: false)
         deck.collapse(manual: true)
         try await waitUntil { deck.mode == .compact }
@@ -795,7 +795,7 @@ struct OverlayHUDTests {
         let fixture = try DeckFixture(options: .init(isEnabled: true, style: .strip))
         defer { fixture.tearDown() }
         let model = fixture.model
-        model.setPanelAppearance(.his)
+        model.setPanelAppearance(.dem)
         try await waitUntil { model.screen.sample != nil }
         let window = TestHUDPanel()
         let deck = DeckHost(model: model, theme: Theme(), window: window)
@@ -804,13 +804,13 @@ struct OverlayHUDTests {
         let host = try #require(deck.hostingView)
         let ready = UpdateNotice(phase: .ready, release: nil, attemptID: UUID())
         deck.panel.softwareUpdate = ready
-        for appearance: PanelAppearance in [.his, .cydeck, .his] {
+        for appearance: PanelAppearance in [.dem, .cydeck, .dem] {
             model.setPanelAppearance(appearance)
             await host.engine.waitUntilIdle()
             let scene = host.engine.buildSceneSync()
             #expect(deck.panel.softwareUpdate == ready)
             #expect(window.updateOwnsInput)
-            #expect(scene.meshes3D.contains { $0.id == "his.update.brass" } == (appearance == .his))
+            #expect(scene.meshes3D.contains { $0.id == "dem.update.brass" } == (appearance == .dem))
             #expect(scene.spatialLayers.contains { $0.id == "update.cube" } == (appearance == .cydeck))
             #expect(scene.accessibilityNodes.filter { $0.identifier == "update.install" }.count == 1)
             #expect(deck.mode == .compact)
@@ -821,7 +821,7 @@ struct OverlayHUDTests {
     func historyHandoffReassemblesTheSameBoard(hud: Bool) async throws {
         let fixture = try DeckFixture(options: .init(isEnabled: hud, style: .strip))
         defer { fixture.tearDown() }
-        fixture.model.setPanelAppearance(.his)
+        fixture.model.setPanelAppearance(.dem)
         try await waitUntil { fixture.model.screen.sample != nil }
         let storage = UpdateStorage(root: fixture.directory)
         let original = DeckHost(model: fixture.model, theme: Theme(), window: TestHUDPanel())
@@ -832,7 +832,7 @@ struct OverlayHUDTests {
         let frame = original.window.frame
         let focus = HistoryPlacement.focus(in: Size2D(width: Float(frame.width), height: Float(frame.height)), compact: hud,
                                            board: original.panel.deck.hud?.presentation.historyBoard)
-        let request = UpdateHandoff(frame: frame, focus: focus, hud: hud, his: true)
+        let request = UpdateHandoff(frame: frame, focus: focus, hud: hud, dem: true)
         #expect(UpdateHandoff(arguments: request.arguments) == request)
         #expect(try JSONDecoder().decode(UpdateHandoff.self, from: JSONEncoder().encode(request)) == request)
         original.panel.beforeReplacement?()
@@ -854,10 +854,10 @@ struct OverlayHUDTests {
         #expect(deck.mode == (hud ? .compact : .expanded))
         let engine = try #require(deck.hostingView?.engine)
         let prime = engine.buildSceneSync()
-        #expect(prime.viewports3D.contains { $0.id == "his.exchange.prime" })
+        #expect(prime.viewports3D.contains { $0.id == "dem.exchange.prime" })
         #expect(prime.hitRegions.isEmpty && prime.particleAttraction == nil)
         deck.panel.softwareUpdate = .init(phase: .complete, release: nil, transit: .arriving(origin: focus, release: 1))
-        #expect(engine.buildSceneSync().viewports3D.contains { $0.id == "his.exchange.inherit" })
+        #expect(engine.buildSceneSync().viewports3D.contains { $0.id == "dem.exchange.inherit" })
         deck.panel.softwareUpdate = .init(phase: .complete, release: nil)
         #expect(engine.buildSceneSync().meshes3D.contains { $0.id == HistoryBoard.meshID })
         deck.panel.softwareUpdate = nil
@@ -937,11 +937,11 @@ struct OverlayHUDTests {
         let button = try #require(ready.accessibilityNodes.first { $0.identifier == "update.install" })
         let inside = Point2D(x: button.frame.midX, y: button.frame.midY)
         #expect(host.engine.hitRegion(at: inside)?.cursor == .pointingHand)
-        if appearance == .his {
+        if appearance == .dem {
             try hover(CGPoint(x: CGFloat(inside.x), y: CGFloat(inside.y)))
             #expect(deck.panel.installFocused && window.updateOwnsInput)
-            try await waitUntil { host.spatialTransform(forLayer: "his.update.focus")?.translation.z == 4 }
-            #expect(host.spatialTransform(forLayer: "his.update.focus")?.scale == .one)
+            try await waitUntil { host.spatialTransform(forLayer: "dem.update.focus")?.translation.z == 4 }
+            #expect(host.spatialTransform(forLayer: "dem.update.focus")?.scale == .one)
             #expect(host.engine.latestScene?.hitRegions.first?.frame == ready.hitRegions.first?.frame)
             #expect(ready.particleAttraction == nil)
             #expect(!ready.spatialLayers.contains { $0.id == "update.cube" })
@@ -1049,9 +1049,9 @@ struct OverlayHUDTests {
         #expect(host.engine.buildSceneSync().accessibilityNodes.contains { $0.identifier == "update.status" })
         deck.panel.softwareUpdate = .init(phase: .downloading(45), release: nil)
         let downloading = host.engine.buildSceneSync()
-        if appearance == .his {
+        if appearance == .dem {
             #expect(downloading.accessibilityNodes.contains { $0.identifier == "update.status" && $0.label?.contains("45%") == true })
-            let wheels = downloading.meshes3D.filter { $0.id.hasPrefix("his.flap.update.") }
+            let wheels = downloading.meshes3D.filter { $0.id.hasPrefix("dem.flap.update.") }
             #expect(wheels.map { Int(round(-$0.transform.rotationEuler.x * 5 / .pi)) } == [4,5])
         } else {
             #expect(downloading.textRuns.contains { $0.text.contains("45%") })

@@ -63,13 +63,13 @@ struct HistoryExchange: SwiftalView {
         default: label = title
         }
         let summary = [label, notice.versionLine, notice.inspection?.name].compactMap { $0 }.joined(separator: ", ")
-        return AnySwiftalView(Viewport3D(id: "his.exchange." + mode, camera: camera, depthBuffer: .automatic) {
-            Surface3D(id: "his.instrument", transform: Transform3D(opacity: notice.isPrimingHistory ? 0 : 1)) {
+        return AnySwiftalView(Viewport3D(id: "dem.exchange." + mode, camera: camera, depthBuffer: .automatic) {
+            Surface3D(id: "dem.instrument", transform: Transform3D(opacity: notice.isPrimingHistory ? 0 : 1)) {
                 ZStack(alignment: .topLeading) {
-                    Surface3D(id: "his.service.shafts", transform: Transform3D(translation: SIMD3(0,0,-94), interactive: false)) {
+                    Surface3D(id: "dem.service.shafts", transform: Transform3D(translation: SIMD3(0,0,-94), interactive: false)) {
                         serviceTools.mounted(size: size)
                     }.frame(width: size.width, height: size.height)
-                    Surface3D(id: "his.sheet", transform: Transform3D(translation: SIMD3(0,0,compact ? 8 : -60))) {
+                    Surface3D(id: "dem.sheet", transform: Transform3D(translation: SIMD3(0,0,compact ? 8 : -60))) {
                         HistoryCounter(id:"update",size:size,exposed:!compact) { out in
                             let bounds = out.bounds
                             L10n.withLocale(language.rawValue) { drawing(&out, bounds, label) }
@@ -88,12 +88,12 @@ struct HistoryExchange: SwiftalView {
                         HistoryServiceBayRails(pose: p, contrast: schematic.options.increaseContrast)
                         carriage(p)
                         if p.hasRegister {
-                            Surface3D(id: "his.update.register.mount", transform: p.registerPose) {
+                            Surface3D(id: "dem.update.register.mount", transform: p.registerPose) {
                                 HistoryFigureBank(notice: notice, size: size, language: language)
                             }.frame(width: size.width, height: size.height)
                         }
                     }
-                    Surface3D(id: "his.update.carriage.hinges.mount", transform: p.linkageMount) {
+                    Surface3D(id: "dem.update.carriage.hinges.mount", transform: p.linkageMount) {
                         ZStack(alignment: .topLeading) {
                             HistoryShutter(pose: p)
                             ForEach(0..<4, id: \.self) { index in
@@ -121,12 +121,12 @@ struct HistoryExchange: SwiftalView {
         let stage = p.boardSize
         let origin = EdgeInsets(top: p.home.y-stage.height/2, leading: p.home.x-stage.width/2)
         return ZStack(alignment: .topLeading) {
-            Surface3D(id: "his.update.carriage.train.mount", transform: p.carriage(gears: true)) {
+            Surface3D(id: "dem.update.carriage.train.mount", transform: p.carriage(gears: true)) {
                 HistoryGearTrain(size: stage, railSpan: p.stage == .inherit ? stage.width - 12 : size.width - 42, railScale: 1,
                                  reduced: schematic.options.still, pace: schematic.options.historyPace,
                                  contrast: schematic.options.increaseContrast, instruments: schematic.readings.instruments)
             }.frame(width: stage.width, height: stage.height)
-            Surface3D(id: "his.update.carriage.board.mount", transform: p.carriage(gears: false)) {
+            Surface3D(id: "dem.update.carriage.board.mount", transform: p.carriage(gears: false)) {
                 HistoryParts(scene: schematic, size: stage, exchange: p)
             }.frame(width: stage.width, height: stage.height)
         }.frame(width: stage.width, height: stage.height).padding(origin)
@@ -150,7 +150,7 @@ struct HistoryExchange: SwiftalView {
             let shaft = left + width*0.28
             HistoryChassis.rod(&out,.init(x:shaft,y:f.y+22),.init(x:shaft,y:f.y+120),gauge:4)
             HistoryChassis.rod(&out,.init(x:shaft,y:f.maxY-166),.init(x:shaft,y:f.maxY-33),gauge:4)
-            text(PanelAppearance.his.title + "    /    CYDECK", box(f.y+18,18), 11, accent)
+            text(PanelAppearance.dem.title + "    /    CYDECK", box(f.y+18,18), 11, accent)
             text(notice.phase.title, box(f.y+39,36), 24, ink)
             text(notice.versionLine, box(f.y+78,22), 14, Paper.detail)
             out.roundedRect(box(f.y+108,1), fill: ink)
@@ -231,8 +231,8 @@ private struct HistoryServiceBayRails: SwiftalView {
             scale: .one,
             opacity: stowed ? 0 : 1
         )
-        return Surface3D(id: "his.update.rails.mount", transform: transform) {
-            Scene3D(id: "his.update.rails") { f in
+        return Surface3D(id: "dem.update.rails.mount", transform: transform) {
+            Scene3D(id: "dem.update.rails") { f in
                 HistoryMechanism.serviceBayRails(
                     center: Point2D(x: f.x + pose.center.x, y: f.y + pose.center.y),
                     boardSize: pose.boardSize,
@@ -258,15 +258,15 @@ private struct HistoryBrakePawl: SwiftalView {
         let stowed = pose.stage == .inherit
         let engaged = pose.paused
         let pawlAngle: Float = engaged ? 0 : -HistoryPlacement.brakeEngageRadians
-        return Surface3D(id: "his.brake.kick", transform: Transform3D(anchor: anchor)) {
-            Surface3D(id: "his.brake.pawl", transform: Transform3D(
+        return Surface3D(id: "dem.brake.kick", transform: Transform3D(anchor: anchor)) {
+            Surface3D(id: "dem.brake.pawl", transform: Transform3D(
                 translation: SIMD3(0, 0, stowed ? -44 : 14),
                 rotationEuler: SIMD3(0, 0, pawlAngle),
                 scale: .one,
                 anchor: anchor,
                 opacity: stowed ? 0 : 1
             )) {
-                Scene3D(id: "his.brake.mesh") { f in
+                Scene3D(id: "dem.brake.mesh") { f in
                     HistoryMechanism.brakePawl(
                         at: Point2D(x: f.x + pivot.x, y: f.y + pivot.y),
                         radius: r,
@@ -289,23 +289,23 @@ private struct HistoryCartridge: SwiftalView {
         let c = pose.center
         let size = pose.size
         let version = notice.release?.version ?? CydeckVersion.current
-        return Surface3D(id: "his.update.core.mount", transform: pose.corePose) {
+        return Surface3D(id: "dem.update.core.mount", transform: pose.corePose) {
             ZStack(alignment: .topLeading) {
-                Scene3D(id: "his.update.liftposts") { f in
+                Scene3D(id: "dem.update.liftposts") { f in
                     HistoryMechanism.liftPosts(Point2D(x: f.x + c.x, y: f.y + c.y), radius: r, contrast: contrast)
                 }.frame(width: size.width, height: size.height)
-                Scene3D(id: "his.update.gear") { _ in
+                Scene3D(id: "dem.update.gear") { _ in
                     HistoryMechanism.wheel(center: c, radius: r, teeth: 36)
                 }
-                Scene3D(id: "his.update.escapement", transform: Transform3D(translation: SIMD3(0,0,2))) { _ in
+                Scene3D(id: "dem.update.escapement", transform: Transform3D(translation: SIMD3(0,0,2))) { _ in
                     HistoryMechanism.wheel(center: c, radius: r*0.63, teeth: 18)
                 }
-                Surface3D(id: "his.update.focus", transform: Transform3D(anchor: SIMD3(c.x/size.width,c.y/size.height,0))) {
+                Surface3D(id: "dem.update.focus", transform: Transform3D(anchor: SIMD3(c.x/size.width,c.y/size.height,0))) {
                     ZStack(alignment: .topLeading) {
-                        Scene3D(id: "his.update.brass", transform: Transform3D(translation: SIMD3(0,0,6))) { _ in
+                        Scene3D(id: "dem.update.brass", transform: Transform3D(translation: SIMD3(0,0,6))) { _ in
                             HistoryMechanism.cartridge(c, r*0.51, contrast: contrast)
                         }
-                        Surface3D(id: "his.update.engraving", transform: Transform3D(translation: SIMD3(0,0,7))) {
+                        Surface3D(id: "dem.update.engraving", transform: Transform3D(translation: SIMD3(0,0,7))) {
                             Canvas(size: size) { _, out in
                                 guard !pose.compact else { return }
                                 let gold = HistoryMechanism.ivory

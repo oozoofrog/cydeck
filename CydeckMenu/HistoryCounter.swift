@@ -7,14 +7,14 @@ import simd
 ///
 /// Assign places from the right so a new leading digit does not inherit the ones wheel's angle.
 /// Every digit slot comprises:
-/// - **Static Base Plate** (`his.fbase.*`): upper half showing `newDigit`, lower half showing `newDigit`,
+/// - **Static Base Plate** (`dem.fbase.*`): upper half showing `newDigit`, lower half showing `newDigit`,
 ///   and a riveted bronze center hinge seam (`y = 0`).
-/// - **Previous Bottom Overlay** (`his.fbot.*`): holds `oldDigit`'s lower half until the falling leaf lands.
-/// - **Dynamic Falling Shadow** (`his.fshd.*`): grows downward from the center hinge as the leaf sweeps overhead.
-/// - **Double-Sided Falling Leaf(s)** (`his.fleaf.*` burst intermediates + final `his.flap.*`):
+/// - **Previous Bottom Overlay** (`dem.fbot.*`): holds `oldDigit`'s lower half until the falling leaf lands.
+/// - **Dynamic Falling Shadow** (`dem.fshd.*`): grows downward from the center hinge as the leaf sweeps overhead.
+/// - **Double-Sided Falling Leaf(s)** (`dem.fleaf.*` burst intermediates + final `dem.flap.*`):
 ///   front face carries `oldDigit`'s upper half (`0° → -90°`), back face carries `newDigit`'s lower half
 ///   (`-90° → -180°`), catching directional Metal specular highlights via rigid normals (`isUnlit = false`).
-/// - **Side Brass Detent Pawl** (`his.fpawl.*`): lifts `~14°` on release and snaps back into the notch on landing.
+/// - **Side Brass Detent Pawl** (`dem.fpawl.*`): lifts `~14°` on release and snaps back into the notch on landing.
 struct HistoryCounter: SwiftalView {
     let id: String
     let size: Size2D
@@ -22,7 +22,7 @@ struct HistoryCounter: SwiftalView {
     let wheels: [Digit]
     let spindles: [HistorySpindle]
     let pawls: [PawlAnchor]
-    /// One static lit cast-iron/brass bay assembly per plated numeric row (`his.fcage.<id>.<row>`).
+    /// One static lit cast-iron/brass bay assembly per plated numeric row (`dem.fcage.<id>.<row>`).
     let cages: [HistoryFlapCage]
     let increaseContrast: Bool
 
@@ -54,7 +54,7 @@ struct HistoryCounter: SwiftalView {
         /// Encodes `number` as `-Float(number) * .pi / 5` (matching existing horological detent
         /// convention); `buildFallingLeaf` pre-rotates its local vertices by `+number * π/5 + π`
         /// so at rest the leaf lands flat at exact `180°` showing `newDigit`'s lower half!
-        /// Keep `translation.z == 0` here — Z-layer placement lives on the outer `his.fdrop.*`
+        /// Keep `translation.z == 0` here — Z-layer placement lives on the outer `dem.fdrop.*`
         /// wrapper so rotating by `+π` at `t = 0` never flips `+z` into `-z` behind `fbase`!
         var settledLeafPose: Transform3D {
             Transform3D(
@@ -143,7 +143,7 @@ struct HistoryCounter: SwiftalView {
                 }
                 let span = right - left
                 let couplerKind = HistoryWorksPlan.current.couplerKind(readoutID: id, rowIndex: index, span: span)
-                rods.append(HistorySpindle(id: "his.spindle.\(id).\(index)", a: Point2D(x: left, y: y),
+                rods.append(HistorySpindle(id: "dem.spindle.\(id).\(index)", a: Point2D(x: left, y: y),
                                            length: span, size: size, kind: couplerKind))
             }
         }
@@ -175,7 +175,7 @@ struct HistoryCounter: SwiftalView {
             var activeRowKeys: Set<String> = []
             // Every mechanical row gets its housing. Only a plated row has a known free margin
             // for the end pillow blocks; elsewhere the host (e.g. the CPU engine plate) owns it.
-            var cage = HistoryFlapCage(id: "his.fcage.\(id).\(row)", seat: seats[row], midY: run.frame.midY,
+            var cage = HistoryFlapCage(id: "dem.fcage.\(id).\(row)", seat: seats[row], midY: run.frame.midY,
                                        faceHeight: height, lineMinX: x, plated: plated)
             var previousIsBay: Bool? = nil
             for (part, advance) in zip(line.parts, line.advances) {
@@ -204,7 +204,7 @@ struct HistoryCounter: SwiftalView {
                               to: Point2D(x: blankRect.maxX - 1, y: run.frame.midY),
                               color: HistoryFoundry.sootCharcoal, width: 1.0, glow: 0)
                 case let .digit(number, place, rowNumericValue):
-                    let key = "his.flap.\(id).\(row).\(place)"
+                    let key = "dem.flap.\(id).\(row).\(place)"
                     activeRowKeys.insert(key)
                     let center = Point2D(x: x + advance / 2, y: run.frame.midY)
                     let resolved = HistoryNumericMemory.resolveFlap(
@@ -257,7 +257,7 @@ struct HistoryCounter: SwiftalView {
         cages = rowCages
         wheels = digits
         pawls = rowPawls.keys.sorted().map { row in
-            PawlAnchor(id: "his.fpawl.\(id).\(row)", row: row, position: rowPawls[row]!)
+            PawlAnchor(id: "dem.fpawl.\(id).\(row)", row: row, position: rowPawls[row]!)
         }
     }
 
@@ -278,7 +278,7 @@ struct HistoryCounter: SwiftalView {
             }
             ForEach(pawls, id: \.id) { pawl in
                 let anchor = SIMD3(pawl.position.x / max(1, w), pawl.position.y / max(1, h), 0)
-                Surface3D(id: "his.fpawlup.\(id).\(pawl.row)", transform: Transform3D(anchor: anchor)) {
+                Surface3D(id: "dem.fpawlup.\(id).\(pawl.row)", transform: Transform3D(anchor: anchor)) {
                     Scene3D(id: pawl.id, transform: Transform3D(translation: SIMD3(0, 0, 0.90))) { f in
                         Self.buildDetentPawl(at: Point2D(x: f.x + pawl.position.x, y: f.y + pawl.position.y))
                     }.frame(width: w, height: h)
@@ -288,11 +288,11 @@ struct HistoryCounter: SwiftalView {
     }
 
     /// Renders the complete true 3-layer split-flap assembly for one digit slot:
-    /// 1. Static base plate (`his.fbase.*`) showing `newDigit` upper + lower halves & center hinge seam.
-    /// 2. Previous bottom overlay (`his.fbot.*`) holding `oldDigit`'s lower half until landing.
-    /// 3. Dynamic falling drop shadow (`his.fshdin.*` / `his.fshd.*`) growing from the hinge over the lower half.
-    /// 4. Double-sided falling split-flap leaves (`burstPairs`, final leaf carries `digit.id = "his.flap.*"`),
-    ///    each wrapped in 2 ballistic GPU layers (`his.fdrop.*` linear + `his.faccel.*` easeOut) + inner recoil!
+    /// 1. Static base plate (`dem.fbase.*`) showing `newDigit` upper + lower halves & center hinge seam.
+    /// 2. Previous bottom overlay (`dem.fbot.*`) holding `oldDigit`'s lower half until landing.
+    /// 3. Dynamic falling drop shadow (`dem.fshdin.*` / `dem.fshd.*`) growing from the hinge over the lower half.
+    /// 4. Double-sided falling split-flap leaves (`burstPairs`, final leaf carries `digit.id = "dem.flap.*"`),
+    ///    each wrapped in 2 ballistic GPU layers (`dem.fdrop.*` linear + `dem.faccel.*` easeOut) + inner recoil!
     private func digitAssembly(_ digit: Digit, contrast: Bool) -> AnySwiftalView {
         let w = size.width, h = size.height
         let anchor = SIMD3(digit.center.x / max(1, w), digit.center.y / max(1, h), 0)
@@ -304,7 +304,7 @@ struct HistoryCounter: SwiftalView {
         return AnySwiftalView(
             ZStack(alignment: .topLeading) {
                 // 1. Static base plate (upper = newDigit, lower = newDigit, riveted bronze center hinge seam).
-                Scene3D(id: "his.fbase.\(digit.counterID).\(digit.row).\(digit.place)", transform: digit.basePose) { f in
+                Scene3D(id: "dem.fbase.\(digit.counterID).\(digit.row).\(digit.place)", transform: digit.basePose) { f in
                     Self.buildStaticBase(
                         digit: digit.number,
                         center: Point2D(x: f.x + digit.center.x, y: f.y + digit.center.y),
@@ -314,7 +314,7 @@ struct HistoryCounter: SwiftalView {
 
                 // 2. Old lower half overlay (`opacity = 0` at rest; held opaque `1` by `HistoryDrive` until leaf lands).
                 if digit.isFlipping {
-                    Scene3D(id: "his.fbot.\(digit.counterID).\(digit.row).\(digit.place)",
+                    Scene3D(id: "dem.fbot.\(digit.counterID).\(digit.row).\(digit.place)",
                             transform: Transform3D(translation: SIMD3(0, 0, 0.24), opacity: 0)) { f in
                         Self.buildHalfPlate(
                             digit: digit.oldNumber, upper: false,
@@ -324,9 +324,9 @@ struct HistoryCounter: SwiftalView {
                     }.frame(width: w, height: h)
 
                     // 3. Dynamic falling shadow quad anchored at the center hinge (`y = center.y`).
-                    Surface3D(id: "his.fshdin.\(digit.counterID).\(digit.row).\(digit.place)",
+                    Surface3D(id: "dem.fshdin.\(digit.counterID).\(digit.row).\(digit.place)",
                               transform: Transform3D(anchor: anchor, opacity: 1)) {
-                        Scene3D(id: "his.fshd.\(digit.counterID).\(digit.row).\(digit.place)",
+                        Scene3D(id: "dem.fshd.\(digit.counterID).\(digit.row).\(digit.place)",
                                 transform: Transform3D(translation: SIMD3(0, 0, 0.34), opacity: 0)) { f in
                             Self.buildDropShadow(
                                 center: Point2D(x: f.x + digit.center.x, y: f.y + digit.center.y),
@@ -340,10 +340,10 @@ struct HistoryCounter: SwiftalView {
                 // starts in front, then seats behind its successor after the half turn.
                 // Reserve space for two carried leaves plus the nine possible fresh ones.
                 ForEach(extraLeaves, id: \.offset) { idx, pair in
-                    let leafID = "his.fleaf.\(idx).\(digit.counterID).\(digit.row).\(digit.place)"
+                    let leafID = "dem.fleaf.\(idx).\(digit.counterID).\(digit.row).\(digit.place)"
                     let setback = Float(extraLeaves.count - idx) * 0.11
-                    Surface3D(id: "his.fdrop.\(leafID)", transform: Transform3D(translation: SIMD3(0, 0, 1.58), anchor: anchor)) {
-                        Surface3D(id: "his.faccel.\(leafID)", transform: Transform3D(anchor: anchor)) {
+                    Surface3D(id: "dem.fdrop.\(leafID)", transform: Transform3D(translation: SIMD3(0, 0, 1.58), anchor: anchor)) {
+                        Surface3D(id: "dem.faccel.\(leafID)", transform: Transform3D(anchor: anchor)) {
                             Scene3D(id: leafID, transform: Transform3D(
                                 translation: SIMD3(0, 0, -setback),
                                 rotationEuler: SIMD3(-Float.pi, 0, 0),
@@ -359,12 +359,12 @@ struct HistoryCounter: SwiftalView {
                     }.frame(width: w, height: h)
                 }
 
-                // 4b. Final landing leaf (carries stable ID `"his.flap.\(id).\(row).\(place)"`).
+                // 4b. Final landing leaf (carries stable ID `"dem.flap.\(id).\(row).\(place)"`).
                 //     Pre-rotated by `+number * π/5 + π` around its hinge so `settledLeafPose (-number * π/5)`
                 //     lands flat at `180°` showing `newDigit`'s bottom half while preserving exact digit angle encoding.
-                Surface3D(id: "his.fdrop.\(digit.id)", transform: Transform3D(translation: SIMD3(0, 0, 1.58), anchor: anchor)) {
-                    Surface3D(id: "his.faccel.\(digit.id)", transform: Transform3D(anchor: anchor)) {
-                        Surface3D(id: "his.fstop.\(digit.id)", transform: Transform3D(anchor: anchor)) {
+                Surface3D(id: "dem.fdrop.\(digit.id)", transform: Transform3D(translation: SIMD3(0, 0, 1.58), anchor: anchor)) {
+                    Surface3D(id: "dem.faccel.\(digit.id)", transform: Transform3D(anchor: anchor)) {
+                        Surface3D(id: "dem.fstop.\(digit.id)", transform: Transform3D(anchor: anchor)) {
                             Scene3D(id: digit.id, transform: digit.settledLeafPose) { f in
                                 Self.buildFallingLeaf(
                                     frontDigit: finalFront, backDigit: finalBack,
@@ -618,13 +618,13 @@ struct HistoryCounter: SwiftalView {
     }
 }
 
-/// Macro-legible Solari housing for one numeric row (`his.fcage.<counter>.<row>`), sized from the
+/// Macro-legible Solari housing for one numeric row (`dem.fcage.<counter>.<row>`), sized from the
 /// card height `h` and pitch `w` so every part reads at `360pt` panel scale.
 ///
 /// Depth ladder (points, `+z` toward the viewer) inside the readout viewport:
 /// well floor `wellFloorZ = -2.8` (wall feet, behind the opaque plate) → plate canvas `0` →
-/// `his.fbase.*` `0.12` → `his.fbot.*` `0.24` → `his.fshd.*` `0.34` → hinge spindle and knuckle
-/// barrels on `hingeZ = 1.58` (the `his.fdrop.*` pivot) → card deck `1.8…2.5` → housing rim
+/// `dem.fbase.*` `0.12` → `dem.fbot.*` `0.24` → `dem.fshd.*` `0.34` → hinge spindle and knuckle
+/// barrels on `hingeZ = 1.58` (the `dem.fdrop.*` pivot) → card deck `1.8…2.5` → housing rim
 /// `rimZ = 3.0` → stop-comb pawls and hex bolts up to `rimZ + 1.0`.
 ///
 /// Reserved printed area: leaf ink stays inside `|x| ≤ 0.311w, |y| ≤ 0.36h`. Every part here sits at
@@ -984,7 +984,7 @@ struct HistoryReadout: SwiftalView {
         }
         var camera = Camera3D.standard2D(viewport: size)
         camera.orthographic = true
-        return AnySwiftalView(Viewport3D(id: "his.window." + id, camera: camera, depthBuffer: .automatic) {
+        return AnySwiftalView(Viewport3D(id: "dem.window." + id, camera: camera, depthBuffer: .automatic) {
             counter
         }.frame(width: size.width, height: size.height))
     }

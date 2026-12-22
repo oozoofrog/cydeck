@@ -72,8 +72,8 @@ struct UpdateHandoff: Equatable, Sendable, Codable {
         [topLeft.x, topLeft.y, cube.x, cube.y].allSatisfy { $0.isFinite && abs($0) < 1_000_000 }
     }
 
-    init(frame: CGRect, focus: Point2D, hud: Bool = false, his: Bool = false) {
-        history = his ? true : nil
+    init(frame: CGRect, focus: Point2D, hud: Bool = false, dem: Bool = false) {
+        history = dem ? true : nil
         compact = hud ? true : nil
         topLeft = CGPoint(x: frame.minX, y: frame.maxY)
         cube = CGPoint(x: frame.minX + CGFloat(focus.x), y: frame.maxY - CGFloat(focus.y))
@@ -721,7 +721,7 @@ final class SoftwareUpdate {
             let size = Size2D(width: Float(window.frame.width), height: Float(window.frame.height))
             let pose = HistoryPlacement(presented, compact: panel.deck.isCompact, size: size,
                                         board: panel.deck.hud?.presentation.historyBoard)
-            handoff = UpdateHandoff(frame: window.frame, focus: pose.center, hud: panel.deck.isCompact, his: true)
+            handoff = UpdateHandoff(frame: window.frame, focus: pose.center, hud: panel.deck.isCompact, dem: true)
         } else if let panel, panel.deck.isCompact, let hud = panel.deck.hud,
            let window = panel.window, window.isVisible {
             handoff = UpdateHandoff(frame: window.frame, focus: hud.updatePose.focus, hud: true)

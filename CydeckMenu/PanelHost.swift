@@ -781,7 +781,7 @@ final class PanelHost {
         applyLoad(to: &state)
         if holdsScreen(for: state) { return }
         let before = rotors
-        let fans = appearance == .his ? state.readings.fans.count : state.anatomyLayout.fans.count
+        let fans = appearance == .dem ? state.readings.fans.count : state.anatomyLayout.fans.count
         if !state.isHistoryScreen || data.screen.sample != nil || inheritedBoard == nil {
             rotors.update(fanCount: fans, readings: state.readings, allowMotion: state.animated,
                           blades: SwiftalMacSchematic.bladeCount(onBoard: state.anatomyLayout.onBoard))
@@ -948,6 +948,7 @@ final class PanelHost {
             setOverlayOptions: { options in run { $0.viewModel.send(.overlay(options)) } },
             setAppearance: { theme in run { $0.chooseAppearance(theme) } },
             setCRT: { enabled in run { $0.viewModel.send(.crt(enabled)) } },
+            setDebugZoneLabels: { enabled in run { $0.viewModel.send(.debugZoneLabels(enabled)) } },
             setICEShield: { level in run { $0.viewModel.send(.shield(level)) } },
             setSound: { enabled in run { $0.viewModel.send(.sound(enabled)) } },
             openLoginItemsSettings: { run { $0.viewModel.send(.loginSettings) } },
@@ -982,7 +983,7 @@ final class PanelHost {
         let fromInk = inspectorInk()
         viewModel.send(.anatomy(mode))
         playSound(.select)
-        if animated && !theme.options.reduceMotion && isExposed, let data = appliedData, let streams {
+        if animated && !theme.options.reduceMotion && isExposed && appearance == .cydeck, let data = appliedData, let streams {
             // Measured once per switch so the shared inspector card glides between natural heights.
             transitions.inspectorHeights = SwiftalMacAnatomySection.inspectorHeights(state: makeState(data), streams: streams)
         }
@@ -1038,11 +1039,24 @@ final class PanelHost {
 
     // MARK: - Shared transition driver
 
+    /// `.dem` drives its needles, flaps, drums and louver shutter on the GPU via `HistoryDrive`; only the
+    /// process-review sub-panel (`SwiftalProcessModuleView.memoryReview`) consumes 2D tab / disclosure channels.
+    private func usesTransitionChannel(_ channel: PanelTransitionChannel) -> Bool {
+        if appearance == .cydeck { return true }
+        switch channel {
+        case .processTab, .traceReveal, .orphanReveal:
+            return viewModel.reviewingMemoryProcess
+        case .implantBlend, .selectionPulse, .inspector, .telemetry,
+             .settingsReveal, .starBlend, .tierScramble, .overload, .stratum:
+            return false
+        }
+    }
+
     /// Starts (or retargets) one channel. Snaps instantly under Reduce Motion, while hidden, or when not animated.
     private func animate(_ channel: PanelTransitionChannel, from: Float, to: Float, animated: Bool = true,
                          duration: Double? = nil) {
         defer { onMotionChange?() }
-        if !animated || theme.options.reduceMotion || lowPower || !isExposed {
+        if !animated || theme.options.reduceMotion || lowPower || !isExposed || !usesTransitionChannel(channel) {
             timeline.cancel(channel)
             write(channel, to)
             finish(channel)
@@ -1344,8 +1358,8 @@ final class PanelHost {
                 host.setSpatialTransform(target, forLayer: id)
             }
         }
-        if appearance == .his {
-            let id = "his.update.focus"
+        if appearance == .dem {
+            let id = "dem.update.focus"
             guard var cap = host.engine.spatialTransform(forLayer: id) else { return }
             cap.scale = .one
             cap.depthBrightness = focused ? 1.18 : 1
@@ -1509,7 +1523,7 @@ final class PanelHost {
     private static let valueSurgeCooldown: Double = 0.35
 
     private func triggerHistoryImpulse(_ event: HistoryMechanicalImpulse) {
-        guard appearance == .his, !lowPower, !theme.options.reduceMotion,
+        guard appearance == .dem, !lowPower, !theme.options.reduceMotion,
               let host = swiftalHostView else { return }
         let scene = host.engine.latestScene
         let now = GPUMotionClock.now()
@@ -1767,7 +1781,7 @@ final class PanelHost {
     func selectStratum(_ next: PanelStratum, animated: Bool = true) {
         let leavingReview = viewModel.reviewingMemoryProcess
         viewModel.clearCrumbs()
-        if appearance == .his {
+        if appearance == .dem {
             if next != stratum { scrollOffsets[next] = 0 }
             if leavingReview && next == stratum { render() }
         }
@@ -1785,7 +1799,7 @@ final class PanelHost {
         }
         if memoryPanel != .closed { memoryAction(.close); return }
         guard let crumb = viewModel.popCrumb() else {
-            if appearance == .his && stratum != .system { switchStratum(to: .system) }
+            if appearance == .dem && stratum != .system { switchStratum(to: .system) }
             else if let parent = viewModel.stratum.parent { switchStratum(to: parent) }
             return
         }
@@ -1865,7 +1879,7 @@ final class PanelHost {
         focusAfterLayout(PanelFocus.metric(slot).id)
     }
 
-    /// HUD → Panel: keep the recorded interval in HIS. CYDECK lands on `Z0` at its top with the CFG sheet closed, before morph targets are extracted,
+    /// HUD → Panel: keep the recorded interval in DEM. CYDECK lands on `Z0` at its top with the CFG sheet closed, before morph targets are extracted,
     /// so every shared element starts on its live `Z0` node.
     func prepareForHUDExpand() {
         releaseScreen()
@@ -1873,7 +1887,7 @@ final class PanelHost {
         timeline.cancel(.stratum)
         timeline.cancel(.settingsReveal)
         viewModel.prepareForHUDExpand()
-        if appearance == .his {
+        if appearance == .dem {
             transitions.stratumReveal = 1
             transitions.stratumFrom = nil
             transitions.settingsReveal = 1
@@ -2004,6 +2018,14 @@ final class PanelHost {
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if event.keyCode == 48, flags == .control || flags == [.control, .shift] {
             cycleStratum(flags.contains(.shift) ? -1 : 1)
+            return true
+        }
+        if (flags == .command || flags == [.command, .shift]),
+           event.charactersIgnoringModifiers?.lowercased() == "d" {
+            let next = !viewModel.debugZoneLabelsEnabled
+            viewModel.send(.debugZoneLabels(next))
+            playSound(.toggle)
+            render()
             return true
         }
         guard flags == .command, let key = event.charactersIgnoringModifiers else { return false }

@@ -220,6 +220,7 @@
 "sensor.power" = "전력";
 "settings.corner" = "오버레이 위치";
 "settings.crt" = "브라운관 효과";
+"settings.zoneLabels" = "영역 디버그 라벨";
 "settings.hud" = "오버레이 HUD";
 "settings.login" = "로그인 시 자동 실행";
 "settings.behavior" = "앱 동작";

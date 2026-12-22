@@ -67,7 +67,7 @@ struct HistoryUpdateVisualLanguageTests {
         clearColor: ColorRGBA = .clear
     ) throws -> RenderScene {
         var screen = try PanelFixtures.screen()
-        screen.panelAppearance = .his
+        screen.panelAppearance = .dem
         let options = DisplayOptions(reduceMotion: reduced, increaseContrast: contrast)
         let hud = OverlayPresentation(screen: screen, agentActiveRecently: false, options: options, panelWidth: 320)
         var notice = UpdateNotice(phase: phase, release: phase == .checking ? nil : release, signalAt: 1)
@@ -142,10 +142,10 @@ struct HistoryUpdateVisualLanguageTests {
         // Verify visible service bay rails, lift posts, brake pawl, and solid shutter (opacity == 1) in real scenes.
         let s60 = try panelScene(.downloading(60))
         let meshIDs = Set(s60.meshes3D.map(\.id))
-        #expect(meshIDs.contains("his.update.rails"))
-        #expect(meshIDs.contains("his.update.liftposts"))
-        #expect(meshIDs.contains("his.brake.mesh"))
-        let camLayer = try #require(s60.spatialLayers.first { $0.id == "his.update.cam.mount" })
+        #expect(meshIDs.contains("dem.update.rails"))
+        #expect(meshIDs.contains("dem.update.liftposts"))
+        #expect(meshIDs.contains("dem.brake.mesh"))
+        let camLayer = try #require(s60.spatialLayers.first { $0.id == "dem.update.cam.mount" })
         #expect(camLayer.declared.opacity == 1 && camLayer.declared.scale == .one)
 
         // Verify directional Metal lighting (`isUnlit == false`) on cartridge + Increase Contrast emissive floor.
@@ -162,14 +162,14 @@ struct HistoryUpdateVisualLanguageTests {
         let s70 = try panelScene(.downloading(70))
         _ = drive.advance(s70, at: 1.0)
         // Brake disengaged (`-14°`) during active download.
-        let brakeOpen = try #require(drive.flights["his.brake.pawl"])
+        let brakeOpen = try #require(drive.flights["dem.brake.pawl"])
         #expect(abs(brakeOpen.to.rotationEuler.z - (-HistoryPlacement.brakeEngageRadians)) < 0.001)
 
-        // Entering `.offline`: brake pawl slams `14°` to `0` + `1.5°` counter-recoil on `his.brake.kick`!
+        // Entering `.offline`: brake pawl slams `14°` to `0` + `1.5°` counter-recoil on `dem.brake.kick`!
         let sOff = try panelScene(.offline)
         _ = drive.advance(sOff, at: 2.0)
-        let brakeSlam = try #require(drive.flights["his.brake.pawl"])
-        let brakeKick = try #require(drive.flights["his.brake.kick"])
+        let brakeSlam = try #require(drive.flights["dem.brake.pawl"])
+        let brakeKick = try #require(drive.flights["dem.brake.kick"])
         #expect(abs(brakeSlam.to.rotationEuler.z) < 0.001 && brakeSlam.timeline.duration > 0.05)
         #expect(abs(brakeKick.from.rotationEuler.z + HistoryPlacement.brakeRecoilRadians) < 0.001)
         #expect(abs(brakeKick.to.rotationEuler.z) < 0.0001)
@@ -177,12 +177,12 @@ struct HistoryUpdateVisualLanguageTests {
         // Resuming download lifts the brake pawl back `-14°`.
         let s85 = try panelScene(.downloading(85))
         _ = drive.advance(s85, at: 3.0)
-        #expect(abs((drive.flights["his.brake.pawl"]?.to.rotationEuler.z ?? 0) + HistoryPlacement.brakeEngageRadians) < 0.001)
+        #expect(abs((drive.flights["dem.brake.pawl"]?.to.rotationEuler.z ?? 0) + HistoryPlacement.brakeEngageRadians) < 0.001)
 
         // Verification checks: passing from `.digest` → `.signature` seats pawl 0 and fires `2.0°` recoil!
         _ = drive.advance(try panelScene(.verifying, check: .digest), at: 4.0)
         _ = drive.advance(try panelScene(.verifying, check: .signature), at: 5.0)
-        let recoil0 = try #require(drive.flights["his.pawlrecoil.0"])
+        let recoil0 = try #require(drive.flights["dem.pawlrecoil.0"])
         #expect(abs(abs(recoil0.from.rotationEuler.z) - HistoryPlacement.checkBoltRecoilRadians) < 0.001)
         #expect(abs(recoil0.to.rotationEuler.z) < 0.0001 && recoil0.timeline.duration > 0.05)
 
@@ -214,13 +214,13 @@ struct HistoryUpdateVisualLanguageTests {
         }
     }
 
-    /// Optional deterministic Metal capture for RemoteDebug review (`CYDECK_HIS_UPDATE_MAIN_MOVIE`,
-    /// `CYDECK_HIS_UPDATE_HUD_MOVIE`, `CYDECK_HIS_UPDATE_STORYBOARD`).
+    /// Optional deterministic Metal capture for RemoteDebug review (`CYDECK_DEM_UPDATE_MAIN_MOVIE`,
+    /// `CYDECK_DEM_UPDATE_HUD_MOVIE`, `CYDECK_DEM_UPDATE_STORYBOARD`).
     @Test func renderUpdateServiceBayMedia() throws {
         let env = ProcessInfo.processInfo.environment
-        let mainDir = env["CYDECK_HIS_UPDATE_MAIN_MOVIE"]
-        let hudDir = env["CYDECK_HIS_UPDATE_HUD_MOVIE"]
-        let boardDir = env["CYDECK_HIS_UPDATE_STORYBOARD"]
+        let mainDir = env["CYDECK_DEM_UPDATE_MAIN_MOVIE"]
+        let hudDir = env["CYDECK_DEM_UPDATE_HUD_MOVIE"]
+        let boardDir = env["CYDECK_DEM_UPDATE_STORYBOARD"]
         guard mainDir != nil || hudDir != nil || boardDir != nil else { return }
 
         let renderer = try MetalBackgroundRenderer()

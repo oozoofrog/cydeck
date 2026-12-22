@@ -8,7 +8,7 @@ struct HistoryLinkage: SwiftalView {
     let notice: UpdateNotice
     let index: Int
 
-    private var prefix: String { "his.update.link.\(index)." }
+    private var prefix: String { "dem.update.link.\(index)." }
     private var x: Float { index.isMultiple(of: 2) ? -1 : 1 }
     private var y: Float { index < 2 ? -1 : 1 }
 
@@ -99,7 +99,7 @@ struct HistoryLinkage: SwiftalView {
                     }.frame(width: size.width,height: size.height)
                 }.frame(width: size.width,height: size.height)
             }.frame(width: size.width,height: size.height)
-            Surface3D(id: "his.pawlrecoil.\(index)", transform: Transform3D(anchor: pivot(key))) {
+            Surface3D(id: "dem.pawlrecoil.\(index)", transform: Transform3D(anchor: pivot(key))) {
                 Surface3D(id: prefix+"pawl.mount", transform: latch) {
                     Scene3D(id: prefix+"jaw") { f in
                         var link = HistoryMetalwork(origin: key+SIMD2(f.x,f.y), side: side, unit: r)

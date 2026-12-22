@@ -193,8 +193,8 @@ extension HistoryEngravingTests {
             let label = try #require(scene.accessibilityNodes.first { $0.identifier == "update.bytes" }?.label)
             #expect(label.contains("\(total) B") && label.contains("\(received) B"))
             #expect(scene.textRuns.filter { $0.text.trimmingCharacters(in: .whitespaces) == "B" }.count == 3)
-            #expect(scene.meshes3D.count { $0.id.hasPrefix("his.figure.") } == ledger.columns.count * 3)
-            #expect(!scene.meshes3D.contains { $0.id.hasPrefix("his.flap.update.bytes.") })
+            #expect(scene.meshes3D.count { $0.id.hasPrefix("dem.figure.") } == ledger.columns.count * 3)
+            #expect(!scene.meshes3D.contains { $0.id.hasPrefix("dem.flap.update.bytes.") })
         }
     }
 }

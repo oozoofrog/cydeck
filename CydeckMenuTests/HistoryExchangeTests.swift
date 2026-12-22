@@ -11,7 +11,7 @@ struct HistoryExchangeTests {
     @Test(arguments: [CGFloat(320), 380])
     func metalExchange(width: CGFloat) throws {
         var screen = try PanelFixtures.screen()
-        screen.panelAppearance = .his
+        screen.panelAppearance = .dem
         let charts = SwiftalPanelChartStreams(screen)
         let path = ProcessInfo.processInfo.environment["CYDECK_EXCHANGE_SHOTS"]
         let hud = OverlayPresentation(screen: screen, agentActiveRecently: false, options: .init(), panelWidth: width)
@@ -30,13 +30,13 @@ struct HistoryExchangeTests {
                 #expect(scene.particleAttraction == nil)
                 let ids = Set(meshes.map(\.id))
                 for metric in MetricID.allCases {
-                    let id = "his.update." + metric.rawValue
+                    let id = "dem.update." + metric.rawValue
                     #expect(meshes.contains { $0.id == id && $0.layerID == id + ".mount" })
                 }
-                #expect(ids.contains("his.update.fan.0"))
-                #expect(ids.contains("his.update.cluster.0") && ids.contains("his.update.cluster.1"))
-                #expect(ids.isSuperset(of: ["his.update.gear", "his.update.escapement", "his.update.brass"]))
-                #expect(ids.filter { $0.hasPrefix("his.update.pin.") }.count == 16)
+                #expect(ids.contains("dem.update.fan.0"))
+                #expect(ids.contains("dem.update.cluster.0") && ids.contains("dem.update.cluster.1"))
+                #expect(ids.isSuperset(of: ["dem.update.gear", "dem.update.escapement", "dem.update.brass"]))
+                #expect(ids.filter { $0.hasPrefix("dem.update.pin.") }.count == 16)
                 #expect(scene.accessibilityNodes.compactMap(\.focusID) == (phase == .ready ? ["update.install"] : []))
                 let image = try renderer.renderOffscreen(scene: scene, animationClock: 5)
                 if let path {
@@ -57,7 +57,7 @@ extension HistoryExchangeTests {
     private func hudScene(_ phase: UpdatePhase, reduced: Bool = false, check: UpdateInstaller.Check? = nil,
                           prime: Bool = false) throws -> RenderScene {
         var screen = try PanelFixtures.screen()
-        screen.panelAppearance = .his
+        screen.panelAppearance = .dem
         let options = DisplayOptions(reduceMotion: reduced)
         let hud = OverlayPresentation(screen: screen, agentActiveRecently: false, options: options, panelWidth: 320)
         var notice = UpdateNotice(phase: phase, release: release, signalAt: 1)
@@ -76,7 +76,7 @@ extension HistoryExchangeTests {
 
     @Test func driveHoldsAtMeasuredStopsAndResumesFromTheDisplayedPose() throws {
         var drive = HistoryDrive()
-        let core = "his.update.core.mount"
+        let core = "dem.update.core.mount"
         let first = try hudScene(.downloading(50))
         _ = drive.advance(first, at: 0)
         // v1.0 Update Service Bay: 1:1 scale ALWAYS (`scale == .one`); cartridge starts recessed at `z = -48`.
@@ -95,11 +95,11 @@ extension HistoryExchangeTests {
         _ = drive.advance(try hudScene(.downloading(75)), at: 21)
         #expect(drive.flights[core]?.from == frozen)
         _ = drive.advance(try hudScene(.verifying), at: 22)
-        let gear = drive.flights["his.update.gear"]
+        let gear = drive.flights["dem.update.gear"]
         #expect(gear?.timeline.repeats == true)
         let ready = try hudScene(.ready)
         _ = drive.advance(ready, at: 23)
-        #expect(drive.flights["his.update.gear"]?.timeline.startTime == gear?.timeline.startTime)
+        #expect(drive.flights["dem.update.gear"]?.timeline.startTime == gear?.timeline.startTime)
         #expect(drive.advance(ready, at: 24).isEmpty)
         _ = drive.advance(try hudScene(.ready, reduced: true), at: 25)
         #expect(drive.flights.values.allSatisfy { !$0.timeline.repeats && $0.timeline.duration == 0 })
@@ -114,7 +114,7 @@ extension HistoryExchangeTests {
 
     // Optional deterministic Metal capture. The clock advances without invoking the installer.
     @Test func renderExchangeSequence() throws {
-        guard let path = ProcessInfo.processInfo.environment["CYDECK_HIS_MOVIE"] else { return }
+        guard let path = ProcessInfo.processInfo.environment["CYDECK_DEM_MOVIE"] else { return }
         let renderer = try MetalBackgroundRenderer()
         var drive = HistoryDrive()
         var scene = try hudScene(.checking)
@@ -167,7 +167,7 @@ extension HistoryExchangeTests {
         let wheels = HistoryGearTrain.wheels
         var drive = HistoryDrive()
         let rest = try panelScene(nil)
-        #expect(rest.meshes3D.filter { $0.id.hasPrefix("his.figure.") }.count == 9)
+        #expect(rest.meshes3D.filter { $0.id.hasPrefix("dem.figure.") }.count == 9)
         #expect(rest.textRuns.contains { $0.text == "pp" })
         let difference = try #require(rest.accessibilityNodes.first { $0.identifier == "history.difference" }?.label)
         #expect(difference.contains("69%") && difference.contains("82%") && difference.contains("13"))
@@ -210,9 +210,9 @@ extension HistoryExchangeTests {
                 #expect(drive.flights.values.allSatisfy { !$0.timeline.repeats })
             }
         }
-        #expect(drive.flights["his.update.register.mount"]?.transform(at: 39.2).opacity == 0)
+        #expect(drive.flights["dem.update.register.mount"]?.transform(at: 39.2).opacity == 0)
         _ = drive.advance(rest, at: 41)
-        #expect(drive.flights["his.train.drive"]?.timeline.repeats == true)
+        #expect(drive.flights["dem.train.drive"]?.timeline.repeats == true)
         _ = drive.advance(try panelScene(.ready, reduced: true), at: 42)
         #expect(drive.flights.values.allSatisfy { !$0.timeline.repeats && $0.timeline.duration == 0 })
     }
@@ -222,18 +222,18 @@ extension HistoryExchangeTests {
         let scene = try panelScene(nil,pinned:13)
         _ = drive.advance(scene,at:0)
         #expect(drive.advance(scene,at:0.1).isEmpty)
-        let rack = try #require(drive.flights["his.rack.0"])
-        let pinion = try #require(drive.flights["his.case.pin.0.0"])
+        let rack = try #require(drive.flights["dem.rack.0"])
+        let pinion = try #require(drive.flights["dem.case.pin.0.0"])
         for t in [0.07,0.61,5.41] {
             let travel = rack.transform(at:t).translation.y
             let arc = pinion.transform(at:t).rotationEuler.z * HistoryCase.radius
             #expect(abs((arc+travel).remainder(dividingBy:HistoryCase.pitch)) < 0.001)
         }
-        #expect(drive.flights["his.press.0"]?.timeline.repeats == true)
+        #expect(drive.flights["dem.press.0"]?.timeline.repeats == true)
         let changed = drive.advance(try panelScene(nil),at:1)
-        #expect(changed.contains { $0.id.hasPrefix("his.flap.record.") && $0.from != $0.to })
+        #expect(changed.contains { $0.id.hasPrefix("dem.flap.record.") && $0.from != $0.to })
         _ = drive.advance(try panelScene(.checking),at:2)
-        #expect(drive.flights["his.rack.0"] == rack)
+        #expect(drive.flights["dem.rack.0"] == rack)
         _ = drive.advance(try panelScene(nil,reduced:true),at:3)
         #expect(drive.flights.values.allSatisfy { !$0.timeline.repeats && $0.timeline.duration == 0 })
     }
@@ -267,7 +267,7 @@ extension HistoryExchangeTests {
         let input = try #require(drive.flights[HistoryPress.input.id])
         let idler = try #require(drive.flights[HistoryPress.idler.id])
         let fly = try #require(drive.flights[HistoryPress.fly.id])
-        let screw = try #require(drive.flights.values.first { $0.id.hasPrefix("his.spindle.record.") })
+        let screw = try #require(drive.flights.values.first { $0.id.hasPrefix("dem.spindle.record.") })
         for t in [3.82,4.02,8.5,12.7] {
             let a = input.transform(at:t).rotationEuler.z
             let b = idler.transform(at:t).rotationEuler.z
@@ -302,7 +302,7 @@ extension HistoryExchangeTests {
     }
 
     @Test func panelClockworkMovie() throws {
-        guard let path = ProcessInfo.processInfo.environment["CYDECK_HIS_PANEL_MOVIE"] else { return }
+        guard let path = ProcessInfo.processInfo.environment["CYDECK_DEM_PANEL_MOVIE"] else { return }
         let renderer = try MetalBackgroundRenderer()
         var drive = HistoryDrive()
         var scene = try panelScene(nil,pinned:13)
@@ -351,24 +351,24 @@ extension HistoryExchangeTests {
         #expect(unknown.columns.allSatisfy { $0.received == nil && $0.left == nil && $0.total != nil })
         #expect(HistoryRegister(total: 100, received: 101).received == nil)
         let scene = try panelScene(.downloading(30))
-        #expect(scene.meshes3D.filter { $0.id.hasPrefix("his.figure.") }.count == 27)
+        #expect(scene.meshes3D.filter { $0.id.hasPrefix("dem.figure.") }.count == 27)
         let status = try #require(scene.accessibilityNodes.first { $0.identifier == "update.bytes" })
         let label = try #require(status.label)
         #expect(label.contains("6934201 B") && label.contains("16179800 B") && label.contains("23114001 B"))
     }
 
     @Test func decimalCarryTakesOneStepAndKeepsTheLegacyChoice() throws {
-        #expect(PanelAppearance(rawValue: "his")?.title == "Deus Ex Machina")
+        #expect(PanelAppearance(rawValue: "dem")?.title == "Deus Ex Machina")
         let early = try panelScene(.downloading(0), bytes: 999)
         let late = try panelScene(.downloading(0), bytes: 1000)
         var drive = HistoryDrive()
         _ = drive.advance(early, at: 0)
         _ = drive.advance(late, at: 1)
-        for gear in drive.flights.values where gear.id.hasPrefix("his.figure.") {
+        for gear in drive.flights.values where gear.id.hasPrefix("dem.figure.") {
             #expect(abs(gear.from.rotationEuler.x-gear.to.rotationEuler.x) <= Float.pi+0.001)
         }
-        let units = try #require(drive.flights["his.figure.0.8"])
-        let hundreds = try #require(drive.flights["his.figure.0.6"])
+        let units = try #require(drive.flights["dem.figure.0.8"])
+        let hundreds = try #require(drive.flights["dem.figure.0.6"])
         #expect(abs(units.to.rotationEuler.x - units.from.rotationEuler.x + Float.pi/5) < 0.0001)
         #expect(units.timeline.startTime < hundreds.timeline.startTime)
         #expect(drive.advance(late, at: 1.1).isEmpty)
@@ -391,23 +391,23 @@ extension HistoryExchangeTests {
             try run(.downloading(0), at: 0)
             let start = drive.flights
             try run(.downloading(9), at: 1)
-            let shaft = "his.update.link.0.axle.mount"
-            let fork = "his.update.link.1.axle.mount"
+            let shaft = "dem.update.link.0.axle.mount"
+            let fork = "dem.update.link.1.axle.mount"
             #expect(drive.flights[shaft]?.to != start[shaft]?.to)
             #expect(drive.flights[fork]?.to == start[fork]?.to)
             try run(.downloading(50), at: 2)
             for i in 0..<7 {
-                let leaf = try #require(drive.flights["his.update.leaf.\(i).mount"])
+                let leaf = try #require(drive.flights["dem.update.leaf.\(i).mount"])
                 #expect(abs(leaf.to.rotationEuler.y) < 0.001)
             }
             try run(.downloading(60), at: 3)
-            let left = try #require(drive.flights["his.update.leaf.0.mount"])
-            let last = try #require(drive.flights["his.update.leaf.6.mount"])
+            let left = try #require(drive.flights["dem.update.leaf.0.mount"])
+            let last = try #require(drive.flights["dem.update.leaf.6.mount"])
             #expect(left.to.rotationEuler.y < -0.4)
             #expect(last.to.rotationEuler.y == 0)
             let live = drive.flights
             try run(.offline, at: 3.1)
-            for (id, flight) in live where id.hasPrefix("his.update.") {
+            for (id, flight) in live where id.hasPrefix("dem.update.") {
                 #expect(drive.flights[id]?.transform(at: 18) == flight.transform(at: 3.1))
             }
             try run(.downloading(90), at: 19)
@@ -432,16 +432,16 @@ extension HistoryExchangeTests {
         let wrists = drive.flights.values.filter { $0.id.hasSuffix(".wrist.mount") }
         #expect(Set(wrists.map { $0.timeline.startTime }).count == 4)
         _ = drive.advance(try panelScene(.complete), at: 7)
-        let board = try #require(drive.flights["his.update.carriage.board.mount"])
+        let board = try #require(drive.flights["dem.update.carriage.board.mount"])
         for flight in drive.flights.values {
             if flight.id.hasSuffix(".pawl.mount") {
                 #expect(flight.timeline.startTime < board.timeline.startTime)
             }
             if flight.timeline.repeats {
-                #expect(flight.id.hasPrefix("his.train.") || flight.id.hasPrefix("his.case.pin.") || flight.id.hasPrefix("his.case.aux.")
-                        || flight.id.hasPrefix("his.case.yoke.") || flight.id.hasPrefix("his.rack.")
-                        || flight.id.hasPrefix("his.spindle.update.") || flight.id.hasPrefix("his.coupler.")
-                        || flight.id.hasPrefix("his.aux."))
+                #expect(flight.id.hasPrefix("dem.train.") || flight.id.hasPrefix("dem.case.pin.") || flight.id.hasPrefix("dem.case.aux.")
+                        || flight.id.hasPrefix("dem.case.yoke.") || flight.id.hasPrefix("dem.rack.")
+                        || flight.id.hasPrefix("dem.spindle.update.") || flight.id.hasPrefix("dem.coupler.")
+                        || flight.id.hasPrefix("dem.aux."))
             } else {
                 #expect(flight.transform(at: 7 + HistoryDrive.returnDuration) == flight.to)
             }
@@ -670,11 +670,11 @@ extension HistoryExchangeTests {
                                              isCollapsing: true, transformVariant: variant)
                 let deck = SwiftalDeckView(layer: layer, panel: panelView)
                 let scene = SwiftalEngine(root: deck, viewport: viewport, scale: 2, clearColor: .clear).buildSceneSync()
-                #expect(scene.viewports3D.map(\.id) == ["his.transform.stage"])
+                #expect(scene.viewports3D.map(\.id) == ["dem.transform.stage"])
                 #expect(!scene.viewports3D[0].camera.orthographic)
                 #expect(Set(scene.meshes3D.map(\.id)).count == scene.meshes3D.count)
                 if c == 0.20 {
-                    #expect(scene.meshes3D.contains { $0.id == "his.xf.skeleton.mesh" })
+                    #expect(scene.meshes3D.contains { $0.id == "dem.xf.skeleton.mesh" })
                 }
                 let image = try renderer.renderOffscreen(scene: scene, animationClock: Double(t))
                 let bitmap = NSBitmapImageRep(cgImage: image)
@@ -700,7 +700,7 @@ extension HistoryExchangeTests {
                                          isCollapsing: false, transformVariant: variantS1)
             let deck = SwiftalDeckView(layer: layer, panel: SwiftalMainPanelView(state: alt, streams: streams))
             let scene = SwiftalEngine(root: deck, viewport: viewport, scale: 2, clearColor: .clear).buildSceneSync()
-            #expect(scene.viewports3D.map(\.id) == ["his.transform.stage"])
+            #expect(scene.viewports3D.map(\.id) == ["dem.transform.stage"])
             #expect(Set(scene.meshes3D.map(\.id)).count == scene.meshes3D.count)
         }
     }
@@ -709,7 +709,7 @@ extension HistoryExchangeTests {
     /// Main Panel rest → real-time Collapse (`2.00s`) → HUD rest → real-time Expand (`2.20s`) → Main rest
     /// → `0.40×` slow-motion Collapse (`5.0s`) → HUD rest → `0.40×` slow-motion Expand (`5.5s`) → Main rest.
     @Test func renderTransformerMovie() throws {
-        guard let path = ProcessInfo.processInfo.environment["CYDECK_HIS_TRANSFORM_MOVIE"] else { return }
+        guard let path = ProcessInfo.processInfo.environment["CYDECK_DEM_TRANSFORM_MOVIE"] else { return }
         let variant = HistoryTransformerVariant.active
         let (screen, window) = try PanelFixtures.historyRecording()
         let streams = SwiftalPanelChartStreams(screen)
@@ -792,7 +792,7 @@ extension HistoryExchangeTests {
         }
 
         // 8-keyframe collapse storyboard dump for side-by-side S1 vs S2 visual inspection.
-        if let compareDir = ProcessInfo.processInfo.environment["CYDECK_HIS_COMPARE_FRAMES"] {
+        if let compareDir = ProcessInfo.processInfo.environment["CYDECK_DEM_COMPARE_FRAMES"] {
             let collapseSamples: [Float] = [0.00, 0.14, 0.24, 0.36, 0.50, 0.64, 0.76, 1.00]
             for (idx, c) in collapseSamples.enumerated() {
                 let progress = 1 - c

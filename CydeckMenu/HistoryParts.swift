@@ -124,7 +124,7 @@ private struct HistoryComponent: SwiftalView {
     let idPrefix: String?
     let transformPose: (@Sendable (HistoryPart, Rect2D) -> Transform3D)?
 
-    var id: String { (idPrefix ?? (exchange == nil ? "history." : "his.update.")) + part.key }
+    var id: String { (idPrefix ?? (exchange == nil ? "history." : "dem.update.")) + part.key }
 
     func package(_ key: MetricID) -> CGRect {
         scene.layout.components[key]?.first?.applying(map) ?? .zero
@@ -177,7 +177,7 @@ private struct HistoryComponent: SwiftalView {
         let hot = fault != .none || level >= (key == .battery ? 0.92 : 0.78)
         let angle = key == .cpu ? HistoryCPUEngine.boardAngle(level) : HistoryFoundry.bourdonAngle(fraction: level)
         let anchor = SIMD3(dial.center.x / max(1, size.width), dial.center.y / max(1, size.height), 0)
-        let needleID = (idPrefix ?? "his.") + "bourdon.\(key.rawValue)" + (hot ? ".hot" : "")
+        let needleID = (idPrefix ?? "dem.") + "bourdon.\(key.rawValue)" + (hot ? ".hot" : "")
         let settleID = needleID + ".settle"
         return AnySwiftalView(
             Surface3D(id: settleID, transform: Transform3D(translation: SIMD3(0, 0, 1.2), anchor: anchor)) {

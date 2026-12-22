@@ -12,12 +12,13 @@ import Foundation
     var anatomyMode: AnatomyMode { selection.anatomyMode }
     var selectedImplant: ImplantSlotID { selection.selectedImplant }
     var showSettingsSheet: Bool { selection.showSettingsSheet }
+    var debugZoneLabelsEnabled: Bool { model.screen.debugZoneLabelsEnabled }
     private(set) var appliedData: PanelData?
     /// Causal drill-down breadcrumb (`L1`–`L4` push, `⌘[` pops).
     private(set) var crumbs: [PanelCrumb] = []
     var appearance: PanelAppearance { model.screen.panelAppearance }
     var reviewingMemoryProcess: Bool {
-        appearance == .his && selection.stratum == .processes && crumbs.last?.memoryDetails == true
+        appearance == .dem && selection.stratum == .processes && crumbs.last?.memoryDetails == true
     }
     private var historyPage: Int?
     private var liveActivity: HistoryActivity?
@@ -57,6 +58,7 @@ import Foundation
         case menuBar(MenuBarOptions)
         case overlay(OverlayHUDOptions)
         case crt(Bool)
+        case debugZoneLabels(Bool)
         case shield(ICEShieldLevel)
         case sound(Bool)
         case loginSettings
@@ -75,6 +77,7 @@ import Foundation
         case let .menuBar(options): model.setMenuBarOptions(options)
         case let .overlay(options): model.setOverlayOptions(options)
         case let .crt(enabled): model.setCRTEffectEnabled(enabled)
+        case let .debugZoneLabels(enabled): model.setDebugZoneLabelsEnabled(enabled)
         case let .shield(level): model.setICEShield(level)
         case let .sound(enabled): model.setSoundEnabled(enabled)
         case .loginSettings: model.openLoginItemsSettings()
@@ -115,7 +118,7 @@ import Foundation
     func close(retireSurface: Bool) {
         liveWindow = nil
         liveActivity = nil
-        if retireSurface || appearance != .his {
+        if retireSurface || appearance != .dem {
             inspection = nil
             historyPage = nil
             memoryPanel = .closed
@@ -125,7 +128,7 @@ import Foundation
 
     func prepareForHUDExpand() {
         selection.showSettingsSheet = false
-        guard appearance != .his else { return }
+        guard appearance != .dem else { return }
         clearCrumbs()
         inspection = nil
         memoryPanel = .closed
@@ -170,7 +173,7 @@ import Foundation
 
     /// Keep a pinned interval while reviewing live memory. Process links save it in a crumb.
     func memoryAction(_ action: MemoryAction) -> MemoryEffect? {
-        guard appearance == .his, selection.stratum == .system, !selection.showSettingsSheet else { return nil }
+        guard appearance == .dem, selection.stratum == .system, !selection.showSettingsSheet else { return nil }
         if memoryPanel == .closed {
             guard case .open = action else { return nil }
             memoryPanel = .details
@@ -198,7 +201,7 @@ import Foundation
 
     // Freeze the chart, never the live hardware snapshot or its alert path.
     private func historyDisplay() -> HistoryDisplay? {
-        guard appearance == .his, memoryPanel == .closed, !reviewingMemoryProcess, !selection.showSettingsSheet else { return nil }
+        guard appearance == .dem, memoryPanel == .closed, !reviewingMemoryProcess, !selection.showSettingsSheet else { return nil }
         if let review = inspection {
             return HistoryDisplay(window: review.window, pinned: review.index, activity: review.activity, page: historyPage)
         }

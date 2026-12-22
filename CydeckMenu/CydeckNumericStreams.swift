@@ -229,6 +229,7 @@ final class CydeckNumericStreams: Sendable {
               old.selectedMetric == next.selectedMetric,
               old.canGoBack == next.canGoBack,
               old.data.screen.panelAppearance == next.data.screen.panelAppearance,
+              old.data.screen.debugZoneLabelsEnabled == next.data.screen.debugZoneLabelsEnabled,
               old.data.screen.hardware == next.data.screen.hardware,
               old.data.screen.overlayOptions == next.data.screen.overlayOptions,
               old.data.screen.liveMemoryPressure == next.data.screen.liveMemoryPressure,

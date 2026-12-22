@@ -220,6 +220,7 @@
 "sensor.power" = "Leistung";
 "settings.corner" = "HUD-Ecke";
 "settings.crt" = "CRT-Modus";
+"settings.zoneLabels" = "Zonen-Debug-Beschriftungen";
 "settings.hud" = "Overlay-HUD";
 "settings.login" = "Beim Anmelden öffnen";
 "settings.behavior" = "App-Verhalten";

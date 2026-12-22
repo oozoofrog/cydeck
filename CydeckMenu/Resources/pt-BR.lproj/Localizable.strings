@@ -220,6 +220,7 @@
 "sensor.power" = "Energia";
 "settings.corner" = "Canto do HUD";
 "settings.crt" = "Modo CRT";
+"settings.zoneLabels" = "Rótulos de zonas de depuração";
 "settings.hud" = "HUD sobreposto";
 "settings.login" = "Iniciar com o Mac";
 "settings.behavior" = "Comportamento do app";

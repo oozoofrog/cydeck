@@ -50,8 +50,8 @@ struct HistoryRegister {
 ///
 /// Each 10-sided brass/ivory wheel rotates around its row's horizontal X shaft (`36°/digit`,
 /// curved-cylinder metallic normals `isUnlit = false`, dark charcoal engraved numerals `isUnlit = true`),
-/// with Geneva detent overshoot/snap-back (`his.regkick.*` / `his.regdetent.*`), per-row side brass
-/// detent pawls (`his.regpawl.<row>`), and rear-shaft Geneva carry levers (`his.regcarry.*`).
+/// with Geneva detent overshoot/snap-back (`dem.regkick.*` / `dem.regdetent.*`), per-row side brass
+/// detent pawls (`dem.regpawl.<row>`), and rear-shaft Geneva carry levers (`dem.regcarry.*`).
 struct HistoryFigureBank: SwiftalView {
     let size: Size2D
     private let scope: String
@@ -146,7 +146,7 @@ struct HistoryFigureBank: SwiftalView {
         let apertureHalfH: Float = 4.65
 
         return ZStack(alignment: .topLeading) {
-            Surface3D(id: "his.register.bed", transform: Transform3D(translation: SIMD3(0, 0, bedZ))) {
+            Surface3D(id: "dem.register.bed", transform: Transform3D(translation: SIMD3(0, 0, bedZ))) {
                 Canvas(size: size) { f, out in
                     let cy = f.y + y
                     let bankLeft = f.x + axis
@@ -175,10 +175,10 @@ struct HistoryFigureBank: SwiftalView {
                     let transform = flat3D
                         ? Transform3D(translation: position)
                         : Transform3D(translation: position, rotationEuler: SIMD3(theta, 0, 0))
-                    // Outer Geneva detent overshoot + snap-back wrappers (`his.regkick.*` + `his.regdetent.*`).
-                    Surface3D(id: "his.regkick.\(row).\(index)", transform: Transform3D(anchor: drumAnchor)) {
-                        Surface3D(id: "his.regdetent.\(row).\(index)", transform: Transform3D(anchor: drumAnchor)) {
-                            Scene3D(id: "his.figure.\(row).\(index)", transform: transform) { f in
+                    // Outer Geneva detent overshoot + snap-back wrappers (`dem.regkick.*` + `dem.regdetent.*`).
+                    Surface3D(id: "dem.regkick.\(row).\(index)", transform: Transform3D(anchor: drumAnchor)) {
+                        Surface3D(id: "dem.regdetent.\(row).\(index)", transform: Transform3D(anchor: drumAnchor)) {
+                            Scene3D(id: "dem.figure.\(row).\(index)", transform: transform) { f in
                                 var mesh = flat3D
                                     ? Self.flatDrum(digit: digit, width: wheelWidth, halfH: apertureHalfH + 0.5, sum: row == 2, contrast: contrast)
                                     : (digit == nil ? blank : row == 2 ? sum : face)
@@ -197,8 +197,8 @@ struct HistoryFigureBank: SwiftalView {
                     let carryPos = Point2D(x: x - pitch * 0.5, y: y + 10)
                     let carryAnchor = SIMD3(carryPos.x / max(1, size.width), carryPos.y / max(1, size.height), 0)
                     let activeCarry = carry.indices.contains(index) && carry[index]
-                    Surface3D(id: "his.regcarryup.\(index)", transform: Transform3D(anchor: carryAnchor)) {
-                        Scene3D(id: "his.regcarry.\(index)", transform: Transform3D(translation: SIMD3(0, 0, rulerZ + 1.0))) { f in
+                    Surface3D(id: "dem.regcarryup.\(index)", transform: Transform3D(anchor: carryAnchor)) {
+                        Scene3D(id: "dem.regcarry.\(index)", transform: Transform3D(translation: SIMD3(0, 0, rulerZ + 1.0))) { f in
                             Self.carryLeverMesh(at: Point2D(x: f.x + carryPos.x, y: f.y + carryPos.y), active: activeCarry)
                         }.frame(width: size.width, height: size.height)
                     }.frame(width: size.width, height: size.height)
@@ -211,8 +211,8 @@ struct HistoryFigureBank: SwiftalView {
                 let pawlY = y + Float(row - 1) * h
                 let pawlPos = Point2D(x: pawlX, y: pawlY)
                 let pawlAnchor = SIMD3(pawlPos.x / max(1, size.width), pawlPos.y / max(1, size.height), 0)
-                Surface3D(id: "his.regpawlup.\(row)", transform: Transform3D(anchor: pawlAnchor)) {
-                    Scene3D(id: "his.regpawl.\(row)", transform: Transform3D(translation: SIMD3(0, 0, rulerZ + 0.8))) { f in
+                Surface3D(id: "dem.regpawlup.\(row)", transform: Transform3D(anchor: pawlAnchor)) {
+                    Scene3D(id: "dem.regpawl.\(row)", transform: Transform3D(translation: SIMD3(0, 0, rulerZ + 0.8))) { f in
                         Self.detentPawlMesh(at: Point2D(x: f.x + pawlPos.x, y: f.y + pawlPos.y))
                     }.frame(width: size.width, height: size.height)
                 }.frame(width: size.width, height: size.height)
@@ -220,7 +220,7 @@ struct HistoryFigureBank: SwiftalView {
 
             // Coplanar front cast-iron faceplate framing all three viewing slits,
             // side labels, unit shutters, rivets, and outer bezel with zero tilt parallax.
-            Surface3D(id: "his.register.rulers", transform: Transform3D(translation: SIMD3(0, 0, rulerZ))) {
+            Surface3D(id: "dem.register.rulers", transform: Transform3D(translation: SIMD3(0, 0, rulerZ))) {
                 Canvas(size: size) { f, out in
                     let shadowAlpha: Float = contrast ? 0.24 : 0.5
                     let left = f.x + inset, right = f.maxX - inset, cy = f.y + y
@@ -299,19 +299,19 @@ struct HistoryFigureBank: SwiftalView {
             }.frame(width: size.width, height: size.height)
 
             // Static lit assemblies (no transform, no flight). Each mesh stays outside every
-            // `his.figure.*` slit's printed area and carries no `isUnlit` vertex.
+            // `dem.figure.*` slit's printed area and carries no `isUnlit` vertex.
             let plan = Plan(columns: digits.count, axis: axis, pitch: pitch, y: y, rowPitch: h,
                             apertureHalfH: apertureHalfH, rulerZ: rulerZ, drumZ: drumZ, radius: radius,
                             wheelWidth: wheelWidth, carry: carry, contrast: contrast)
-            Scene3D(id: "his.regcage") { f in
+            Scene3D(id: "dem.regcage") { f in
                 plan.cage(origin: Point2D(x: f.x, y: f.y))
             }.frame(width: size.width, height: size.height)
             if !flat3D {
-                Scene3D(id: "his.regflange") { f in
+                Scene3D(id: "dem.regflange") { f in
                     plan.flanges(origin: Point2D(x: f.x, y: f.y))
                 }.frame(width: size.width, height: size.height)
             }
-            Scene3D(id: "his.regtrain") { f in
+            Scene3D(id: "dem.regtrain") { f in
                 plan.carryTrain(origin: Point2D(x: f.x, y: f.y))
             }.frame(width: size.width, height: size.height)
         }.frame(width: size.width, height: size.height)
@@ -319,7 +319,7 @@ struct HistoryFigureBank: SwiftalView {
     }
 
     /// Static geometry plan for the coaxial drum register. All three meshes are built from the same
-    /// layout constants the `his.figure.*` drums and the ruler slits use, so they never drift apart.
+    /// layout constants the `dem.figure.*` drums and the ruler slits use, so they never drift apart.
     private struct Plan: Sendable {
         let columns: Int
         let axis, pitch, y, rowPitch, apertureHalfH, rulerZ, drumZ, radius, wheelWidth: Float
@@ -329,7 +329,7 @@ struct HistoryFigureBank: SwiftalView {
         private var glint: Float { contrast ? 0.42 : 0.28 }
         private var bevel: ColorRGBA { contrast ? HistoryFoundry.brass : HistoryFoundry.brassDark }
 
-        /// `his.regcage`: chamfered cast-iron gallery rims along every slit edge (raised to `rulerZ + 1.6`,
+        /// `dem.regcage`: chamfered cast-iron gallery rims along every slit edge (raised to `rulerZ + 1.6`,
         /// so each masked band between two slits reads as a framed cutaway window), inward-facing well
         /// walls from the ruler plane down to `-0.3` (in front of the `-0.6` drum and `-0.48` ink), and
         /// brass hex corner bolts. The two right-hand bolts beside the top gallery give way to the spur gear.
@@ -368,7 +368,7 @@ struct HistoryFigureBank: SwiftalView {
             return m
         }
 
-        /// `his.regflange`: shared X spindle per row plus a smooth brass separation flange in every inter-drum
+        /// `dem.regflange`: shared X spindle per row plus a smooth brass separation flange in every inter-drum
         /// gap (`0.85 ×` gap wide, `r + 0.5` radius, front at `drumZ + r + 0.5 = -0.1`). Through each slit the
         /// flange reads as a curved brass ring between two numerals, never over one. Omitted in `flat3D`.
         func flanges(origin: Point2D) -> Mesh3D {
@@ -390,12 +390,12 @@ struct HistoryFigureBank: SwiftalView {
             return m
         }
 
-        /// `his.regtrain`, mounted head-on in the top gallery (the masked band between the `t-1` and `Δ+`
+        /// `dem.regtrain`, mounted head-on in the top gallery (the masked band between the `t-1` and `Δ+`
         /// slits): a machined steel carry arbor, a `4`-slot Geneva wheel (`R = min(4, 0.27 · pitch)`) on every
         /// inter-column boundary with its driver — locking disc, crank and pin — at the `√2 R` centre distance,
-        /// the pin lit amber while `carry[i]` is set (matching `his.regcarry.<i>`), else bright brass; the
+        /// the pin lit amber while `carry[i]` is set (matching `dem.regcarry.<i>`), else bright brass; the
         /// right-hand `12`-tooth spur drive gear; and, in the bottom gallery, the steel lever shaft the
-        /// `his.regcarry.*` levers rock on.
+        /// `dem.regcarry.*` levers rock on.
         func carryTrain(origin: Point2D) -> Mesh3D {
             typealias Cast = HistoryNumericCast
             var m = Mesh3D()
@@ -470,7 +470,7 @@ struct HistoryFigureBank: SwiftalView {
     /// (strokes split every `0.9pt`) and confined to `±glyphArc(r)` of arc inside their `±πr/10` sector:
     /// neighbouring numerals keep a `≥ 2.4pt` gap, so mid-roll the slit shows two whole, separated part
     /// glyphs and never two colliding ones. The surface is symmetric about the axle, so `mesh.bounds` (the
-    /// `his.figure.*` rotation pivot) stays centred on it. A blank drum stays at `240` indices
+    /// `dem.figure.*` rotation pivot) stays centred on it. A blank drum stays at `240` indices
     /// (`10 × (3 strips + 1 dash) × 6`), the size `HistoryContrastTests` uses to skip it.
     static func drum(_ center: Point2D, r: Float, width: Float? = nil,
                      marked: Bool, sum: Bool, contrast: Bool = false) -> Mesh3D {
@@ -556,7 +556,7 @@ struct HistoryFigureBank: SwiftalView {
         min(3.8, r * .pi / 10 - 0.85)
     }
 
-    /// Single flat `+Z` drum facet for the `flat3D` morph cassette so tilting `his.xf.cage`
+    /// Single flat `+Z` drum facet for the `flat3D` morph cassette so tilting `dem.xf.cage`
     /// never exposes adjacent ±36° cylinder facets or shears against the front slit mask.
     static func flatDrum(digit: Int?, width: Float, halfH: Float, sum: Bool, contrast: Bool = false) -> Mesh3D {
         var mesh = Mesh3D()

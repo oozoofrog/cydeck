@@ -41,7 +41,7 @@ import Testing
             #expect(!scene.accessibilityNodes.isEmpty || !scene.textRuns.isEmpty)
             switch step {
             case .overview:
-                #expect(panel.appearance == .his)
+                #expect(panel.appearance == .dem)
                 #expect(panel.isExposed)
                 #expect(host.bounds.width == CGFloat(width))
                 #expect(scene.accessibilityNodes.contains { $0.identifier == "history.section.system" })
@@ -68,7 +68,7 @@ import Testing
                 #expect(!panel.isSettingsSheetOpen)
             case .implants: #expect(panel.anatomyMode == .implants)
             case .trace: #expect(panel.processController.state.peek().tab == .trace)
-            case .restore: #expect(panel.appearance == .his)
+            case .restore: #expect(panel.appearance == .dem)
             case .live:
                 #expect(studio.mode == .live)
                 #expect(studio.source.screen.sample == nil)
@@ -100,7 +100,7 @@ import Testing
             try #require(element.accessibilityPerformPress())
         }
         panel.chooseAppearance(.cydeck)
-        #expect(panel.appearance == .his)
+        #expect(panel.appearance == .dem)
         try await press("panel.settings")
         // The settings controls are mounted once the louver shutter is shut.
         for _ in 0..<40 where !panel.isSettingsSheetOpen || panel.isHoldingScreen {
@@ -403,7 +403,7 @@ import Testing
         let panel = try #require(studio.panel)
         let host = try #require(panel.swiftalHostView)
 
-        for appearance in [PanelAppearance.his, .cydeck] {
+        for appearance in [PanelAppearance.dem, .cydeck] {
             studio.setCompact(false, animated: false)
             studio.setAppearance(appearance)
             studio.holdLowLoad(.lowPower)

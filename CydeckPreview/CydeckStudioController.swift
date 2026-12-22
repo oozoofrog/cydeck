@@ -466,8 +466,8 @@ import Swiftal
                   selected: StudioSamples.Mode.allCases.firstIndex(of: mode)),
             .init(choices: StudioLowLoad.Hold.allCases.map(lowLoadTitle),
                   selected: mode == .lowLoad ? source.lowLoadHold.rawValue : nil),
-            .init(choices: [PanelAppearance.his.title, PanelAppearance.cydeck.title, compact ? text("펼치기", "Expand") : text("접기", "Fold")],
-                  selected: source.screen.panelAppearance == .his ? 0 : 1)
+            .init(choices: [PanelAppearance.dem.title, PanelAppearance.cydeck.title, compact ? text("펼치기", "Expand") : text("접기", "Fold")],
+                  selected: source.screen.panelAppearance == .dem ? 0 : 1)
         ])
     }
 
@@ -480,7 +480,7 @@ import Swiftal
             holdLowLoad(hold)
         } else if row == 2 {
             switch index {
-            case 0: setAppearance(.his)
+            case 0: setAppearance(.dem)
             case 1: setAppearance(.cydeck)
             case 2: setCompact(!compact)
             default: break
@@ -570,7 +570,7 @@ import Swiftal
             source.stop()
             source.start(desiredMode)
         }
-        setAppearance(.his)
+        setAppearance(.dem)
         setCompact(target.isCompactHUD, animated: false)
 
         if let panel, !target.isCompactHUD {
@@ -744,7 +744,7 @@ import Swiftal
         }
         var parts = [phase, "CPU \(Int(sample.cpu.usagePercent.rounded()))%"]
         if let rpm = sample.sensors?.fans.first?.rpm { parts.append(text("팬 \(Int(rpm.rounded())) RPM", "fan \(Int(rpm.rounded())) RPM")) }
-        if source.screen.panelAppearance == .his, panel.loadTier == .active, !theme.options.reduceMotion {
+        if source.screen.panelAppearance == .dem, panel.loadTier == .active, !theme.options.reduceMotion {
             func percent(_ level: Int) -> Int { Int((LoadPace.rate(level: level) * 100).rounded()) }
             let level = compact ? (hudPace.level ?? LoadPace.nominal) : panel.paceLevel
             let strain = OverlayPresentation(screen: source.screen, agentActiveRecently: false, options: theme.options).strain
@@ -1194,9 +1194,9 @@ import Swiftal
         switch step {
         case .overview:
             use(.recorded)
-            if source.screen.panelAppearance != .his {
+            if source.screen.panelAppearance != .dem {
                 settings(true)
-                panel?.chooseAppearance(.his)
+                panel?.chooseAppearance(.dem)
                 settings(false)
             }
             label("부품 위에서 사용량과 온도를 확인합니다.", "Read utilization and temperatures on the components.")
@@ -1245,7 +1245,7 @@ import Swiftal
             settings(true)
             label("CYDECK 테마의 설정입니다.", "Explore Settings in the CYDECK theme.")
         case .restore:
-            panel?.chooseAppearance(.his)
+            panel?.chooseAppearance(.dem)
             label("설정도 Deus Ex Machina 테마로 돌아옵니다.", "Settings now uses the Deus Ex Machina theme.")
         case .live:
             use(.live)

@@ -43,8 +43,8 @@ struct HistoryRestPawl: SwiftalView {
         let depth: Float
     }
 
-    static let upID = "his.rest.up"
-    static let meshID = "his.rest.mesh"
+    static let upID = "dem.rest.up"
+    static let meshID = "dem.rest.mesh"
     /// The tooth sits left of its pivot on the upper rim, so a positive turn swings it up and clear.
     static let liftRadians: Float = HistoryPlacement.brakeEngageRadians
 

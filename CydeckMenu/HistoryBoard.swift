@@ -3,7 +3,7 @@ import Foundation
 import Swiftal
 import simd
 
-/// HIS uses the same modular board on every Mac. Only measured sensors affect the layout.
+/// DEM uses the same modular board on every Mac. Only measured sensors affect the layout.
 struct HistoryBoard: Equatable, Sendable, Codable {
     static let meshID = "history.board"
     static let viewportID = "history.isometric"

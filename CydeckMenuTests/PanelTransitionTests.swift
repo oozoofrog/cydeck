@@ -29,11 +29,11 @@ private final class ManualClock {
 
 @MainActor
 struct PanelTransitionTests {
-    @Test func hisEscalationDoesNotScheduleCyberEffects() throws {
-        let fixture = try ThemeHostFixture(.his)
+    @Test func demEscalationDoesNotScheduleCyberEffects() throws {
+        let fixture = try ThemeHostFixture(.dem)
         defer { fixture.tearDown() }
         let clock = ManualClock()
-        let panel = PanelHost(id: "his-escalation", model: fixture.model, theme: Theme(),
+        let panel = PanelHost(id: "dem-escalation", model: fixture.model, theme: Theme(),
                               clock: { clock.now }, confirm: { _, _ in })
         let source = CurrentValueSubject<ScreenSnapshot, Never>(try PanelFixtures.screen())
         panel.open(on: nil)
@@ -48,8 +48,8 @@ struct PanelTransitionTests {
         clock.now += 0.1
         panel.stepTransitions(at: clock.now)
         let motion = panel.motionSnapshot()
-        #expect(motion.channels.tracks[.telemetry] != nil && motion.values.smoothedStrain != nil)
-        #expect(motion.channels.sandevistan(at: clock.now) > 0 && motion.values.sandevistan == 0)
+        #expect(motion.channels.tracks[.telemetry] == nil && motion.values.smoothedStrain == nil)
+        #expect(motion.channels.tracks[.implantBlend] == nil && motion.values.sandevistan == 0)
         #expect(motion.channels.tracks[.overload] == nil && motion.channels.tracks[.tierScramble] == nil)
         #expect(motion.tier == nil && motion.values.empEpoch == nil && motion.impact.lastFire == nil)
         #expect(panel.activeCRT == nil && panel.impactCount == 0)
@@ -80,7 +80,7 @@ struct PanelTransitionTests {
         try #require(panel.activeCRT?.kind == .impact)
         let update = UpdateNotice(phase: .ready, release: nil, attemptID: UUID())
         panel.softwareUpdate = update
-        for appearance: PanelAppearance in [.his, .cydeck] {
+        for appearance: PanelAppearance in [.dem, .cydeck] {
             panel.chooseAppearance(appearance)
             let saved = panel.motionSnapshot()
             #expect(panel.appliedData?.screen.panelAppearance == appearance && panel.swiftalHostView === host)
@@ -98,7 +98,7 @@ struct PanelTransitionTests {
     }
 
     @Test func appearanceChangeCancelsShutterAndDeferredFocus() async throws {
-        let fixture = try ThemeHostFixture(.his)
+        let fixture = try ThemeHostFixture(.dem)
         defer { fixture.tearDown() }
         let panel = PanelHost(id: "shutter-switch", model: fixture.model, theme: Theme(), confirm: { _, _ in })
         let source = CurrentValueSubject<ScreenSnapshot, Never>(try PanelFixtures.screen())
@@ -472,5 +472,42 @@ extension MacAnatomyAndCRTHostTests {
         let dots = pulse.primitives.filter { $0.kind == .circle && abs($0.frame.width - 4.4) < 0.01 }
         #expect(dots.count == 1)
         #expect(!scene(0).primitives.contains { $0.kind == .circle && abs($0.frame.width - 4.4) < 0.01 })
+    }
+
+    @MainActor @Test func demThemeRunsZeroTransitionTimerLayoutPassesOnTelemetryAndSelection() async throws {
+        _ = PanelFonts.shared
+        let directory = try transitionDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let suite = "cydeck.tests.dem-zero-transition.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = AppModel(directory: directory, defaults: defaults)
+        model.setPanelAppearance(.dem)
+        let panel = PanelHost(id: "dem-zero-transition", model: model, theme: Theme(), confirm: { _, _ in })
+        var calm = try PanelFixtures.screen()
+        calm.panelAppearance = .dem
+        calm.sampleSequence = 1
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(calm)
+        panel.open(on: nil)
+        defer { panel.close() }
+        panel.crt.snapOpen()
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        let host = try #require(panel.swiftalHostView)
+        await host.engine.waitUntilIdle()
+        let initialPasses = host.engine.layoutPassCount
+
+        var stressed = try PanelFixtures.cyberpsychosisScreen()
+        stressed.panelAppearance = .dem
+        stressed.sampleSequence = 2
+        source.send(stressed)
+        #expect(!panel.isTransitionTaskRunning)
+        #expect(panel.currentTransitions == .settled)
+        try await Task.sleep(for: .milliseconds(80))
+        await host.engine.waitUntilIdle()
+        #expect(host.engine.layoutPassCount == initialPasses + 1)
+
+        panel.selectMetric(.gpu)
+        #expect(!panel.isTransitionTaskRunning)
+        #expect(panel.currentTransitions == .settled)
     }
 }

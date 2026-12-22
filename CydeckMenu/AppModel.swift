@@ -33,6 +33,7 @@ struct ScreenSnapshot {
     var panelAppearance = PanelAppearance.cydeck
     var soundEnabled = true
     var crtEffectEnabled = true
+    var debugZoneLabelsEnabled = false
     var iceShield = ICEShieldLevel.standard
     var launchAtLogin = LaunchAtLoginState()
 
@@ -68,6 +69,7 @@ final class AppModel {
     var menuBarOptions: MenuBarOptions { screen.menuBarOptions }
     var overlayOptions: OverlayHUDOptions { screen.overlayOptions }
     var crtEffectEnabled: Bool { screen.crtEffectEnabled }
+    var debugZoneLabelsEnabled: Bool { screen.debugZoneLabelsEnabled }
 
     func requestMemoryReliefNotification() { memoryRelief.request(for: screen.sample) }
 
@@ -85,6 +87,14 @@ final class AppModel {
         guard enabled != crtEffectEnabled else { return }
         defaults.set(enabled, forKey: "crtEffectEnabled")
         screen.crtEffectEnabled = enabled
+        publishScreen()
+        statusUpdates.send()
+    }
+
+    func setDebugZoneLabelsEnabled(_ enabled: Bool) {
+        guard enabled != debugZoneLabelsEnabled else { return }
+        defaults.set(enabled, forKey: "debugZoneLabelsEnabled")
+        screen.debugZoneLabelsEnabled = enabled
         publishScreen()
         statusUpdates.send()
     }
@@ -338,6 +348,8 @@ final class AppModel {
         screen.overlayOptions = .load(from: defaults)
         screen.panelAppearance = .stored(in: defaults)
         screen.crtEffectEnabled = defaults.object(forKey: "crtEffectEnabled") as? Bool ?? true
+        screen.debugZoneLabelsEnabled = ProcessInfo.processInfo.environment["CYDECK_DEBUG_ZONES"] == "1"
+            || (defaults.object(forKey: "debugZoneLabelsEnabled") as? Bool ?? false)
         screen.iceShield = .load(from: defaults)
         screen.soundEnabled = CyberSoundPlayer.loadEnabled(from: defaults)
         history = HistoryStore(directory: directory)

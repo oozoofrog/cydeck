@@ -87,9 +87,9 @@ import Testing
         let neonInk: Set<ColorRGBA> = [Ink.ground.rgba, Ink.surface.rgba]
         for (index, content) in try dialogs(language).enumerated() {
             let neon = SwiftalEngine(root: dialog(content, .cydeck, options(mode), language), viewport: dialogViewport).buildSceneSync()
-            let castRoot = dialog(content, .his, options(mode), language)
+            let castRoot = dialog(content, .dem, options(mode), language)
             let cast = SwiftalEngine(root: castRoot, viewport: dialogViewport).buildSceneSync()
-            try snapshot(castRoot, dialogViewport, "dialog-\(language.rawValue)-\(mode)-\(index)", clear: SwiftalDialogView.ground(.his))
+            try snapshot(castRoot, dialogViewport, "dialog-\(language.rawValue)-\(mode)-\(index)", clear: SwiftalDialogView.ground(.dem))
 
             // The neon dialog has every forbidden material, so the checks on the cast dialog are not vacuous.
             #expect(neon.textRuns.contains { $0.font.family?.hasPrefix("Orbitron") == true })
@@ -109,7 +109,7 @@ import Testing
                 #expect(run.color == HistoryFoundry.verdigrisBright && run.font.monospaced)
             }
         }
-        #expect(SwiftalDialogView.ground(.his) == HistoryFoundry.sootCharcoal)
+        #expect(SwiftalDialogView.ground(.dem) == HistoryFoundry.sootCharcoal)
         #expect(SwiftalDialogView.ground(.cydeck) == Ink.ground.rgba)
     }
 
@@ -130,7 +130,7 @@ import Testing
                 for id in ["dialog.cancel", "dialog.confirm"] {
                     let button = try node(id, in: scene)
                     #expect(contains(window, button.frame), "\(id)")
-                    if appearance == .his { #expect(button.frame.maxY <= window.height - inset + 0.5, "\(id) clears the rim") }
+                    if appearance == .dem { #expect(button.frame.maxY <= window.height - inset + 0.5, "\(id) clears the rim") }
                 }
             }
         }
@@ -139,7 +139,7 @@ import Testing
     @Test func dialogBordersThickenWithIncreasedContrast() throws {
         let content = try #require(try dialogs(.en).first)
         func borders(_ options: DisplayOptions) throws -> [Float] {
-            let scene = SwiftalEngine(root: dialog(content, .his, options), viewport: dialogViewport).buildSceneSync()
+            let scene = SwiftalEngine(root: dialog(content, .dem, options), viewport: dialogViewport).buildSceneSync()
             var widths: [Float] = []
             for id in ["dialog.cancel", "dialog.confirm"] {
                 let frame = try node(id, in: scene).frame
@@ -175,7 +175,7 @@ import Testing
     @Test(arguments: [CGFloat(320), 380], [L10n.Language.en, .ko])
     func reviewTextSitsOnAnOpaquePlate(width: CGFloat, language: L10n.Language) throws {
         var screen = try PanelFixtures.processScreen()
-        screen.panelAppearance = .his
+        screen.panelAppearance = .dem
         let tree = try #require(screen.tree)
         let culprit = try #require(tree.nodes[4821])
         var trace = SwiftalProcessPanelState(alerts: true)
@@ -219,7 +219,7 @@ import Testing
     func unknownHeatDiffersFromZero(width: CGFloat) throws {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         var screen = try PanelFixtures.processScreen()
-        screen.panelAppearance = .his
+        screen.panelAppearance = .dem
         let tree = ProcessTree(fixture: [
             .init(pid: 101, ppid: 1, name: "unknown", started: now - 60, cpuPercent: nil),
             .init(pid: 102, ppid: 1, name: "zero", started: now - 60, cpuPercent: 0),
@@ -250,11 +250,11 @@ import Testing
         let chip = try node("process.originAgent", in: scene).frame
         let plate = try #require(scene.primitives.first { $0.kind == .chamferRect && $0.frame == chip })
         let title = try #require(scene.textRuns.first { $0.text.hasPrefix("▸ AGENT") })
-        let his = appearance == .his
-        #expect(plate.fill == (his ? HistoryFoundry.sootCharcoal : Ink.surface.rgba))
-        #expect(plate.borderColor == (his ? HistoryFoundry.brass : Ink.green.rgba))
-        #expect(title.color == (his ? HistoryFoundry.verdigrisBright : Ink.green.rgba))
-        #expect(scene.textRuns.contains { $0.font.family == "Orbitron-Bold" } == !his)
+        let dem = appearance == .dem
+        #expect(plate.fill == (dem ? HistoryFoundry.sootCharcoal : Ink.surface.rgba))
+        #expect(plate.borderColor == (dem ? HistoryFoundry.brass : Ink.green.rgba))
+        #expect(title.color == (dem ? HistoryFoundry.verdigrisBright : Ink.green.rgba))
+        #expect(scene.textRuns.contains { $0.font.family == "Orbitron-Bold" } == !dem)
     }
 
     // MARK: Settings and readouts
@@ -281,12 +281,12 @@ import Testing
     }
 
     private func flaps(_ scene: RenderScene, _ id: String) -> Int {
-        scene.meshes3D.filter { $0.id.hasPrefix("his.flap." + id + ".") }.count
+        scene.meshes3D.filter { $0.id.hasPrefix("dem.flap." + id + ".") }.count
     }
 
     @Test func versionIsEngraved() throws {
         var screen = try PanelFixtures.screen()
-        screen.panelAppearance = .his
+        screen.panelAppearance = .dem
         let state = SwiftalPanelState(data: PanelData(screen), size: .init(width: 320, height: 760), showSettingsSheet: true, pinnedPhase: 0)
         let panel = SwiftalMainPanelView(state: state, streams: .init(screen))
         let title = "Cydeck v1.19.0 · Stable"
@@ -305,7 +305,7 @@ import Testing
     @Test(arguments: [L10n.Language.en, .ko])
     func memoryProseIsEngravedAndTheReadoutIsMechanical(_ language: L10n.Language) throws {
         var screen = try PanelFixtures.processScreen()
-        screen.panelAppearance = .his
+        screen.panelAppearance = .dem
         let state = SwiftalPanelState(data: PanelData(screen), size: .init(width: 320, height: 760), memoryPanel: .details,
                                       canGoBack: true, pinnedPhase: 0, language: language)
         let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
@@ -319,7 +319,7 @@ import Testing
     @Test(arguments: [CGFloat(320), 380], [L10n.Language.en, .ko])
     func loginMessageHasAPlateInItsSeverityInk(width: CGFloat, language: L10n.Language) throws {
         var screen = try PanelFixtures.screen()
-        screen.panelAppearance = .his
+        screen.panelAppearance = .dem
         for (key, isError) in [("login.approval", false), ("login.install", true)] {
             let text = L10n.withLocale(language.rawValue) { L10n.text(key) }
             screen.launchAtLogin.message = text

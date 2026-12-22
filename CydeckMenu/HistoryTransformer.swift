@@ -48,7 +48,7 @@ struct HistoryTransformerVariant: Equatable, Hashable, Sendable {
 
     static let active: HistoryTransformerVariant = {
         let env = ProcessInfo.processInfo.environment
-        let style = env["CYDECK_HIS_SHELL_STYLE"].flatMap(ShellOpenStyle.init(rawValue:)) ?? .hingedFlap
+        let style = env["CYDECK_DEM_SHELL_STYLE"].flatMap(ShellOpenStyle.init(rawValue:)) ?? .hingedFlap
         return HistoryTransformerVariant(shellStyle: style)
     }()
 }
@@ -759,7 +759,7 @@ struct HistoryTransformerView: SwiftalView {
 
         // Pre-build all dynamic sub-assemblies synchronously while task-locals are active.
         let modeViews: [AnySwiftalView] = (!state.showSettingsSheet && plot != nil && pose.outerCassettesMounted) ? (0..<3).map { idx in
-            mountedPart("his.xf.mode.\(idx)", transform: pose.modeKeyTransform(index: idx),
+            mountedPart("dem.xf.mode.\(idx)", transform: pose.modeKeyTransform(index: idx),
                         top: HistorySheet.head / 2, leading: inset + Float(idx) * keyW, full: full,
                         content: panel.historyModeKeyPart(plot!, index: idx))
         } : []
@@ -771,32 +771,32 @@ struct HistoryTransformerView: SwiftalView {
         if !state.showSettingsSheet && state.memoryPanel == .closed && pose.outerCassettesMounted, let plot, !plot.isActivity {
             spanViews = (0..<3).map { idx in
                 let key = panel.historySpanKeyPart(plot, index: idx)
-                return mountedPart("his.xf.span.\(idx)", transform: pose.spanKeyTransform(index: idx),
+                return mountedPart("dem.xf.span.\(idx)", transform: pose.spanKeyTransform(index: idx),
                                    top: pressTop + HistorySheet.row, leading: pose.boardDestination.x + key.x,
                                    full: full, backing: register(.span(idx)), content: key.view)
             }
             if plot.usesMill {
                 let mill = panel.mill(plot, height: readingH)
                 rowViews = HistoryCPUEngine.Part.allCases.map { part in
-                    mountedPart("his.xf.row.\(part.rawValue)", transform: pose.recordRowTransform(rowIndex: part.rawValue),
+                    mountedPart("dem.xf.row.\(part.rawValue)", transform: pose.recordRowTransform(rowIndex: part.rawValue),
                                 top: engineTop, leading: pose.boardDestination.x, full: full, content: mill.part(part))
                 }
             } else {
                 rowViews = (0..<7).map { rowIdx in
                     let content = panel.historyRecordRowPart(plot, rowIndex: rowIdx, height: readingH)
-                    return mountedPart("his.xf.row.\(rowIdx)", transform: pose.recordRowTransform(rowIndex: rowIdx),
+                    return mountedPart("dem.xf.row.\(rowIdx)", transform: pose.recordRowTransform(rowIndex: rowIdx),
                                        top: engineTop, leading: pose.boardDestination.x, full: full,
                                        backing: register(.record(rowIdx)), content: content)
                 }
             }
             cageView = panel.historyDifferenceCagePart(plot, height: readingH).map { cage in
-                mountedPart("his.xf.cage",
+                mountedPart("dem.xf.cage",
                             transform: pose.differenceCageTransform(engineTop: engineTop, readingHeight: readingH, mill: plot.usesMill),
                             top: engineTop, leading: pose.boardDestination.x, full: full, content: cage)
             }
             footerViews = (0..<2).map { idx in
                 let key = panel.historyFooterKeyPart(plot, index: idx)
-                return mountedPart("his.xf.footer.\(idx)", transform: pose.footerKeyTransform(index: idx),
+                return mountedPart("dem.xf.footer.\(idx)", transform: pose.footerKeyTransform(index: idx),
                                    top: engineTop + readingH, leading: pose.boardDestination.x + key.x,
                                    full: full, backing: register(.footer(idx)), content: key.view)
             }
@@ -808,7 +808,7 @@ struct HistoryTransformerView: SwiftalView {
         }
 
         let stripView: AnySwiftalView? = (state.memoryPanel == .closed && plot != nil && pose.outerCassettesMounted) ? mountedPart(
-            "his.xf.wing.strip", transform: pose.stripWingTransform,
+            "dem.xf.wing.strip", transform: pose.stripWingTransform,
             top: HistorySheet.head, leading: inset, full: full,
             content: panel.historyStripMechanicalPart(
                 plot!, height: page,
@@ -821,10 +821,10 @@ struct HistoryTransformerView: SwiftalView {
         let dialView: AnySwiftalView?
         if !state.showSettingsSheet && pose.outerCassettesMounted {
             let nameplate = panel.historyNameplatePart
-            nameplateView = mountedPart("his.xf.wing.title", transform: pose.titleWingTransform,
+            nameplateView = mountedPart("dem.xf.wing.title", transform: pose.titleWingTransform,
                                         top: 0, leading: inset, full: full,
                                         backing: AnySwiftalView(machinery.crown.mounted(size: full)), content: nameplate.view)
-            dialView = mountedPart("his.xf.dial.settings", transform: pose.settingsDialTransform,
+            dialView = mountedPart("dem.xf.dial.settings", transform: pose.settingsDialTransform,
                                    top: 0, leading: inset + nameplate.width, full: full,
                                    content: panel.historySettingsDialPart(angle: pose.settingsDialAngle))
         } else {
@@ -839,37 +839,37 @@ struct HistoryTransformerView: SwiftalView {
         if !pose.outerCassettesMounted {
             altSheetView = nil; stampView = nil; pressMechView = nil; pressPlateView = nil
         } else if state.showSettingsSheet {
-            altSheetView = mountedPart("his.xf.wing.settings", transform: pose.activityWingTransform,
+            altSheetView = mountedPart("dem.xf.wing.settings", transform: pose.activityWingTransform,
                                        top: 0, leading: 0, full: full,
                                        backing: AnySwiftalView(machinery.mounted(size: full, includeCrown: true)),
                                        content: panel.historySettingsWing)
             stampView = nil; pressMechView = nil; pressPlateView = nil
         } else if let plot, plot.isActivity {
-            altSheetView = mountedPart("his.xf.wing.activity", transform: pose.activityWingTransform,
+            altSheetView = mountedPart("dem.xf.wing.activity", transform: pose.activityWingTransform,
                                        top: HistorySheet.head, leading: pose.boardDestination.x, full: full,
                                        backing: AnySwiftalView(machinery.mounted(size: full)),
                                        content: panel.historyActivityWing(plot, height: page))
             stampView = nil; pressMechView = nil; pressPlateView = nil
         } else if state.memoryPanel != .closed {
-            altSheetView = mountedPart("his.xf.wing.memory", transform: pose.activityWingTransform,
+            altSheetView = mountedPart("dem.xf.wing.memory", transform: pose.activityWingTransform,
                                        top: HistorySheet.head, leading: inset, full: full,
                                        backing: AnySwiftalView(machinery.mounted(size: full)), content: panel.historyMemoryWing)
             stampView = nil; pressMechView = nil; pressPlateView = nil
         } else {
             altSheetView = nil
-            stampView = mountedPart("his.xf.wing.stamp", transform: pose.stampWingTransform,
+            stampView = mountedPart("dem.xf.wing.stamp", transform: pose.stampWingTransform,
                                     top: HistorySheet.head, leading: pose.boardDestination.x, full: full,
                                     content: panel.historyStampWing)
-            pressMechView = mountedPart("his.xf.press.mech", transform: pose.pressWingTransform,
+            pressMechView = mountedPart("dem.xf.press.mech", transform: pose.pressWingTransform,
                                         top: pressTop, leading: pose.boardDestination.x, full: full,
                                         content: panel.historyPressMechanismPart(torqueTeeth: pose.torqueTeeth))
-            pressPlateView = mountedPart("his.xf.press.plate", transform: pose.memoryPlateTransform,
+            pressPlateView = mountedPart("dem.xf.press.plate", transform: pose.memoryPlateTransform,
                                          top: pressTop, leading: pose.boardDestination.x, full: full,
                                          content: panel.historyMemoryPlatePart)
         }
 
         return AnySwiftalView(
-            Viewport3D(id: "his.transform.stage", camera: camera, depthBuffer: .automatic) {
+            Viewport3D(id: "dem.transform.stage", camera: camera, depthBuffer: .automatic) {
                 ZStack(alignment: .topLeading) {
                     // 1. Permanent Internal Clockwork Skeleton revealed as the outer skin opens:
                     //    upper counter-threaded leadscrews, 7-tier telescoping brass drawer rails,
@@ -919,13 +919,13 @@ struct HistoryTransformerView: SwiftalView {
             externalDevices: state.data.screen.externalDevices,
             ice: state.data.screen.iceShield
         )
-        return Surface3D(id: "his.xf.carriage", transform: pose.carriageTransform) {
+        return Surface3D(id: "dem.xf.carriage", transform: pose.carriageTransform) {
             ZStack(alignment: .topLeading) {
                 ZStack(alignment: .topLeading) {
                     // Compact central octagonal gear-bed baffle (`z = -46`) behind the 36T drive gear:
                     // physically occludes the rear stowed slots (`z = -48..-54`) during Stage 3 ingestion.
                     if pose.coreIngest > 0.02 && pose.outerCassettesMounted {
-                        Scene3D(id: "his.xf.vault.baffle", transform: Transform3D(translation: SIMD3(0, 0, -46))) { f in
+                        Scene3D(id: "dem.xf.vault.baffle", transform: Transform3D(translation: SIMD3(0, 0, -46))) { f in
                             var m = Mesh3D()
                             let r: Float = 46
                             let box = Rect2D(x: f.x + boardSize.width * 0.5 - r,
@@ -938,13 +938,13 @@ struct HistoryTransformerView: SwiftalView {
                         }.frame(width: boardSize.width, height: boardSize.height, alignment: .topLeading)
                     }
                     HistoryGearTrain.rim(size: boardSize, instruments: schematic.readings.instruments, options: schematic.options)
-                    Surface3D(id: "his.xf.train.mount", transform: .identity) {
+                    Surface3D(id: "dem.xf.train.mount", transform: .identity) {
                         HistoryGearTrain(
                             size: boardSize, reduced: true, rest: .lifted,
                             footprints: schematic.historyFootprints(in: boardSize),
                             contrast: state.theme.options.increaseContrast, compact: false,
                             includesRim: false,
-                            works: pose.works, idPrefix: "his.xf.gear.",
+                            works: pose.works, idPrefix: "dem.xf.gear.",
                             torqueTeeth: pose.torqueTeeth,
                             clutchShift: pose.clutchShift
                         )
@@ -982,8 +982,8 @@ struct HistoryTransformerView: SwiftalView {
                     anchor: SIMD3(px / w, py / h, 0),
                     opacity: min(1, open * 4)
                 )
-                Surface3D(id: "his.xf.pawl.\(idx)", transform: t) {
-                    Scene3D(id: "his.xf.pawl.mesh.\(idx)") { f in
+                Surface3D(id: "dem.xf.pawl.\(idx)", transform: t) {
+                    Scene3D(id: "dem.xf.pawl.mesh.\(idx)") { f in
                         var m = Mesh3D()
                         let cx = f.x + px, cy = f.y + py
                         let strut = Rect2D(x: cx + (sx < 0 ? 0 : -14), y: cy + (sy < 0 ? 0 : -10), width: 14, height: 10)
@@ -1046,16 +1046,16 @@ private struct HistoryRevealedChassis: SwiftalView {
         let leftScrewX = pose.boardDestination.x + 14
         let rightScrewX = pose.boardDestination.maxX - 14
         let internalGears: [(id: String, x: Float, y: Float, teeth: Int, dir: Float, palette: HistoryMetalPalette)] = [
-            ("his.xf.sk.g0", pose.boardDestination.midX, HistorySheet.head * 0.75, 14, 1, .brass),
-            ("his.xf.sk.g1", leftScrewX, pose.pressRestY, 12, -1, .copper),
-            ("his.xf.sk.g2", rightScrewX, pose.pressRestY, 12, 1, .copper),
-            ("his.xf.sk.g3", leftScrewX, pose.recordRowRestY(0), 13, 1, .brass),
-            ("his.xf.sk.g4", rightScrewX, pose.recordRowRestY(1), 15, -1, .bluedSteel),
-            ("his.xf.sk.g5", leftScrewX, pose.recordRowRestY(3), 14, -1, .copper),
-            ("his.xf.sk.g6", rightScrewX, pose.recordRowRestY(4), 13, 1, .brass),
-            ("his.xf.sk.g7", leftScrewX, pose.recordRowRestY(6), 12, 1, .pewterBronze),
+            ("dem.xf.sk.g0", pose.boardDestination.midX, HistorySheet.head * 0.75, 14, 1, .brass),
+            ("dem.xf.sk.g1", leftScrewX, pose.pressRestY, 12, -1, .copper),
+            ("dem.xf.sk.g2", rightScrewX, pose.pressRestY, 12, 1, .copper),
+            ("dem.xf.sk.g3", leftScrewX, pose.recordRowRestY(0), 13, 1, .brass),
+            ("dem.xf.sk.g4", rightScrewX, pose.recordRowRestY(1), 15, -1, .bluedSteel),
+            ("dem.xf.sk.g5", leftScrewX, pose.recordRowRestY(3), 14, -1, .copper),
+            ("dem.xf.sk.g6", rightScrewX, pose.recordRowRestY(4), 13, 1, .brass),
+            ("dem.xf.sk.g7", leftScrewX, pose.recordRowRestY(6), 12, 1, .pewterBronze),
         ].filter { gear in
-            if gear.id == "his.xf.sk.g0" {
+            if gear.id == "dem.xf.sk.g0" {
                 return pose.upperCrownDrop < 0.85
             }
             return gear.y <= lowerFloor + 4 && pose.coreIngest < 0.45
@@ -1064,7 +1064,7 @@ private struct HistoryRevealedChassis: SwiftalView {
         return ZStack(alignment: .topLeading) {
             // 1. Left telescoping vertical rack guide rails, horizontal cross-bars & 3 strip knuckle-hinges.
             if mounted && (bottomY - topY) > 6 {
-                Surface3D(id: "his.xf.spine.rails", transform: Transform3D(translation: SIMD3(0, 0, -48))) {
+                Surface3D(id: "dem.xf.spine.rails", transform: Transform3D(translation: SIMD3(0, 0, -48))) {
                     Canvas(size: full) { f, out in
                         func pt(_ x: Float, _ y: Float) -> Point2D { Point2D(x: f.x + x, y: f.y + y) }
                         HistoryChassis.rod(&out, pt(axis - 1, topY), pt(axis - 1, bottomY), gauge: 3.0)
@@ -1098,8 +1098,8 @@ private struct HistoryRevealedChassis: SwiftalView {
 
             // 2. Live toothed rack extending vertically inside `[topY, bottomY]`.
             if mounted && hi >= lo {
-                Surface3D(id: "his.xf.spine.rack", transform: Transform3D(translation: SIMD3(0, -toothShift, -46))) {
-                    Scene3D(id: "his.xf.spine.teeth") { f in
+                Surface3D(id: "dem.xf.spine.rack", transform: Transform3D(translation: SIMD3(0, -toothShift, -46))) {
+                    Scene3D(id: "dem.xf.spine.teeth") { f in
                         HistoryTooth.rack(x: f.x + axis,
                                           firstY: f.y + HistoryCase.firstTooth + Float(lo) * HistoryCase.pitch,
                                           count: max(0, hi - lo + 1), unit: HistoryCase.unit)
@@ -1122,11 +1122,11 @@ private struct HistoryRevealedChassis: SwiftalView {
                             opacity: 1
                         )
                         let wheel = HistoryGearTrain.Wheel(
-                            id: "his.xf.pin.\(station.index)", teeth: station.teeth, direction: 1,
+                            id: "dem.xf.pin.\(station.index)", teeth: station.teeth, direction: 1,
                             center: .zero, phase: phase, parent: nil,
                             style: station.style, palette: station.palette
                         )
-                        Surface3D(id: "his.xf.pin.hinge.\(station.index)", transform: swing) {
+                        Surface3D(id: "dem.xf.pin.hinge.\(station.index)", transform: swing) {
                             Scene3D(id: wheel.id, transform: Transform3D(translation: SIMD3(0, 0, -44), rotationEuler: SIMD3(0, 0, spin))) { frame in
                                 HistoryMechanism.spoked(wheel, center: Point2D(x: frame.x + px, y: frame.y + station.y), unit: HistoryCase.unit)
                             }.frame(width: w, height: h)
@@ -1139,8 +1139,8 @@ private struct HistoryRevealedChassis: SwiftalView {
             //    lower 7-tier telescoping brass drawer rails, twin vertical lifting leadscrews,
             //    horizontal drum slide track, and S1 split-shutter cladding / S2 hinge barrels.
             if mounted && shellReveal > 0.01 && pose.coreIngest < 0.88 {
-                Surface3D(id: "his.xf.skeleton", transform: Transform3D(translation: SIMD3(0, 0, -34))) {
-                    Scene3D(id: "his.xf.skeleton.mesh") { f in
+                Surface3D(id: "dem.xf.skeleton", transform: Transform3D(translation: SIMD3(0, 0, -34))) {
+                    Scene3D(id: "dem.xf.skeleton.mesh") { f in
                         Self.skeletonMesh(offset: SIMD2(f.x, f.y), pose: pose)
                     }.frame(width: w, height: h)
                 }.frame(width: w, height: h)

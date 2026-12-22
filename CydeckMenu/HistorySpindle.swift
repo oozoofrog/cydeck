@@ -24,7 +24,7 @@ struct HistorySpindle: SwiftalView {
     var body: some SwiftalView {
         let w = size.width, h = size.height
         let pulseAnchor = SIMD3((a.x + length * 0.5) / max(1, w), a.y / max(1, h), 0)
-        return Surface3D(id: "his.spindlepulse.\(id)",
+        return Surface3D(id: "dem.spindlepulse.\(id)",
                          transform: Transform3D(anchor: pulseAnchor, interactive: false)) {
             couplerBody
         }.frame(width: w, height: h)
@@ -46,7 +46,7 @@ struct HistorySpindle: SwiftalView {
             )
 
         case let .bevelTorsion(collarFraction, teeth, palette):
-            let meshID = "his.coupler.torsion.\(id).t\(teeth)"
+            let meshID = "dem.coupler.torsion.\(id).t\(teeth)"
             return AnySwiftalView(
                 Scene3D(id: meshID, transform: Transform3D(translation: SIMD3(0, 0, 3))) { f in
                     var mesh = Mesh3D()
@@ -89,7 +89,7 @@ struct HistorySpindle: SwiftalView {
 
         case let .reciprocatingPiston(stroke, teeth, direction, palette):
             let dirTag = direction >= 0 ? "p" : "n"
-            let prefix = "his.coupler.piston.\(id).t\(teeth).d\(dirTag)."
+            let prefix = "dem.coupler.piston.\(id).t\(teeth).d\(dirTag)."
             let x0 = a.x + stroke + 3
             let x1 = x0 + stroke * 0.5
             let x2 = x0 + stroke
@@ -146,7 +146,7 @@ struct HistorySpindle: SwiftalView {
 
         case let .twinShuttle(stroke, teeth, direction, palette):
             let dirTag = direction >= 0 ? "p" : "n"
-            let prefix = "his.coupler.shuttle.\(id).t\(teeth).d\(dirTag)."
+            let prefix = "dem.coupler.shuttle.\(id).t\(teeth).d\(dirTag)."
             let midX = a.x + length * 0.5
             let x0 = midX
             let x1 = midX + stroke * 0.5

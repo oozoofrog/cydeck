@@ -89,10 +89,10 @@ struct CRTTransitionTests {
         #expect(panel.crt.phase == .on)
     }
 
-    @MainActor @Test func hisPanelNeverAppliesCRTOrPowerTransitions() async throws {
-        let fixture = try ThemeHostFixture(.his)
+    @MainActor @Test func demPanelNeverAppliesCRTOrPowerTransitions() async throws {
+        let fixture = try ThemeHostFixture(.dem)
         defer { fixture.tearDown() }
-        let panel = PanelHost(id: "his", model: fixture.model, theme: Theme(), confirm: { _, _ in })
+        let panel = PanelHost(id: "dem", model: fixture.model, theme: Theme(), confirm: { _, _ in })
         panel.open(on: nil)
         defer { panel.close() }
         panel.attachExposedContent()
@@ -118,8 +118,8 @@ struct CRTTransitionTests {
         #expect(calls == 1 && panel.swiftalHostView == nil)
     }
 
-    @MainActor @Test func hisCompactHUDNeverLaunchesOrPowersOffWithCRT() throws {
-        let fixture = try ThemeHostFixture(.his, hud: true)
+    @MainActor @Test func demCompactHUDNeverLaunchesOrPowersOffWithCRT() throws {
+        let fixture = try ThemeHostFixture(.dem, hud: true)
         defer { fixture.tearDown() }
         let deck = DeckHost(model: fixture.model, theme: Theme(), window: ExposedCRTPanel())
         defer { deck.hide() }
@@ -135,9 +135,9 @@ struct CRTTransitionTests {
         let reopened = try #require(deck.hostingView)
         #expect(reopened !== host)
         #expect(deck.transition == .powerOn)
-        fixture.model.setPanelAppearance(.his)
-        #expect(deck.transition == nil && deck.presentation?.appearance == .his)
-        #expect(deck.panel.deck.hud?.presentation.appearance == .his)
+        fixture.model.setPanelAppearance(.dem)
+        #expect(deck.transition == nil && deck.presentation?.appearance == .dem)
+        #expect(deck.panel.deck.hud?.presentation.appearance == .dem)
 
         // The landing must discard the CYDECK presentation captured at takeoff.
         fixture.model.setPanelAppearance(.cydeck)
@@ -145,10 +145,10 @@ struct CRTTransitionTests {
         deck.completeFlight()
         deck.collapse(manual: true)
         try #require(deck.isFlightRunning)
-        fixture.model.setPanelAppearance(.his)
+        fixture.model.setPanelAppearance(.dem)
         deck.completeFlight()
         #expect(deck.mode == .compact && deck.hostingView === reopened)
-        #expect(deck.presentation?.appearance == .his && deck.panel.deck.hud?.presentation.appearance == .his)
+        #expect(deck.presentation?.appearance == .dem && deck.panel.deck.hud?.presentation.appearance == .dem)
         #expect(deck.transition == nil)
     }
 
@@ -162,7 +162,7 @@ struct CRTTransitionTests {
         panel.attachExposedContent()
         let host = try #require(panel.swiftalHostView)
         try #require(panel.activeCRT?.kind == .powerOn)
-        fixture.model.setPanelAppearance(.his)
+        fixture.model.setPanelAppearance(.dem)
         #expect(panel.activeCRT == nil && crt.phase == .on)
         await host.engine.waitUntilIdle()
         let point = Point2D(x: 12, y: 12)
@@ -173,15 +173,15 @@ struct CRTTransitionTests {
         var calls = 0
         panel.requestClose { calls += 1 }
         try #require(panel.activeCRT?.kind == .powerOff && calls == 0)
-        fixture.model.setPanelAppearance(.his)
+        fixture.model.setPanelAppearance(.dem)
         #expect(calls == 1 && !crt.isClosing && panel.activeCRT == nil)
         #expect(renderer.scenePoint(fromDisplay: point) == point)
         crt.tick(10)
         #expect(calls == 1 && panel.swiftalHostView === host)
     }
 
-    @MainActor @Test func hisRestoreRejectsSavedCRTTransitions() throws {
-        let fixture = try ThemeHostFixture(.his, hud: true)
+    @MainActor @Test func demRestoreRejectsSavedCRTTransitions() throws {
+        let fixture = try ThemeHostFixture(.dem, hud: true)
         defer { fixture.tearDown() }
         let panel = PanelHost(id: "restore", model: fixture.model, theme: Theme(), confirm: { _, _ in })
         let now = GPUMotionClock.now()

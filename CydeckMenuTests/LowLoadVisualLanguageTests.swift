@@ -124,7 +124,7 @@ struct LowLoadVisualLanguageTests {
 
     @Test(arguments: PanelAppearance.allCases, OverlayStyle.allCases)
     func lowLoadKeepsTheLoopAndOnlyStasisLocksIt(_ appearance: PanelAppearance, style: OverlayStyle) throws {
-        if appearance == .his || style == .xray {
+        if appearance == .dem || style == .xray {
             // The fan keeps its full-rate loop at every pace. Lower load is never fewer frames.
             for pace in [0, 4, LoadPace.nominal] {
                 #expect(endless(try hudScene(appearance, options(.active, pace: pace), style: style, fanRPM: 1100)))
@@ -137,9 +137,9 @@ struct LowLoadVisualLanguageTests {
 
     @Test func deusExTrainSlowsWithLoadWithoutSteppingOrLosingItsTooth() throws {
         var drive = HistoryDrive()
-        let wheel = "his.train.drive"
-        let nominal = try hudScene(.his, options(.active))
-        #expect(nominal.spatialLayers.contains { $0.id == "his.train.shafts" })
+        let wheel = "dem.train.drive"
+        let nominal = try hudScene(.dem, options(.active))
+        #expect(nominal.spatialLayers.contains { $0.id == "dem.train.shafts" })
         _ = drive.advance(nominal, at: 0)
         let period = 36 * HistoryDrive.secondsPerTooth
         var flight = try #require(drive.flights[wheel])
@@ -151,8 +151,8 @@ struct LowLoadVisualLanguageTests {
         var now = 0.0
         for level in [6, 3, 0, 5, LoadPace.nominal] {
             now += 1.37
-            let scene = try hudScene(.his, options(.active, pace: level))
-            let id = level == LoadPace.nominal ? "his.train.shafts" : "his.train.shafts.pace.\(level)"
+            let scene = try hudScene(.dem, options(.active, pace: level))
+            let id = level == LoadPace.nominal ? "dem.train.shafts" : "dem.train.shafts.pace.\(level)"
             #expect(scene.spatialLayers.contains { $0.id == id })
             let shown = flight.transform(at: now).rotationEuler.z
             let commands = drive.advance(scene, at: now)
@@ -172,21 +172,21 @@ struct LowLoadVisualLanguageTests {
     }
 
     @Test func deusExMainPanelCaseAndBoardShareThePace() throws {
-        let snapshot = try screen(.his)
+        let snapshot = try screen(.dem)
         let state = SwiftalPanelState(data: PanelData(snapshot), theme: Theme(options: options(.active, pace: 2)),
                                       size: CGSize(width: 320, height: 760))
         let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(snapshot)),
                                   viewport: Size2D(width: 320, height: 760), scale: 2).buildSceneSync()
-        #expect(scene.spatialLayers.contains { $0.id == "his.case.live.pace.2" })
-        #expect(scene.spatialLayers.contains { $0.id == "his.train.shafts.pace.2" })
+        #expect(scene.spatialLayers.contains { $0.id == "dem.case.live.pace.2" })
+        #expect(scene.spatialLayers.contains { $0.id == "dem.train.shafts.pace.2" })
         var drive = HistoryDrive()
         _ = drive.advance(scene, at: 0)
         let rate = LoadPace.rate(level: 2)
-        let wheel = try #require(drive.flights["his.train.drive"])
+        let wheel = try #require(drive.flights["dem.train.drive"])
         #expect(abs(wheel.timeline.duration - 36 * HistoryDrive.secondsPerTooth / rate) < 1e-3)
         // Every continuous part of the case turns at the same pace as the board.
         let endless = drive.flights.values.filter { $0.timeline.repeats }
-        #expect(endless.count > 4 && endless.contains { $0.id.hasPrefix("his.case.") })
+        #expect(endless.count > 4 && endless.contains { $0.id.hasPrefix("dem.case.") })
         let nominal = SwiftalEngine(
             root: SwiftalMainPanelView(state: SwiftalPanelState(data: PanelData(snapshot), theme: Theme(),
                                                                 size: CGSize(width: 320, height: 760)),
@@ -202,16 +202,16 @@ struct LowLoadVisualLanguageTests {
 
     @Test func deusExStasisLocksTheTrainUnderASeatedBrakeAndWakesByLiftingIt() throws {
         var drive = HistoryDrive()
-        _ = drive.advance(try hudScene(.his, options(.active, pace: 2)), at: 0)
-        let scene = try hudScene(.his, options(.stasis, pace: 2))
-        #expect(scene.spatialLayers.contains { $0.id == "his.train.still" })
+        _ = drive.advance(try hudScene(.dem, options(.active, pace: 2)), at: 0)
+        let scene = try hudScene(.dem, options(.stasis, pace: 2))
+        #expect(scene.spatialLayers.contains { $0.id == "dem.train.still" })
         _ = drive.advance(scene, at: 5)
         #expect(drive.flights.values.allSatisfy { !$0.timeline.repeats && $0.timeline.duration == 0 })
         #expect(drive.flights[HistoryRestPawl.upID]?.to.rotationEuler.z == 0)
-        let locked = try #require(drive.flights["his.train.drive"]).to.rotationEuler.z
+        let locked = try #require(drive.flights["dem.train.drive"]).to.rotationEuler.z
 
-        let wake = drive.advance(try hudScene(.his, options(.active, pace: 2)), at: 9)
-        let resumed = try #require(drive.flights["his.train.drive"])
+        let wake = drive.advance(try hudScene(.dem, options(.active, pace: 2)), at: 9)
+        let resumed = try #require(drive.flights["dem.train.drive"])
         #expect(resumed.timeline.repeats && turn(resumed.from.rotationEuler.z, locked) < 0.001)
         let lift = try #require(wake.first { $0.id == HistoryRestPawl.upID })
         #expect(lift.from.rotationEuler.z == 0 && abs(lift.to.rotationEuler.z - HistoryRestPawl.liftRadians) < 0.0001)
@@ -274,9 +274,9 @@ struct LowLoadVisualLanguageTests {
         #expect(deck.loadTier == .active && host.frameRatePolicy == .capped(Int(Motion.loopFPS)))
         await host.engine.waitUntilIdle()
         let resting = try #require(host.engine.latestScene)
-        if appearance == .his {
+        if appearance == .dem {
             // The fan is at 0 RPM and the load is at rest, and the works still turn at the full loop rate.
-            #expect(resting.spatialLayers.contains { $0.id == "his.train.shafts.pace.0" })
+            #expect(resting.spatialLayers.contains { $0.id == "dem.train.shafts.pace.0" })
             try await Task.sleep(for: .milliseconds(400))
             #expect(host.metalView.renderer.isAnimating)
         }
@@ -372,7 +372,7 @@ struct LowLoadVisualLanguageTests {
 
     /// Optional 18-second film of each theme's HUD (`CYDECK_LOW_LOAD_FILM=<directory>`), as PNG frames at
     /// 60 fps: a busy Mac comes to rest and its fan and works slow down, a spike speeds them up, then stasis.
-    /// `CYDECK_HIS_SEED` pins the Deus Ex works.
+    /// `CYDECK_DEM_SEED` pins the Deus Ex works.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CYDECK_LOW_LOAD_FILM"] != nil))
     func filmLoadFallingAndRising() throws {
         let root = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["CYDECK_LOW_LOAD_FILM"]))

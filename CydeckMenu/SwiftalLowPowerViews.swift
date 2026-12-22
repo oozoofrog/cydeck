@@ -5,7 +5,7 @@ import Swiftal
 /// Theme-specific flat 2D palette for macOS Low Power Mode views.
 /// Strictly zero 3D layers, zero blur/glass shaders, zero glow, and zero continuous GPU effects.
 struct LowPowerPalette {
-    let isHis: Bool
+    let isDem: Bool
     let highContrast: Bool
     let opaqueBackdrop: Bool
     let frameFill: ColorRGBA?
@@ -39,8 +39,8 @@ struct LowPowerPalette {
         activeBorderWidth = hc ? 2.2 : 1.4
         badgeBorderWidth = hc ? 1.6 : 0.8
 
-        if appearance == .his {
-            isHis = true
+        if appearance == .dem {
+            isDem = true
             // Preserve transparent desktop background on Deus Ex by default; solidify under HC/RT.
             frameFill = (hc || rt) ? HistoryFoundry.rivetShadow : nil
             plateFill = HistoryFoundry.sootCharcoal
@@ -61,7 +61,7 @@ struct LowPowerPalette {
             selectedText = HistoryFoundry.ivory
             cut = 4
         } else {
-            isHis = false
+            isDem = false
             frameFill = Ink.ground.rgba
             plateFill = Ink.surface.rgba
             plateInsetFill = Ink.ground.rgba
@@ -84,12 +84,12 @@ struct LowPowerPalette {
     }
 
     func titleFont(_ size: Float) -> FontSpec {
-        isHis ? HistoryFoundry.displayFont(size, weight: .bold)
+        isDem ? HistoryFoundry.displayFont(size, weight: .bold)
               : FontSpec(family: "Orbitron-Bold", size: size, weight: .bold, monospacedDigits: true)
     }
 
     func valueFont(_ size: Float, weight: FontWeight = .bold) -> FontSpec {
-        isHis ? HistoryFoundry.instrumentFont(size, weight: weight)
+        isDem ? HistoryFoundry.instrumentFont(size, weight: weight)
               : FontSpec(family: "JetBrainsMono-Bold", size: size, weight: weight, monospacedDigits: true)
     }
 
@@ -136,7 +136,7 @@ struct LowPowerPalette {
         let maxArm = min(rect.width, rect.height) * 0.25
         let arm = max(3.0, min(compact ? 5.0 : 7.0, maxArm))
         let stroke: Float = highContrast ? 2.0 : 1.6
-        let bracketColor = isHis ? HistoryFoundry.amber : focusRing
+        let bracketColor = isDem ? HistoryFoundry.amber : focusRing
         for dx: Float in [-1, 1] {
             for dy: Float in [-1, 1] {
                 let x = dx > 0 ? rect.x + inset : rect.maxX - inset
@@ -211,7 +211,7 @@ struct SwiftalLowPowerHUDView: SwiftalView {
                                     out.chamferRect(f, cut: 3, fill: palette.accent, glow: 0)
                                     out.fitted(actionTitle, Rect2D(x: f.x + 4, y: f.y + 4, width: max(8, f.width - 8), height: 16),
                                                palette.bodyFont(10, weight: .bold),
-                                               palette.isHis ? HistoryFoundry.sootCharcoal : Ink.ground.rgba,
+                                               palette.isDem ? HistoryFoundry.sootCharcoal : Ink.ground.rgba,
                                                alignment: .center)
                                 }
                                 .frame(width: btnW, height: 24)
@@ -500,10 +500,10 @@ struct SwiftalLowPowerPanelView: SwiftalView {
     private var header: some SwiftalView {
         let hw = screen.hardware
         let chip = hw.chipName.replacingOccurrences(of: "Apple ", with: "")
-        let titleText = palette.isHis
+        let titleText = palette.isDem
             ? [hw.modelName, chip].filter { !$0.isEmpty }.joined(separator: " · ")
             : "CYDECK"
-        let subText = palette.isHis ? L10n.text("lowPower.mode")
+        let subText = palette.isDem ? L10n.text("lowPower.mode")
             : [hw.modelName, chip].filter { !$0.isEmpty }.joined(separator: " · ")
         let badge = L10n.text("lowPower.badge")
         let overlay = screen.overlayOptions
@@ -522,7 +522,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                 let tx = f.x + 9
                 let availTitle = max(40, f.width - 16 - badgeW - 6)
                 out.fitted(titleText, Rect2D(x: tx, y: f.y + 4, width: availTitle, height: 19),
-                           palette.titleFont(palette.isHis ? 13 : 14), palette.isHis ? palette.text : palette.accent,
+                           palette.titleFont(palette.isDem ? 13 : 14), palette.isDem ? palette.text : palette.accent,
                            alignment: .leading)
                 out.fitted(subText, Rect2D(x: tx, y: f.y + 24, width: availTitle, height: 14),
                            palette.bodyFont(9.5, weight: .medium), palette.muted, alignment: .leading)
@@ -533,7 +533,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                            badgeFont, palette.accent, alignment: .center)
             }
             .frame(width: titleW, height: 44)
-            .accessibility(identifier: palette.isHis ? "history.title" : "panel.header",
+            .accessibility(identifier: palette.isDem ? "history.title" : "panel.header",
                            label: titleText + ", " + L10n.text("lowPower.mode"), role: .header)
 
             flatIconButton(PanelFocus.menuBarToggle.id, state.showSettingsSheet ? "×" : "⚙",
@@ -604,7 +604,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                 Canvas { f, out in
                     palette.plate(&out, f, border: rim,
                                   borderWidth: selected ? palette.activeBorderWidth : palette.borderWidth,
-                                  fill: selected ? (palette.isHis ? palette.selectedFill : Ink.surface.rgba) : palette.plateFill)
+                                  fill: selected ? (palette.isDem ? palette.selectedFill : Ink.surface.rgba) : palette.plateFill)
                     out.fitted(text, Rect2D(x: f.x + 4, y: f.y + 5, width: max(12, f.width - 8), height: 16),
                                palette.bodyFont(11, weight: selected ? .bold : .medium),
                                selected ? palette.text : palette.muted, alignment: .center)
@@ -1149,6 +1149,11 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                 flatButton("cydeck.soundEffects", L10n.text("settings.sound"), half, height: 26,
                            selected: screen.soundEnabled, action: { actions.setSound(!screen.soundEnabled) })
             }
+            if palette.isDem {
+                flatButton("cydeck.debugZoneLabels", L10n.text("settings.zoneLabels") + "  ⌘D", innerWidth, height: 26,
+                           selected: screen.debugZoneLabelsEnabled,
+                           action: { actions.setDebugZoneLabels(!screen.debugZoneLabelsEnabled) })
+            }
             sectionHeader(L10n.text("settings.ice"))
             HStack(spacing: 4) {
                 ForEach(ICEShieldLevel.allCases, id: \.rawValue) { level in
@@ -1182,9 +1187,9 @@ struct SwiftalLowPowerPanelView: SwiftalView {
 
     private func sectionHeader(_ text: String, width headerW: Float? = nil) -> some SwiftalView {
         let w = headerW ?? innerWidth
-        let h: Float = palette.isHis ? 20 : 15
+        let h: Float = palette.isDem ? 20 : 15
         return Canvas { f, out in
-            if palette.isHis {
+            if palette.isDem {
                 out.chamferRect(f, cut: 2.5, fill: palette.plateFill,
                                 border: palette.border, borderWidth: palette.borderWidth, glow: 0)
                 out.fitted(text, Rect2D(x: f.x + 6, y: f.y + 3, width: max(20, f.width - 12), height: max(10, f.height - 6)),
@@ -1210,7 +1215,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
         return Canvas { f, out in
             out.chamferRect(f, cut: buttonCut, fill: fill, border: border,
                             borderWidth: selected ? palette.activeBorderWidth : palette.borderWidth, glow: 0)
-            if !palette.isHis && selected && enabled {
+            if !palette.isDem && selected && enabled {
                 let insetRect = f.expanded(-1.2)
                 if insetRect.width > 4, insetRect.height > 4 {
                     out.chamferRect(insetRect, cut: max(1, buttonCut - 1), fill: .clear,
@@ -1237,7 +1242,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
             out.chamferRect(f, cut: 3, fill: selected ? palette.selectedFill : palette.buttonFill,
                             border: selected ? palette.activeBorder : palette.border,
                             borderWidth: selected ? palette.activeBorderWidth : palette.borderWidth, glow: 0)
-            if !palette.isHis && selected {
+            if !palette.isDem && selected {
                 let insetRect = f.expanded(-1.2)
                 if insetRect.width > 4, insetRect.height > 4 {
                     out.chamferRect(insetRect, cut: 2, fill: .clear,

@@ -55,7 +55,7 @@ import Testing
     @Test(arguments: [CGFloat(320), 380], [L10n.Language.en, .ko])
     func memoryDetailsFit(width: CGFloat, language: L10n.Language) throws {
         var screen = try fixture()
-        screen.panelAppearance = .his
+        screen.panelAppearance = .dem
         for relief in [MemoryReliefState.idle, .armed, .denied, .failed, .requesting, .delivering, .notified] {
             screen.memoryRelief = relief
             screen.sample?.memory.pressure = relief == .idle ? "normal" : "warning"

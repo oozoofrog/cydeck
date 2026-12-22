@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CydeckCore
 import Swiftal
 import Testing
@@ -60,8 +61,8 @@ struct HistoryCPUEngineTests {
             #expect(summary.label?.contains(isLive ? a.reading : b.reading) == true)
             #expect(summary.frame.width > 0 && summary.frame.height > 0)
             #expect(abs(summary.frame.x - strip.frame.maxX - HistorySheet.gutter) < 0.1)
-            #expect(view.meshes3D.filter { $0.id.hasPrefix("his.figure.") }.count == 9)
-            #expect(view.meshes3D.filter { $0.id.hasPrefix("his.flap.record.") }.count == 3)
+            #expect(view.meshes3D.filter { $0.id.hasPrefix("dem.figure.") }.count == 9)
+            #expect(view.meshes3D.filter { $0.id.hasPrefix("dem.flap.record.") }.count == 3)
             #expect(view.textRuns.contains { $0.text == "SYS 16%" } == isLive)
             #expect(view.textRuns.contains { $0.text == "USER 48%" } == isLive)
             let f = try mill(s).layout
@@ -80,7 +81,7 @@ struct HistoryCPUEngineTests {
                 #expect(CoreTextMeasurer.shared.measure(run.text, font: run.font).width <= run.frame.width + 0.1, "\(run.text)")
                 #expect(run.frame.maxX <= Float(width))
             }
-            let shaft = try #require(view.meshes3D.first { $0.id == "his.mill.screw" })
+            let shaft = try #require(view.meshes3D.first { $0.id == "dem.mill.screw" })
             #expect(shaft.mesh.triangleCount > 0)
             let index = try #require(s.history?.index)
             let carriage = HistoryLeadScrew(height: strip.frame.height, index: index)
@@ -110,12 +111,12 @@ struct HistoryCPUEngineTests {
     @Test func driveAndLowPower() throws {
         var drive = HistoryDrive()
         let active = scene(try state(hot: true))
-        let id = "his.spindle.record.barrel"
+        let id = "dem.spindle.record.barrel"
         let commands = drive.advance(active, at: 0)
         let moving = try #require(commands.first { $0.id == id })
         #expect(moving.timeline.repeats && moving.timeline.duration > 0 && moving.from != moving.to)
-        #expect(commands.contains { $0.id == "his.mill.cams" && $0.timeline.repeats })
-        #expect(commands.contains { $0.id == "his.mill.screw" && $0.timeline.repeats })
+        #expect(commands.contains { $0.id == "dem.mill.cams" && $0.timeline.repeats })
+        #expect(commands.contains { $0.id == "dem.mill.screw" && $0.timeline.repeats })
         #expect(drive.advance(active, at: 0.1).isEmpty)
         let idle = scene(try state(options: .init(pace: 0)))
         let slow = try #require(drive.advance(idle, at: 1).first { $0.id == id })
@@ -175,7 +176,7 @@ extension HistoryCPUEngineTests {
                 let scene = try #require(host.engine.latestScene)
                 let passes = host.engine.layoutPassCount
                 var drive = HistoryDrive()
-                let flights = drive.advance(scene, at: 0).filter { $0.id == "his.spindle.record.barrel" }
+                let flights = drive.advance(scene, at: 0).filter { $0.id == "dem.spindle.record.barrel" }
                 try #require(flights.count == 1 && flights[0].timeline.repeats)
                 let renderer = host.metalView.renderer
                 let frame = try renderer.renderOffscreen(scene: scene, animationClock: 0, spatialTransitions: flights)
@@ -197,5 +198,96 @@ extension HistoryCPUEngineTests {
             }
             print("CPU mill, 100 Metal host retirements, 0 B per retirement")
         }
+    }
+
+    @Test func debugZoneLabelsOverlay() throws {
+        let expectedCodes = Set(["H1", "H2", "L1", "L2", "B0", "B", "B1", "B2", "M1", "S1",
+                                 "E1", "E2", "E3", "E4", "E5", "E6", "F1"])
+        let baselineState = try state(width: 360, language: .ko)
+        #expect(!baselineState.data.screen.debugZoneLabelsEnabled)
+        let baselineScene = scene(baselineState)
+        let baselineZones = HistoryZoneDebugOverlay.zones(for: baselineState, plot: root(baselineState).makeHistoryPlot(try #require(baselineState.history)))
+        #expect(baselineZones.map(\.code).count == 17)
+        for z in baselineZones {
+            #expect(!baselineScene.textRuns.contains { $0.text == z.title && $0.frame.height == 13 })
+        }
+
+        for width in [CGFloat(320), 360, 380] {
+            for language in [L10n.Language.ko, .en] {
+                var offState = try state(width: width, language: language)
+                var offScreen = offState.data.screen
+                offScreen.debugZoneLabelsEnabled = false
+                offState.data = PanelData(offScreen)
+                var onState = offState
+                var onScreen = onState.data.screen
+                onScreen.debugZoneLabelsEnabled = true
+                onState.data = PanelData(onScreen)
+
+                let offScene = scene(offState)
+                let onScene = scene(onState)
+                let plot = root(onState).makeHistoryPlot(try #require(onState.history))
+                let zones = HistoryZoneDebugOverlay.zones(for: onState, plot: plot)
+                #expect(Set(zones.map(\.code)) == expectedCodes)
+                #expect(zones.count == 17)
+
+                let h = Float(onState.size.height)
+                let w = Float(width)
+                for (i, z) in zones.enumerated() {
+                    let b = z.badgeRect
+                    #expect(b.x >= -0.01 && b.y >= -0.01 && b.maxX <= w + 0.01 && b.maxY <= h + 0.01,
+                            "\(language) \(Int(width)) \(z.code) out of bounds: \(b)")
+                    for other in zones.prefix(i) {
+                        let overlap = b.intersected(with: other.badgeRect)
+                        #expect(overlap.width <= 0 || overlap.height <= 0,
+                                "\(language) \(Int(width)) \(z.code) overlaps \(other.code): \(b) vs \(other.badgeRect)")
+                    }
+                    let run = try #require(onScene.textRuns.first {
+                        $0.text == z.title && abs($0.frame.midY - b.midY) < 0.5 && abs($0.frame.midX - b.midX) < 0.5
+                    }, "\(language) \(Int(width)) missing badge run for \(z.code) \(z.title)")
+                    let measured = CoreTextMeasurer.shared.measure(run.text, font: run.font).width
+                    #expect(measured <= run.frame.width + 0.5,
+                            "\(language) \(Int(width)) \(z.code) '\(run.text)' \(measured) > \(run.frame.width)")
+                }
+
+                #expect(onScene.accessibilityNodes.count == offScene.accessibilityNodes.count)
+                #expect(onScene.primitives.filter(\.motion.isAnimated).count
+                    == offScene.primitives.filter(\.motion.isAnimated).count)
+            }
+        }
+    }
+
+    @Test func debugZoneLabelsShortcutToggles() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let model = AppModel(directory: dir, defaults: defaults)
+        model.setPanelAppearance(.dem)
+        #expect(!model.debugZoneLabelsEnabled)
+
+        let panel = PanelHost(id: "debug-zones", model: model, theme: Theme(options: .init(reduceMotion: true)),
+                              confirm: { _, _ in })
+        var screen = try PanelFixtures.screen()
+        screen.panelAppearance = .dem
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(screen)
+        panel.open(on: nil)
+        defer { panel.close() }
+        panel.crt.snapOpen()
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+
+        let cmdD = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                                                 timestamp: 0, windowNumber: 0, context: nil,
+                                                 characters: "d", charactersIgnoringModifiers: "d",
+                                                 isARepeat: false, keyCode: 2))
+        #expect(panel.handleShortcut(cmdD))
+        #expect(model.debugZoneLabelsEnabled)
+        #expect(defaults.bool(forKey: "debugZoneLabelsEnabled"))
+
+        #expect(panel.handleShortcut(cmdD))
+        #expect(!model.debugZoneLabelsEnabled)
+        #expect(!defaults.bool(forKey: "debugZoneLabelsEnabled"))
     }
 }

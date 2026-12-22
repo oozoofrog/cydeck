@@ -208,6 +208,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let crtItem = menu.addItem(withTitle: L10n.text("settings.crt"), action: #selector(toggleCRTEffects), keyEquivalent: "")
         crtItem.target = self
         crtItem.state = model.crtEffectEnabled ? .on : .off
+        let zoneItem = menu.addItem(withTitle: L10n.text("settings.zoneLabels"), action: #selector(toggleDebugZoneLabels), keyEquivalent: "d")
+        zoneItem.target = self
+        zoneItem.state = model.debugZoneLabelsEnabled ? .on : .off
         menu.addItem(.separator())
         menu.addItem(withTitle: L10n.text("menu.open"), action: #selector(openDeckFromMenu), keyEquivalent: "").target = self
         let automatic = menu.addItem(withTitle: L10n.text("update.autoCheck"), action: #selector(toggleUpdateChecks), keyEquivalent: "")
@@ -251,6 +254,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     @objc private func toggleCRTEffects() {
         model.setCRTEffectEnabled(!model.crtEffectEnabled)
+    }
+
+    @objc private func toggleDebugZoneLabels() {
+        model.setDebugZoneLabelsEnabled(!model.debugZoneLabelsEnabled)
     }
 
     @objc private func toggleSoundEffects() {

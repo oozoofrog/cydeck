@@ -22,7 +22,7 @@ enum DeusExPreviewFixtures {
     ) throws -> SwiftalPanelState {
         var screen = try PanelFixtures.processScreen()
         let machine = try stressed ? PanelFixtures.cyberpsychosisScreen() : PanelFixtures.screen()
-        screen.panelAppearance = .his
+        screen.panelAppearance = .dem
         screen.overlayOptions.isEnabled = true
         guard var sample = machine.sample, let tree = screen.tree else {
             return SwiftalPanelState(data: PanelData(screen), theme: Theme(),

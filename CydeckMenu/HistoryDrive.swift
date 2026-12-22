@@ -219,7 +219,7 @@ struct HistoryPlacement: Equatable, Sendable {
         )
     }
 
-    /// Physical fold-stow pose for the 9-column byte register (`his.update.register.mount`) — folds flat
+    /// Physical fold-stow pose for the 9-column byte register (`dem.update.register.mount`) — folds flat
     /// (`rotX = -1.55`, `z = -48`) into the upper rear rail when stowed in `.inherit`, zero mid-air opacity fade.
     var registerPose: Transform3D {
         let stowed = stage == .inherit || stage == .signal
@@ -301,14 +301,14 @@ struct HistoryDrive: Sendable {
         // During Main ↔ HUD Transformer flight, `HistoryTransformerView` drives synchronized
         // overdrive torque directly from `progress`. Keep `engagedAt`/`accumulated` intact so
         // live continuous rotation resumes seamlessly upon landing.
-        if scene.viewports3D.contains(where: { $0.id == "his.transform.stage" }) {
-            viewport = "his.transform.stage"
+        if scene.viewports3D.contains(where: { $0.id == "dem.transform.stage" }) {
+            viewport = "dem.transform.stage"
             return []
         }
-        let exchange = scene.viewports3D.first { $0.id.hasPrefix("his.exchange.") }?.id
-        let frame = scene.spatialLayers.first { $0.id.hasPrefix("his.case.") }?.id
+        let exchange = scene.viewports3D.first { $0.id.hasPrefix("dem.exchange.") }?.id
+        let frame = scene.spatialLayers.first { $0.id.hasPrefix("dem.case.") }?.id
         let board = scene.spatialLayers.first {
-            $0.id == "his.train.shafts" || $0.id == "his.train.still" || $0.id.hasPrefix("his.train.shafts.pace.")
+            $0.id == "dem.train.shafts" || $0.id == "dem.train.still" || $0.id.hasPrefix("dem.train.shafts.pace.")
         }?.id
         let depth = scene.spatialLayers.first {
             $0.id == HistoryCouplingLayers.abyss || $0.id == HistoryCouplingLayers.vault
@@ -338,13 +338,13 @@ struct HistoryDrive: Sendable {
         let still = next.hasSuffix(".still") || next.hasSuffix(".prime")
         let inheriting = next.hasSuffix(".inherit")
         let paused = next.hasSuffix(".paused")
-        let press = scene.meshes3D.first { $0.id == "his.press.fly" }?.id
-        let pins = scene.meshes3D.filter { $0.id.hasPrefix("his.case.pin.") || $0.id.hasPrefix("his.case.aux.") }.count
+        let press = scene.meshes3D.first { $0.id == "dem.press.fly" }?.id
+        let pins = scene.meshes3D.filter { $0.id.hasPrefix("dem.case.pin.") || $0.id.hasPrefix("dem.case.aux.") }.count
         let screws = scene.meshes3D.lazy.map(\.id)
-            .filter { $0.hasPrefix("his.mill.") || $0.hasPrefix("his.spindle.") || $0.hasPrefix("his.coupler.torsion.") || $0.hasPrefix("his.aux.") }
+            .filter { $0.hasPrefix("dem.mill.") || $0.hasPrefix("dem.spindle.") || $0.hasPrefix("dem.coupler.torsion.") || $0.hasPrefix("dem.aux.") }
             .joined(separator: ",")
         let yokes = scene.spatialLayers.lazy.map(\.id)
-            .filter { $0.hasPrefix("his.case.yoke.") || $0.hasPrefix("his.coupler.") || $0.hasPrefix("his.aux.") }
+            .filter { $0.hasPrefix("dem.case.yoke.") || $0.hasPrefix("dem.coupler.") || $0.hasPrefix("dem.aux.") }
             .joined(separator: ",")
         let depthSig = scene.spatialLayers.lazy.map(\.id)
             .filter { $0 == HistoryCouplingLayers.abyss || $0 == HistoryCouplingLayers.vault }
@@ -362,7 +362,7 @@ struct HistoryDrive: Sendable {
             commands = transmission(scene, at: now, running: true, rate: speed)
         }
         commands.append(contentsOf: advanceRest(scene, at: now, still: still))
-        for layer in scene.spatialLayers where layer.id.hasPrefix("his.update.") && layer.id.hasSuffix(".mount") {
+        for layer in scene.spatialLayers where layer.id.hasPrefix("dem.update.") && layer.id.hasSuffix(".mount") {
             let key = layer.id
             let previous = flights[key]
             let target = layer.declared
@@ -370,11 +370,11 @@ struct HistoryDrive: Sendable {
             if changed && !still && !paused && previous?.to == target && previous?.timeline.repeats == false {
                 continue
             }
-            let links = key == "his.update.links.mount" || key == "his.update.register.mount"
+            let links = key == "dem.update.links.mount" || key == "dem.update.register.mount"
             var start = previous?.transform(at: now) ?? target
             if previous == nil && !inheriting && !paused && !next.hasSuffix(".ready") {
                 start = Transform3D(anchor: target.anchor)
-                if key == "his.update.core.mount" {
+                if key == "dem.update.core.mount" {
                     // Start recessed deep inside the rear lift shaft at `1:1` scale (NO `scale 0 → 1` pop-in!).
                     start.translation.z = HistoryPlacement.cartridgeStowedZ
                     start.rotationEuler.z = -0.65
@@ -382,17 +382,17 @@ struct HistoryDrive: Sendable {
                 }
                 if links {
                     start = target
-                    if key == "his.update.register.mount" {
+                    if key == "dem.update.register.mount" {
                         start.translation = SIMD3(0, -28, -48)
                         start.rotationEuler.x = -1.55
                     } else {
                         start.translation.z = -48
                     }
                 }
-                if key.hasPrefix("his.update.link.") || key.hasPrefix("his.update.leaf.") {
+                if key.hasPrefix("dem.update.link.") || key.hasPrefix("dem.update.leaf.") {
                     start = target
                 }
-                if key == "his.update.carriage.hinges.mount" {
+                if key == "dem.update.carriage.hinges.mount" {
                     start = target
                     start.translation.z = -42
                 }
@@ -409,7 +409,7 @@ struct HistoryDrive: Sendable {
             } else if inheriting {
                 seconds = wrist || pawl ? 0.29 : axle ? 0.51 : 0.76
                 delay = wrist || pawl ? 0 : axle ? 0.13 : 0.30
-            } else if key.hasPrefix("his.update.carriage.") {
+            } else if key.hasPrefix("dem.update.carriage.") {
                 seconds = 0.89
                 if key.hasSuffix(".hinges.mount") { delay = 0.18 }
             } else if locking {
@@ -422,15 +422,15 @@ struct HistoryDrive: Sendable {
             // milestones; a continuous stream of byte offsets must never
             // push the start of a flight indefinitely into the future.
             if locking || inheriting {
-                if key.hasPrefix("his.update.link.0.") { delay += 0.12 }
-                if key.hasPrefix("his.update.link.1.") { delay += 0.04 }
-                if key.hasPrefix("his.update.link.2.") { delay += 0.08 }
-                if key == "his.update.disk.mount" || key == "his.update.battery.mount" { delay -= 0.09 }
+                if key.hasPrefix("dem.update.link.0.") { delay += 0.12 }
+                if key.hasPrefix("dem.update.link.1.") { delay += 0.04 }
+                if key.hasPrefix("dem.update.link.2.") { delay += 0.08 }
+                if key == "dem.update.disk.mount" || key == "dem.update.battery.mount" { delay -= 0.09 }
             }
             let stop = paused ? start : target
             let snap = still || paused
             let timeline = GPUTimeline(startTime: now + (snap ? 0 : delay), duration: snap ? 0 : seconds,
-                                       curve: inheriting || locking || links || pawl || key.hasPrefix("his.update.carriage.") ? .easeInOut : .easeOut)
+                                       curve: inheriting || locking || links || pawl || key.hasPrefix("dem.update.carriage.") ? .easeInOut : .easeOut)
             let flight = SpatialTransition(id: key, from: start, to: stop, timeline: timeline)
             flights[key] = flight
             commands.append(flight)
@@ -442,15 +442,15 @@ struct HistoryDrive: Sendable {
         // Under Reduce Motion (`still`) or pause, snap residual numeric reaction flights to duration 0.
         if still || paused {
             let numericPrefixes = [
-                "his.fdrop.", "his.faccel.", "his.fstop.", "his.fleaf.", "his.fbot.", "his.fshd",
-                "his.fpawl", "his.spindlepulse.", "his.regkick.", "his.regdetent.",
-                "his.regpawl", "his.regcarry", "his.pawlrecoil.", "his.bourdon.", "his.update.bourdon."
-            ] + (still ? ["his.brake."] : [])
+                "dem.fdrop.", "dem.faccel.", "dem.fstop.", "dem.fleaf.", "dem.fbot.", "dem.fshd",
+                "dem.fpawl", "dem.spindlepulse.", "dem.regkick.", "dem.regdetent.",
+                "dem.regpawl", "dem.regcarry", "dem.pawlrecoil.", "dem.bourdon.", "dem.update.bourdon."
+            ] + (still ? ["dem.brake."] : [])
             let layerMap = Dictionary(uniqueKeysWithValues: scene.spatialLayers.map { ($0.id, $0.declared) })
             let meshMap = Dictionary(uniqueKeysWithValues: scene.meshes3D.map { ($0.id, $0.transform) })
             for (id, existing) in flights where existing.timeline.duration > 0 || existing.timeline.repeats {
                 guard numericPrefixes.contains(where: { id.hasPrefix($0) }) else { continue }
-                let stop = paused && !id.hasPrefix("his.brake.") ? existing.transform(at: now) : (layerMap[id] ?? meshMap[id] ?? existing.to)
+                let stop = paused && !id.hasPrefix("dem.brake.") ? existing.transform(at: now) : (layerMap[id] ?? meshMap[id] ?? existing.to)
                 recordFlight(SpatialTransition(
                     id: id, from: stop, to: stop,
                     timeline: GPUTimeline(startTime: now, duration: 0, curve: .linear)
@@ -459,7 +459,7 @@ struct HistoryDrive: Sendable {
         }
         guard changed else { return commands }
         let running = !still && !paused && !inheriting && !next.hasSuffix(".lock")
-        let shafts: [(String, Float, Int)] = [("his.update.gear", 1, 36), ("his.update.escapement", -1, 18)]
+        let shafts: [(String, Float, Int)] = [("dem.update.gear", 1, 36), ("dem.update.escapement", -1, 18)]
         for (id, direction, teeth) in shafts {
             if running && flights[id]?.timeline.repeats == true { continue }
             guard let home = scene.meshes3D.first(where: { $0.id == id })?.transform else { continue }
@@ -531,21 +531,21 @@ struct HistoryDrive: Sendable {
         let wheelMap = Dictionary(uniqueKeysWithValues: HistoryGearTrain.wheels.map { ($0.id, $0) })
         for instance in scene.meshes3D {
             let id = instance.id
-            if id == "his.mill.screw" {
+            if id == "dem.mill.screw" {
                 run(id, instance.transform, turns: -1, teeth: HistoryCase.toothCount, axis: 1)
-            } else if id == "his.mill.cams" {
+            } else if id == "dem.mill.cams" {
                 run(id, instance.transform, turns: Float(HistoryCPUEngine.studRows), teeth: HistoryCase.toothCount, axis: 0)
-            } else if id.hasPrefix("his.spindle.") {
+            } else if id.hasPrefix("dem.spindle.") {
                 run(id, instance.transform, turns: 1, teeth: parsedTeeth(id) ?? HistoryCase.toothCount, axis: 0)
-            } else if id.hasPrefix("his.coupler.torsion.") {
+            } else if id.hasPrefix("dem.coupler.torsion.") {
                 run(id, instance.transform, turns: 1, teeth: parsedTeeth(id) ?? 12, axis: 0)
-            } else if id == "his.press.fly" {
+            } else if id == "dem.press.fly" {
                 run(id, instance.transform, turns: 1, teeth: HistoryPress.teeth)
             } else if id == HistoryPress.idler.id {
                 run(id, instance.transform, turns: -1, teeth: HistoryPress.idlerTeeth)
-            } else if id.hasPrefix("his.case.pin.") {
+            } else if id.hasPrefix("dem.case.pin.") {
                 run(id, instance.transform, turns: 1, teeth: parsedTeeth(id) ?? HistoryCase.toothCount)
-            } else if id.hasPrefix("his.case.aux.") {
+            } else if id.hasPrefix("dem.case.aux.") {
                 run(id, instance.transform, turns: -1, teeth: parsedTeeth(id) ?? 12)
             } else if let wheel = wheelMap[id] {
                 run(wheel.id, instance.transform, turns: wheel.direction, teeth: wheel.teeth)
@@ -557,7 +557,7 @@ struct HistoryDrive: Sendable {
                     run(id, instance.transform, turns: direction, teeth: teeth, axis: vertical ? 1 : 0)
                 default: break
                 }
-            } else if id.hasPrefix("his.aux.planet."), let satRange = id.range(of: ".sat.") {
+            } else if id.hasPrefix("dem.aux.planet."), let satRange = id.range(of: ".sat.") {
                 let baseID = String(id[..<satRange.lowerBound])
                 if case let .planetary(_, _, direction, _, _, _, satTeeth, _) = auxMap[baseID]?.kind {
                     run(id, instance.transform, turns: -direction * 2, teeth: satTeeth)
@@ -566,7 +566,7 @@ struct HistoryDrive: Sendable {
         }
         for layer in scene.spatialLayers {
             let id = layer.id
-            if id == "his.mill.bevel" {
+            if id == "dem.mill.bevel" {
                 run(id, layer.declared, turns: 1, teeth: HistoryCase.toothCount)
             } else if id == HistoryCouplingLayers.roseWheel {
                 // Hub-centered Stained-Glass Rose Window: pace-locked rotation (`24.48s` nominal period).
@@ -574,23 +574,23 @@ struct HistoryDrive: Sendable {
             } else if id == HistoryCouplingLayers.flywheel {
                 // Hub-centered cathedral ring-gear flywheel (`18.36s` nominal period, counter-rotating).
                 run(id, layer.declared, turns: -1, teeth: 54)
-            } else if id.hasPrefix("his.rack.") {
+            } else if id.hasPrefix("dem.rack.") {
                 run(id, layer.declared, rack: -1)
-            } else if id.hasPrefix("his.press."), let index = Int(id.suffix(1)) {
+            } else if id.hasPrefix("dem.press."), let index = Int(id.suffix(1)) {
                 run(id, layer.declared, turns: HistoryPress.gains[index], teeth: HistoryPress.teeth)
-            } else if id.hasPrefix("his.case.yoke."), let stage = Int(id.suffix(1)),
+            } else if id.hasPrefix("dem.case.yoke."), let stage = Int(id.suffix(1)),
                       (0..<3).contains(stage) {
                 run(id, layer.declared, turns: HistoryPress.gains[stage], teeth: parsedTeeth(id) ?? HistoryCase.toothCount)
-            } else if (id.hasPrefix("his.coupler.piston.") || id.hasPrefix("his.coupler.shuttle.")),
+            } else if (id.hasPrefix("dem.coupler.piston.") || id.hasPrefix("dem.coupler.shuttle.")),
                       let stage = Int(id.suffix(1)), (0..<3).contains(stage) {
                 let dir = parsedDirection(id)
                 run(id, layer.declared, turns: dir * HistoryPress.gains[stage], teeth: parsedTeeth(id) ?? 12)
-            } else if id.hasPrefix("his.aux.piston."), let stage = Int(id.suffix(1)), (0..<3).contains(stage) {
+            } else if id.hasPrefix("dem.aux.piston."), let stage = Int(id.suffix(1)), (0..<3).contains(stage) {
                 let baseID = String(id.dropLast(2))
                 if case let .piston(_, hostTeeth, direction, _, _, _, _, _) = auxMap[baseID]?.kind {
                     run(id, layer.declared, turns: direction * HistoryPress.gains[stage], teeth: hostTeeth)
                 }
-            } else if id.hasPrefix("his.aux.planet."), id.hasSuffix(".carrier") {
+            } else if id.hasPrefix("dem.aux.planet."), id.hasSuffix(".carrier") {
                 let baseID = String(id.dropLast(".carrier".count))
                 if case let .planetary(_, hostTeeth, direction, _, _, _, _, _) = auxMap[baseID]?.kind {
                     run(id, layer.declared, turns: direction, teeth: hostTeeth)
@@ -618,7 +618,7 @@ struct HistoryDrive: Sendable {
         guard !reduced, let scene else { return [] }
         let layers = Dictionary(scene.spatialLayers.map { ($0.id, $0.declared) }, uniquingKeysWith: { first, _ in first })
         let caseID = scene.spatialLayers.first {
-            $0.id == "his.case.live" || $0.id.hasPrefix("his.case.live.pace.") || $0.id == "his.case.still"
+            $0.id == "dem.case.live" || $0.id.hasPrefix("dem.case.live.pace.") || $0.id == "dem.case.still"
         }?.id
         let ringID = HistoryIrisShutter.ringID
         var out: [SpatialTransition] = []
@@ -654,7 +654,7 @@ struct HistoryDrive: Sendable {
                 timeline: GPUTimeline(startTime: now, duration: duration, curve: curve, repeats: false)
             ))
         }
-        /// Escapement tick of the louver rack (`his.iris.ring`): the mounted rack bars in both guide rails
+        /// Escapement tick of the louver rack (`dem.iris.ring`): the mounted rack bars in both guide rails
         /// jump `stroke` pt along the rails and settle back, with a warm brass glint.
         func tick(_ stroke: Float, glint: Float, duration: Float) {
             kick(ringID, dy: stroke, glint: glint, duration: duration)
@@ -732,7 +732,7 @@ struct HistoryDrive: Sendable {
 
     // MARK: - Low-Load Visual Language rest pawl
 
-    /// `his.rest.up` carries the declared pose: lifted clear of the teeth while the train runs, seated as a
+    /// `dem.rest.up` carries the declared pose: lifted clear of the teeth while the train runs, seated as a
     /// brake when it is locked. The pawl swings to a new pose. A locked scene and a first appearance snap.
     private mutating func advanceRest(_ scene: RenderScene, at now: Double, still: Bool) -> [SpatialTransition] {
         var commands: [SpatialTransition] = []
@@ -762,8 +762,8 @@ struct HistoryDrive: Sendable {
     // MARK: - Deus Ex Numeric Change Visual Language v1.0 GPU Physics
 
     private static func parseFlapID(_ id: String) -> (counterID: String, row: Int, place: Int)? {
-        guard id.hasPrefix("his.flap.") else { return nil }
-        let body = id.dropFirst("his.flap.".count)
+        guard id.hasPrefix("dem.flap.") else { return nil }
+        let body = id.dropFirst("dem.flap.".count)
         guard let lastDot = body.lastIndex(of: "."),
               let place = Int(body[body.index(after: lastDot)...]) else { return nil }
         let beforePlace = body[..<lastDot]
@@ -774,8 +774,8 @@ struct HistoryDrive: Sendable {
     }
 
     private static func parseFigureID(_ id: String) -> (row: Int, col: Int)? {
-        guard id.hasPrefix("his.figure.") else { return nil }
-        let parts = id.dropFirst("his.figure.".count).split(separator: ".")
+        guard id.hasPrefix("dem.figure.") else { return nil }
+        let parts = id.dropFirst("dem.figure.".count).split(separator: ".")
         guard parts.count == 2, let row = Int(parts[0]), let col = Int(parts[1]) else { return nil }
         return (row, col)
     }
@@ -815,7 +815,7 @@ struct HistoryDrive: Sendable {
         let layerMap = Dictionary(uniqueKeysWithValues: scene.spatialLayers.map { ($0.id, $0.declared) })
         let meshMap = Dictionary(uniqueKeysWithValues: scene.meshes3D.map { ($0.id, $0.transform) })
 
-        // Group `his.flap.<counterID>.<row>.<place>` by `(counterID, row)`.
+        // Group `dem.flap.<counterID>.<row>.<place>` by `(counterID, row)`.
         struct FlapItem {
             let id: String
             let counterID: String
@@ -825,7 +825,7 @@ struct HistoryDrive: Sendable {
             let target: Transform3D
         }
         var grouped: [String: [FlapItem]] = [:]
-        for mesh in scene.meshes3D where mesh.id.hasPrefix("his.flap.") {
+        for mesh in scene.meshes3D where mesh.id.hasPrefix("dem.flap.") {
             guard let parsed = Self.parseFlapID(mesh.id) else { continue }
             let rowKey = "\(parsed.counterID).\(parsed.row)"
             let item = FlapItem(
@@ -838,7 +838,7 @@ struct HistoryDrive: Sendable {
         // Prune disappeared leading flap slots so vanished digits never leak stale memory on reappearance.
         let activeFlapIDs = Set(grouped.values.flatMap { $0.map(\.id) })
         for (rowKey, _) in grouped {
-            let prefix = "his.flap.\(rowKey)."
+            let prefix = "dem.flap.\(rowKey)."
             lastFlapDigits = lastFlapDigits.filter { key, _ in
                 !key.hasPrefix(prefix) || activeFlapIDs.contains(key)
             }
@@ -870,7 +870,7 @@ struct HistoryDrive: Sendable {
                 let digitChanged = prevDigit != nil && prevDigit != item.digit
                 // A new target can equal the already seated face when the pending
                 // tail is cancelled. Without a previous lower half there is no fall.
-                let botID = "his.fbot.\(item.counterID).\(item.row).\(item.place)"
+                let botID = "dem.fbot.\(item.counterID).\(item.row).\(item.place)"
                 let moving = !still && !paused && digitChanged && meshMap[botID] != nil
                 let isTransfer = item.counterID == "update" || item.counterID == "update.bytes"
                 let mag = max(1, rowMag > 0 ? rowMag : abs(item.digit - (prevDigit ?? item.digit)))
@@ -882,7 +882,7 @@ struct HistoryDrive: Sendable {
                     recordFlight(SpatialTransition(id: item.id, from: stop, to: stop,
                                                    timeline: GPUTimeline(startTime: now, duration: 0, curve: .linear)),
                                  into: &commands)
-                    for prefix in ["his.fdrop.", "his.faccel.", "his.fstop."] {
+                    for prefix in ["dem.fdrop.", "dem.faccel.", "dem.fstop."] {
                         let lid = prefix + item.id
                         if let declared = layerMap[lid] {
                             recordFlight(SpatialTransition(id: lid, from: declared, to: declared,
@@ -903,10 +903,10 @@ struct HistoryDrive: Sendable {
                     pulsedCounters[item.counterID] = profile
                 }
 
-                // Collect intermediate burst leaves (`his.fleaf.<k>.<counterID>.<row>.<place>`) + final `item.id`.
+                // Collect intermediate burst leaves (`dem.fleaf.<k>.<counterID>.<row>.<place>`) + final `item.id`.
                 var leafIDs: [String] = []
                 for k in 0..<10 {
-                    let extraID = "his.fleaf.\(k).\(item.counterID).\(item.row).\(item.place)"
+                    let extraID = "dem.fleaf.\(k).\(item.counterID).\(item.row).\(item.place)"
                     guard meshMap[extraID] != nil else { break }
                     leafIDs.append(extraID)
                 }
@@ -928,22 +928,22 @@ struct HistoryDrive: Sendable {
 
                     // Linear + easeOut accelerates to exactly π at the stop.
                     let span = Float.pi
-                    if let dropDeclared = layerMap["his.fdrop." + leafID] {
+                    if let dropDeclared = layerMap["dem.fdrop." + leafID] {
                         var dropFrom = dropDeclared
                         // Park the new stack behind the committed leaves, then
                         // advance its shaft as each subsequent face releases.
                         dropFrom.translation.z -= stroke.rackInset
                         dropFrom.rotationEuler.x = 1.5 * span
                         recordFlight(SpatialTransition(
-                            id: "his.fdrop." + leafID, from: dropFrom, to: dropDeclared,
+                            id: "dem.fdrop." + leafID, from: dropFrom, to: dropDeclared,
                             timeline: GPUTimeline(startTime: leafStart, duration: dropDur, curve: .linear)
                         ), into: &commands)
                     }
-                    if let accelDeclared = layerMap["his.faccel." + leafID] {
+                    if let accelDeclared = layerMap["dem.faccel." + leafID] {
                         var accelFrom = accelDeclared
                         accelFrom.rotationEuler.x = -0.5 * span
                         recordFlight(SpatialTransition(
-                            id: "his.faccel." + leafID, from: accelFrom, to: accelDeclared,
+                            id: "dem.faccel." + leafID, from: accelFrom, to: accelDeclared,
                             timeline: GPUTimeline(startTime: leafStart, duration: dropDur, curve: .easeOut)
                         ), into: &commands)
                     }
@@ -958,7 +958,7 @@ struct HistoryDrive: Sendable {
                                 id: leafID, from: leafFrom, to: leafTarget,
                                 timeline: GPUTimeline(startTime: coveredAt, duration: 0.004, curve: .linear)
                             ), into: &commands)
-                        } else if let stop = layerMap["his.fstop." + leafID] {
+                        } else if let stop = layerMap["dem.fstop." + leafID] {
                             // Before contact these equal and opposite rotations cancel.
                             // Their difference during recoil is +6.75θ·p(1−p)², peaking
                             // at θ on the viewer's side and returning with zero velocity.
@@ -969,7 +969,7 @@ struct HistoryDrive: Sendable {
                             leafFrom.translation.z = -stroke.setback
                             leafFrom.rotationEuler.x += amplitude
                             recordFlight(SpatialTransition(
-                                id: "his.fstop." + leafID, from: stopFrom, to: stop,
+                                id: "dem.fstop." + leafID, from: stopFrom, to: stop,
                                 timeline: GPUTimeline(startTime: finalDropEnd, duration: recoilDur, curve: .easeOut)
                             ), into: &commands)
                             recordFlight(SpatialTransition(
@@ -993,8 +993,8 @@ struct HistoryDrive: Sendable {
                 }
 
                 // Dynamic falling shadow growing downward from the center hinge as the leaf passes overhead.
-                let shdInID = "his.fshdin.\(item.counterID).\(item.row).\(item.place)"
-                let shdOutID = "his.fshd.\(item.counterID).\(item.row).\(item.place)"
+                let shdInID = "dem.fshdin.\(item.counterID).\(item.row).\(item.place)"
+                let shdOutID = "dem.fshd.\(item.counterID).\(item.row).\(item.place)"
                 if let shdInDeclared = layerMap[shdInID], let shdOutDeclared = meshMap[shdOutID] {
                     var inFrom = shdInDeclared
                     inFrom.scale.y = 0.06
@@ -1022,8 +1022,8 @@ struct HistoryDrive: Sendable {
 
             // Side brass detent pawl kick (`~14°` lift on release, crisp click home at stopper impact).
             if rowDuration > 0, let counterID = rowCounterID, let row = rowIdx {
-                let upID = "his.fpawlup.\(counterID).\(row)"
-                let downID = "his.fpawl.\(counterID).\(row)"
+                let upID = "dem.fpawlup.\(counterID).\(row)"
+                let downID = "dem.fpawl.\(counterID).\(row)"
                 if let upDecl = layerMap[upID], let downDecl = meshMap[downID] {
                     var upFrom = upDecl
                     upFrom.rotationEuler.z = -HistoryNumericPhysics.pawlLiftRadians
@@ -1046,7 +1046,7 @@ struct HistoryDrive: Sendable {
         // Adjacent inline spindle torque pulse (`+35%..+60%` brief surge around X, zero phase jump).
         if !still && !paused {
             for (counterID, profile) in pulsedCounters {
-                let prefix = "his.spindlepulse.his.spindle.\(counterID)."
+                let prefix = "dem.spindlepulse.dem.spindle.\(counterID)."
                 for layer in scene.spatialLayers where layer.id.hasPrefix(prefix) {
                     let prevPhase = spindlePulsePhase[layer.id] ?? 0
                     let nextPhase = prevPhase + profile.spindlePulseRadians
@@ -1084,7 +1084,7 @@ struct HistoryDrive: Sendable {
             let target: Transform3D
         }
         var byRow: [Int: [DrumItem]] = [:]
-        for mesh in scene.meshes3D where mesh.id.hasPrefix("his.figure.") {
+        for mesh in scene.meshes3D where mesh.id.hasPrefix("dem.figure.") {
             guard let parsed = Self.parseFigureID(mesh.id) else { continue }
             byRow[parsed.row, default: []].append(DrumItem(
                 id: mesh.id, row: parsed.row, col: parsed.col,
@@ -1135,7 +1135,7 @@ struct HistoryDrive: Sendable {
                     recordFlight(SpatialTransition(id: item.id, from: stop, to: stop,
                                                    timeline: GPUTimeline(startTime: now, duration: 0, curve: .linear)),
                                  into: &commands)
-                    for prefix in ["his.regkick.", "his.regdetent."] {
+                    for prefix in ["dem.regkick.", "dem.regdetent."] {
                         let lid = "\(prefix)\(item.row).\(item.col)"
                         if let decl = layerMap[lid] {
                             recordFlight(SpatialTransition(id: lid, from: decl, to: decl,
@@ -1162,10 +1162,10 @@ struct HistoryDrive: Sendable {
                     timeline: GPUTimeline(startTime: colStart, duration: sweepDur, curve: .easeInOut)
                 ), into: &commands)
 
-                // Geneva detent overshoot (`~2°` around X) + crisp snap-back (`his.regkick` + `his.regdetent`).
+                // Geneva detent overshoot (`~2°` around X) + crisp snap-back (`dem.regkick` + `dem.regdetent`).
                 let stepSign: Float = steps >= 0 ? 1 : -1
-                let kickID = "his.regkick.\(item.row).\(item.col)"
-                let detentID = "his.regdetent.\(item.row).\(item.col)"
+                let kickID = "dem.regkick.\(item.row).\(item.col)"
+                let detentID = "dem.regdetent.\(item.row).\(item.col)"
                 if let kickDecl = layerMap[kickID], let detentDecl = layerMap[detentID] {
                     var kickFrom = kickDecl
                     kickFrom.rotationEuler.x = stepSign * profile.drumDetentRadians
@@ -1197,8 +1197,8 @@ struct HistoryDrive: Sendable {
 
         // Independent side brass detent pawl kick (`~14°`) per moving horizontal odometer shaft (`row 0..2`).
         for (row, timing) in activePawlRows {
-            let upID = "his.regpawlup.\(row)"
-            let downID = "his.regpawl.\(row)"
+            let upID = "dem.regpawlup.\(row)"
+            let downID = "dem.regpawl.\(row)"
             if let upDecl = layerMap[upID], let downDecl = meshMap[downID] {
                 var upFrom = upDecl
                 upFrom.rotationEuler.z = -HistoryNumericPhysics.pawlLiftRadians
@@ -1219,8 +1219,8 @@ struct HistoryDrive: Sendable {
 
         // Rocking red carry lever (`~18°`) striking the left neighbor column at exact 75% carry instant.
         for (col, timing) in activeCarryCols {
-            let upID = "his.regcarryup.\(col)"
-            let downID = "his.regcarry.\(col)"
+            let upID = "dem.regcarryup.\(col)"
+            let downID = "dem.regcarry.\(col)"
             if let upDecl = layerMap[upID], let downDecl = meshMap[downID] {
                 var upFrom = upDecl
                 upFrom.rotationEuler.z = HistoryNumericPhysics.carryLeverStrikeRadians
@@ -1240,7 +1240,7 @@ struct HistoryDrive: Sendable {
         return commands
     }
 
-    /// Drives Heavy Industrial Bourdon pressure gauge needles (`his.bourdon.*`) on the GPU:
+    /// Drives Heavy Industrial Bourdon pressure gauge needles (`dem.bourdon.*`) on the GPU:
     /// - Value changes sweep with inertia overshoot (`+12%` of delta) followed by damped spring settle.
     /// - High-load / over-pressure gauges (`.hot`) add a subtle continuous mechanical micro-jitter (`±1.4°`).
     /// - Zero layout passes, zero main-thread timers; snaps instantly under `Reduce Motion`.
@@ -1329,8 +1329,8 @@ struct HistoryDrive: Sendable {
     }
 
     /// Drives Deus Ex Update Service Bay mechanical feedback (`DEUS_EX_UPDATE_VISUAL_LANGUAGE.md` v1.0, A3):
-    /// 1. 4-step verification bolt seating ballistic recoil (`2.0°` micro-recoil on `his.pawlrecoil.<0..3>`).
-    /// 2. `offline` emergency brake ratchet pawl slam (`14°` into 36T teeth + `1.5°` counter-recoil on `his.brake.*`).
+    /// 1. 4-step verification bolt seating ballistic recoil (`2.0°` micro-recoil on `dem.pawlrecoil.<0..3>`).
+    /// 2. `offline` emergency brake ratchet pawl slam (`14°` into 36T teeth + `1.5°` counter-recoil on `dem.brake.*`).
     private mutating func advanceUpdatePhysics(
         _ scene: RenderScene,
         at now: Double,
@@ -1341,10 +1341,10 @@ struct HistoryDrive: Sendable {
         var commands: [SpatialTransition] = []
         let layerMap = Dictionary(uniqueKeysWithValues: scene.spatialLayers.map { ($0.id, $0.declared) })
 
-        // 1. Verification check-bolt seating recoil (`false → true` transition on `his.update.link.<i>.pawl.mount`).
+        // 1. Verification check-bolt seating recoil (`false → true` transition on `dem.update.link.<i>.pawl.mount`).
         for i in 0..<4 {
-            let pawlID = "his.update.link.\(i).pawl.mount"
-            let recoilID = "his.pawlrecoil.\(i)"
+            let pawlID = "dem.update.link.\(i).pawl.mount"
+            let recoilID = "dem.pawlrecoil.\(i)"
             guard let pawlDecl = layerMap[pawlID], let recoilDecl = layerMap[recoilID] else { continue }
             let isSeated = abs(pawlDecl.rotationEuler.y) < 0.001
             let wasSeated = lastSeatedPawls[i] ?? isSeated
@@ -1367,25 +1367,25 @@ struct HistoryDrive: Sendable {
             }
         }
 
-        // 2. Emergency brake ratchet pawl (`his.brake.pawl` + `his.brake.kick`) on `.offline` pause.
-        if let brakeDecl = layerMap["his.brake.pawl"], let kickDecl = layerMap["his.brake.kick"] {
-            let previous = flights["his.brake.pawl"]
+        // 2. Emergency brake ratchet pawl (`dem.brake.pawl` + `dem.brake.kick`) on `.offline` pause.
+        if let brakeDecl = layerMap["dem.brake.pawl"], let kickDecl = layerMap["dem.brake.kick"] {
+            let previous = flights["dem.brake.pawl"]
             let pauseChanged = paused != wasUpdatePaused || (previous == nil && changed)
             wasUpdatePaused = paused
             if pauseChanged {
                 if still {
                     recordFlight(SpatialTransition(
-                        id: "his.brake.pawl", from: brakeDecl, to: brakeDecl,
+                        id: "dem.brake.pawl", from: brakeDecl, to: brakeDecl,
                         timeline: GPUTimeline(startTime: now, duration: 0, curve: .linear)
                     ), into: &commands)
                     recordFlight(SpatialTransition(
-                        id: "his.brake.kick", from: kickDecl, to: kickDecl,
+                        id: "dem.brake.kick", from: kickDecl, to: kickDecl,
                         timeline: GPUTimeline(startTime: now, duration: 0, curve: .linear)
                     ), into: &commands)
                 } else {
                     let fromBrake = previous?.transform(at: now) ?? brakeDecl
                     recordFlight(SpatialTransition(
-                        id: "his.brake.pawl", from: fromBrake, to: brakeDecl,
+                        id: "dem.brake.pawl", from: fromBrake, to: brakeDecl,
                         timeline: GPUTimeline(startTime: now, duration: paused ? 0.095 : 0.10, curve: .easeOut)
                     ), into: &commands)
                     if paused {
@@ -1393,12 +1393,12 @@ struct HistoryDrive: Sendable {
                         var kickFrom = kickDecl
                         kickFrom.rotationEuler.z = -HistoryPlacement.brakeRecoilRadians
                         recordFlight(SpatialTransition(
-                            id: "his.brake.kick", from: kickFrom, to: kickDecl,
+                            id: "dem.brake.kick", from: kickFrom, to: kickDecl,
                             timeline: GPUTimeline(startTime: now + 0.085, duration: 0.065, curve: .easeOut)
                         ), into: &commands)
                     } else {
                         recordFlight(SpatialTransition(
-                            id: "his.brake.kick", from: kickDecl, to: kickDecl,
+                            id: "dem.brake.kick", from: kickDecl, to: kickDecl,
                             timeline: GPUTimeline(startTime: now, duration: 0, curve: .linear)
                         ), into: &commands)
                     }

@@ -220,6 +220,7 @@
 "sensor.power" = "功率";
 "settings.corner" = "HUD 位置";
 "settings.crt" = "CRT 模式";
+"settings.zoneLabels" = "區域除錯標籤";
 "settings.hud" = "浮動 HUD";
 "settings.login" = "登入時打開";
 "settings.behavior" = "應用程式行為";

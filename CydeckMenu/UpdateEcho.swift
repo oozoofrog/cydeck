@@ -285,7 +285,7 @@ struct UpdateArtwork: SwiftalView {
     var intake: UpdateNotice? = nil
     var readout: Rect2D? = nil
 
-    // HIS meshes write depth before Swiftal paints any translucent layers.
+    // DEM meshes write depth before Swiftal paints any translucent layers.
     // Keep the whole overlay closer than even the near edge of the tilted board.
     static func foregroundCamera(_ size: Size2D) -> Camera3D {
         var camera = Camera3D.standard2D(viewport: size)

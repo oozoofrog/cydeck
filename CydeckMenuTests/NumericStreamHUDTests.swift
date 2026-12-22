@@ -241,7 +241,7 @@ struct NumericStreamHUDTests {
         defaults.set(false, forKey: CyberSoundPlayer.defaultsKey)
 
         var screen1 = try PanelFixtures.screen()
-        screen1.panelAppearance = .his
+        screen1.panelAppearance = .dem
         let baseSample = try #require(screen1.sample)
         screen1.sample = mutateSample(
             baseSample,

@@ -297,7 +297,7 @@ import os
             try? FileManager.default.removeItem(at: dir)
         }
         let model = AppModel(directory: dir, defaults: defaults)
-        let panel = PanelHost(id: "his-theme", model: model, theme: Theme(options: .init(reduceMotion: true)), confirm: { _, _ in })
+        let panel = PanelHost(id: "dem-theme", model: model, theme: Theme(options: .init(reduceMotion: true)), confirm: { _, _ in })
         let source = CurrentValueSubject<ScreenSnapshot, Never>(try PanelFixtures.screen())
         panel.open(on: nil)
         defer { panel.close() }
@@ -306,19 +306,19 @@ import os
         let host = try #require(panel.swiftalHostView)
         let rail = host.engine.buildSceneSync()
         #expect(!rail.accessibilityNodes.contains { $0.identifier == "stratum.history" })
-        #expect(!rail.textRuns.contains { $0.text.contains("HIS") })
+        #expect(!rail.textRuns.contains { $0.text.contains("DEM") || $0.text.contains("HIS") })
         try await press(host, "panel.settings")
         try await eventually { panel.isSettingsSheetOpen }
-        try await press(host, "cydeck.theme.his")
-        try await eventually { panel.stratum == .system && panel.appearance == .his && panel.isSettingsSheetOpen }
+        try await press(host, "cydeck.theme.dem")
+        try await eventually { panel.stratum == .system && panel.appearance == .dem && panel.isSettingsSheetOpen }
         try await press(host, "panel.settings")
         try await eventually { !panel.isSettingsSheetOpen }
         #expect(!panel.handleShortcut(try Self.key("4", .command)))
-        #expect(defaults.string(forKey: "panelAppearance") == "his")
-        #expect(AppModel(directory: dir, defaults: defaults).screen.panelAppearance == .his)
+        #expect(defaults.string(forKey: "panelAppearance") == "dem")
+        #expect(AppModel(directory: dir, defaults: defaults).screen.panelAppearance == .dem)
         for key in ["2", "3", "1", "3"] {
             #expect(panel.handleShortcut(try Self.key(key, .command)))
-            #expect(panel.appearance == .his)
+            #expect(panel.appearance == .dem)
             let scene = host.engine.buildSceneSync()
             #expect(scene.accessibilityNodes.contains { $0.identifier == "history.section.system" })
             #expect(!scene.accessibilityNodes.contains { $0.identifier == "panel.header" })
@@ -339,7 +339,7 @@ import os
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = AppModel(directory: dir, defaults: defaults)
-        model.setPanelAppearance(.his)
+        model.setPanelAppearance(.dem)
         let panel = PanelHost(id: "history", model: model, theme: Theme(options: .init(reduceMotion: true)), confirm: { _, _ in })
         let source = CurrentValueSubject<ScreenSnapshot, Never>(try PanelFixtures.screen())
         panel.open(on: nil)
@@ -347,7 +347,7 @@ import os
         panel.crt.snapOpen()
         panel.attachExposedContent(from: source.eraseToAnyPublisher())
         let host = try #require(panel.swiftalHostView)
-        #expect(panel.stratum == .system && panel.appearance == .his)
+        #expect(panel.stratum == .system && panel.appearance == .dem)
         try await press(host, "metric.gpu")
         try await eventually { panel.selectedMetric == .gpu }
         try await press(host, "history.60")
@@ -366,15 +366,15 @@ import os
         try await press(host, "history.section.system")
         try await eventually { panel.stratum == .system }
         #expect(panel.selectedMetric == .gpu)
-        #expect(panel.inspection == selected && panel.breadcrumbs.isEmpty && panel.appearance == .his)
+        #expect(panel.inspection == selected && panel.breadcrumbs.isEmpty && panel.appearance == .dem)
         #expect(panel.handleShortcut(try Self.key("\t", keyCode: 48, [.control, .shift])))
-        #expect(panel.stratum == .agents && panel.inspection == selected && panel.appearance == .his)
+        #expect(panel.stratum == .agents && panel.inspection == selected && panel.appearance == .dem)
         panel.goBack()
         #expect(panel.stratum == .system && panel.inspection == selected)
         try await press(host, "history.live")
         try await eventually { panel.inspection == nil }
         #expect(!panel.handleShortcut(try Self.key("4", .command)))
-        #expect(panel.stratum == .system && panel.appearance == .his)
+        #expect(panel.stratum == .system && panel.appearance == .dem)
         panel.historyAction(.step(-1))
         #expect(panel.inspection?.index == 28)
         panel.close()
@@ -388,7 +388,7 @@ import os
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = AppModel(directory: dir, defaults: defaults)
-        model.setPanelAppearance(.his)
+        model.setPanelAppearance(.dem)
         let panel = PanelHost(id: "memory", model: model, theme: Theme(options: .init(reduceMotion: true)), confirm: { _, _ in })
         let screen = try Self.crowdedScreen()
         let source = CurrentValueSubject<ScreenSnapshot, Never>(screen)
@@ -397,7 +397,7 @@ import os
         panel.crt.snapOpen()
         panel.attachExposedContent(from: source.eraseToAnyPublisher())
         let host = try #require(panel.swiftalHostView)
-        #expect(panel.stratum == .system && panel.appearance == .his)
+        #expect(panel.stratum == .system && panel.appearance == .dem)
         try await press(host, "history.plot")
         try await eventually { panel.inspection != nil }
         let cursor = try #require(panel.inspection)
@@ -412,7 +412,7 @@ import os
         let selection = panel.processController.state.peek()
         #expect(selection.tab == .trace && selection.metric == .memory)
         #expect(selection.selected == top.identity)
-        #expect(panel.appearance == .his)
+        #expect(panel.appearance == .dem)
         let trace = host.engine.buildSceneSync()
         #expect(trace.accessibilityNodes.contains { $0.identifier == "process.inspector" })
         #expect(!trace.accessibilityNodes.contains { $0.identifier == "panel.header" })
@@ -423,7 +423,7 @@ import os
         try await eventually { panel.stratum == .processes }
         #expect(panel.processController.state.peek().tab == .orphan)
         #expect(panel.inspection == nil && panel.memoryPanel == .closed)
-        #expect(panel.appearance == .his)
+        #expect(panel.appearance == .dem)
         let orphans = host.engine.buildSceneSync()
         #expect(orphans.accessibilityNodes.contains { $0.identifier == "orphan.record" })
         #expect(!orphans.accessibilityNodes.contains { $0.identifier == "panel.header" })
@@ -441,7 +441,7 @@ import os
 
     // MARK: Deus Ex louver shutter
 
-    /// Exposed HIS panel in full motion with a settled first scene, so the shutter can cycle.
+    /// Exposed DEM panel in full motion with a settled first scene, so the shutter can cycle.
     private func shutterPanel(_ id: String, reduceMotion: Bool = false,
                               _ body: (PanelHost, SwiftalHostView) async throws -> Void) async throws {
         let dir = try directory()
@@ -450,7 +450,7 @@ import os
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = AppModel(directory: dir, defaults: defaults)
-        model.setPanelAppearance(.his)
+        model.setPanelAppearance(.dem)
         let panel = PanelHost(id: id, model: model, theme: Theme(options: .init(reduceMotion: reduceMotion)), confirm: { _, _ in })
         let source = CurrentValueSubject<ScreenSnapshot, Never>(try PanelFixtures.screen())
         panel.open(on: nil)
@@ -802,7 +802,7 @@ import os
                 #expect(live.meshBufferBytes == (trace && tableBytes > 4096 ? tableBytes : 0), "\(body)")
                 if cycle.isMultiple(of: bodies.count) {
                     panel.selectStratum(.system, animated: false)
-                    model.setPanelAppearance(.his)
+                    model.setPanelAppearance(.dem)
                     source.send(source.value)
                     let history = host.engine.buildSceneSync()
                     #expect(history.meshes3D.contains { $0.id == HistoryBoard.meshID })

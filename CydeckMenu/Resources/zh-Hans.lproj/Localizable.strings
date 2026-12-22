@@ -220,6 +220,7 @@
 "sensor.power" = "功率";
 "settings.corner" = "HUD 位置";
 "settings.crt" = "CRT 模式";
+"settings.zoneLabels" = "区域调试标签";
 "settings.hud" = "悬浮 HUD";
 "settings.login" = "登录时打开";
 "settings.behavior" = "应用行为";

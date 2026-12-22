@@ -220,6 +220,7 @@
 "sensor.power" = "Moc";
 "settings.corner" = "Róg HUD";
 "settings.crt" = "Tryb CRT";
+"settings.zoneLabels" = "Etykiety stref debugowania";
 "settings.hud" = "Nakładka HUD";
 "settings.login" = "Start przy logowaniu";
 "settings.behavior" = "Działanie aplikacji";

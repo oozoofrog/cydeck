@@ -67,7 +67,7 @@ enum Track {
     }
 }
 
-/// The three HIS pages share the same clock and draw their own measured signal.
+/// The three DEM pages share the same clock and draw their own measured signal.
 struct HistoryPlot {
     let display: HistoryDisplay
     let tracks: [Track]

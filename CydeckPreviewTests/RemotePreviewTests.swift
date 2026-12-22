@@ -145,7 +145,7 @@ struct RemotePreviewTests {
             #expect(studio.activeTarget == target)
             #expect(studio.compact == target.isCompactHUD)
             if target != .panel {
-                #expect(studio.panel?.appearance == .his)
+                #expect(studio.panel?.appearance == .dem)
             }
             if !target.isCompactHUD, let panel = studio.panel {
                 #expect(panel.isSettingsSheetOpen == target.opensSettings)
@@ -211,7 +211,7 @@ struct RemotePreviewTests {
         try await wait { files.fileExists(atPath: gpuReply.path) }
         #expect(studio.activeTarget == .deusGPU)
         #expect(studio.panel?.selectedMetric == .gpu)
-        #expect(studio.panel?.appearance == .his)
+        #expect(studio.panel?.appearance == .dem)
 
         struct Invitation: Decodable { let port: UInt16; let key: String }
         let gpuInvite = try JSONDecoder().decode(Invitation.self, from: Data(contentsOf: gpuReply))

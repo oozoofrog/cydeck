@@ -7,13 +7,13 @@ import simd
 /// All five layers sit directly inside `PanelSpatial.viewportID` (`depthBuffer: .off`), so painter
 /// order is declaration order (`abyss` -> `vault` -> `gallery` -> `alcoves` -> `shutter`).
 enum HistoryDepthLayerID {
-    static let abyss = "his.depth.abyss"
-    static let roseWheel = "his.depth.rose"
-    static let vault = "his.depth.vault"
-    static let flywheel = "his.depth.flywheel"
-    static let gallery = "his.depth.gallery"
-    static let alcoves = "his.depth.alcoves"
-    static let shutter = "his.depth.shutter"
+    static let abyss = "dem.depth.abyss"
+    static let roseWheel = "dem.depth.rose"
+    static let vault = "dem.depth.vault"
+    static let flywheel = "dem.depth.flywheel"
+    static let gallery = "dem.depth.gallery"
+    static let alcoves = "dem.depth.alcoves"
+    static let shutter = "dem.depth.shutter"
 
     static let abyssZ: Float = -92
     static let roseWheelZ: Float = -84

@@ -9,7 +9,7 @@ struct HistoryBoardReadoutTests {
     @Test(arguments: [CGFloat(320), 360, 380])
     func ratesAndUnitsFitTheSharedBoard(_ width: CGFloat) throws {
         var screen = try PanelFixtures.screen()
-        screen.panelAppearance = .his
+        screen.panelAppearance = .dem
         screen.sample?.network.receivedBytesPerSecond = 99.5 * 1_048_576
         screen.sample?.network.sentBytesPerSecond = 11.5 * 1024
         screen.sample?.disk?.availableBytes = 99 * 1_073_741_824
@@ -50,7 +50,7 @@ struct HistoryBoardReadoutTests {
     @Test(arguments: [1, 5, 10])
     func narrowBanksKeepEachFansOwnReading(_ count: Int) throws {
         var screen = try PanelFixtures.screen()
-        screen.panelAppearance = .his
+        screen.panelAppearance = .dem
         let fan = try #require(screen.sample?.sensors?.fans.first)
         screen.sample?.sensors?.fans = (0..<count).map { i in
             var entry = fan
@@ -85,7 +85,7 @@ extension HistoryBoardReadoutTests {
     @Test(arguments: [CGFloat(320), 360, 380])
     func updateHUDEveryReadoutClearsItsNeighbours(_ width: CGFloat) throws {
         var screen = try PanelFixtures.screen()
-        screen.panelAppearance = .his
+        screen.panelAppearance = .dem
         let fan = try #require(screen.sample?.sensors?.fans.first)
         for count in [0, 1, 2, 5, 10] {
             screen.sample?.sensors?.fans = Array(repeating: fan, count: count)

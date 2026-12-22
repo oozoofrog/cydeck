@@ -243,7 +243,7 @@ extension SwiftalMainPanelView {
 
     func settingsDrawer(_ options: MenuBarOptions) -> some SwiftalView {
         let login = screen.launchAtLogin
-        return VStack(alignment: .leading, spacing: state.isHistoryScreen ? 10 : 6) {
+        return VStack(alignment: .leading, spacing: state.isHistoryScreen ? 8 : 6) {
             if state.isHistoryScreen { settingsHeading("settings.menu") }
             HStack(spacing: 3) {
                 for metric in MenuBarMetric.allCases {
@@ -260,6 +260,13 @@ extension SwiftalMainPanelView {
                 }
                 control("cydeck.soundEffects", L10n.text("settings.sound"), (width - 4) / 2, checked: screen.soundEnabled) {
                     actions.setSound(!screen.soundEnabled)
+                }
+            }
+            if state.isHistoryScreen {
+                control("cydeck.debugZoneLabels", L10n.text("settings.zoneLabels") + "  ⌘D", width,
+                        label: L10n.text("settings.zoneLabels"),
+                        checked: screen.debugZoneLabelsEnabled) {
+                    actions.setDebugZoneLabels(!screen.debugZoneLabelsEnabled)
                 }
             }
             iceShieldRow

@@ -41,19 +41,19 @@ struct HistoryIrisGeometry: Equatable, Sendable {
 }
 
 /// Rectilinear 12-slat brass louver shutter over the content stage, in its own top-most viewport
-/// `his.shutter.stage`.
+/// `dem.shutter.stage`.
 ///
-/// - Guide rails (`his.shutter.rails`): two `4.5 pt` channels that flank the stage on the side spines of
+/// - Guide rails (`dem.shutter.rails`): two `4.5 pt` channels that flank the stage on the side spines of
 ///   the panel, with one pillow boss and one idle pinion per trunnion. They are mounted at all times,
 ///   hold no flight and cover no reading or control.
-/// - `his.iris.ring`: the driving rack bars in both rails. They slide `10 pt` down while the slats close
+/// - `dem.iris.ring`: the driving rack bars in both rails. They slide `10 pt` down while the slats close
 ///   and return while they open. Every touch and live reading ticks them.
-/// - `his.iris.blade.0...11`: beveled slats on horizontal trunnions (`rotationEuler.x`). Parked slats are
+/// - `dem.iris.blade.0...11`: beveled slats on horizontal trunnions (`rotationEuler.x`). Parked slats are
 ///   edge-on at `88°` and rest with `opacity == 0`, so no pixel crosses a reading. A flying slat is
 ///   fully opaque from its first frame to its last.
 ///
 /// Every part is lit `Mesh3D` geometry. All viewports of a scene share one depth attachment, and the
-/// deck's own windows (`his.window.*`, `history.isometric`) project orthographically: their readings land
+/// deck's own windows (`dem.window.*`, `history.isometric`) project orthographically: their readings land
 /// near depth `0.05`. The shutter's camera is therefore orthographic too, with a depth range that maps
 /// every slat below `0.001`. Nothing in any viewport passes the depth test against a closing slat.
 ///
@@ -64,7 +64,7 @@ struct HistoryIrisShutter: SwiftalView {
     let size: Size2D
     var contrast = false
 
-    static let viewportID = "his.shutter.stage"
+    static let viewportID = "dem.shutter.stage"
     static let bladeCount = 12
     /// Stage margins inside the panel: the header tabs end at `86 pt`, the footer starts `34 pt` above
     /// the lower edge and the readings start `12 pt` from either side.
@@ -93,18 +93,18 @@ struct HistoryIrisShutter: SwiftalView {
     static let ringBrightness: Float = 0.78
     static let slatBrightness: Float = 0.8
 
-    static let ringID = "his.iris.ring"
-    static let ringMeshID = "his.iris.ring.rack"
-    static let railMeshID = "his.shutter.rails"
-    static let camPrefix = "his.shutter.cam."
+    static let ringID = "dem.iris.ring"
+    static let ringMeshID = "dem.iris.ring.rack"
+    static let railMeshID = "dem.shutter.rails"
+    static let camPrefix = "dem.shutter.cam."
     static let ringCamID = camPrefix + "ring"
-    static func bladeID(_ index: Int) -> String { "his.iris.blade.\(index)" }
-    static func leafID(_ index: Int) -> String { "his.iris.leaf.\(index)" }
+    static func bladeID(_ index: Int) -> String { "dem.iris.blade.\(index)" }
+    static func leafID(_ index: Int) -> String { "dem.iris.leaf.\(index)" }
     static func camID(_ index: Int) -> String { camPrefix + String(index) }
     static var layerIDs: [String] { [ringID] + (0..<bladeCount).map(bladeID) }
 
     /// True for every layer a shutter flight drives.
-    static func owns(_ id: String) -> Bool { id.hasPrefix("his.iris.") || id.hasPrefix(camPrefix) }
+    static func owns(_ id: String) -> Bool { id.hasPrefix("dem.iris.") || id.hasPrefix(camPrefix) }
 
     /// The panel camera, orthographic like the deck's own windows: the focal plane still maps 1:1 onto
     /// the panel. Its near plane sits just in front of a turning slat and its far plane `depthSpan` slat

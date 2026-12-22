@@ -7,7 +7,7 @@ import Testing
 extension PanelFixtures {
     static func historyRecording() throws -> (ScreenSnapshot, HistoryWindow) {
         var screen = try PanelFixtures.screen()
-        screen.panelAppearance = .his
+        screen.panelAppearance = .dem
         let sample = try #require(screen.sample)
         let points = (0..<30).map { i in
             var point = HistoryPoint(snapshot: sample)
@@ -99,21 +99,21 @@ extension PanelFixtures {
             }
             if let directory = ProcessInfo.processInfo.environment["CYDECK_HISTORY_SNAPSHOTS"] {
                 let data = try #require(NSBitmapImageRep(cgImage: shot.image).representation(using: .png, properties: [:]))
-                let name = "\(language.rawValue)-\(Int(width))-HIS-\(tab.tag).png"
+                let name = "\(language.rawValue)-\(Int(width))-DEM-\(tab.tag).png"
                 try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent(name))
             }
         }
     }
 
     private func cpuFlaps(_ scene: RenderScene, row: Int) -> [Int] {
-        scene.meshes3D.filter { $0.id.hasPrefix("his.flap.cpu.\(row).") }
+        scene.meshes3D.filter { $0.id.hasPrefix("dem.flap.cpu.\(row).") }
             .map { Int(round(-$0.transform.rotationEuler.x * 5 / .pi)) }
     }
 
     @Test(arguments: [CGFloat(320), 380], OverlayStyle.allCases)
     func collapsedHistoryShowsOnlyTheSameDevice(width: CGFloat, style: OverlayStyle) throws {
         var screen = try PanelFixtures.screen()
-        screen.panelAppearance = .his
+        screen.panelAppearance = .dem
         screen.overlayOptions.style = style
         let expanded = SwiftalPanelState(data: PanelData(screen), size: .init(width: width, height: 760),
                                          pinnedPhase: 0)
@@ -128,15 +128,15 @@ extension PanelFixtures {
         #expect(scene.meshes3D.filter { $0.id == HistoryBoard.meshID }.count == 1)
         #expect(scene.viewports3D.contains { $0.id == HistoryBoard.viewportID && $0.camera.orthographic })
         #expect(cpuFlaps(scene, row: 2).isEmpty)
-        #expect(scene.spatialLayers.contains { $0.id.hasPrefix("his.bourdon.cpu") })
+        #expect(scene.spatialLayers.contains { $0.id.hasPrefix("dem.bourdon.cpu") })
         #expect(scene.textRuns.contains { $0.text == "23%" })
         #expect(scene.textRuns.contains { $0.text == "RPM" })
-        #expect(!scene.textRuns.contains { ["HIS", "SYS", "CYDECK"].contains($0.text) })
+        #expect(!scene.textRuns.contains { ["DEM", "HIS", "SYS", "CYDECK"].contains($0.text) })
         let bitmap = NSBitmapImageRep(cgImage: shot.image)
         #expect(bitmap.colorAt(x: 2, y: 2)?.alphaComponent == 0)
         if style == .strip, let directory = ProcessInfo.processInfo.environment["CYDECK_HISTORY_SNAPSHOTS"] {
             let data = try #require(bitmap.representation(using: .png, properties: [:]))
-            try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("HIS-HUD-\(Int(width)).png"))
+            try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("DEM-HUD-\(Int(width)).png"))
         }
     }
 
@@ -159,7 +159,7 @@ extension PanelFixtures {
             screen.sample?.sensors?.fans = Array(repeating: fan, count: count)
             var state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 320, height: 760), pinnedPhase: 0)
             #expect(!state.anatomyLayout.onBoard)
-            screen.panelAppearance = .his
+            screen.panelAppearance = .dem
             state.data = PanelData(screen)
             let layout = state.anatomyLayout
             #expect(layout.onBoard && layout.fans.count == count)
@@ -172,7 +172,7 @@ extension PanelFixtures {
             #expect(board.layerID == PanelSpatial.coreLayer && board.viewportID == HistoryBoard.viewportID)
             let parts = try #require(layout.historyBoard).parts
             let solids = scene.meshes3D.filter { $0.viewportID == HistoryBoard.viewportID && $0.id.hasPrefix("history.") }
-            #expect(scene.meshes3D.filter { $0.id.hasPrefix("his.train.") }.count == HistoryGearTrain.wheels.count)
+            #expect(scene.meshes3D.filter { $0.id.hasPrefix("dem.train.") }.count == HistoryGearTrain.wheels.count)
             #expect(solids.count == parts.count)
             #expect(Set(solids.map(\.id)) == Set(parts.map { "history." + $0.key }))
             #expect(solids.filter { $0.id.hasPrefix("history.fan.") }.count == count)
@@ -190,7 +190,7 @@ extension PanelFixtures {
                                                       clearColor: Ink.ground.rgba)
                 let board = try #require(shot.image.cropping(to: CGRect(x: 146, y: 154, width: 480, height: 510)))
                 let data = try #require(NSBitmapImageRep(cgImage: board).representation(using: .png, properties: [:]))
-                try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("his-board-\(count).png"))
+                try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("dem-board-\(count).png"))
             }
         }
     }
@@ -201,7 +201,7 @@ extension PanelFixtures {
         var state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: 760), pinnedPhase: 0)
         let normal = AnatomyStageGeometry(layout: state.anatomyLayout, width: state.contentWidth)
         #expect(normal.stage.slotRects.count == 6)
-        screen.panelAppearance = .his
+        screen.panelAppearance = .dem
         state.data = PanelData(screen)
         let geo = AnatomyStageGeometry(layout: state.anatomyLayout, width: state.historyWidth)
         #expect(geo.stage.slotRects.isEmpty && geo.board.width > 2 * normal.board.width)
@@ -232,7 +232,7 @@ extension PanelFixtures {
             #expect(w <= run.frame.width + 0.1, "\(run.text) \(w) in \(run.frame.width)")
         }
         #expect(cpuFlaps(scene, row: 2).isEmpty)
-        #expect(scene.spatialLayers.contains { $0.id.hasPrefix("his.bourdon.cpu") })
+        #expect(scene.spatialLayers.contains { $0.id.hasPrefix("dem.bourdon.cpu") })
         #expect(scene.textRuns.contains { $0.text == "23%" })
         #expect(scene.textRuns.contains { $0.text == "68°C" })
         #expect(scene.textRuns.contains { $0.text == "RPM" } == !state.anatomyLayout.fans.isEmpty)
@@ -290,7 +290,7 @@ extension PanelFixtures {
             let choices = scene.accessibilityNodes.filter { $0.identifier?.hasPrefix("history.section.") == true }
             #expect(choices.count == 3 && choices.allSatisfy { $0.role == .radioButton })
             #expect(choices.filter(\.isSelected).compactMap(\.identifier) == ["history.section." + tab.rawValue])
-            #expect(!scene.textRuns.contains { $0.text == "HIS" || $0.text.contains("↗") || $0.text.contains("SYS") })
+            #expect(!scene.textRuns.contains { $0.text == "DEM" || $0.text.contains("↗") || $0.text.contains("SYS") })
             #expect(!ids.contains { $0.hasPrefix("cydeck.theme.") })
             if tab == .system {
                 let strip = try #require(scene.accessibilityNodes.first { $0.identifier == "history.plot" })
@@ -316,7 +316,7 @@ extension PanelFixtures {
             }
             if let directory = ProcessInfo.processInfo.environment["CYDECK_HISTORY_SNAPSHOTS"] {
                 let data = try #require(NSBitmapImageRep(cgImage: result.image).representation(using: .png, properties: [:]))
-                let name = "\(language.rawValue)-\(Int(width))-\(tab == .system ? "HIS" : tab.tag).png"
+                let name = "\(language.rawValue)-\(Int(width))-\(tab == .system ? "DEM" : tab.tag).png"
                 try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent(name))
             }
         }
@@ -336,15 +336,15 @@ extension PanelFixtures {
                                                   scale: 2, clearColor: .clear)
             let scene = shot.scene
             let ids = Set(scene.accessibilityNodes.compactMap(\.identifier))
-            #expect(ids.isSuperset(of: ["panel.settings", "cydeck.theme.his", "cydeck.theme.cydeck",
+            #expect(ids.isSuperset(of: ["panel.settings", "cydeck.theme.dem", "cydeck.theme.cydeck",
                                         "cydeck.overlayHUD", "cydeck.launchAtLogin", "cydeck.soundEffects", "cydeck.crtEffect"]))
             let choices = scene.accessibilityNodes.filter { $0.identifier?.hasPrefix("cydeck.theme.") == true }
             #expect(choices.filter(\.isSelected).compactMap(\.identifier) == ["cydeck.theme." + theme.rawValue])
             #expect(ids.contains("panel.header") == (theme == .cydeck))
-            #expect(ids.contains("history.settings") == (theme == .his))
+            #expect(ids.contains("history.settings") == (theme == .dem))
             #expect(!ids.contains("stratum.history"))
             #expect(scene.scrollRegions.map(\.id) == [PanelStratum.settingsScrollRegion])
-            guard theme == .his else { continue }
+            guard theme == .dem else { continue }
             #expect(!ids.contains { $0.hasPrefix("cydeck.overlayStyle.") || $0.hasPrefix("history.section.") })
             #expect(!scene.spatialLayers.contains { $0.id == PanelSpatial.gridLayer })
             #expect(scene.scrollOverflow == 0)
@@ -356,7 +356,7 @@ extension PanelFixtures {
             }
             if let directory = ProcessInfo.processInfo.environment["CYDECK_HISTORY_SNAPSHOTS"] {
                 let png = try #require(NSBitmapImageRep(cgImage: shot.image).representation(using: .png, properties: [:]))
-                let name = "\(language.rawValue)-\(Int(width))-HIS-settings.png"
+                let name = "\(language.rawValue)-\(Int(width))-DEM-settings.png"
                 try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent(name))
             }
         }

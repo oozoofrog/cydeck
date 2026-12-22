@@ -277,7 +277,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
                 lastAppearance = self.panel.appearance
                 self.pendingLaunch = false
                 self.cancelHUDTransition()
-                if self.mode == .compact || lastAppearance == .his { self.hostingView?.setScreenEffect(.off) }
+                if self.mode == .compact || lastAppearance == .dem { self.hostingView?.setScreenEffect(.off) }
                 self.panel.updateAppearanceChanged(from: previous)
             }
             self.sync()
@@ -347,7 +347,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         let time = GPUMotionClock.now()
         enabled = model.overlayOptions.isEnabled
         // A saved power-off can keep a disabled HUD alive solely to finish its beam.
-        let skipClose = !enabled && panel.appearance == .his && saved.crt?.kind == .powerOff
+        let skipClose = !enabled && panel.appearance == .dem && saved.crt?.kind == .powerOff
         let target = skipClose ? .hidden : saved.destination(at: time, hud: enabled, motion: allowsMotion)
         let effect = panel.appearance == .cydeck && allowsMotion ? saved.activeCRT(at: time) : nil
         panel.restoreMotion(saved.panel, at: time, expanded: target == .expanded || target == .collapsing)
@@ -408,17 +408,17 @@ final class DeckHost: NSObject, NSWindowDelegate {
     /// normal HUD launch and power-on since the burst owns this transition.
     func restoreUpdate(_ request: UpdateHandoff) -> Point2D? {
         guard mode == .hidden, !suspended else { return nil }
-        let his = request.isHistory && panel.appearance == .his
-        let animate = !lowPower && (his || (panel.appearance.usesAltUpdates && !theme.options.reduceMotion && theme.options.gutterEffects))
+        let dem = request.isHistory && panel.appearance == .dem
+        let animate = !lowPower && (dem || (panel.appearance.usesAltUpdates && !theme.options.reduceMotion && theme.options.gutterEffects))
         if request.isHUD {
             guard model.overlayOptions.isEnabled else { return nil }
-            if his, let saved = journal?.load() {
+            if dem, let saved = journal?.load() {
                 panel.restoreMotion(saved.panel, at: GPUMotionClock.now(), expanded: false)
             }
             enabled = true
             let next = makePresentation()
             let size = next.estimatedSize()
-            let focus = his ? HistoryPlacement.focus(in: Size2D(width: Float(size.width), height: Float(size.height)), compact: true, board: next.historyBoard)
+            let focus = dem ? HistoryPlacement.focus(in: Size2D(width: Float(size.width), height: Float(size.height)), compact: true, board: next.historyBoard)
                 : makeState(next, width: size.width).updatePose.focus
             if animate {
                 panel.softwareUpdate = UpdateNotice(phase: .complete, release: nil,
@@ -426,7 +426,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
             }
             showCompact(launch: false)
             guard mode == .compact else { panel.softwareUpdate = nil; return nil }
-            if his {
+            if dem {
                 // AppKit rounds the restored HUD frame to screen coordinates.
                 let actual = window.frame.size
                 return HistoryPlacement.focus(in: Size2D(width: Float(actual.width), height: Float(actual.height)), compact: true, board: next.historyBoard)
@@ -1081,7 +1081,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         mode = .collapsing
         stopOutsideClickMonitor()
         reconcileHoverMonitor()
-        if panel.appearance == .his {
+        if panel.appearance == .dem {
             if panel.isSettingsSheetOpen { panel.toggleSettings() }
             flyToHUD()
             return

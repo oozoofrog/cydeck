@@ -35,7 +35,7 @@ for name in smooth step relay; do
     [[ $(stat -f %z "$d/$name.gray") == 614400000 ]] || exit 1
     # Source masks are strictly binary. Keep the transparent master at full size.
     ffmpeg -v error -y -f rawvideo -pixel_format gray -video_size 1280x1600 -framerate 30 \
-        -i "$d/$name.gray" -loop 1 -framerate 30 -i "$d/his.png" -filter_complex "
+        -i "$d/$name.gray" -loop 1 -framerate 30 -i "$d/dem.png" -filter_complex "
         [0:v]split[ink][mask];
         [ink]format=rgb24,lutrgb=r=val:g=val*43/255:b=val*65/255[red];
         [red][mask]alphamerge,format=rgba,split=4[master][a][b][c];

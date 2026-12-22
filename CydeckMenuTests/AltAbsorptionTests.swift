@@ -564,7 +564,7 @@ struct AltAbsorptionTests {
         let panel = SwiftalEngine(root: root, viewport: size, scale: 2, clearColor: .clear)
         func check(_ host: SwiftalEngine, _ label: String) throws {
             let scene = host.buildSceneSync()
-            if appearance == .his {
+            if appearance == .dem {
                 #expect(scene.particleAttraction == nil)
                 #expect(!scene.meshes3D.contains { $0.id == UpdateRelief.meshID })
                 #expect(!scene.spatialLayers.contains { $0.id == "update.cube" })
@@ -677,7 +677,7 @@ struct AltAbsorptionTests {
         forming.assembling = true
         let taps = Signal<[UpdateNotice]>([])
         let onTap: @Sendable (UpdateNotice) -> Void = { taps.value.append($0) }
-        if appearance == .his {
+        if appearance == .dem {
             // Stale transit metadata must not reintroduce Alt after a theme change.
             let leaving = UpdateNotice(phase: .installing, release: nil, transit: .departing(commit: start, release: nil))
             let landing = UpdateNotice(phase: .complete, release: nil, transit: .arriving(origin: .init(x: 80, y: 40), release: start))

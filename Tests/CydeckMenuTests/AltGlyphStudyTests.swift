@@ -42,7 +42,7 @@ struct AltGlyphStudyTests {
 
     private func renderBoard(in directory: URL) throws {
         var screen = try PanelFixtures.screen()
-        screen.panelAppearance = .his
+        screen.panelAppearance = .dem
         let state = SwiftalPanelState(data: PanelData(screen), size: .init(width: 320, height: 760),
                                       pinnedPhase: 0, language: .ko)
         let root = SwiftalMainPanelView(state: state, streams: SwiftalPanelChartStreams(screen))
@@ -50,7 +50,7 @@ struct AltGlyphStudyTests {
                                               scale: 4, clearColor: Ink.ground.rgba)
         let board = try #require(shot.image.cropping(to: CGRect(x: 286, y: 240, width: 960, height: 1200)))
         let data = try #require(NSBitmapImageRep(cgImage: board).representation(using: .png, properties: [:]))
-        try data.write(to: directory.appendingPathComponent("his.png"))
+        try data.write(to: directory.appendingPathComponent("dem.png"))
     }
 
     // Titles are outside the artwork, in the comparison movie only.

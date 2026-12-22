@@ -220,6 +220,7 @@
 "sensor.power" = "電力";
 "settings.corner" = "HUD の位置";
 "settings.crt" = "ブラウン管効果";
+"settings.zoneLabels" = "領域デバッグラベル";
 "settings.hud" = "オーバーレイ HUD";
 "settings.login" = "ログイン時に開く";
 "settings.behavior" = "アプリの動作";

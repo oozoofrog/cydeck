@@ -21,7 +21,7 @@ import Foundation
     func setIncludeBattery(_ enabled: Bool) { includeBattery = enabled }
 
     init() {
-        screen.panelAppearance = .his
+        screen.panelAppearance = .dem
         screen.overlayOptions.isEnabled = true
         screen.soundEnabled = false
         screen.crtEffectEnabled = false

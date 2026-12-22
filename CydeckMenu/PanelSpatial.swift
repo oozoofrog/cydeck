@@ -5,7 +5,7 @@ import os
 import Swiftal
 import simd
 
-/// Shared recessed Z-planes for the Deus Ex Machina infinite clockwork abyss (`PanelAppearance.his`).
+/// Shared recessed Z-planes for the Deus Ex Machina infinite clockwork abyss (`PanelAppearance.dem`).
 /// Matches `HistoryDepthLayerID` inside `panel.spatial` without duplicating that enum.
 enum HistoryDepthZ {
     static let abyss: Float = -92
@@ -17,7 +17,7 @@ enum HistoryDepthZ {
     static let shutter: Float = -4
 }
 
-/// Depth budget of the Deus Ex louver shutter (`HistoryIrisShutter`, viewport `his.shutter.stage`).
+/// Depth budget of the Deus Ex louver shutter (`HistoryIrisShutter`, viewport `dem.shutter.stage`).
 /// `PanelSpatial.maxParallax` is not involved: the shutter's camera does not follow the pointer.
 enum HistoryIrisZ {
     /// Trunnion axes, guide rails and rack lie on the focal plane, so the mounted rails stay pixel-locked.
@@ -29,7 +29,7 @@ enum HistoryIrisZ {
     static let depthSpan: Float = 8192
 }
 
-/// The Main Panel uses recessed planes. Only the HIS internal board also has solid geometry.
+/// The Main Panel uses recessed planes. Only the DEM internal board also has solid geometry.
 ///
 /// Every recessed plane is placed with a rest-pose compensation (`plane(...)`): at zero head shift it
 /// projects exactly onto its flat layout scaled by `k` about its pivot, so only the hover parallax and

@@ -9,10 +9,10 @@ struct HistoryPress: SwiftalView {
     static let teeth = 22
     static let idlerTeeth = 10
     static let level = HistorySheet.stageTop + HistorySheet.stageHeight + HistorySheet.row/2
-    static let input = HistoryGearTrain.Wheel(id:"his.case.pin.0.5",teeth:HistoryCase.toothCount,direction:1,
+    static let input = HistoryGearTrain.Wheel(id:"dem.case.pin.0.5",teeth:HistoryCase.toothCount,direction:1,
                                              center:.zero,phase:HistoryCase.pinion(at:level),parent:nil)
-    static let idler = input.meshing("idler",teeth:idlerTeeth,along:0,prefix:"his.press.")
-    static let fly = idler.meshing("fly",teeth:teeth,along:0,prefix:"his.press.")
+    static let idler = input.meshing("idler",teeth:idlerTeeth,along:0,prefix:"dem.press.")
+    static let fly = idler.meshing("fly",teeth:teeth,along:0,prefix:"dem.press.")
     static let gains: [Float] = [1,-2,1]
     static let crank: Float = 6
     static let shaft = fly.center.x * HistoryCase.unit - HistorySheet.gutter/2
@@ -34,10 +34,10 @@ struct HistoryPress: SwiftalView {
                     return HistoryMechanism.spoked(wheel,center:Point2D(x:x,y:f.midY),unit:HistoryCase.unit)
                 }.frame(width:w,height:h)
             }
-            Surface3D(id:"his.press.0",transform:bearing(0,depth:3,rotZ:flyAngle)) {
+            Surface3D(id:"dem.press.0",transform:bearing(0,depth:3,rotZ:flyAngle)) {
                 ZStack(alignment:.topLeading) {
-                    Surface3D(id:"his.press.1",transform:bearing(1,rotZ:-2*flyAngle)) {
-                        Surface3D(id:"his.press.2",transform:bearing(2,rotZ:flyAngle)) {
+                    Surface3D(id:"dem.press.1",transform:bearing(1,rotZ:-2*flyAngle)) {
+                        Surface3D(id:"dem.press.2",transform:bearing(2,rotZ:flyAngle)) {
                             Canvas(size:size) { f,out in
                                 let x = f.x+Self.shaft+Self.crank
                                 let y = f.midY
@@ -48,14 +48,14 @@ struct HistoryPress: SwiftalView {
                             }
                         }.frame(width:w,height:h)
                     }.frame(width:w,height:h)
-                    Surface3D(id:"his.press.pin",transform:Transform3D(translation:SIMD3(0,0,3))) {
+                    Surface3D(id:"dem.press.pin",transform:Transform3D(translation:SIMD3(0,0,3))) {
                         Canvas(size:size) { f,out in
                             HistoryChassis.journal(&out,Point2D(x:f.x+Self.shaft+Self.crank,y:f.midY),2.5)
                         }
                     }.frame(width:w,height:h)
                 }.frame(width:w,height:h)
             }.frame(width:w,height:h)
-            Surface3D(id:"his.press.sleeve",transform:Transform3D(translation:SIMD3(0,0,7))) {
+            Surface3D(id:"dem.press.sleeve",transform:Transform3D(translation:SIMD3(0,0,7))) {
                 Canvas(size:size) { f,out in
                     for i in 0..<5 {
                         let x = f.x+36+Float(i)*3.6

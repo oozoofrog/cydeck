@@ -598,18 +598,18 @@ struct SwiftalProcessModuleView: SwiftalView {
         let id = "process.originAgent"
         let focused = panel.focusedID == id
         let title = "▸ AGENT · " + target.displayName
-        let his = panel.isHistoryScreen
+        let dem = panel.isHistoryScreen
         let ink = color(.green), hintInk = color(detail)
         // Swiftal already rings a focused Foundry chip, so only the neon chip restyles its border.
-        let border = his ? HistoryFoundry.brass : focused ? Ink.focus.rgba : ink
+        let border = dem ? HistoryFoundry.brass : focused ? Ink.focus.rgba : ink
         return AnySwiftalView(Canvas { f, out in
-            out.chamferRect(f, cut: 4, fill: his ? HistoryFoundry.sootCharcoal : Ink.surface.rgba, border: border,
-                            borderWidth: focused && !his ? 2 : boundary)
+            out.chamferRect(f, cut: 4, fill: dem ? HistoryFoundry.sootCharcoal : Ink.surface.rgba, border: border,
+                            borderWidth: focused && !dem ? 2 : boundary)
             let hint = PanelStratum.agents.tag + " " + PanelStratum.agents.shortcut
-            let hintFont = his ? HistoryFoundry.instrumentFont(8) : FontSpec(family: "Orbitron-Bold", size: 7.5, tracking: 0.3)
+            let hintFont = dem ? HistoryFoundry.instrumentFont(8) : FontSpec(family: "Orbitron-Bold", size: 7.5, tracking: 0.3)
             let hintWidth = CoreTextMeasurer.shared.measure(hint, font: hintFont).width + 2
             out.emit(TextRun(text: title, frame: Rect2D(x: f.x + 7, y: f.y + 4, width: f.width - hintWidth - 22, height: 14),
-                             font: his ? HistoryFoundry.labelFont(11, weight: .bold) : FontSpec(size: 11, weight: .bold), color: ink,
+                             font: dem ? HistoryFoundry.labelFont(11, weight: .bold) : FontSpec(size: 11, weight: .bold), color: ink,
                              alignment: .leading, lineLimit: 1, truncationMode: .tail))
             out.fitted(hint, Rect2D(x: f.maxX - hintWidth - 8, y: f.y + 5, width: hintWidth, height: 12),
                        hintFont, hintInk, alignment: .trailing)

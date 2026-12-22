@@ -1,7 +1,7 @@
 # Cydeck 저부하 시각언어 (Low-Load Visual Language v1.1)
 
 > **상태**: v1.1 구현, 2026-12-19 사용자 검토 승인. v1.0(정지 후 1초마다 한 톱니씩 움직이는 Quiet 단계)은 2026-12-19 검토에서 반려됐다. 검토 메모: "부하가 줄어들면 팬과 기어가 그냥 느려지게 해주세요 주사율을 줄이지 말고."  
-> **적용 범위**: 두 테마(`CYDECK`, Deus Ex `his`)의 컴팩트 HUD([OverlayHost.swift](../../Sources/CydeckMenu/OverlayHost.swift))와 메인 패널([PanelHost.swift](../../Sources/CydeckMenu/PanelHost.swift)). 단계와 구동 페이스 모델은 [LoadTier.swift](../../Sources/CydeckMenu/LoadTier.swift), Deus Ex 구동은 [HistoryDrive.swift](../../Sources/CydeckMenu/HistoryDrive.swift), 휴지 폴은 [HistoryRest.swift](../../Sources/CydeckMenu/HistoryRest.swift)에 있다.  
+> **적용 범위**: 두 테마(`CYDECK`, Deus Ex `dem`)의 컴팩트 HUD([OverlayHost.swift](../../Sources/CydeckMenu/OverlayHost.swift))와 메인 패널([PanelHost.swift](../../Sources/CydeckMenu/PanelHost.swift)). 단계와 구동 페이스 모델은 [LoadTier.swift](../../Sources/CydeckMenu/LoadTier.swift), Deus Ex 구동은 [HistoryDrive.swift](../../Sources/CydeckMenu/HistoryDrive.swift), 휴지 폴은 [HistoryRest.swift](../../Sources/CydeckMenu/HistoryRest.swift)에 있다.  
 > **목적**: 부하가 낮은 화면이 "프레임이 떨어진 애니메이션"으로 보이지 않게 한다. 낮은 부하는 낮은 프레임 수가 아니라 낮은 속도로 보인다.
 
 이 문서의 요구 표현(반드시 …해야 한다, …해서는 안 된다, …하기를 권장한다, …하지 않기를 권장한다, …해도 된다)은 RFC 2119와 RFC 8174의 MUST, MUST NOT, SHOULD, SHOULD NOT, MAY를 뜻한다.
@@ -47,8 +47,8 @@ Deus Ex의 연속 기구는 시스템 스트레인 점수(CPU·GPU·메모리 �
 - 부하가 기준에서 공회전으로 떨어지면 기구는 평가 8번에 걸쳐 느려진다. 부하가 다시 오르면 평가 3번 안에 기준 속도로 돌아온다.
 - 텔레메트리 샘플 주기는 `2초`(`AppModel.refreshInterval`)다. 샘플만 들어오는 화면에서 감속은 약 `16초`, 가속은 약 `6초` 걸린다. 포인터 조작처럼 씬을 더 자주 다시 만드는 동안에는 `0.4초` 간격까지 빨라진다.
 - 구현은 페이스가 바뀔 때 기구를 그 순간 보이는 각도에서 이어서 돌려야 한다 (MUST). `HistoryDrive`는 각 반복 비행의 주기만 `1/속도`배로 다시 잡는다.
-- 페이스는 레이어 id 접미사로 전달된다. `his.train.shafts` / `his.case.live`는 기준 속도, `….pace.<n>`은 레벨 `n`, `….still`은 잠금이다. 레벨이 바뀌어도 `HistoryDrive`는 씬이 바뀌었다고 판정하지 않는다.
-- 구동 페이스는 보드 기어열(`his.train.*`)과 케이스 구동부(`his.case.*`, 랙, 스핀들, 커플러, 보조 기구)에 적용된다. 업데이트 교환 화면(`his.exchange.*`)과 Transformer 비행은 기준 속도를 유지한다.
+- 페이스는 레이어 id 접미사로 전달된다. `dem.train.shafts` / `dem.case.live`는 기준 속도, `….pace.<n>`은 레벨 `n`, `….still`은 잠금이다. 레벨이 바뀌어도 `HistoryDrive`는 씬이 바뀌었다고 판정하지 않는다.
+- 구동 페이스는 보드 기어열(`dem.train.*`)과 케이스 구동부(`dem.case.*`, 랙, 스핀들, 커플러, 보조 기구)에 적용된다. 업데이트 교환 화면(`dem.exchange.*`)과 Transformer 비행은 기준 속도를 유지한다.
 - 호스트는 표면마다 `LoadPace`를 따로 가진다. 구현은 페이스를 계산하려고 타이머를 추가해서는 안 된다 (MUST NOT).
 
 ### 3.2 팬
@@ -69,7 +69,7 @@ Deus Ex의 연속 기구는 시스템 스트레인 점수(CPU·GPU·메모리 �
 | **테두리** | 모서리 L자 브래킷 대신 `2.5pt` 간격의 평행선 두 줄(`=`). 브래킷이 있는 표면(HUD, 독립 창 패널)에만 해당한다. | 해당 없음 |
 | **팬** | 로터 정박. `rpm > 0`이면 12시에서 시작해 RPM 비율만큼 그린 호와 12시 눈금, `0 RPM`이면 12점 점선 링 | 로터 정박. 허브 숫자가 측정 RPM을 보인다 |
 | **기어열** | 해당 없음 | 현재 각도에서 잠금(`duration 0`) |
-| **휴지 폴** (`his.rest.*`) | 해당 없음 | 톱니를 물고 팔이 붉은색으로 바뀐다(업데이트 교환의 `offline` 브레이크와 같은 색 언어) |
+| **휴지 폴** (`dem.rest.*`) | 해당 없음 | 톱니를 물고 팔이 붉은색으로 바뀐다(업데이트 교환의 `offline` 브레이크와 같은 색 언어) |
 
 - Active에서 휴지 폴은 톱니에서 `14°` 들린 채 대기한다. 페이스가 가장 낮을 때도 내려오지 않는다.
 - Stasis에서 Active로 돌아올 때 폴이 `0.10초`에 먼저 들리고, 기어열은 잠겼던 각도에서 이어서 돈다.
@@ -93,7 +93,7 @@ Quiet 단계, 3초 진입 유예, 샘플당 비트, `CYDECK` 브래킷 수축과
    - HUD 호스트와 메인 패널 호스트에서 부하가 떨어지면 레벨이 `8`에서 `0`까지 한 단계씩 내려가고, 그동안 단계는 Active, 프레임 정책은 `.capped(60)`이다. Deus Ex HUD는 팬이 `0 RPM`이고 레벨이 `0`일 때도 렌더러가 `isAnimating == true`다.
    - Reduce Motion인 HUD는 Stasis와 `.onDemand`다. 메인 패널은 저전력 모드에서 바로 Stasis에 들어갔다가 Active로 돌아온다.
    - Stasis에서 기어열이 잠기고 폴이 물리며, 깨어날 때 잠겼던 각도에서 이어진다.
-6. **육안 확인**: 아래 명령은 테마별 HUD의 18초 영상 프레임(60 fps PNG 1080장)을 내보낸다. 바쁜 상태에서 부하가 떨어져 팬과 기어가 느려지고, 부하가 다시 오르고, 마지막 2초는 Stasis다. `CYDECK_HIS_SEED=<정수>`는 Deus Ex 기어 배치를 고정한다.
+6. **육안 확인**: 아래 명령은 테마별 HUD의 18초 영상 프레임(60 fps PNG 1080장)을 내보낸다. 바쁜 상태에서 부하가 떨어져 팬과 기어가 느려지고, 부하가 다시 오르고, 마지막 2초는 Stasis다. `CYDECK_DEM_SEED=<정수>`는 Deus Ex 기어 배치를 고정한다.
 
    ```bash
    CYDECK_LOW_LOAD_FILM=<출력 디렉터리> swift test --filter LowLoadVisualLanguageTests
@@ -102,5 +102,5 @@ Quiet 단계, 3초 진입 유예, 샘플당 비트, `CYDECK` 브래킷 수축과
 ## 연계 규격
 
 - 숫자 플랩·드럼: [DEUS_EX_NUMERIC_VISUAL_LANGUAGE.md](DEUS_EX_NUMERIC_VISUAL_LANGUAGE.md)
-- 업데이트 교환과 `his.brake.*`: [DEUS_EX_UPDATE_VISUAL_LANGUAGE.md](DEUS_EX_UPDATE_VISUAL_LANGUAGE.md)
+- 업데이트 교환과 `dem.brake.*`: [DEUS_EX_UPDATE_VISUAL_LANGUAGE.md](DEUS_EX_UPDATE_VISUAL_LANGUAGE.md)
 - 그래픽 불변 조건: [GRAPHICS_CONTEXT.md](GRAPHICS_CONTEXT.md)

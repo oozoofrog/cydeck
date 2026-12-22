@@ -220,6 +220,7 @@
 "sensor.power" = "Energía";
 "settings.corner" = "Esquina del HUD";
 "settings.crt" = "Modo CRT";
+"settings.zoneLabels" = "Etiquetas de zonas (depuración)";
 "settings.hud" = "HUD superpuesto";
 "settings.login" = "Inicio automático";
 "settings.behavior" = "Comportamiento de la app";

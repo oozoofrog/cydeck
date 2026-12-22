@@ -20,7 +20,7 @@
 | **카트리지 `scale(0 → 1)` 팝인** | `HistoryPlacement.corePose`: `scale: SIMD3(e, e, 1)`로 코어가 0에서 팽창 등장 | 카트리지는 전 구간 **`scale == .one` (1:1 실물 크기)** 유지. 7엽 조리개가 열리면 후면 깊은 슬롯(`z = -48`)에서 전면(`z = +24`)으로 **수직 Z-리프트 상승**하며 드러난다. |
 | **링크·칩의 비물리적 축소 (`scale < 1`)** | `HistoryPlacement.linkageMount` (`scale = 0.28`), `transform(_:_:)` (`0.62`, `0.81`, `verticalFit`), `carriage(gears: true)` (`magnification`) | 모든 강체(칩 다이 9종, 16핀, 링크 암 4개, 9열 드럼)는 **`scale == .one`** 유지. 공간 확보는 **사분면 레일 슬라이드·외곽 파킹 도크·깊이 격납(`-Z`)**으로만 수행한다. |
 | **칩·핀의 허공 자유 비행** | `HistoryPlacement.transform(_:_:)`에서 소켓을 떠난 칩이 임의 포물선(`lift = 4t(1-t)`)과 요/피치 회전으로 공중 비행 | 9종 칩 다이와 16핀은 **사분면 황동 가이드 레일(상·하·좌·우 직교/대각 슬롯)**에 밀착한 **구속 1축·2축 슬라이드**로만 외곽 파킹 도크까지 이동한다. |
-| **레이어 `opacity` 페이드 등장/소멸** | `his.update.links.mount`, `his.update.register.mount`, `his.update.carriage.hinges.mount`의 `opacity: 0 → 1` 페이드 및 즉시 컷 진입 | `opacity`로 기계 부품을 생성·소멸시키지 않는다. 진입·이탈 시 상·하단 외피 개방(경첩 플립)과 **후면 슬롯(`-Z`) 텔레스코핑 인출·수납**으로 물리적 차폐(Depth Buffer)만 사용한다. |
+| **레이어 `opacity` 페이드 등장/소멸** | `dem.update.links.mount`, `dem.update.register.mount`, `dem.update.carriage.hinges.mount`의 `opacity: 0 → 1` 페이드 및 즉시 컷 진입 | `opacity`로 기계 부품을 생성·소멸시키지 않는다. 진입·이탈 시 상·하단 외피 개방(경첩 플립)과 **후면 슬롯(`-Z`) 텔레스코핑 인출·수납**으로 물리적 차폐(Depth Buffer)만 사용한다. |
 | **정적인 `offline` 정지** | `paused == true` 시 프레임만 정지하여 멈춘 원인이 불명확 | 네트워크 중단(`offline`) 시 **구동 클러치 이격 + 비상 브레이크 폴 `14°` 래칫 체결 + 감속 반동 정지**로 기계적 제동 상태를 즉시 인지시킨다. |
 
 ---
@@ -84,11 +84,11 @@ flowchart TB
 - **후반부 (`p = 50% → 100%` — 후면 리드스크루 Z-리프트 상승)**:
   1. 완전히 열린 7엽 조리개 안쪽 깊은 샤프트(`z = -48`)에서 **새 버전 황동 카트리지(`v1.x.x` 음각, 36T 기어 + 18T 에스케이프먼트 일체형)**가 중앙 수직 리드스크루 회전에 연동해 **`scale == 1.0` 실물 크기 그대로 전면(`z = +24`)까지 수직 상승(Z-Lift)**한다.
   2. 상승하면서 Metal 방향성 조명(`isUnlit = false`, 강체 법선)이 어두운 샤프트 음영(`depthBrightness: 0.42 → 1.0`)을 벗어나며 황동 림과 버전 각인에 선명한 스페큘러 하이라이트가 살아난다.
-  3. 전송률 숫자 플랩(`his.flap.update.*`)은 `v1.0` 고속 전송 프로파일(`0.085s`, 단방향 탄도 낙하 + `1.5°` 반동)로 갱신된다.
+  3. 전송률 숫자 플랩(`dem.flap.update.*`)은 `v1.0` 고속 전송 프로파일(`0.085s`, 단방향 탄도 낙하 + `1.5°` 반동)로 갱신된다.
 
 ### Phase 2-Pause — 오프라인 비상 제동 (`offline`)
 1. 네트워크가 끊기면 구동 기어열과 카트리지 리프트가 즉시 클러치 이격된다.
-2. 소켓 외곽의 **비상 브레이크 래칫 폴(`his.update.brake`)**이 `14°` 탄도 스윙으로 36T 기어 톱니에 물리적으로 물려 들어가며 짧은 `1.5°` 역반동과 함께 정지한다.
+2. 소켓 외곽의 **비상 브레이크 래칫 폴(`dem.update.brake`)**이 `14°` 탄도 스윙으로 36T 기어 톱니에 물리적으로 물려 들어가며 짧은 `1.5°` 역반동과 함께 정지한다.
 3. 주황색 커서(`HistorySheet.cursor`) 경고 인디케이터가 점등되고, 재연결 시 브레이크 폴이 먼저 `14°` 들어 올려져 해제된 뒤(`0.10s`) 정확히 멈췄던 톱니 위상에서 무슬립 재가속한다.
 
 ### Phase 3 — 풀 메커니컬 4단계 검인 (`verifying`: `SHA-256 → DMG → Cydeck.app → Gatekeeper`)
@@ -133,7 +133,7 @@ flowchart TB
 ## 5. 공학적 불변식 및 검증 기준 (Implementation & Verification Gate)
 
 1. **Zero-Scale / Zero-Fade / Zero-Layout**:
-   - 전 Update 단계에서 모든 강체(`his.update.*`, `his.chip.*`, `his.pin.*`, `his.cam.*`, `his.figure.*`)는 `scale == .one` 유지(`corePose.scale == .one`, `linkageMount.scale == .one`).
+   - 전 Update 단계에서 모든 강체(`dem.update.*`, `dem.chip.*`, `dem.pin.*`, `dem.cam.*`, `dem.figure.*`)는 `scale == .one` 유지(`corePose.scale == .one`, `linkageMount.scale == .one`).
    - `0` 레이아웃 패스, `0` 메인 스레드 애니메이션 타이머, 숨김/종료 시 `0 B` GPU 리소스 반환.
 2. **접근성 완전 준수**:
    - `Reduce Motion`: 모든 레일 슬라이드·조리개·Z-리프트·반동·브레이크 폴 전이 `duration == 0` 즉시 정착.

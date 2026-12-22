@@ -197,7 +197,7 @@ struct HistoryCouplings: SwiftalView {
         let opacity: Float = pose.stage == .inherit ? 0 : 1
         let links = Transform3D(translation: SIMD3(0, 0, -55), opacity: opacity)
         let span = pose.radius / 37.6 * HistoryGearTrain.bearingY - 16
-        return Surface3D(id: "his.update.links.mount", transform: links) {
+        return Surface3D(id: "dem.update.links.mount", transform: links) {
             ZStack(alignment: .topLeading) {
                 Canvas(size: size) { f, out in HistoryChassis.guides(&out, f, pose, plan: works) }
                 ForEach(0..<2, id: \.self) { index in
@@ -205,7 +205,7 @@ struct HistoryCouplings: SwiftalView {
                     let travel = Transform3D(translation: SIMD3(0, direction * 2 * span * progress, 0))
                     let railInset = index == 0 ? works.shuttleOffset.x : works.shuttleOffset.y
                     let railX = index == 0 ? max(27, railInset) : size.width - max(27, railInset)
-                    Surface3D(id: "his.update.shuttle.\(index).mount", transform: travel) {
+                    Surface3D(id: "dem.update.shuttle.\(index).mount", transform: travel) {
                         Canvas(size: size) { frame, out in
                             let x = frame.x + railX
                             let y = frame.y + pose.center.y - direction * span

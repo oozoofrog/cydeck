@@ -3,7 +3,7 @@ import Foundation
 import Swiftal
 import simd
 
-/// Real measured hardware load projection for Deus Ex Machina (`PanelAppearance.his`)
+/// Real measured hardware load projection for Deus Ex Machina (`PanelAppearance.dem`)
 /// physical stress rendering (Acceleration, Heat, Friction, and Grounded Electricity).
 /// Never fabricates missing sensors: unavailable values remain `0` or `nil`.
 struct HistoryLoadSnapshot: Equatable, Sendable {

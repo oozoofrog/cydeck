@@ -33,7 +33,7 @@
 B=/Volumes/InternalFast/build/cydeck/unit
 mkdir -p "$B/clutter"
 curl -fL https://upload.wikimedia.org/wikipedia/commons/c/c1/Kabukicho-at-night.jpg -o "$B/clutter/tokyo.jpg"
-CYDECK_HIS_SEED=200 CYDECK_CLUTTER="$B/clutter/tokyo.jpg" eyebuild lock unit -- swift test \
+CYDECK_DEM_SEED=200 CYDECK_CLUTTER="$B/clutter/tokyo.jpg" eyebuild lock unit -- swift test \
   --build-path "$B" --filter 'CydeckMenuTests\.HistoryContrastTests'
 python3 scripts/history-contrast-report.py "$B/clutter"
 open "$B/clutter/report.html"

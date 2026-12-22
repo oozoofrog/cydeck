@@ -20,7 +20,7 @@ struct HistoryContrastTests {
                 for i in scene.textRuns.indices { scene.textRuns[i].color = paint }
             } else { scene.textRuns.removeAll() }
         case .flap, .drum:
-            let heads = mark == .drum ? ["his.figure."] : ["his.fbase.", "his.flap.", "his.fbot.", "his.fleaf."]
+            let heads = mark == .drum ? ["dem.figure."] : ["dem.fbase.", "dem.flap.", "dem.fbot.", "dem.fleaf."]
             let ink = (mark == .drum ? HistorySheet.ink : HistoryChassis.shadow).simd
             for i in scene.meshes3D.indices {
                 let id = scene.meshes3D[i].id

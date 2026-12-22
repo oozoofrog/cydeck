@@ -100,7 +100,7 @@ struct LowPowerViewTests {
                 let cfgScene = SwiftalEngine(root: SwiftalMainPanelView(state: cfg, streams: streams), viewport: vp).buildSceneSync()
                 assertPureFlat2D(cfgScene, label: "\(appearance) cfg \(lang) \(Int(width))pt")
                 #expect(cfgScene.accessibilityNodes.contains { $0.identifier == "cydeck.theme.cydeck" })
-                #expect(cfgScene.accessibilityNodes.contains { $0.identifier == "cydeck.theme.his" })
+                #expect(cfgScene.accessibilityNodes.contains { $0.identifier == "cydeck.theme.dem" })
                 #expect(cfgScene.accessibilityNodes.contains { $0.identifier == "cydeck.overlayHUD" })
                 #expect(cfgScene.accessibilityNodes.contains { $0.identifier == "lowPower.settings.done" })
 
@@ -135,7 +135,7 @@ struct LowPowerViewTests {
     }
 
     @Test func reduceMotionAloneKeepsFullStaticLayoutWhileLowPowerUsesDedicatedViews() throws {
-        let snapshot = try screen(.his)
+        let snapshot = try screen(.dem)
         var reduceOnly = DisplayOptions()
         reduceOnly.reduceMotion = true
         let reducePres = OverlayPresentation(screen: snapshot, agentActiveRecently: false, options: reduceOnly)
@@ -143,7 +143,7 @@ struct LowPowerViewTests {
         #expect(reducePres.estimatedSize().height == CGFloat(HistorySheet.stageHeight))
         let reduceState = SwiftalOverlayState(presentation: reducePres, theme: Theme(options: reduceOnly), language: .ko)
         let reduceScene = SwiftalEngine(root: SwiftalOverlayHUDView(state: reduceState), viewport: reduceState.viewport).buildSceneSync()
-        #expect(reduceScene.spatialLayers.contains { $0.id == "his.train.still" })
+        #expect(reduceScene.spatialLayers.contains { $0.id == "dem.train.still" })
 
         let lowOpts = lowPowerOptions()
         let lowPres = OverlayPresentation(screen: snapshot, agentActiveRecently: false, options: lowOpts)
@@ -151,7 +151,7 @@ struct LowPowerViewTests {
         #expect(lowPres.estimatedSize() == CGSize(width: 248, height: 32))
         let lowState = SwiftalOverlayState(presentation: lowPres, theme: Theme(options: lowOpts), language: .ko)
         let lowScene = SwiftalEngine(root: SwiftalOverlayHUDView(state: lowState), viewport: lowState.viewport).buildSceneSync()
-        assertPureFlat2D(lowScene, label: "his low-power vs reduceMotion")
+        assertPureFlat2D(lowScene, label: "dem low-power vs reduceMotion")
     }
 
     @Test(arguments: PanelAppearance.allCases)
@@ -198,26 +198,26 @@ struct LowPowerViewTests {
         #expect(defaultCydeck.focusRing == Ink.focus.rgba)
         #expect(defaultCydeck.focusKnockout == Ink.ground.rgba)
 
-        let defaultHis = LowPowerPalette(.his)
-        #expect(!defaultHis.highContrast && !defaultHis.opaqueBackdrop)
-        #expect(defaultHis.frameFill == nil)
-        #expect(defaultHis.border == HistoryFoundry.brass)
-        #expect(defaultHis.muted == HistoryFoundry.parchment)
-        #expect(defaultHis.buttonFill == HistoryFoundry.castIron)
-        #expect(defaultHis.borderWidth == 1.0)
-        #expect(defaultHis.activeBorderWidth == 1.4)
-        #expect(defaultHis.badgeBorderWidth == 0.8)
-        #expect(defaultHis.focusRing == HistoryFoundry.ivory)
-        #expect(defaultHis.focusKnockout == HistoryFoundry.rivetShadow)
+        let defaultDem = LowPowerPalette(.dem)
+        #expect(!defaultDem.highContrast && !defaultDem.opaqueBackdrop)
+        #expect(defaultDem.frameFill == nil)
+        #expect(defaultDem.border == HistoryFoundry.brass)
+        #expect(defaultDem.muted == HistoryFoundry.parchment)
+        #expect(defaultDem.buttonFill == HistoryFoundry.castIron)
+        #expect(defaultDem.borderWidth == 1.0)
+        #expect(defaultDem.activeBorderWidth == 1.4)
+        #expect(defaultDem.badgeBorderWidth == 0.8)
+        #expect(defaultDem.focusRing == HistoryFoundry.ivory)
+        #expect(defaultDem.focusKnockout == HistoryFoundry.rivetShadow)
 
         // Reduce Transparency without Increase Contrast: opaque backdrop on Deus Ex, standard border widths.
         var rtOpts = lowPowerOptions()
         rtOpts.reduceTransparency = true
-        let rtHis = LowPowerPalette(.his, options: rtOpts)
-        #expect(!rtHis.highContrast && rtHis.opaqueBackdrop)
-        #expect(rtHis.frameFill == HistoryFoundry.rivetShadow)
-        #expect(rtHis.border == HistoryFoundry.brass)
-        #expect(rtHis.borderWidth == 1.0)
+        let rtDem = LowPowerPalette(.dem, options: rtOpts)
+        #expect(!rtDem.highContrast && rtDem.opaqueBackdrop)
+        #expect(rtDem.frameFill == HistoryFoundry.rivetShadow)
+        #expect(rtDem.border == HistoryFoundry.brass)
+        #expect(rtDem.borderWidth == 1.0)
         let rtCydeck = LowPowerPalette(.cydeck, options: rtOpts)
         #expect(!rtCydeck.highContrast && rtCydeck.opaqueBackdrop)
         #expect(rtCydeck.frameFill == Ink.ground.rgba)
@@ -236,17 +236,17 @@ struct LowPowerViewTests {
         #expect(hcCydeck.activeBorderWidth == 2.2)
         #expect(hcCydeck.badgeBorderWidth == 1.6)
 
-        let hcHis = LowPowerPalette(.his, options: hcOpts)
-        #expect(hcHis.highContrast && hcHis.opaqueBackdrop)
-        #expect(hcHis.frameFill == HistoryFoundry.rivetShadow)
-        #expect(hcHis.muted == HistoryFoundry.ivory)
-        #expect(hcHis.border == HistoryFoundry.brassBright)
-        #expect(hcHis.buttonFill == HistoryFoundry.sootCharcoal)
-        #expect(hcHis.borderWidth == 2.0)
-        #expect(hcHis.activeBorderWidth == 2.2)
-        #expect(hcHis.badgeBorderWidth == 1.6)
+        let hcDem = LowPowerPalette(.dem, options: hcOpts)
+        #expect(hcDem.highContrast && hcDem.opaqueBackdrop)
+        #expect(hcDem.frameFill == HistoryFoundry.rivetShadow)
+        #expect(hcDem.muted == HistoryFoundry.ivory)
+        #expect(hcDem.border == HistoryFoundry.brassBright)
+        #expect(hcDem.buttonFill == HistoryFoundry.sootCharcoal)
+        #expect(hcDem.borderWidth == 2.0)
+        #expect(hcDem.activeBorderWidth == 2.2)
+        #expect(hcDem.badgeBorderWidth == 1.6)
 
-        // Scene verification: opaque frame on .his under RT/HC, thick HC strokes, opaque .his sectionHeader.
+        // Scene verification: opaque frame on .dem under RT/HC, thick HC strokes, opaque .dem sectionHeader.
         let size = CGSize(width: 360, height: S.panelHeight)
         let vp = Size2D(width: Float(size.width), height: Float(size.height))
         let fullFrame = Rect2D(x: 0, y: 0, width: vp.width, height: vp.height)
@@ -263,11 +263,11 @@ struct LowPowerViewTests {
             assertPureFlat2D(rtScene, label: "\(appearance) rt panel")
             assertPureFlat2D(hcScene, label: "\(appearance) hc panel")
 
-            if appearance == .his {
+            if appearance == .dem {
                 #expect(!baseScene.primitives.contains { $0.frame == fullFrame && $0.fill == HistoryFoundry.rivetShadow })
                 #expect(rtScene.primitives.contains { $0.frame == fullFrame && $0.fill == HistoryFoundry.rivetShadow })
                 #expect(hcScene.primitives.contains { $0.frame == fullFrame && $0.fill == HistoryFoundry.rivetShadow })
-                // Opaque sectionHeader border on .his (no 0.75 opacity regression).
+                // Opaque sectionHeader border on .dem (no 0.75 opacity regression).
                 let borderedChamfers = baseScene.primitives.filter { $0.kind == .chamferRect && $0.borderWidth > 0 }
                 #expect(!borderedChamfers.isEmpty)
                 #expect(borderedChamfers.allSatisfy { $0.borderColor.a == 1.0 })
@@ -358,7 +358,7 @@ struct LowPowerViewTests {
                 let baseLines = baseScene.primitives.filter { $0.kind == .lineSegment }.count
                 let focusLines = focusScene.primitives.filter { $0.kind == .lineSegment }
                 #expect(focusLines.count - baseLines == 8, "\(appearance) \(optLabel) \(item.name): expected 8 bracket lines")
-                let expectedBracketColor = appearance == .his ? HistoryFoundry.amber : palette.focusRing
+                let expectedBracketColor = appearance == .dem ? HistoryFoundry.amber : palette.focusRing
                 #expect(focusLines.suffix(8).allSatisfy { $0.fill == expectedBracketColor && $0.glowRadius == 0 })
 
                 // Outer focus ring (>= 2.0pt) + inner knockout inset border (1.2pt).
@@ -541,7 +541,7 @@ struct LowPowerViewTests {
 
         // 3. Compact Low-Power HUD layout skip guards: hold GPU at warning so worstFault & tier stay constant
         // while isolating individual CPU / MEM fault transitions and stream overflow.
-        var normalSnap = try screen(.his)
+        var normalSnap = try screen(.dem)
         if var sample = normalSnap.sample {
             sample.cpu.usagePercent = 25
             sample.gpu?.usagePercent = 96
@@ -706,8 +706,8 @@ struct LowPowerViewTests {
         let vp = Size2D(width: Float(size.width), height: Float(size.height))
         try L10n.withLocale("ko") {
             for appearance in PanelAppearance.allCases {
-                let prefix = appearance == .his ? "his" : "cydeck"
-                let overPhoto = appearance == .his
+                let prefix = appearance == .dem ? "dem" : "cydeck"
+                let overPhoto = appearance == .dem
                 let snapshot = try screen(appearance, richProcesses: true)
                 let streams = SwiftalPanelChartStreams(snapshot)
                 for (suffix, stratum, settings) in [("sys", PanelStratum.system, false),

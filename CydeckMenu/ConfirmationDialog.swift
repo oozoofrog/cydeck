@@ -152,7 +152,7 @@ final class ConfirmationDialog: NSObject, NSWindowDelegate {
     }
 }
 
-/// Dialog content for both panel themes. `.cydeck` is a neon glass card; `.his` is a cast Foundry plate.
+/// Dialog content for both panel themes. `.cydeck` is a neon glass card; `.dem` is a cast Foundry plate.
 struct SwiftalDialogView: SwiftalView {
     let content: DialogContent
     let theme: Theme
@@ -163,11 +163,11 @@ struct SwiftalDialogView: SwiftalView {
     let confirm: @Sendable () -> Void
 
     static func ground(_ appearance: PanelAppearance) -> ColorRGBA {
-        appearance == .his ? HistoryFoundry.sootCharcoal : Ink.ground.rgba
+        appearance == .dem ? HistoryFoundry.sootCharcoal : Ink.ground.rgba
     }
 
     var body: some SwiftalView {
-        appearance == .his ? AnySwiftalView(foundry) : AnySwiftalView(neon)
+        appearance == .dem ? AnySwiftalView(foundry) : AnySwiftalView(neon)
     }
 
     private var neon: some SwiftalView {

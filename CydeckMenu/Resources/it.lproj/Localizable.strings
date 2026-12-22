@@ -220,6 +220,7 @@
 "sensor.power" = "Potenza";
 "settings.corner" = "Angolo HUD";
 "settings.crt" = "Modalità CRT";
+"settings.zoneLabels" = "Etichette zone di debug";
 "settings.hud" = "HUD sovrapposto";
 "settings.login" = "Apri al login";
 "settings.behavior" = "Comportamento dell’app";

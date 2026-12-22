@@ -28,7 +28,7 @@ struct HistoryCase: SwiftalView {
 
     /// Encode non-default tooth count cleanly in the ID so `HistoryDrive` stays stateless.
     static func pinionID(index: Int, teeth: Int) -> String {
-        teeth == toothCount ? "his.case.pin.0.\(index)" : "his.case.pin.0.\(index).t\(teeth)"
+        teeth == toothCount ? "dem.case.pin.0.\(index)" : "dem.case.pin.0.\(index).t\(teeth)"
     }
 
     var body: some SwiftalView {
@@ -51,7 +51,7 @@ struct HistoryCase: SwiftalView {
                record + height + 16].filter { $0 < h - 23 }
         let stations = works.rackStations(ys: rawStations, exchange: exchange, auxiliary: auxiliary, width: w)
             .filter { !leadScrew || $0.y < bottom || $0.index == 5 }
-        return Surface3D(id: HistoryPace.id("his.case.", reduced: reduced, pace: pace, live: "live"),
+        return Surface3D(id: HistoryPace.id("dem.case.", reduced: reduced, pace: pace, live: "live"),
                          transform: Transform3D(translation: SIMD3(0, 0, exchange ? -86 : -8), interactive: false)) {
             ZStack(alignment: .topLeading) {
                 Canvas(size: size) { f, out in
@@ -166,8 +166,8 @@ struct HistoryCase: SwiftalView {
                         }
                     }
                 }.frame(width: w, height: h)
-                Surface3D(id: "his.rack.0", transform: .identity) {
-                    Scene3D(id: "his.rack.teeth") { f in
+                Surface3D(id: "dem.rack.0", transform: .identity) {
+                    Scene3D(id: "dem.rack.teeth") { f in
                         HistoryTooth.rack(x: f.x + axis, firstY: f.y + Self.firstTooth + Float(lo) * Self.pitch,
                                           count: max(0, hi - lo + 1), unit: Self.unit)
                     }.frame(width: w, height: h)
@@ -199,7 +199,7 @@ struct HistoryCase: SwiftalView {
         case let .idler(baseID, idlerTeeth, angle, style, palette):
             let secondary = wheel.meshing(
                 "\(station.index).t\(idlerTeeth)", teeth: idlerTeeth, along: angle,
-                prefix: "his.case.aux.", style: style, palette: palette
+                prefix: "dem.case.aux.", style: style, palette: palette
             )
             let sx = px + secondary.center.x * Self.unit
             let sy = station.y + secondary.center.y * Self.unit
@@ -218,7 +218,7 @@ struct HistoryCase: SwiftalView {
             let p0 = SIMD2(px, station.y)
             let p1 = p0 + dir * (crank * 0.5)
             let p2 = p0 + dir * crank
-            let prefix = "his.case.yoke.\(station.index).t\(station.teeth)."
+            let prefix = "dem.case.yoke.\(station.index).t\(station.teeth)."
             func anchor(_ p: SIMD2<Float>, depth: Float = 0) -> Transform3D {
                 Transform3D(translation: SIMD3(0, 0, depth), anchor: SIMD3(p.x / w, p.y / h, 0), interactive: false)
             }

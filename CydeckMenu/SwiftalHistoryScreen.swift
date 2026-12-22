@@ -35,7 +35,7 @@ enum HistorySheet {
 }
 
 extension SwiftalPanelState {
-    var isHistoryScreen: Bool { data.screen.panelAppearance == .his }
+    var isHistoryScreen: Bool { data.screen.panelAppearance == .dem }
     var stripWidth: Float { HistorySheet.stripWidth(contentWidth) }
     var historyWidth: Float {
         memoryPanel == .closed ? HistorySheet.boardWidth(contentWidth) : contentWidth
@@ -53,7 +53,7 @@ extension SwiftalMainPanelView {
             AnySwiftalView(ZStack(alignment: .topLeading) {
                 if !state.hideSharedElements {
                     HistoryDepthAbyss(panel: state, plot: plot)
-                    Surface3D(id: "his.machinery.bg", transform: Transform3D(translation: SIMD3(0, 0, -12), interactive: false)) {
+                    Surface3D(id: "dem.machinery.bg", transform: Transform3D(translation: SIMD3(0, 0, -12), interactive: false)) {
                         HistoryMachinery(panel: state, plot: plot).mounted(size: Size2D(width: width, height: height), includeCrown: true)
                     }.frame(width: width, height: height)
                     HistoryCase(size: Size2D(width: width, height: height), reduced: state.theme.options.still,
@@ -78,11 +78,14 @@ extension SwiftalMainPanelView {
                         historyContent(plot, page: page)
                     }
                 }.frame(width: width, height: height, alignment: .top)
-                // Declared after the whole deck, in its own viewport `his.shutter.stage`: a closing slat
+                // Declared after the whole deck, in its own viewport `dem.shutter.stage`: a closing slat
                 // covers every reading, drum and row below it. The shutter holds no hit target and no text.
                 if !state.hideSharedElements && !state.theme.options.lowPower {
                     HistoryIrisShutter(size: Size2D(width: width, height: height),
                                        contrast: state.theme.options.increaseContrast)
+                }
+                if state.data.screen.debugZoneLabelsEnabled && !state.hideSharedElements {
+                    HistoryZoneDebugOverlay(state: state, plot: plot)
                 }
             }.frame(width: width, height: height))
         }

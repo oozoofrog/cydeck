@@ -18,12 +18,17 @@ import Foundation
     func setOverlayOptions(_ next: OverlayHUDOptions)
     func setPanelAppearance(_ appearance: PanelAppearance)
     func setCRTEffectEnabled(_ enabled: Bool)
+    func setDebugZoneLabelsEnabled(_ enabled: Bool)
     func setICEShield(_ level: ICEShieldLevel)
     func setSoundEnabled(_ enabled: Bool)
     func openLoginItemsSettings()
     func setLaunchAtLogin(_ enabled: Bool)
     func requestMemoryReliefNotification()
     func cancelMemoryReliefNotification()
+}
+
+extension PanelModel {
+    func setDebugZoneLabelsEnabled(_ enabled: Bool) {}
 }
 
 extension AppModel: PanelModel {

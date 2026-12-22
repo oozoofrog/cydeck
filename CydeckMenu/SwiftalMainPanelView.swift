@@ -244,6 +244,7 @@ struct SwiftalPanelState: Equatable, Sendable {
             && a.screen.panelAppearance == b.screen.panelAppearance
             && a.screen.soundEnabled == b.screen.soundEnabled
             && a.screen.crtEffectEnabled == b.screen.crtEffectEnabled
+            && a.screen.debugZoneLabelsEnabled == b.screen.debugZoneLabelsEnabled
             && a.screen.iceShield == b.screen.iceShield && a.metrics == b.metrics
             && lhs.theme == rhs.theme && lhs.size == rhs.size
             && lhs.selectedMetric == rhs.selectedMetric && lhs.anatomyMode == rhs.anatomyMode
@@ -289,6 +290,7 @@ struct SwiftalPanelActions: Sendable {
     var setOverlayOptions: @Sendable (OverlayHUDOptions) -> Void = { _ in }
     var setAppearance: @Sendable (PanelAppearance) -> Void = { _ in }
     var setCRT: @Sendable (Bool) -> Void = { _ in }
+    var setDebugZoneLabels: @Sendable (Bool) -> Void = { _ in }
     var setICEShield: @Sendable (ICEShieldLevel) -> Void = { _ in }
     var setSound: @Sendable (Bool) -> Void = { _ in }
     var openLoginItemsSettings: @Sendable () -> Void = {}

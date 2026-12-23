@@ -96,12 +96,12 @@ func executablePath() -> String {
     return Bundle.main.executableURL?.resolvingSymlinksInPath().path ?? arg0
 }
 
-func run() throws {
+func run() async throws {
     let all = CommandLine.arguments
     guard all.count > 1 else { print(usage); return }
     let command = all[1]
     if ["find", "diagnose", "env", "wait"].contains(command) {
-        try diagnosticCommand(command, raw: Array(all.dropFirst(2)))
+        try await diagnosticCommand(command, raw: Array(all.dropFirst(2)))
         return
     }
     if command == "preflight" {
@@ -110,12 +110,12 @@ func run() throws {
     }
     if command == "baselines" {
         guard all.dropFirst(2) == ["clear"] else { throw CLIError("usage: cydeck baselines clear") }
-        try DurationStore.clear(home: CydeckPaths.home)
+        try await DurationStore.clear(home: CydeckPaths.home)
         print("Deleted recorded job durations and replaced the signature key.")
         return
     }
     if ["install", "uninstall", "status"].contains(command) {
-        try registration(command, Array(all.dropFirst(2)))
+        try await registration(command, Array(all.dropFirst(2)))
         return
     }
     let args = try Arguments(all.dropFirst(2), valueOptions: ["sort", "calls", "limit", "minutes", "name", "pid", "start-token", "path",
@@ -124,7 +124,7 @@ func run() throws {
     switch command {
     case "stats":
         let sampler = SystemSampler()
-        var snapshot = sampler.measure(interval: 0.5, includeProcesses: true)
+        var snapshot = await sampler.measure(interval: 0.5, includeProcesses: true)
         snapshot.topProcesses = sampler.topProcesses(sortedBy: .cpu, limit: 5, from: snapshot.topProcesses ?? [])
         if args.flags.contains("json") { try printJSON(snapshot) } else { print(snapshot.summary) }
 
@@ -132,7 +132,7 @@ func run() throws {
         guard let sort = ProcessSort(rawValue: args.options["sort"] ?? "cpu") else { throw CLIError("--sort must be cpu or memory") }
         let limit = try args.int("limit", default: 10, in: 1...200)
         let sampler = SystemSampler()
-        let snapshot = sampler.measure(interval: 1.0, includeProcesses: true)
+        let snapshot = await sampler.measure(interval: 1.0, includeProcesses: true)
         let top = sampler.topProcesses(sortedBy: sort, limit: limit, from: snapshot.topProcesses ?? [])
         if args.flags.contains("json") { try printJSON(top) } else { print(ProcessTable.text(top)) }
 
@@ -155,16 +155,16 @@ func run() throws {
               let metric = OriginMetric.treeSort(args.options["sort"] ?? "cpu") else {
             throw CLIError("usage: cydeck tree [--sort cpu|mem|disk]")
         }
-        print(ProcessTree.measure(store: ActivityStore()).text(sort: metric))
+        print(await ProcessTree.measure(store: ActivityStore()).text(sort: metric))
 
     case "sims":
         guard args.options.isEmpty, args.flags.isSubset(of: ["json"]) else { throw CLIError("usage: cydeck sims [--json]") }
-        let report = SimulatorUsage.measure(store: ActivityStore())
+        let report = await SimulatorUsage.measure(store: ActivityStore())
         if args.flags.contains("json") { try printJSON(report) } else { print(report.text()) }
 
     case "storage":
         guard args.options.isEmpty, args.flags.isSubset(of: ["json"]) else { throw CLIError("usage: cydeck storage [--json]") }
-        let report = DeveloperStorage.collect()
+        let report = await DeveloperStorage.collect()
         if args.flags.contains("json") { try printJSON(report) } else { print(report.text()) }
 
     case "orphans":
@@ -180,7 +180,7 @@ func run() throws {
     case "agents":
         let activity = ActivityStore()
         let count = try args.int("calls", default: 5, in: 0...20)
-        var report = AgentSessions.collect(store: activity, calls: count, attribute: !args.flags.contains("no-attribute"))
+        var report = await AgentSessions.collect(store: activity, calls: count, attribute: !args.flags.contains("no-attribute"))
         if args.flags.contains("json") {
             let compact = JSONEncoder()
             compact.dateEncodingStrategy = .iso8601
@@ -208,20 +208,15 @@ func run() throws {
                                name: args.options["name"] ?? ProcessInfo.processInfo.environment["CYDECK_AGENT_NAME"])
         // A client that kills the server (instead of closing stdin) still gets tracks saved and the
         // presence record removed.
-        let signalQueue = DispatchQueue(label: "cydeck.mcp.signals")
-        let sources = [SIGTERM, SIGINT, SIGHUP].map { sig -> DispatchSourceSignal in
-            signal(sig, SIG_IGN)
-            let s = DispatchSource.makeSignalSource(signal: sig, queue: signalQueue)
-            s.setEventHandler { server.shutdown(); exit(0) }
-            s.resume()
-            return s
+        let signals = KernelEvents.signals([SIGTERM, SIGINT, SIGHUP]) { _ in
+            Task { await server.shutdown(); exit(0) }
         }
         signal(SIGPIPE, SIG_IGN)
-        server.run()
-        sources.forEach { $0.cancel() }
+        await server.run()
+        withExtendedLifetime(signals) {}
 
     case "track":
-        try track(args)
+        try await track(args)
 
     case "setup":
         let path = executablePath()
@@ -257,7 +252,7 @@ func run() throws {
 }
 
 do {
-    try run()
+    try await run()
 } catch {
     FileHandle.standardError.write(Data("cydeck: \(error)\n".utf8))
     let hook = CommandLine.arguments.dropFirst(2).contains { $0 == "--agent" || $0.hasPrefix("--agent=") }
@@ -266,11 +261,11 @@ do {
 
 // MARK: - Registration
 
-func registration(_ command: String, _ rest: [String]) throws {
+func registration(_ command: String, _ rest: [String]) async throws {
     var json = false
     var replacing: String?
     var names: [String] = []
-    if rest.contains(where: { $0 == "--help" || $0 == "-h" }) { print(registrationHelp); return }
+    if rest.contains(where: { $0 == "--help" || $0 == "-h" }) { print(registrationHelp()); return }
     var it = rest.makeIterator()
     while let a = it.next() {
         if a == "--json" { json = true }
@@ -299,7 +294,8 @@ func registration(_ command: String, _ rest: [String]) throws {
     let registrar = AgentRegistrar(binaryPath: executablePath())
 
     if command == "status" {
-        let rows = targets.map { registrar.status($0) }
+        var rows: [RegistrationStatus] = []
+        for t in targets { rows.append(await registrar.status(t)) }
         if json {
             try printJSON(rows.map { StatusRow(agent: $0.target.rawValue, state: $0.state.code, detail: $0.state.detail,
                                                config: $0.location, cli: $0.cliPath, entry: $0.entryFingerprint) })
@@ -319,7 +315,7 @@ func registration(_ command: String, _ rest: [String]) throws {
     var failed = false
     var results: [StatusRow] = []
     for t in targets {
-        let o = command == "install" ? registrar.install(t, replacing: replacing) : registrar.uninstall(t)
+        let o = command == "install" ? await registrar.install(t, replacing: replacing) : await registrar.uninstall(t)
         // `all` skips agents that aren't installed on this Mac instead of failing on them.
         if targets.count > 1, o.status.state == .agentNotFound, !o.ok {
             results.append(StatusRow(agent: t.rawValue, state: "skipped", detail: "agent not found", config: o.status.location, cli: nil))
@@ -336,8 +332,8 @@ func registration(_ command: String, _ rest: [String]) throws {
     if failed { exit(1) }
 }
 
-/// Computed: top-level code above runs before a stored global declared here would be initialized.
-var registrationHelp: String {
+/// A function: top-level code above runs before a stored global declared here would be initialized.
+func registrationHelp() -> String {
     """
 cydeck status|install|uninstall AGENT|all — register this binary's MCP server with an agent
 
@@ -384,7 +380,7 @@ struct StatusRow: Encodable {
 
 // MARK: - Track
 
-func track(_ args: Arguments) throws {
+func track(_ args: Arguments) async throws {
     var pid: Int?
     if let raw = args.options["pid"] {
         guard let p = Int(raw) else { throw CLIError("--pid must be a number") }
@@ -422,33 +418,27 @@ func track(_ args: Arguments) throws {
     rowEncoder.outputFormatting = [.sortedKeys]
 
     let manager = TrackManager()
-    let done = DispatchSemaphore(value: 0)
-    var final: TrackReport?
-    let report = try manager.start(options, onTick: { row in
+    let (ended, end) = AsyncStream<TrackReport>.makeStream()
+    let report = try await manager.start(options, onTick: { [jsonl] row in
         if let jsonl, var data = try? rowEncoder.encode(row) {
             data.append(UInt8(ascii: "\n"))
             jsonl.write(data)
         }
     }, onFinish: { r in
-        final = r
-        done.signal()
+        end.yield(r)
+        end.finish()
     })
     FileHandle.standardError.write(Data("cydeck: tracking as \(report.trackId) for up to \(options.durationSeconds) s (Ctrl-C stops)\n".utf8))
 
-    signal(SIGINT, SIG_IGN)
-    signal(SIGTERM, SIG_IGN)
-    let signalQueue = DispatchQueue(label: "cydeck.signals")
-    let sources = [SIGINT, SIGTERM].map { sig -> DispatchSourceSignal in
-        let s = DispatchSource.makeSignalSource(signal: sig, queue: signalQueue)
-        s.setEventHandler { _ = try? manager.stop(report.trackId) }
-        s.resume()
-        return s
+    let signals = KernelEvents.signals([SIGINT, SIGTERM]) { _ in
+        Task { _ = try? await manager.stop(report.trackId) }
     }
-    if report.state != "running" { final = manager.status(report.trackId) } else { done.wait() }
+    var final: TrackReport?
+    for await r in ended { final = r }
     // Reap `sample` captures (they are cancelled with the track) before exiting, then print the summary
     // as saved after they finished.
-    if let saved = manager.finalReport(report.trackId) { final = saved }
-    sources.forEach { $0.cancel() }
+    if let saved = await manager.finalReport(report.trackId) { final = saved }
+    withExtendedLifetime(signals) {}
     try? jsonl?.close()
     if let final { try printJSON(final) }
 }

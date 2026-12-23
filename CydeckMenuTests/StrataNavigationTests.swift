@@ -34,14 +34,6 @@ import os
         return url
     }
 
-    private func eventually(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-        let deadline = ContinuousClock.now + .seconds(3)
-        while !condition(), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        try #require(condition(), sourceLocation: sourceLocation)
-    }
-
     /// The process fixture with live thermal, memory and disk warnings.
     private static func warningScreen() throws -> ScreenSnapshot {
         var screen = try PanelFixtures.processScreen()
@@ -195,21 +187,21 @@ import os
 
         // L1: Z0 inspector → Z1/TRACE with the culprit revealed and focused.
         try await press(host, "inspector.trace")
-        try await eventually { panel.stratum == .processes }
+        try await waitUntil { panel.stratum == .processes }
         #expect(panel.processController.state.peek().tab == .trace)
         #expect(panel.processController.state.peek().selected == culprit.identity)
         #expect(panel.breadcrumbs.map(\.stratum) == [.system])
-        try await eventually { host.focusedID == "process.tree." + culprit.identity }
+        try await waitUntil { host.focusedID == "process.tree." + culprit.identity }
 
         // L2: TRACE origin → the owning agent's Z2 row.
         try await press(host, "process.originAgent")
-        try await eventually { panel.stratum == .agents }
+        try await waitUntil { panel.stratum == .agents }
         #expect(panel.breadcrumbs.map(\.stratum) == [.system, .processes])
-        try await eventually { host.focusedID == PanelFocus.row(.claudeCode).id }
+        try await waitUntil { host.focusedID == PanelFocus.row(.claudeCode).id }
 
         // L3: agent row → Z1/TRACE filtered to its live session.
         try await press(host, "agent.trace." + AgentTarget.claudeCode.rawValue)
-        try await eventually { panel.stratum == .processes }
+        try await waitUntil { panel.stratum == .processes }
         let session = try #require(ProcessTreeRows.sessions(of: .claudeCode, in: tree).first)
         #expect(panel.processController.state.peek().filter == ProcessTreeRows.sessionFilter(session, in: tree))
         #expect(panel.processController.state.peek().filter.hasPrefix("session/"))
@@ -234,7 +226,7 @@ import os
         #expect(panel.stratum == .processes)
         let warned = try Self.warningScreen()
         source.send(warned)
-        try await eventually { panel.appliedData?.warnings.isEmpty == false }
+        try await waitUntil { panel.appliedData?.warnings.isEmpty == false }
         await host.engine.waitUntilIdle()
         #expect(panel.stratum == .processes)
         let nodes = host.engine.latestScene?.accessibilityNodes ?? []
@@ -247,10 +239,10 @@ import os
         #expect(data.hardwareAlerts.first?.fault == data.hardwareAlerts.map(\.fault).max())
         panel.setAnatomyMode(.implants, animated: false)
         try await press(host, PanelStratum.system.focusID)
-        try await eventually { panel.stratum == .system }
+        try await waitUntil { panel.stratum == .system }
         #expect(panel.selectedMetric == worst && panel.anatomyMode == .internal)
         #expect(panel.breadcrumbs.map(\.stratum) == [.processes])
-        try await eventually { host.focusedID == PanelFocus.metric(worst).id }
+        try await waitUntil { host.focusedID == PanelFocus.metric(worst).id }
         await host.engine.waitUntilIdle()
         let cause = try #require(host.engine.latestScene?.accessibilityNodes.first { $0.identifier == "inspector.cause" })
         #expect(data.alerts(for: worst).allSatisfy { cause.label?.contains($0.text) == true })
@@ -308,11 +300,11 @@ import os
         #expect(!rail.accessibilityNodes.contains { $0.identifier == "stratum.history" })
         #expect(!rail.textRuns.contains { $0.text.contains("DEM") || $0.text.contains("HIS") })
         try await press(host, "panel.settings")
-        try await eventually { panel.isSettingsSheetOpen }
+        try await waitUntil { panel.isSettingsSheetOpen }
         try await press(host, "cydeck.theme.dem")
-        try await eventually { panel.stratum == .system && panel.appearance == .dem && panel.isSettingsSheetOpen }
+        try await waitUntil { panel.stratum == .system && panel.appearance == .dem && panel.isSettingsSheetOpen }
         try await press(host, "panel.settings")
-        try await eventually { !panel.isSettingsSheetOpen }
+        try await waitUntil { !panel.isSettingsSheetOpen }
         #expect(!panel.handleShortcut(try Self.key("4", .command)))
         #expect(defaults.string(forKey: "panelAppearance") == "dem")
         #expect(AppModel(directory: dir, defaults: defaults).screen.panelAppearance == .dem)
@@ -321,11 +313,11 @@ import os
         #expect(panel.stratum == .system && panel.appearance == .dem)
         #expect(host.engine.buildSceneSync().accessibilityNodes.compactMap(\.identifier) == DeusExBoardTests.identifiers)
         #expect(panel.handleShortcut(try Self.key(",", .command)))
-        try await eventually { panel.isSettingsSheetOpen }
+        try await waitUntil { panel.isSettingsSheetOpen }
         try await press(host, "cydeck.theme.cydeck")
-        try await eventually { panel.stratum == .system && panel.appearance == .cydeck && panel.isSettingsSheetOpen }
+        try await waitUntil { panel.stratum == .system && panel.appearance == .cydeck && panel.isSettingsSheetOpen }
         try await press(host, "panel.settings")
-        try await eventually { !panel.isSettingsSheetOpen }
+        try await waitUntil { !panel.isSettingsSheetOpen }
         #expect(defaults.string(forKey: "panelAppearance") == "cydeck")
         #expect(host.engine.buildSceneSync().accessibilityNodes.contains { $0.identifier == "panel.header" })
     }
@@ -380,7 +372,7 @@ import os
         for away in [Body.processes, .agents, .settings] {
             panel.selectStratum(away.stratum, animated: false)
             if away == .settings { panel.toggleSettings() }
-            try await eventually { panel.currentTransitions.settingsReveal == 1 && !panel.isTransitionTaskRunning }
+            try await waitUntil { panel.currentTransitions.settingsReveal == 1 && !panel.isTransitionTaskRunning }
             var landed: (stratum: PanelStratum, reveal: Float, regions: [String], targets: MorphTargets)?
             let start = ContinuousClock.now
             var calls = 0
@@ -392,7 +384,7 @@ import os
             #expect(landed == nil, "\(away) snapped")
             #expect(panel.stratum == .system && !panel.isSettingsSheetOpen)
             #expect(panel.currentTransitions.stratumReveal < 1)
-            try await eventually { landed != nil }
+            try await waitUntil { landed != nil }
             let elapsed = ContinuousClock.now - start
             #expect(elapsed >= .milliseconds(100) && elapsed < .milliseconds(600), "\(away) \(elapsed)")
             let result = try #require(landed)
@@ -524,8 +516,8 @@ import os
         await host.engine.waitUntilIdle()
         #expect(host.engine.layoutPassCount == passes)
         panel.selectStratum(.system)
-        try await eventually { panel.currentTransitions.stratumReveal == 1 && !panel.isTransitionTaskRunning }
-        try await eventually {
+        try await waitUntil { panel.currentTransitions.stratumReveal == 1 && !panel.isTransitionTaskRunning }
+        try await waitUntil {
             PanelSpatial.parallaxViewports.allSatisfy { host.camera(forViewport: $0)?.parallaxOffset == expected }
         }
         // On a settled stratum the head moves the cameras only.
@@ -548,7 +540,7 @@ import os
                                                        _ source: CurrentValueSubject<ScreenSnapshot, Never>,
                                                        _ model: AppModel) async throws {
         let context = try SwiftalMetalContext.shared()
-        try await eventually {
+        try await waitUntil {
             let snapshot = context.resourceSnapshot()
             return snapshot.activeRendererCount == 0 && snapshot.atlasBytes == 0
         }

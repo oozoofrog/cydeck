@@ -85,8 +85,8 @@ public struct ProcessTree: Sendable {
 
     public static let deviceRootName = "launchd_sim"
 
-    public static func measure(store: ActivityStore, deviceRoots: Bool = false) -> Self {
-        let sample = SystemSampler().measure(interval: 1, includeProcesses: true)
+    public static func measure(store: ActivityStore, deviceRoots: Bool = false) async -> Self {
+        let sample = await SystemSampler().measure(interval: 1, includeProcesses: true)
         return Self(entries: Proc.currentUserTable() ?? [], processes: sample.topProcesses ?? [],
                     sessions: store.connectedAgents(), at: sample.timestamp, deviceRoots: deviceRoots)
     }

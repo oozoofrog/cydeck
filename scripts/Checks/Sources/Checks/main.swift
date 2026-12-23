@@ -17,7 +17,7 @@ struct Harness {
     let home: URL
 
     // A session can write more than a pipe buffer while the client holds stdin open.
-    func run(_ args: [String], input: Data = Data(), hold: TimeInterval = 0, tail: Data = Data()) throws
+    func run(_ args: [String], input: Data = Data(), hold: TimeInterval = 0, tail: Data = Data()) async throws
         -> (status: Int32, stdout: Data, stderr: Data) {
         let files = FileManager.default
         let out = home.appendingPathComponent("stdout"), err = home.appendingPathComponent("stderr")
@@ -34,28 +34,34 @@ struct Harness {
         child.standardInput = pipe
         let writer = pipe.fileHandleForWriting
         _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
-        let done = DispatchSemaphore(value: 0)
-        child.terminationHandler = { _ in done.signal() }
+        let (exits, exited) = AsyncStream<Bool>.makeStream()
+        child.terminationHandler = { _ in exited.yield(true) }
         try child.run()
         defer {
-            if child.isRunning { child.terminate(); child.waitUntilExit() }
+            if child.isRunning { child.terminate(); child.waitForExit() }
         }
         try writer.write(contentsOf: input)
-        if hold > 0 { Thread.sleep(forTimeInterval: hold) }
+        if hold > 0 { try await Task.sleep(for: .seconds(hold)) }
         if !tail.isEmpty { try writer.write(contentsOf: tail) }
         try writer.close()
-        try require(done.wait(timeout: .now() + 45) == .success, "Timed out waiting for \(args)")
+        let limit = Task {
+            try await Task.sleep(for: .seconds(45))
+            exited.yield(false)
+        }
+        defer { limit.cancel() }
+        let ended = await exits.first { _ in true } ?? false
+        try require(ended, "Timed out waiting for \(args)")
         return (child.terminationStatus, try Data(contentsOf: out), try Data(contentsOf: err))
     }
 
-    func mcpWire(_ input: Data, hold: TimeInterval, tail: Data) throws -> Data {
-        let output = try run(["mcp"], input: input, hold: hold, tail: tail)
+    func mcpWire(_ input: Data, hold: TimeInterval, tail: Data) async throws -> Data {
+        let output = try await run(["mcp"], input: input, hold: hold, tail: tail)
         try require(output.status == 0, String(decoding: output.stderr, as: UTF8.self))
         return output.stdout
     }
 }
 
-func check() throws {
+func check() async throws {
     try require(CommandLine.arguments.count == 2, "Usage: Checks /path/to/cydeck")
     let path = CommandLine.arguments[1]
     if path == "fixture-spawn-loop" { try smokeSpawnLoop(); return }
@@ -64,10 +70,16 @@ func check() throws {
     let home = files.temporaryDirectory.appendingPathComponent("cydeck-check-\(UUID())")
     try files.createDirectory(at: home, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
     defer { try? files.removeItem(at: home) }
-    try smoke(Harness(cli: URL(fileURLWithPath: path), home: home))
+    try await smoke(Harness(cli: URL(fileURLWithPath: path), home: home))
 }
 
-do { try check() } catch {
+do { try await check() } catch {
     FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
     exit(1)
+}
+
+extension Process {
+    /// `waitUntilExit` can keep waiting for a process that has ended when it runs on another thread than the launch, as in
+    /// an async check. `isRunning` is right in that case too.
+    func waitForExit() { while isRunning { usleep(2_000) } }
 }

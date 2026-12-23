@@ -2,7 +2,6 @@ import AppKit
 import Combine
 import CydeckCore
 import Foundation
-import os
 import simd
 import Swiftal
 import Testing
@@ -17,16 +16,6 @@ private final class ExposedHUDPanel: CydeckDeckPanel {
 @MainActor
 private final class PaceClock {
     var now = GPUMotionClock.now()
-}
-
-@MainActor
-private func waitUntil(seconds: Double = 20, sourceLocation: SourceLocation = #_sourceLocation,
-                       _ condition: () -> Bool) async throws {
-    let deadline = ContinuousClock.now + .seconds(seconds)
-    while !condition(), ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(10))
-    }
-    try #require(condition(), sourceLocation: sourceLocation)
 }
 
 /// Verification suite for `docs/design/LOW_LOAD_VISUAL_LANGUAGE.md` (v1.1).
@@ -145,11 +134,11 @@ struct LowLoadVisualLanguageTests {
         // Mean of CPU, GPU and memory (61 %): 24 at rest, 59 when busy.
         let idle = try #require(try screen(fanRPM: 0, cpu: 6, gpu: 5).sample)
         let busy = try #require(try screen(fanRPM: 0, cpu: 62, gpu: 54).sample)
-        let current = OSAllocatedUnfairLock(initialState: busy)
+        let current = Box(busy)
         let model = AppModel(directory: directory, defaults: defaults,
-                             lanes: .init(fast: { current.withLock { $0 } }, processes: { _ in .init() }),
+                             lanes: .init(fast: { await current.value }, processes: { _ in .init() }),
                              activityLease: ActivityLease(acquire: { NSObject() }, release: { _ in }))
-        try await waitUntil { model.screen.sample != nil }
+        try await waitUntil(seconds: 20) { model.screen.sample != nil }
         let window = ExposedHUDPanel()
         let deck = DeckHost(model: model, theme: Theme(), window: window)
         let clock = PaceClock()
@@ -157,7 +146,7 @@ struct LowLoadVisualLanguageTests {
         deck.currentPointer = { CGPoint(x: -8000, y: -8000) }
         defer { window.orderOut(nil); deck.hide() }
         deck.restore()
-        try await waitUntil { window.isVisible && deck.hostingView != nil }
+        try await waitUntil(seconds: 20) { window.isVisible && deck.hostingView != nil }
         let host = try #require(deck.hostingView)
         #expect(deck.loadTier == .active && deck.paceLevel == LoadPace.nominal)
 
@@ -172,7 +161,7 @@ struct LowLoadVisualLanguageTests {
             try #require(condition())
         }
         // The load falls: the pace coasts down to idle. The tier and the loop rate never change.
-        current.withLock { $0 = idle }
+        await current.set(idle)
         var seen: Set<Int> = []
         try await sample {
             seen.insert(deck.paceLevel)
@@ -180,7 +169,7 @@ struct LowLoadVisualLanguageTests {
         }
         #expect(seen.isSuperset(of: Set(0..<LoadPace.nominal)))
         #expect(deck.loadTier == .active && host.frameRatePolicy == .capped(Int(Motion.loopFPS)))
-        current.withLock { $0 = busy }
+        await current.set(busy)
         try await sample { deck.paceLevel == LoadPace.nominal }
         #expect(deck.loadTier == .active && host.frameRatePolicy == .capped(Int(Motion.loopFPS)))
     }
@@ -201,13 +190,13 @@ struct LowLoadVisualLanguageTests {
         let model = AppModel(directory: directory, defaults: defaults,
                              lanes: .init(fast: { sample }, processes: { _ in .init() }),
                              activityLease: ActivityLease(acquire: { NSObject() }, release: { _ in }))
-        try await waitUntil { model.screen.sample != nil }
+        try await waitUntil(seconds: 20) { model.screen.sample != nil }
         let window = ExposedHUDPanel()
         let deck = DeckHost(model: model, theme: Theme(options: .init(reduceMotion: true)), window: window)
         deck.currentPointer = { CGPoint(x: -8000, y: -8000) }
         defer { window.orderOut(nil); deck.hide() }
         deck.restore()
-        try await waitUntil { window.isVisible && deck.hostingView != nil }
+        try await waitUntil(seconds: 20) { window.isVisible && deck.hostingView != nil }
         let host = try #require(deck.hostingView)
         #expect(deck.loadTier == .stasis && host.frameRatePolicy == .onDemand)
         await host.engine.waitUntilIdle()
@@ -235,7 +224,7 @@ struct LowLoadVisualLanguageTests {
             snapshot.revision = revision
             source.send(snapshot)
             let sent = revision
-            try await waitUntil { panel.appliedData?.screen.revision == sent }
+            try await waitUntil(seconds: 20) { panel.appliedData?.screen.revision == sent }
         }
         try await sample(cpu: 62, gpu: 54)
         let host = try #require(panel.swiftalHostView)

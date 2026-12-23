@@ -91,11 +91,11 @@ private struct SmokeReplies {
 // Capture the actual bytes from the failing session, including the wire framing.
 private func checkedSession<T>(
     _ h: Harness, _ input: Data, hold: TimeInterval = 0, tail: Data = Data(),
-    check: (SmokeReplies) throws -> T
-) throws -> T {
-    let data = try h.mcpWire(input, hold: hold, tail: tail)
+    check: (SmokeReplies) async throws -> T
+) async throws -> T {
+    let data = try await h.mcpWire(input, hold: hold, tail: tail)
     do {
-        return try check(SmokeReplies(data))
+        return try await check(SmokeReplies(data))
     } catch {
         if let path = ProcessInfo.processInfo.environment["SMOKE_KEEP"], !path.isEmpty {
             try data.write(to: URL(fileURLWithPath: path))
@@ -104,13 +104,13 @@ private func checkedSession<T>(
     }
 }
 
-private func cliOutput(_ h: Harness, _ args: [String]) throws -> Data {
-    let output = try h.run(args)
+private func cliOutput(_ h: Harness, _ args: [String]) async throws -> Data {
+    let output = try await h.run(args)
     try require(output.status == 0, "\(args.joined(separator: " ")): \(String(decoding: output.stderr, as: UTF8.self))")
     return output.stdout
 }
 
-private func checkInitialSession(_ h: Harness) throws {
+private func checkInitialSession(_ h: Harness) async throws {
     var requests = try jsonLines([
         handshake, rpc("notifications/initialized"), rpc("tools/list", id: 2),
         tool(3, "get_system_stats"), tool(4, "get_top_processes", ["sort": "memory", "limit": 3]),
@@ -131,7 +131,7 @@ private func checkInitialSession(_ h: Harness) throws {
         tool(12, "get_simulator_usage"), tool(13, "get_developer_storage"), tool(14, "get_orphan_processes"), tool(15, "get_external_devices"),
     ]))
 
-    try checkedSession(h, requests) { r in
+    try await checkedSession(h, requests) { r in
         let initResult = try r.result(1)
         try require(initResult["protocolVersion"] as? String == "2025-06-18"
                     && initResult.field("instructions", as: String.self).contains("diagnose_system"), "Initialize")
@@ -175,7 +175,7 @@ private func checkInitialSession(_ h: Harness) throws {
                     && !FileManager.default.fileExists(atPath: h.home.appendingPathComponent("lineage").path),
                     "Orphan report without lineage")
         for (command, badOption, report) in [("sims", "--bogus", sim), ("storage", "--bogus", storage), ("orphans", "--kill", orphans)] {
-            let cli = try jsonObject(cliOutput(h, [command, "--json"]))
+            let cli = try await jsonObject(cliOutput(h, [command, "--json"]))
             try require(Set(cli.keys) == Set(report.keys), "\(command) CLI/MCP keys")
             switch command {
             case "sims":
@@ -185,12 +185,13 @@ private func checkInitialSession(_ h: Harness) throws {
             default:
                 try require(cli.objects("processes").isEmpty, "CLI empty orphan report")
             }
-            try require(h.run([command, badOption]).status != 0, "\(command) accepted \(badOption)")
+            let rejected = try await h.run([command, badOption])
+            try require(rejected.status != 0, "\(command) accepted \(badOption)")
         }
     }
 }
 
-private func checkHistory(_ h: Harness) throws {
+private func checkHistory(_ h: Harness) async throws {
     let now = Date(), formatter = ISO8601DateFormatter()
     var samples = [Object]()
     for i in 0..<90 {
@@ -204,7 +205,7 @@ private func checkHistory(_ h: Harness) throws {
     try jsonLines(samples).write(to: h.home.appendingPathComponent("history.jsonl"))
     let requests = try jsonLines([handshake, tool(5, "get_stats_history", ["minutes": 5]),
                                  tool(8, "get_stats_history", ["minutes": 5, "maxPoints": 0])])
-    try checkedSession(h, requests) { r in
+    try await checkedSession(h, requests) { r in
         let history = try r.content(5), summary = try history.object("summary")
         try require(history["recording"] as? Bool == true && summary.object("cpuPercent").int("max") == 90
                     && summary["worstMemoryPressure"] as? String == "warning" && summary.int("diskAvailableChangeBytes") == -89_000_000
@@ -212,7 +213,7 @@ private func checkHistory(_ h: Harness) throws {
         let compact = try r.content(8).object("summary")
         try require(compact.objects("points").isEmpty && compact.int("sampleCount") == 90, "Summary-only history")
     }
-    let agents = try cliOutput(h, ["agents", "--no-attribute", "--calls", "20"])
+    let agents = try await cliOutput(h, ["agents", "--no-attribute", "--calls", "20"])
     try require(String(decoding: agents, as: UTF8.self).contains("smoke-agent  get_stats_history (5m)"), "Agent activity log")
 }
 
@@ -234,7 +235,7 @@ func smokeSpawnLoop() throws {
     }
 }
 
-private func checkProcessSession(_ h: Harness) throws {
+private func checkProcessSession(_ h: Harness) async throws {
     var children = [Process]()
     func start(_ path: String, _ args: [String]) throws -> Int {
         let child = Process()
@@ -249,7 +250,7 @@ private func checkProcessSession(_ h: Harness) throws {
     defer {
         for child in children {
             if child.isRunning { child.terminate() }
-            child.waitUntilExit()
+            child.waitForExit()
         }
     }
 
@@ -287,7 +288,7 @@ private func checkProcessSession(_ h: Harness) throws {
         tool(46, "wait_for", ["condition": "process_exit", "pid": 1]),
     ])
     let tail = try jsonLines([tool(32, "track_processes", ["action": "list"])])
-    let track: String = try checkedSession(h, calls, hold: 8, tail: tail) { r in
+    let track: String = try await checkedSession(h, calls, hold: 8, tail: tail) { r in
         let lookup = try r.content(20).objects("processes")
         guard let process = lookup.first else { throw SmokeFailure("Sleeper not found") }
         try require(process.int("pid") == sleeper && process["name"] as? String == "sleep"
@@ -360,18 +361,18 @@ private func checkProcessSession(_ h: Harness) throws {
                            ("wait_for", "cpu_idle with args filter")] {
         try require(activityRows.contains { $0["tool"] as? String == name && $0["detail"] as? String == detail }, "Missing activity: \(detail)")
     }
-    try checkSavedTrack(h, track: track, daemon: daemon)
+    try await checkSavedTrack(h, track: track, daemon: daemon)
     let rowsURL = h.home.appendingPathComponent("rows.jsonl")
-    let summary = try jsonObject(cliOutput(h, ["track", "--pid", String(spawner), "--children", "--duration", "10", "--interval", "1", "--jsonl", rowsURL.path]))
+    let summary = try await jsonObject(cliOutput(h, ["track", "--pid", String(spawner), "--children", "--duration", "10", "--interval", "1", "--jsonl", rowsURL.path]))
     let rows = try Data(contentsOf: rowsURL).split(separator: 10).map(jsonObject)
     try require(summary["state"] as? String == "ended" && summary["endReason"] as? String == "duration_elapsed"
                 && summary.object("spawn").int("forks") >= 10 && rows.count >= 5 && (try rows.last?.int("forks") ?? 0) > 0,
                 "CLI track summary and JSONL fork samples")
 }
 
-private func checkSavedTrack(_ h: Harness, track: String, daemon: Int) throws {
+private func checkSavedTrack(_ h: Harness, track: String, daemon: Int) async throws {
     let query = try jsonLines([handshake, tool(50, "track_processes", ["action": "status", "trackId": track])])
-    try checkedSession(h, query) { r in
+    try await checkedSession(h, query) { r in
         let saved = try r.content(50), spawn = try saved.object("spawn"), aggregate = try saved.object("aggregate")
         try require(saved["state"] as? String == "stopped" && saved["endReason"] as? String == "session_ended"
                     && saved.int("validSamples") >= 3 && aggregate.object("cpuPercent").field("max", as: Double.self) > 0,
@@ -390,23 +391,23 @@ private func checkSavedTrack(_ h: Harness, track: String, daemon: Int) throws {
     try require(!runs.isEmpty && runs.allSatisfy { $0.range(of: pattern, options: .regularExpression) != nil }, "Signed duration record format")
 
     let lookup = try jsonLines([handshake, tool(60, "find_processes", ["pid": daemon, "includeBaseline": true])])
-    try checkedSession(h, lookup) { r in
+    try await checkedSession(h, lookup) { r in
         let content = try r.content(60)
         guard let baseline = try content.objects("baselines").first else { throw SmokeFailure("Missing persisted baseline") }
         try require(baseline["label"] as? String == "sleep" && baseline.int("runs") >= 1
                     && content.objects("processes").first?["baselineIndex"] as? Int == 0, "Persisted baseline lookup")
     }
-    _ = try cliOutput(h, ["baselines", "clear"])
-    try checkedSession(h, lookup) { r in
+    _ = try await cliOutput(h, ["baselines", "clear"])
+    try await checkedSession(h, lookup) { r in
         let content = try r.content(60), rows = try content.objects("processes")
         try require(content.objects("baselines").isEmpty && rows.first?["pid"] as? Int == daemon
                     && rows.first?["baselineIndex"] == nil, "Baseline clear")
     }
 }
 
-func smoke(_ h: Harness) throws {
-    try checkInitialSession(h)
-    try checkHistory(h)
-    try checkProcessSession(h)
+func smoke(_ h: Harness) async throws {
+    try await checkInitialSession(h)
+    try await checkHistory(h)
+    try await checkProcessSession(h)
     print("MCP smoke test passed")
 }

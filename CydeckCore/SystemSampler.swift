@@ -3,11 +3,42 @@ import Foundation
 import IOKit
 import IOKit.ps
 
+/// Samples the system metrics (no processes) for a periodic caller. It reads the slow sensors just before the
+/// caller's next tick. There is no repeating timer and no work after release.
+public actor PeriodicSampler {
+    private let sampler: SystemSampler
+    private var preparation: Task<Void, Never>?
+
+    public init(slowMetricsInterval: TimeInterval, includeImportantDiskUsage: Bool = false) {
+        sampler = SystemSampler(slowMetricsInterval: slowMetricsInterval, includeImportantDiskUsage: includeImportantDiskUsage)
+    }
+
+    deinit { preparation?.cancel() }
+
+    /// `readSlowMetrics` tells whether this sample read the disk and the battery again.
+    public func sample() -> (snapshot: Snapshot, readSlowMetrics: Bool) {
+        preparation?.cancel()
+        let reads = sampler.slowMetricReads
+        let snapshot = sampler.sample()
+        if let delay = sampler.preparationDelay {
+            preparation = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(delay))
+                await self?.prepare()
+            }
+        }
+        return (snapshot, sampler.slowMetricReads != reads)
+    }
+
+    private func prepare() {
+        if !Task.isCancelled { sampler.prepare() }
+    }
+}
+
 /// Reads system metrics. CPU, network and per-process CPU are rates, so they
 /// need two readings: the first `sample()` primes the counters and reports zero
 /// for those fields. Use `measure(interval:)` for a one-shot reading.
 ///
-/// Not thread-safe; use one instance per queue.
+/// Not safe for concurrent use: give each instance one owner, such as an actor or a single task.
 public final class SystemSampler: @unchecked Sendable {
     private static let host = mach_host_self()
     private static let timebase: (numer: UInt64, denom: UInt64) = {
@@ -44,6 +75,8 @@ public final class SystemSampler: @unchecked Sendable {
     private var slowCache: (at: UInt64, disk: Snapshot.Disk?, battery: Snapshot.Battery?)?
     /// How many times disk and battery were actually read (the rest came from the cache).
     package private(set) var slowMetricReads = 0
+    /// When a periodic owner should call `prepare()` after the last sample: just before its next tick.
+    package private(set) var preparationDelay: TimeInterval?
     /// Metrics that failed during the current `sample()`.
     private var failed: [String] = []
 
@@ -54,18 +87,21 @@ public final class SystemSampler: @unchecked Sendable {
     }
 
     /// Takes a priming reading, waits `interval`, and returns the second reading.
-    public func measure(interval: TimeInterval = 0.5, includeProcesses: Bool = false) -> Snapshot {
+    public func measure(interval: TimeInterval = 0.5, includeProcesses: Bool = false) async -> Snapshot {
         _ = sample(includeProcesses: includeProcesses)
-        Thread.sleep(forTimeInterval: interval)
+        try? await Task.sleep(for: .seconds(interval), tolerance: .milliseconds(5), clock: .suspending)
         return sample(includeProcesses: includeProcesses)
     }
+
+    /// Reads the slow hardware sensors now, so that a `sample()` that follows shortly does not have to.
+    package func prepare() { hardware.prepare() }
 
     public func sample(includeProcesses: Bool = false) -> Snapshot {
         sample { enumerate in includeProcesses ? enumerate() : nil }
     }
 
     package func sample(enumerateProcesses: (() -> [pid_t]) -> [pid_t]?) -> Snapshot {
-        let now = DispatchTime.now().uptimeNanoseconds
+        let now = Proc.nowNs()
         let elapsed = lastSampleTime.map { Double(now &- $0) / 1e9 } ?? 0
         lastSampleTime = now
 
@@ -89,8 +125,9 @@ public final class SystemSampler: @unchecked Sendable {
         // The menu's dedicated process scanner never needs hardware samples.
         if slowMetricsInterval != .greatestFiniteMagnitude {
             perCore.sample(host: Self.host, into: &cpu)
-            let cadence = slowMetricsInterval > 0 ? (elapsed > 0 ? elapsed : 2) : nil
-            let sample = hardware.sample(cadence: cadence)
+            let cadence = elapsed > 0 ? elapsed : 2
+            preparationDelay = slowMetricsInterval > 0 && (0.05...5).contains(cadence) ? cadence * 0.9 : nil
+            let sample = hardware.sample()
             disk?.readBytesPerSecond = sample.rates.read
             disk?.writeBytesPerSecond = sample.rates.write
             var readings = sample.sensors

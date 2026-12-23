@@ -52,7 +52,7 @@ import Testing
     #expect(loop.draw(at: 9, period: 4) == 0.5)
 }
 
-@Test func processGenerationInvalidatesAtLossOfLastHost() {
+@Test @MainActor func processGenerationInvalidatesAtLossOfLastHost() {
     let gate = ProcessGeneration()
     #expect(gate.ticket() == nil)
     #expect(gate.setExposed("popover", true) == .first)

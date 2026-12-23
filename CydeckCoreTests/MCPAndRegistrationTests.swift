@@ -8,92 +8,78 @@ private func tempDir() -> URL { TestTemp.dir() }
 // MARK: - In-process MCP harness
 
 /// Feeds lines to `MCPServer.run` from the test and collects responses by id.
-final class MCPHarness: @unchecked Sendable {
-    private let lock = NSCondition()
-    private var input: [String?] = []
-    private var responses: [String: [String: Any]] = [:]
-    private(set) var rawLines: [String] = []
-    let finished = DispatchSemaphore(value: 0)
-    let server: MCPServer
+final class MCPHarness: Sendable {
+    private actor Received {
+        private(set) var lines: [String] = []
+        private(set) var responses: [String: [String: Any]] = [:]
 
-    init(home: URL = tempDir()) {
-        var harness: MCPHarness?
-        server = MCPServer(history: HistoryStore(directory: home), activity: ActivityStore(directory: home),
-                           tracks: TrackManager(home: home), name: "test-agent",
-                           write: { data in harness?.received(data) })
-        harness = self
-        Thread.detachNewThread { [self] in
-            server.run(readLine: { self.nextLine() })
-            finished.signal()
+        func add(_ data: Data) {
+            lines.append(String(decoding: data, as: UTF8.self))
+            if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let id = object["id"] { responses["\(id)"] = object }
         }
     }
 
-    private func nextLine() -> String? {
-        lock.lock(); defer { lock.unlock() }
-        while input.isEmpty { lock.wait() }
-        return input.removeFirst()
+    let server: MCPServer
+    private let received = Received()
+    private let input: AsyncStream<String>.Continuation
+    private let finished = Inbox<Bool>()
+
+    init(home: URL = tempDir(), durations: DurationStore? = nil) {
+        let (lines, input) = AsyncStream<String>.makeStream()
+        self.input = input
+        server = MCPServer(history: HistoryStore(directory: home), activity: ActivityStore(directory: home),
+                           tracks: TrackManager(home: home, durations: durations), name: "test-agent",
+                           write: { [received] in await received.add($0) })
+        Task { [server, finished] in
+            var next = lines.makeAsyncIterator()
+            await server.run(readLine: { await next.next() })
+            finished.add(true)
+        }
     }
+
+    /// True when the server ends within `seconds`.
+    func ended(within seconds: TimeInterval) async -> Bool { await finished.first(within: seconds) == true }
 
     func send(_ object: [String: Any]) {
         let data = try! JSONSerialization.data(withJSONObject: object)
         sendRaw(String(decoding: data, as: UTF8.self))
     }
 
-    func sendRaw(_ line: String) {
-        lock.lock(); input.append(line); lock.broadcast(); lock.unlock()
-    }
+    func sendRaw(_ line: String) { input.yield(line) }
 
     func cancel(_ id: Int) {
         send(["jsonrpc": "2.0", "method": "notifications/cancelled", "params": ["requestId": id, "reason": "test"]])
     }
 
+    var rawLines: [String] { get async { await received.lines } }
+
     /// Every message received so far, parsed.
-    func messages() -> [[String: Any]] {
-        lock.lock(); defer { lock.unlock() }
-        return rawLines.compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+    func messages() async -> [[String: Any]] {
+        await rawLines.compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
     }
 
-    func line(_ id: Int) -> String? {
-        lock.lock(); defer { lock.unlock() }
-        return rawLines.first { (try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])?["id"] as? Int == id }
+    func line(_ id: Int) async -> String? {
+        await rawLines.first { (try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])?["id"] as? Int == id }
     }
 
-    func close() {
-        lock.lock(); input.append(nil); lock.broadcast(); lock.unlock()
-    }
+    func close() { input.finish() }
 
-    private func received(_ data: Data) {
-        let line = String(decoding: data, as: UTF8.self)
-        let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        lock.lock()
-        rawLines.append(line)
-        if let object, let id = object["id"] { responses["\(id)"] = object }
-        lock.broadcast()
-        lock.unlock()
-    }
-
-    func response(_ id: Int, timeout: TimeInterval = 30) -> [String: Any]? {
+    func response(_ id: Int, timeout: TimeInterval = 30) async -> [String: Any]? {
         let end = Date().addingTimeInterval(timeout)
-        lock.lock(); defer { lock.unlock() }
-        while responses["\(id)"] == nil {
-            if !lock.wait(until: end) { break }
-        }
-        return responses["\(id)"]
+        while Date() < end, await !hasResponse(id) { try? await Task.sleep(for: .milliseconds(2)) }
+        return await received.responses["\(id)"]
     }
 
-    func hasResponse(_ id: Int) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        return responses["\(id)"] != nil
-    }
+    func hasResponse(_ id: Int) async -> Bool { await received.responses["\(id)"] != nil }
 
     func call(_ id: Int, _ tool: String, _ args: [String: Any] = [:]) {
         send(["jsonrpc": "2.0", "id": id, "method": "tools/call", "params": ["name": tool, "arguments": args]])
     }
 
-    func initialize(client: String = "test") {
+    func initialize(client: String = "test") async {
         send(["jsonrpc": "2.0", "id": 0, "method": "initialize",
               "params": ["protocolVersion": "2025-06-18", "clientInfo": ["name": client]]])
-        _ = response(0)
+        _ = await response(0)
     }
 }
 
@@ -102,98 +88,98 @@ private func structured(_ r: [String: Any]?) -> [String: Any]? {
 }
 
 @Suite(.serialized) struct MCPServerTests {
-    @Test func listsAllToolsAndAnswersCompactly() throws {
+    @Test func listsAllToolsAndAnswersCompactly() async throws {
         let h = MCPHarness()
-        h.initialize()
+        await h.initialize()
         h.send(["jsonrpc": "2.0", "id": 1, "method": "tools/list"])
-        let tools = try #require((h.response(1)?["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+        let tools = try #require((await h.response(1)?["result"] as? [String: Any])?["tools"] as? [[String: Any]])
         #expect(tools.map { $0["name"] as? String } == ["get_system_stats", "get_top_processes", "get_stats_history", "diagnose_system",
                                                       "find_processes", "track_processes", "wait_for", "get_environment", "get_process_tree", "get_simulator_usage", "get_developer_storage", "get_agent_sessions", "get_orphan_processes", "get_external_devices"])
         h.call(2, "find_processes", ["name": "*", "match": "glob", "limit": 15])
-        let found = try #require(h.response(2))
+        let found = try #require(await h.response(2))
         #expect((structured(found)?["processes"] as? [Any])?.count == 15)
-        let line = h.rawLines.first { $0.contains("\"id\":2") } ?? ""
+        let line = await h.rawLines.first { $0.contains("\"id\":2") } ?? ""
         #expect(line.utf8.count <= 4096, "find_processes response is \(line.utf8.count) bytes")
         #expect(!line.contains("00000000001"), "doubles are written in shortest form")
         h.call(3, "find_processes", ["pid": 1, "name": "x"])
-        #expect((h.response(3)?["result"] as? [String: Any])?["isError"] as? Bool == true)
+        #expect((await h.response(3)?["result"] as? [String: Any])?["isError"] as? Bool == true)
         h.call(4, "get_stats_history", ["minutes": 5, "maxPoints": 0])
-        #expect((h.response(4)?["result"] as? [String: Any])?["isError"] as? Bool == false)
+        #expect((await h.response(4)?["result"] as? [String: Any])?["isError"] as? Bool == false)
         h.call(5, "diagnose_system", ["purpose": "heavy_work"])
-        let d = try #require(structured(h.response(5)))
+        let d = try #require(structured(await h.response(5)))
         #expect(["issue_detected", "no_clear_issue", "insufficient_data"].contains(d["status"] as? String ?? ""))
         #expect(["ready", "caution", "unknown"].contains(d["readiness"] as? String ?? ""))
         h.call(6, "get_environment", ["includeToolchain": false])
-        #expect(structured(h.response(6))?["logicalCores"] != nil)
+        #expect(structured(await h.response(6))?["logicalCores"] != nil)
         h.close()
-        #expect(h.finished.wait(timeout: .now() + 5) == .success)
+        #expect(await h.ended(within: 5))
     }
 
-    @Test func pingAndCancelDuringWait() throws {
+    @Test func pingAndCancelDuringWait() async throws {
         let child = try Child("/bin/sleep", ["30"])
         defer { child.kill() }
         let h = MCPHarness()
-        h.initialize()
+        await h.initialize()
         h.call(10, "wait_for", ["condition": "process_exit", "pid": Int(child.pid), "timeoutSeconds": 20])
         h.send(["jsonrpc": "2.0", "id": 11, "method": "ping"])
-        #expect(h.response(11, timeout: 20) != nil, "ping is answered while wait_for is pending")
-        #expect(!h.hasResponse(10))
+        #expect(await h.response(11, timeout: 20) != nil, "ping is answered while wait_for is pending")
+        #expect(await !h.hasResponse(10))
         h.send(["jsonrpc": "2.0", "method": "notifications/cancelled", "params": ["requestId": 10, "reason": "test"]])
         // Other calls still work after the cancellation.
         h.call(12, "find_processes", ["pid": Int(child.pid)])
-        #expect(h.response(12) != nil)
+        #expect(await h.response(12) != nil)
         child.kill()
         // The exit is seen within 250 ms; a later call proves time passed on the server's side too.
-        usleep(1_500_000)
+        try await Task.sleep(for: .milliseconds(1_500))
         h.call(14, "find_processes", ["pid": 1])
-        #expect(h.response(14, timeout: 30) != nil)
-        #expect(!h.hasResponse(10), "a cancelled wait sends no response, even after its condition is met")
+        #expect(await h.response(14, timeout: 30) != nil)
+        #expect(await !h.hasResponse(10), "a cancelled wait sends no response, even after its condition is met")
 
         // A wait that completes normally answers with state met.
         let short = try Child("/bin/sleep", ["1"])
         h.call(13, "wait_for", ["condition": "process_exit", "pid": Int(short.pid), "timeoutSeconds": 10])
-        let met = try #require(structured(h.response(13, timeout: 30)))
+        let met = try #require(structured(await h.response(13, timeout: 30)))
         #expect(met["state"] as? String == "met")
         h.close()
-        #expect(h.finished.wait(timeout: .now() + 5) == .success)
+        #expect(await h.ended(within: 5))
     }
 
-    @Test func eofWhileWaitPendingEndsPromptly() throws {
+    @Test func eofWhileWaitPendingEndsPromptly() async throws {
         let child = try Child("/bin/sleep", ["30"])
         defer { child.kill() }
         let h = MCPHarness()
-        h.initialize()
+        await h.initialize()
         h.call(20, "wait_for", ["condition": "process_exit", "pid": Int(child.pid), "timeoutSeconds": 50])
         h.call(21, "track_processes", ["action": "start", "pid": Int(child.pid), "durationSeconds": 60])
-        let started = try #require(structured(h.response(21)))
+        let started = try #require(structured(await h.response(21)))
         let id = try #require(started["trackId"] as? String)
-        usleep(300_000)
+        try await Task.sleep(for: .milliseconds(300))
         let begin = Date()
         h.close()
-        #expect(h.finished.wait(timeout: .now() + 30) == .success)
+        #expect(await h.ended(within: 30))
         // Ending doesn't wait for the 50 s wait_for.
         #expect(Date().timeIntervalSince(begin) < 30)
-        #expect(!h.hasResponse(20))
+        #expect(await !h.hasResponse(20))
         #expect(TrackManager.load(id, home: h.server.tracksHome)?.endReason == "session_ended")
     }
 
-    @Test func waitForValidationAndBatch() throws {
+    @Test func waitForValidationAndBatch() async throws {
         let h = MCPHarness()
-        h.initialize()
+        await h.initialize()
         h.call(30, "wait_for", ["condition": "nope"])
-        #expect((h.response(30)?["result"] as? [String: Any])?["isError"] as? Bool == true)
+        #expect((await h.response(30)?["result"] as? [String: Any])?["isError"] as? Bool == true)
         h.call(31, "wait_for", ["condition": "cpu_idle", "timeoutSeconds": 99])
-        #expect((h.response(31)?["result"] as? [String: Any])?["isError"] as? Bool == true)
+        #expect((await h.response(31)?["result"] as? [String: Any])?["isError"] as? Bool == true)
         h.call(32, "track_processes", ["action": "status", "trackId": "trk-missing"])
-        #expect((h.response(32)?["result"] as? [String: Any])?["isError"] as? Bool == true)
+        #expect((await h.response(32)?["result"] as? [String: Any])?["isError"] as? Bool == true)
         h.close()
-        _ = h.finished.wait(timeout: .now() + 5)
+        _ = await h.ended(within: 5)
     }
 
     /// Review MEDIUM 14: malformed envelopes were accepted, scalars got -32700, `[]` got nothing.
-    @Test func rejectsMalformedEnvelopesAndBatches() throws {
+    @Test func rejectsMalformedEnvelopesAndBatches() async throws {
         let h = MCPHarness()
-        h.initialize()
+        await h.initialize()
         let bad = [
             #"{"jsonrpc":"1.0","id":101,"method":"ping"}"#,
             #"{"jsonrpc":"2.0","id":true,"method":"ping"}"#,
@@ -210,10 +196,10 @@ private func structured(_ r: [String: Any]?) -> [String: Any]? {
         h.sendRaw("not json")
         h.send(["jsonrpc": "2.0", "id": 110, "method": "ping"])
         h.call(111, "no_such_tool")
-        #expect(h.response(110) != nil)
-        let unknown = try #require(h.response(111))
+        #expect(await h.response(110) != nil)
+        let unknown = try #require(await h.response(111))
         #expect((unknown["error"] as? [String: Any])?["code"] as? Int == -32602, "unknown tool is a JSON-RPC error")
-        let msgs = h.messages()
+        let msgs = await h.messages()
         let invalid = msgs.filter { ($0["error"] as? [String: Any])?["code"] as? Int == -32600 }
         #expect(invalid.count == bad.count, "every malformed message gets exactly one Invalid Request: \(msgs)")
         #expect(msgs.filter { ($0["error"] as? [String: Any])?["code"] as? Int == -32700 }.count == 1)
@@ -221,67 +207,69 @@ private func structured(_ r: [String: Any]?) -> [String: Any]? {
         // Ids that are themselves valid are echoed.
         #expect(invalid.contains { $0["id"] as? Int == 101 } && invalid.contains { $0["id"] as? Int == 108 })
         h.close()
-        _ = h.finished.wait(timeout: .now() + 30)
+        _ = await h.ended(within: 30)
     }
 
     /// Calls already queued when stdin closes still get their responses (only waits are dropped).
-    @Test func eofAnswersQueuedCalls() throws {
+    @Test func eofAnswersQueuedCalls() async throws {
         let h = MCPHarness()
         h.send(["jsonrpc": "2.0", "id": 170, "method": "initialize",
                 "params": ["protocolVersion": "2025-06-18", "clientInfo": ["name": "eof"]]])
         h.call(171, "get_environment", ["includeToolchain": false])
         h.close()
-        #expect(h.finished.wait(timeout: .now() + 60) == .success)
-        #expect(h.hasResponse(170) && h.hasResponse(171))
+        #expect(await h.ended(within: 60))
+        #expect(await h.hasResponse(170))
+        #expect(await h.hasResponse(171))
     }
 
     /// Review MEDIUM 14: cancelling get_system_stats still produced its response.
-    @Test func cancellationSuppressesAnyPendingResponse() throws {
+    @Test func cancellationSuppressesAnyPendingResponse() async throws {
         let h = MCPHarness()
-        h.initialize()
+        await h.initialize()
         // Two slow calls keep the work queue busy, so 122 is still queued when its cancellation arrives.
         h.call(120, "diagnose_system")
         h.call(121, "diagnose_system")
         h.call(122, "get_system_stats")
         h.cancel(122)
         h.call(123, "get_environment", ["includeToolchain": false])
-        #expect(h.response(123, timeout: 120) != nil)
-        #expect(h.response(120) != nil && h.response(121) != nil)
-        #expect(!h.hasResponse(122))
+        #expect(await h.response(123, timeout: 120) != nil)
+        #expect(await h.response(120) != nil)
+        #expect(await h.response(121) != nil)
+        #expect(await !h.hasResponse(122))
         h.close()
-        _ = h.finished.wait(timeout: .now() + 30)
+        _ = await h.ended(within: 30)
     }
 
     /// Review MEDIUM 13: the wait table had no admission limit.
-    @Test func pendingWaitsAreLimited() throws {
+    @Test func pendingWaitsAreLimited() async throws {
         let child = try Child("/bin/sleep", ["60"])
         defer { child.kill() }
         let h = MCPHarness()
-        h.initialize()
+        await h.initialize()
         for i in 0..<MCPServer.maxPendingWaits {
             h.call(130 + i, "wait_for", ["condition": "process_exit", "pid": Int(child.pid), "timeoutSeconds": 50])
         }
         h.call(140, "wait_for", ["condition": "process_exit", "pid": Int(child.pid), "timeoutSeconds": 50])
-        let refused = try #require(h.response(140))
+        let refused = try #require(await h.response(140))
         #expect((refused["error"] as? [String: Any])?["code"] as? Int == -32000)
         // Duplicate ids of pending requests are refused too.
         h.call(130, "wait_for", ["condition": "process_exit", "pid": Int(child.pid), "timeoutSeconds": 50])
-        #expect(h.response(130).map { ($0["error"] as? [String: Any])?["code"] as? Int } == -32600)
+        #expect(await h.response(130).map { ($0["error"] as? [String: Any])?["code"] as? Int } == -32600)
         for i in 0..<MCPServer.maxPendingWaits { h.cancel(130 + i) }
         h.call(141, "wait_for", ["condition": "process_exit", "pid": Int(child.pid), "timeoutSeconds": 1])
-        #expect(structured(h.response(141, timeout: 60))?["state"] as? String == "timed_out", "slots free again after cancelling")
+        #expect(structured(await h.response(141, timeout: 60))?["state"] as? String == "timed_out", "slots free again after cancelling")
         h.close()
-        _ = h.finished.wait(timeout: .now() + 30)
+        _ = await h.ended(within: 30)
     }
 
     /// Review MEDIUM 11: a persisted report with a long path and ten 160-char frames gave a 9.5 KB line.
-    @Test func persistedTrackStatusStaysUnder4KiB() throws {
+    @Test func persistedTrackStatusStaysUnder4KiB() async throws {
         let home = tempDir()
         let child = try Child("/bin/sleep", ["30"])
         defer { child.kill() }
         let m = TrackManager(home: home)
-        let started = try m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 60))
-        var r = try m.stop(started.trackId)
+        let started = try await m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 60))
+        var r = try await m.stop(started.trackId)
         let longPath = "/" + String(repeating: "a-rather-long-directory-name/", count: 30) + "tool"
         r.members[0].path = longPath
         r.members[0].name = String(repeating: "n", count: 300)
@@ -299,10 +287,10 @@ private func structured(_ r: [String: Any]?) -> [String: Any]? {
         TrackManager.save(r, home: home)
 
         let h = MCPHarness(home: home)
-        h.initialize()
+        await h.initialize()
         h.call(150, "track_processes", ["action": "status", "trackId": started.trackId])
-        let s = try #require(structured(h.response(150)))
-        let line = try #require(h.line(150))
+        let s = try #require(structured(await h.response(150)))
+        let line = try #require(await h.line(150))
         #expect(line.utf8.count <= MCPServer.maxResponseBytes, "status line is \(line.utf8.count) bytes")
         #expect(s["trackId"] as? String == started.trackId)
         #expect(s["state"] as? String == "stopped")
@@ -315,29 +303,29 @@ private func structured(_ r: [String: Any]?) -> [String: Any]? {
             #expect(shown + (sp["threadsOmitted"] as? Int ?? 0) >= 25, "trimmed threads are counted: \(sp)")
         }
         h.close()
-        _ = h.finished.wait(timeout: .now() + 30)
+        _ = await h.ended(within: 30)
     }
 
     /// Review LOW 16 and MEDIUM 13: cross-session stop is an explicit error; client names are capped.
-    @Test func stopOfAnotherSessionsTrackIsAnErrorAndNamesAreCapped() throws {
+    @Test func stopOfAnotherSessionsTrackIsAnErrorAndNamesAreCapped() async throws {
         let home = tempDir()
         let child = try Child("/bin/sleep", ["30"])
         defer { child.kill() }
         let other = TrackManager(home: home)
-        let started = try other.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 60))
+        let started = try await other.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 60))
         let h = MCPHarness(home: home)
-        h.initialize(client: String(repeating: "client\u{7}", count: 2000))
+        await h.initialize(client: String(repeating: "client\u{7}", count: 2000))
         h.call(160, "track_processes", ["action": "stop", "trackId": started.trackId])
-        let r = try #require(h.response(160)?["result"] as? [String: Any])
+        let r = try #require(await h.response(160)?["result"] as? [String: Any])
         #expect(r["isError"] as? Bool == true)
         let text = ((r["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
         #expect(text.contains("another session"), "\(text)")
-        #expect(other.status(started.trackId)?.state == "running", "the other session's track keeps running")
+        #expect(await other.status(started.trackId)?.state == "running", "the other session's track keeps running")
         let presence = try #require(ActivityStore(directory: home).connectedAgents().first)
         #expect((presence.client ?? "").count <= 64 && !(presence.client ?? "").contains("\u{7}"))
-        other.stopAll(reason: "test")
+        await other.stopAll(reason: "test")
         h.close()
-        _ = h.finished.wait(timeout: .now() + 30)
+        _ = await h.ended(within: 30)
     }
 
     @Test func jsonWriterEscapesAndShortensNumbers() {
@@ -483,20 +471,20 @@ private func entry(_ url: URL) throws -> [String: Any]? {
 }
 
 @Suite struct RegistrationTests {
-    @Test func installStatusReinstallUninstallForEveryAgent() throws {
+    @Test func installStatusReinstallUninstallForEveryAgent() async throws {
         let f = try FakeAgents()
         let r = AgentRegistrar(binaryPath: "/Apps/Cydeck.app/Contents/MacOS/cydeck", environment: f.environment())
         for t in AgentTarget.allCases {
-            #expect(r.status(t).state == .notInstalled, "\(t)")
-            let first = r.install(t)
+            #expect(await r.status(t).state == .notInstalled, "\(t)")
+            let first = await r.install(t)
             #expect(first.ok && first.action == "registered", "\(t): \(first.message)")
-            #expect(r.status(t).state == .installed, "\(t)")
-            let again = r.install(t)
+            #expect(await r.status(t).state == .installed, "\(t)")
+            let again = await r.install(t)
             #expect(again.ok && again.action == "already_registered", "\(t)")
-            let removed = r.uninstall(t)
+            let removed = await r.uninstall(t)
             #expect(removed.ok && removed.action == "removed", "\(t): \(removed.message)")
-            #expect(r.status(t).state == .notInstalled, "\(t)")
-            let noop = r.uninstall(t)
+            #expect(await r.status(t).state == .notInstalled, "\(t)")
+            let noop = await r.uninstall(t)
             #expect(noop.ok && noop.action == "not_registered")
         }
         // One add and one remove per CLI agent: the second install didn't duplicate.
@@ -509,22 +497,23 @@ private func entry(_ url: URL) throws -> [String: Any]? {
         #expect(calls.contains("codex mcp add cydeck --env CYDECK_MANAGED=1 -- /Apps/Cydeck.app/Contents/MacOS/cydeck mcp"))
         #expect(calls.contains("codex mcp get cydeck --json"), "codex status comes from the codex CLI")
         // The JSON agents got the marker too.
-        let desktop = try #require(try { () throws -> [String: Any]? in
-            try f.writeDesktop("{}"); _ = r.install(.claudeDesktop); return try entry(f.desktopConfig) }())
+        try f.writeDesktop("{}")
+        _ = await r.install(.claudeDesktop)
+        let desktop = try #require(try entry(f.desktopConfig))
         #expect((desktop["env"] as? [String: String]) == ["CYDECK_MANAGED": "1"])
     }
 
-    @Test func movedBinaryNeedsPathUpdateAndReconnectFixesIt() throws {
+    @Test func movedBinaryNeedsPathUpdateAndReconnectFixesIt() async throws {
         let f = try FakeAgents()
         let old = AgentRegistrar(binaryPath: "/old/place/cydeck", environment: f.environment())
         let new = AgentRegistrar(binaryPath: "/new/place/cydeck", environment: f.environment())
         for t in AgentTarget.allCases {
-            #expect(old.install(t).ok)
-            #expect(new.status(t).state == .pathUpdateNeeded(registered: "/old/place/cydeck"), "\(t)")
-            let o = new.install(t)
+            #expect(await old.install(t).ok)
+            #expect(await new.status(t).state == .pathUpdateNeeded(registered: "/old/place/cydeck"), "\(t)")
+            let o = await new.install(t)
             #expect(o.ok && o.action == "updated", "\(t): \(o.message)")
-            #expect(new.status(t).state == .installed)
-            #expect(old.status(t).state == .pathUpdateNeeded(registered: "/new/place/cydeck"))
+            #expect(await new.status(t).state == .installed)
+            #expect(await old.status(t).state == .pathUpdateNeeded(registered: "/new/place/cydeck"))
         }
         // Codex updates with one overwriting add; Claude needs remove + add.
         #expect(!f.calls().contains("codex mcp remove cydeck"))
@@ -556,18 +545,18 @@ private func entry(_ url: URL) throws -> [String: Any]? {
     }
 
     /// Review HIGH 2: `/third/party/cydeck mcp` with custom env was treated as ours and replaced.
-    @Test func foreignCydeckBinaryIsNotReplacedWithoutConfirmation() throws {
+    @Test func foreignCydeckBinaryIsNotReplacedWithoutConfirmation() async throws {
         let f = try FakeAgents()
         let foreign = #"{"mcpServers":{"cydeck":{"args":["mcp"],"command":"/third/party/cydeck","env":{"TOKEN":"secret"}},"keep":{"command":"x"}},"theme":"dark"}"#
         try f.writeDesktop(foreign)
         try foreign.write(to: f.claudeConfig, atomically: true, encoding: .utf8)
         let r = AgentRegistrar(binaryPath: "/x/cydeck", environment: f.environment())
         for t in [AgentTarget.claudeDesktop, .claudeCode] {
-            guard case .nameConflict(let what) = r.status(t).state else { Issue.record("\(t) not a conflict"); continue }
+            guard case .nameConflict(let what) = await r.status(t).state else { Issue.record("\(t) not a conflict"); continue }
             #expect(what.contains("/third/party/cydeck"))
-            let o = r.install(t)
+            let o = await r.install(t)
             #expect(!o.ok && o.message.contains("--replace"), "\(t): \(o.message)")
-            #expect(!r.uninstall(t).ok)
+            #expect(await !r.uninstall(t).ok)
         }
         #expect(try String(contentsOf: f.desktopConfig, encoding: .utf8) == foreign)
         #expect(try String(contentsOf: f.claudeConfig, encoding: .utf8) == foreign)
@@ -575,26 +564,26 @@ private func entry(_ url: URL) throws -> [String: Any]? {
         #expect(f.backups(.claudeDesktop).isEmpty, "nothing changed, no backup")
 
         // A replace naming another entry is refused; naming this entry's fingerprint replaces it and keeps a backup.
-        let stale = r.install(.claudeDesktop, replacing: "000000000000")
+        let stale = await r.install(.claudeDesktop, replacing: "000000000000")
         #expect(!stale.ok && stale.message.contains("not the one confirmed"), "\(stale.message)")
-        let shown = try #require(r.status(.claudeDesktop).entryFingerprint)
-        #expect(r.install(.claudeDesktop).message.contains("--replace \(shown)"), "the refusal names the fingerprint")
-        let replaced = r.install(.claudeDesktop, replacing: shown)
+        let shown = try #require(await r.status(.claudeDesktop).entryFingerprint)
+        #expect(await r.install(.claudeDesktop).message.contains("--replace \(shown)"), "the refusal names the fingerprint")
+        let replaced = await r.install(.claudeDesktop, replacing: shown)
         #expect(replaced.ok && replaced.action == "replaced", "\(replaced.message)")
-        #expect(r.status(.claudeDesktop).state == .installed)
+        #expect(await r.status(.claudeDesktop).state == .installed)
         let backup = try #require(replaced.backup)
         #expect(try String(contentsOf: URL(fileURLWithPath: backup), encoding: .utf8) == foreign, "backup is the original exactly")
         #expect((try json(f.desktopConfig)["theme"]) as? String == "dark")
         #expect(((try json(f.desktopConfig)["mcpServers"] as? [String: Any])?["keep"]) != nil)
         // Claude Code through its CLI: replace is remove + add, and the file was backed up first.
-        let cc = r.install(.claudeCode, replacing: r.status(.claudeCode).entryFingerprint)
+        let cc = await r.install(.claudeCode, replacing: await r.status(.claudeCode).entryFingerprint)
         #expect(cc.ok && cc.action == "replaced", "\(cc.message)")
         #expect(try String(contentsOf: URL(fileURLWithPath: try #require(cc.backup)), encoding: .utf8) == foreign)
     }
 
     /// Review HIGH 1 (both rounds): backups must never delete or overwrite anything of the user's. They
     /// live only in Cydeck's own folder; nothing next to the config is created, pruned or touched.
-    @Test func backupsLiveOnlyInCydeckStorage() throws {
+    @Test func backupsLiveOnlyInCydeckStorage() async throws {
         let f = try FakeAgents()
         let original = #"{"mcpServers":{}}"#
         try f.writeDesktop(original)
@@ -619,7 +608,7 @@ private func entry(_ url: URL) throws -> [String: Any]? {
         try "keep".write(to: notOurs, atomically: true, encoding: .utf8)
 
         let r = AgentRegistrar(binaryPath: "/x/cydeck", environment: f.environment())
-        let installed = r.install(.claudeDesktop)
+        let installed = await r.install(.claudeDesktop)
         #expect(installed.ok, "\(installed.message)")
         let backup = try #require(installed.backup.map { URL(fileURLWithPath: $0) })
         #expect(backup.deletingLastPathComponent().path == store.path, "backup is in Cydeck storage: \(backup.path)")
@@ -633,10 +622,10 @@ private func entry(_ url: URL) throws -> [String: Any]? {
 
         // Retention: the newest five of our backups remain; the newest is always kept; other files stay.
         for _ in 0..<6 {
-            let u = r.uninstall(.claudeDesktop)
+            let u = await r.uninstall(.claudeDesktop)
             #expect(u.ok)
             #expect(fm.fileExists(atPath: try #require(u.backup)), "the backup just made is never pruned")
-            let i = r.install(.claudeDesktop)
+            let i = await r.install(.claudeDesktop)
             #expect(i.ok)
             #expect(fm.fileExists(atPath: try #require(i.backup)))
         }
@@ -647,32 +636,32 @@ private func entry(_ url: URL) throws -> [String: Any]? {
     }
 
     /// Review HIGH 3: `[mcp_servers . 'cydeck']` hid a foreign server from the local TOML parser.
-    @Test func codexStatusComesFromCodexAndFailuresAreNotNotInstalled() throws {
+    @Test func codexStatusComesFromCodexAndFailuresAreNotNotInstalled() async throws {
         let f = try FakeAgents()
         try "[mcp_servers . 'cydeck']\ncommand = \"/third/cydeck\"\nargs = [\"mcp\"]\n".write(to: f.codexConfig, atomically: true, encoding: .utf8)
         // What the real Codex CLI reports for that file.
         let reported = #"{"name":"cydeck","enabled":true,"disabled_reason":null,"transport":{"type":"stdio","command":"/third/cydeck","args":["mcp"],"env":null,"env_vars":[],"cwd":null},"enabled_tools":null,"disabled_tools":null,"startup_timeout_sec":null,"tool_timeout_sec":null}"#
         try reported.write(to: f.codexJSON, atomically: true, encoding: .utf8)
         let r = AgentRegistrar(binaryPath: "/x/cydeck", environment: f.environment())
-        guard case .nameConflict(let what) = r.status(.codex).state else { Issue.record("expected a conflict: \(r.status(.codex).state)"); return }
+        guard case .nameConflict(let what) = await r.status(.codex).state else { Issue.record("expected a conflict: \(await r.status(.codex).state)"); return }
         #expect(what.contains("/third/cydeck"))
-        #expect(!r.install(.codex).ok)
+        #expect(await !r.install(.codex).ok)
         #expect(!f.calls().contains { $0.hasPrefix("codex mcp add") })
         #expect(try String(contentsOf: f.codexJSON, encoding: .utf8) == reported)
 
         // A lookup that fails for another reason is check_failed, and nothing is written.
         try FileManager.default.removeItem(at: f.codexJSON)
         let broken = AgentRegistrar(binaryPath: "/x/cydeck", environment: f.environment(["FAKE_FAIL_CODEX_GET": "1"]))
-        guard case .checkFailed(let why) = broken.status(.codex).state else { Issue.record("expected check_failed"); return }
+        guard case .checkFailed(let why) = await broken.status(.codex).state else { Issue.record("expected check_failed"); return }
         #expect(why.contains("failed to load"))
-        #expect(!broken.install(.codex).ok)
+        #expect(await !broken.install(.codex).ok)
         #expect(!f.calls().contains { $0.hasPrefix("codex mcp add") })
         // Codex saying "not found" while config.toml still defines the entry is not "not installed".
-        guard case .checkFailed(let doubt) = r.status(.codex).state else { Issue.record("expected check_failed"); return }
+        guard case .checkFailed(let doubt) = await r.status(.codex).state else { Issue.record("expected check_failed"); return }
         #expect(doubt.contains("defines one"))
         // Not found, with nothing in the file, is the one case that means "not installed".
         try "model = \"x\"\n".write(to: f.codexConfig, atomically: true, encoding: .utf8)
-        #expect(r.status(.codex).state == .notInstalled)
+        #expect(await r.status(.codex).state == .notInstalled)
 
         // Real Codex output for an entry it parsed (the user's own registration shape) is recognised.
         let mine = RegistrationEntry.fromCodexJSON(try JSONSerialization.jsonObject(with: Data(reported.replacingOccurrences(of: "/third/cydeck", with: "/x/cydeck").utf8)))
@@ -680,7 +669,7 @@ private func entry(_ url: URL) throws -> [String: Any]? {
     }
 
     /// Review HIGH 3, against the real Codex CLI when it is installed (isolated CODEX_HOME).
-    @Test func realCodexReadsUnusualTOMLSpelling() throws {
+    @Test func realCodexReadsUnusualTOMLSpelling() async throws {
         let env = RegistrationEnvironment.current()
         guard let codex = env.findCLI("codex") else { return }
         let f = try FakeAgents(clis: [])
@@ -690,20 +679,20 @@ private func entry(_ url: URL) throws -> [String: Any]? {
         var e = f.environment()
         e.cliSearchPaths = [f.bin.path] + env.cliSearchPaths
         let r = AgentRegistrar(binaryPath: "/x/cydeck", environment: e)
-        let state = r.status(.codex).state
+        let state = await r.status(.codex).state
         guard case .nameConflict = state else { Issue.record("real codex: expected name_conflict, got \(state)"); return }
-        #expect(!r.install(.codex).ok)
+        #expect(await !r.install(.codex).ok)
         #expect(try Data(contentsOf: f.codexConfig) == before)
     }
 
     /// Review HIGH 4a: a foreign entry written after the status check must not be overwritten.
-    @Test func entryAppearingAfterTheCheckIsNotOverwritten() throws {
+    @Test func entryAppearingAfterTheCheckIsNotOverwritten() async throws {
         let f = try FakeAgents()
         try f.writeDesktop("{}")
         let r = AgentRegistrar(binaryPath: "/x/cydeck", environment: f.environment())
         let foreign = #"{"mcpServers":{"cydeck":{"command":"/other/cydeck","args":["mcp"]}}}"#
         r.afterInspect = { t in if t == .claudeDesktop { try? foreign.write(to: f.desktopConfig, atomically: true, encoding: .utf8) } }
-        let o = r.install(.claudeDesktop)
+        let o = await r.install(.claudeDesktop)
         #expect(!o.ok, "\(o.message)")
         #expect(try String(contentsOf: f.desktopConfig, encoding: .utf8) == foreign)
 
@@ -711,22 +700,20 @@ private func entry(_ url: URL) throws -> [String: Any]? {
         r.afterInspect = { t in
             if t == .claudeCode { try? #"{"mcpServers":{"cydeck":{"command":"/other/cydeck","args":["mcp"]}}}"#.write(to: f.claudeConfig, atomically: true, encoding: .utf8) }
         }
-        let c = r.install(.claudeCode)
+        let c = await r.install(.claudeCode)
         #expect(!c.ok && c.message.contains("changed"), "\(c.message)")
         #expect(!f.calls().contains { $0.hasPrefix("claude mcp add") })
     }
 
     /// Review HIGH 4b: a write landing between the last check and the rename is detected and kept.
-    @Test func concurrentWriteDuringCommitWins() throws {
+    @Test func concurrentWriteDuringCommitWins() async throws {
         let f = try FakeAgents()
         try f.writeDesktop(#"{"mcpServers":{}}"#)
         let r = AgentRegistrar(binaryPath: "/x/cydeck", environment: f.environment())
         let theirs = #"{"mcpServers":{"theirs":{"command":"/t"}}}"#
-        let mine = f.desktopConfig.path
-        JSONConfigEditor.beforeCommit(mine) { url in try? theirs.write(to: url, atomically: true, encoding: .utf8) }
-        defer { JSONConfigEditor.beforeCommit(mine, nil) }
-        let o = r.install(.claudeDesktop)
-        JSONConfigEditor.beforeCommit(mine, nil)
+        r.beforeCommit = { url in try? theirs.write(to: url, atomically: true, encoding: .utf8) }
+        let o = await r.install(.claudeDesktop)
+        r.beforeCommit = nil
         #expect(!o.ok && o.message.contains("changed"), "\(o.message)")
         #expect(try String(contentsOf: f.desktopConfig, encoding: .utf8) == theirs, "the other writer's file is kept")
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: f.desktopConfig.deletingLastPathComponent().path)
@@ -734,59 +721,59 @@ private func entry(_ url: URL) throws -> [String: Any]? {
         #expect(leftovers.isEmpty, "\(leftovers)")
         #expect(f.backups(.claudeDesktop).isEmpty, "the aborted edit's backup is removed")
         // The next attempt works on the new document.
-        #expect(r.install(.claudeDesktop).ok)
+        #expect(await r.install(.claudeDesktop).ok)
         #expect(((try json(f.desktopConfig)["mcpServers"] as? [String: Any])?["theirs"]) != nil)
     }
 
     /// Review HIGH 4c: remove succeeded, add failed — the old registration must come back.
-    @Test func failedAddRestoresThePreviousEntry() throws {
+    @Test func failedAddRestoresThePreviousEntry() async throws {
         let f = try FakeAgents()
         let old = AgentRegistrar(binaryPath: "/old/cydeck", environment: f.environment())
-        #expect(old.install(.claudeCode).ok)
-        #expect(old.install(.codex).ok)
+        #expect(await old.install(.claudeCode).ok)
+        #expect(await old.install(.codex).ok)
         let before = try entry(f.claudeConfig)
         let new = AgentRegistrar(binaryPath: "/new/cydeck", environment: f.environment(["FAKE_FAIL_CLAUDE_ADD": "1", "FAKE_FAIL_CODEX_ADD": "1"]))
-        let o = new.install(.claudeCode)
+        let o = await new.install(.claudeCode)
         #expect(!o.ok)
         #expect(o.message.contains("restored"), "\(o.message)")
         #expect(NSDictionary(dictionary: try #require(try entry(f.claudeConfig))).isEqual(to: try #require(before)))
-        #expect(new.status(.claudeCode).state == .pathUpdateNeeded(registered: "/old/cydeck"))
+        #expect(await new.status(.claudeCode).state == .pathUpdateNeeded(registered: "/old/cydeck"))
         #expect(f.calls().contains { $0.hasPrefix("claude mcp add-json --scope user cydeck") })
         #expect(o.backup != nil)
         // Codex overwrites in one step: a failed add leaves the old entry as it was.
-        let c = new.install(.codex)
+        let c = await new.install(.codex)
         #expect(!c.ok && c.message.contains("unchanged"), "\(c.message)")
-        #expect(new.status(.codex).state == .pathUpdateNeeded(registered: "/old/cydeck"))
+        #expect(await new.status(.codex).state == .pathUpdateNeeded(registered: "/old/cydeck"))
     }
 
-    @Test func corruptJSONIsRefusedAndKept() throws {
+    @Test func corruptJSONIsRefusedAndKept() async throws {
         let f = try FakeAgents()
         let broken = "{ \"mcpServers\": { oops"
         try FileManager.default.createDirectory(at: f.cursorConfig.deletingLastPathComponent(), withIntermediateDirectories: true)
         try broken.write(to: f.cursorConfig, atomically: true, encoding: .utf8)
         let r = AgentRegistrar(binaryPath: "/x/cydeck", environment: f.environment())
-        guard case .checkFailed = r.status(.cursor).state else { Issue.record("expected check failed"); return }
-        let o = r.install(.cursor)
+        guard case .checkFailed = await r.status(.cursor).state else { Issue.record("expected check failed"); return }
+        let o = await r.install(.cursor)
         #expect(!o.ok)
         #expect(try String(contentsOf: f.cursorConfig, encoding: .utf8) == broken)
         // mcpServers of the wrong type is refused too.
         try #"{"mcpServers":[1,2]}"#.write(to: f.cursorConfig, atomically: true, encoding: .utf8)
-        #expect(!r.install(.cursor).ok)
+        #expect(await !r.install(.cursor).ok)
         #expect(try String(contentsOf: f.cursorConfig, encoding: .utf8) == #"{"mcpServers":[1,2]}"#)
         // Claude Code's file unreadable → check_failed, never "not installed".
         try "{ nope".write(to: f.claudeConfig, atomically: true, encoding: .utf8)
-        guard case .checkFailed = r.status(.claudeCode).state else { Issue.record("claude: expected check failed"); return }
-        #expect(!r.install(.claudeCode).ok)
+        guard case .checkFailed = await r.status(.claudeCode).state else { Issue.record("claude: expected check failed"); return }
+        #expect(await !r.install(.claudeCode).ok)
         #expect(!f.calls().contains { $0.hasPrefix("claude mcp") })
     }
 
-    @Test func jsonMergeKeepsOtherKeysAndBacksUp() throws {
+    @Test func jsonMergeKeepsOtherKeysAndBacksUp() async throws {
         let f = try FakeAgents()
         let original = #"{"globalShortcut":"Cmd+K","mcpServers":{"other":{"command":"/bin/other","args":["a"]}}}"#
         try f.writeDesktop(original)
         chmod(f.desktopConfig.path, 0o644)
         let r = AgentRegistrar(binaryPath: "/x/cydeck", environment: f.environment())
-        #expect(r.install(.claudeDesktop).ok)
+        #expect(await r.install(.claudeDesktop).ok)
         let obj = try json(f.desktopConfig)
         #expect(obj["globalShortcut"] as? String == "Cmd+K")
         let servers = try #require(obj["mcpServers"] as? [String: Any])
@@ -804,11 +791,11 @@ private func entry(_ url: URL) throws -> [String: Any]? {
         s["cydeck"] = ["command": "/old/cydeck", "args": ["mcp"], "type": "stdio", "env": ["CYDECK_MANAGED": "1"]]
         withType["mcpServers"] = s
         try JSONSerialization.data(withJSONObject: withType).write(to: f.desktopConfig)
-        let u = r.install(.claudeDesktop)
+        let u = await r.install(.claudeDesktop)
         #expect(u.ok && u.action == "updated", "\(u.message)")
         #expect(try entry(f.desktopConfig)?["type"] as? String == "stdio")
         #expect(try entry(f.desktopConfig)?["command"] as? String == "/x/cydeck")
-        #expect(r.uninstall(.claudeDesktop).ok)
+        #expect(await r.uninstall(.claudeDesktop).ok)
         let after = try json(f.desktopConfig)
         #expect(((after["mcpServers"] as? [String: Any])?.keys).map(Array.init) == ["other"])
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: f.desktopConfig.deletingLastPathComponent().path)
@@ -816,7 +803,7 @@ private func entry(_ url: URL) throws -> [String: Any]? {
         #expect(leftovers.isEmpty, "no temp files left: \(leftovers)")
     }
 
-    @Test func symlinksFollowedOnlyWhenSafe() throws {
+    @Test func symlinksFollowedOnlyWhenSafe() async throws {
         let f = try FakeAgents()
         let real = f.root.appendingPathComponent("dotfiles/mcp.json")
         try FileManager.default.createDirectory(at: real.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -824,31 +811,31 @@ private func entry(_ url: URL) throws -> [String: Any]? {
         try FileManager.default.createDirectory(at: f.cursorConfig.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(at: f.cursorConfig, withDestinationURL: real)
         let r = AgentRegistrar(binaryPath: "/x/cydeck", environment: f.environment())
-        #expect(r.install(.cursor).ok)
+        #expect(await r.install(.cursor).ok)
         #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: f.cursorConfig.path)) == real.path, "link kept")
         #expect(try String(contentsOf: real, encoding: .utf8).contains("/x/cydeck"))
 
         try FileManager.default.removeItem(at: f.cursorConfig)
         try FileManager.default.createSymbolicLink(at: f.cursorConfig, withDestinationURL: f.root.appendingPathComponent("missing.json"))
-        let o = r.install(.cursor)
+        let o = await r.install(.cursor)
         #expect(!o.ok)
         #expect(o.message.contains("symlink") || o.message.contains("could not read"))
     }
 
-    @Test func partialFailureAndMissingAgents() throws {
+    @Test func partialFailureAndMissingAgents() async throws {
         let f = try FakeAgents(clis: ["claude", "codex"], apps: ["Claude.app"])
         let r = AgentRegistrar(binaryPath: "/x/cydeck", environment: f.environment(["FAKE_FAIL_CODEX_ADD": "1"]))
-        let results = AgentTarget.allCases.map { r.install($0) }
-        let byTarget = Dictionary(uniqueKeysWithValues: results.map { ($0.target, $0) })
+        var byTarget: [AgentTarget: RegistrationOutcome] = [:]
+        for t in AgentTarget.allCases { byTarget[t] = await r.install(t) }
         #expect(byTarget[.claudeCode]?.ok == true)
         #expect(byTarget[.claudeDesktop]?.ok == true)
         #expect(byTarget[.codex]?.ok == false)
         #expect(byTarget[.codex]?.message.contains("simulated add failure") == true)
-        #expect(r.status(.codex).state == .notInstalled)
+        #expect(await r.status(.codex).state == .notInstalled)
         #expect(byTarget[.antigravity]?.status.state == .agentNotFound)
         #expect(byTarget[.cursor]?.status.state == .agentNotFound)
         #expect(!FileManager.default.fileExists(atPath: f.cursorConfig.path), "nothing written for a missing agent")
-        #expect(r.status(.claudeCode).cliPath == f.bin.appendingPathComponent("claude").path, "status says which CLI was used")
+        #expect(await r.status(.claudeCode).cliPath == f.bin.appendingPathComponent("claude").path, "status says which CLI was used")
     }
 
     /// Review LOW 18 / re-review L1: inherited PATH first, then the usual install dirs including every

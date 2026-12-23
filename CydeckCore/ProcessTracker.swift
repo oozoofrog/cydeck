@@ -388,123 +388,78 @@ struct Stat {
 
 // MARK: - kqueue process watcher
 
-/// Watches processes with kqueue `EVFILT_PROC` on a dedicated thread that sleeps in `kevent`
-/// until something happens, so it costs nothing while watched processes are quiet. Each registration
-/// carries a generation number in `udata`; an event whose generation no longer matches the instance
-/// registered for that pid (the pid was reused and re-registered) is dropped.
-/// The thread holds only the inner `Core`, so releasing the watcher (or `stop()`) ends the thread and
+/// Watches processes with kqueue `EVFILT_PROC`, so it costs nothing while watched processes are quiet. Each
+/// registration carries a generation number in `udata`; an event whose generation no longer matches the instance
+/// registered for that pid (the pid was reused and re-registered) belongs to the earlier instance. Releasing the watcher
 /// closes the kqueue.
-final class ProcWatcher: @unchecked Sendable {
-    typealias Handler = ([(key: Proc.Key, flags: UInt32)]) -> Void
+final class ProcWatcher {
     static let maxWatched = 512
 
-    private final class Core: @unchecked Sendable {
-        let kq: Int32
-        let lock = NSLock()
-        var stopped = false
-        var registered: [Int32: (key: Proc.Key, generation: UInt)] = [:]
-        var nextGeneration: UInt = 1
-        let handler: Handler
-        init(kq: Int32, handler: @escaping Handler) { self.kq = kq; self.handler = handler }
+    private let events: KernelEvents
+    private var registered: [Int32: (key: Proc.Key, generation: UInt)] = [:]
+    /// Ended registrations: events that were received before the end can still wait for `decode`.
+    private var ended: [(generation: UInt, key: Proc.Key)] = []
+    private var nextGeneration: UInt = 1
 
-        func stop() {
-            lock.lock(); defer { lock.unlock() }
-            guard !stopped else { return }
-            stopped = true
-            var ev = Darwin.kevent(ident: 1, filter: Int16(EVFILT_USER), flags: 0,
-                                   fflags: UInt32(NOTE_TRIGGER), data: 0, udata: nil)
-            _ = kevent(kq, &ev, 1, nil, 0, nil)
-        }
+    /// `receive` gets the raw events on any thread; the owner of the watcher passes them to `decode`.
+    init?(receive: @escaping @Sendable ([Darwin.kevent]) -> Void) {
+        guard let events = KernelEvents(receive) else { return nil }
+        self.events = events
+    }
 
-        func loop() {
-            var events = [Darwin.kevent](repeating: Darwin.kevent(), count: 128)
-            outer: while true {
-                let n = kevent(kq, nil, 0, &events, Int32(events.count), nil)
-                if n < 0 { if errno == EINTR { continue }; break }
-                var batch: [(key: Proc.Key, flags: UInt32)] = []
-                lock.lock()
-                for e in events.prefix(Int(n)) {
-                    if e.filter == Int16(EVFILT_USER) { lock.unlock(); break outer }
-                    guard e.filter == Int16(EVFILT_PROC) else { continue }
-                    let pid = Int32(truncatingIfNeeded: e.ident)
-                    let generation = UInt(bitPattern: e.udata)
-                    guard let r = registered[pid], r.generation == generation else { continue }
-                    if e.fflags & UInt32(NOTE_EXIT) != 0 { registered[pid] = nil }
-                    batch.append((r.key, e.fflags))
-                }
-                lock.unlock()
-                if !batch.isEmpty { handler(batch) }
+    var count: Int { registered.count }
+
+    func decode(_ batch: [Darwin.kevent]) -> [(key: Proc.Key, flags: UInt32)] {
+        batch.compactMap { event in
+            let pid = Int32(truncatingIfNeeded: event.ident), generation = UInt(bitPattern: event.udata)
+            guard let r = registered[pid], r.generation == generation else {
+                return ended.last { $0.generation == generation }.map { ($0.key, event.fflags) }
             }
-            close(kq)
+            if event.fflags & UInt32(NOTE_EXIT) != 0 { registered[pid] = nil }
+            return (r.key, event.fflags)
         }
     }
 
-    private let core: Core
-
-    init?(handler: @escaping Handler) {
-        let kq = kqueue()
-        guard kq >= 0 else { return nil }
-        var wake = Darwin.kevent(ident: 1, filter: Int16(EVFILT_USER), flags: UInt16(EV_ADD | EV_CLEAR),
-                                 fflags: 0, data: 0, udata: nil)
-        guard kevent(kq, &wake, 1, nil, 0, nil) == 0 else { close(kq); return nil }
-        let core = Core(kq: kq, handler: handler)
-        self.core = core
-        let thread = Thread { core.loop() }
-        thread.name = "cydeck.kqueue"
-        // Prompt wakeups keep fork notifications from coalescing; the thread only runs on events.
-        thread.qualityOfService = .userInitiated
-        thread.start()
+    private func end(_ pid: Int32) {
+        guard let r = registered.removeValue(forKey: pid) else { return }
+        if ended.count == Self.maxWatched { ended.removeFirst() }
+        ended.append((r.generation, r.key))
     }
-
-    deinit { core.stop() }
-
-    var count: Int { core.lock.lock(); defer { core.lock.unlock() }; return core.registered.count }
 
     /// False if the process is gone, can't be watched, or the watch limit is reached.
     func watch(_ key: Proc.Key, forks: Bool) -> Bool {
-        let c = core
-        c.lock.lock(); defer { c.lock.unlock() }
-        guard !c.stopped else { return false }
-        if c.registered[key.pid]?.key == key { return true }
-        guard c.registered[key.pid] != nil || c.registered.count < Self.maxWatched else { return false }
+        if registered[key.pid]?.key == key { return true }
+        guard registered[key.pid] != nil || registered.count < Self.maxWatched else { return false }
         var flags = UInt32(NOTE_EXIT) | UInt32(NOTE_EXEC)
         if forks { flags |= UInt32(NOTE_FORK) }
-        let generation = c.nextGeneration
-        c.nextGeneration &+= 1
-        if c.nextGeneration == 0 { c.nextGeneration = 1 }
-        var ev = Darwin.kevent(ident: UInt(key.pid), filter: Int16(EVFILT_PROC), flags: UInt16(EV_ADD | EV_CLEAR),
-                               fflags: flags, data: 0, udata: UnsafeMutableRawPointer(bitPattern: generation))
-        guard kevent(c.kq, &ev, 1, nil, 0, nil) == 0 else { return false }
+        let generation = nextGeneration
+        nextGeneration &+= 1
+        if nextGeneration == 0 { nextGeneration = 1 }
+        guard events.add(EVFILT_PROC, UInt(key.pid), flags: flags, tag: generation) else { return false }
         // The registration is for the process that has this pid now; confirm it is the instance we mean.
         guard Proc.isAlive(key) else {
-            var del = Darwin.kevent(ident: UInt(key.pid), filter: Int16(EVFILT_PROC), flags: UInt16(EV_DELETE),
-                                    fflags: 0, data: 0, udata: nil)
-            _ = kevent(c.kq, &del, 1, nil, 0, nil)
-            c.registered[key.pid] = nil
+            events.remove(EVFILT_PROC, UInt(key.pid))
+            end(key.pid)
             return false
         }
-        c.registered[key.pid] = (key, generation)
+        end(key.pid)
+        registered[key.pid] = (key, generation)
         return true
     }
 
     func unwatch(_ key: Proc.Key) {
-        let c = core
-        c.lock.lock(); defer { c.lock.unlock() }
-        guard c.registered[key.pid]?.key == key, !c.stopped else { return }
-        c.registered[key.pid] = nil
-        var ev = Darwin.kevent(ident: UInt(key.pid), filter: Int16(EVFILT_PROC), flags: UInt16(EV_DELETE),
-                               fflags: 0, data: 0, udata: nil)
-        _ = kevent(c.kq, &ev, 1, nil, 0, nil)
+        guard registered[key.pid]?.key == key else { return }
+        end(key.pid)
+        events.remove(EVFILT_PROC, UInt(key.pid))
     }
 
-    func stop() { core.stop() }
-
-    /// The object the kqueue thread holds; it is released when the thread has ended (tests).
-    var threadState: AnyObject { core }
+    /// The object that waits for the kernel; it is released with the watcher (tests).
+    var source: AnyObject { events.source }
 }
 
 // MARK: - One track
 
+/// One track. All of its state belongs to its `TrackManager`, whose isolation every call runs in.
 final class ProcessTrack {
     final class Member {
         let key: Proc.Key
@@ -558,7 +513,8 @@ final class ProcessTrack {
     let startedAt = Date()
     let startNs = Proc.nowNs()
     var endNs: UInt64 { startNs + UInt64(options.durationSeconds) * 1_000_000_000 }
-    let queue: DispatchQueue
+    /// The clocks and the captures reach the track through its manager.
+    private weak var manager: TrackManager?
     let directory: ProcessDirectory
     let home: URL
     let sampleExecutable: String
@@ -601,8 +557,7 @@ final class ProcessTrack {
     private var notes: [String] = []
 
     // `sample` captures in flight, by spike id: cancelled and accounted for when the track ends.
-    private var captures: [Int: CancelToken] = [:]
-    let captureGroup = DispatchGroup()
+    private(set) var captures: [Int: Task<Void, Never>] = [:]
 
     // Child spawn accounting.
     private var watcher: ProcWatcher?
@@ -619,63 +574,63 @@ final class ProcessTrack {
     private var lastRootPollNs: UInt64 = 0
     private var candidates = Set<Proc.Key>()
 
-    private var timer: DispatchSourceTimer?
-    private var endTimer: DispatchSourceTimer?
-    private var childTimer: DispatchSourceTimer?
+    /// The sampling clock, the child polling clock and the reader of kernel events.
+    private var clocks: [Task<Void, Never>] = []
 
-    init(id: String, options: TrackOptions, queue: DispatchQueue, directory: ProcessDirectory, home: URL, sampleExecutable: String) {
-        self.id = id; self.options = options; self.queue = queue; self.directory = directory
+    init(id: String, options: TrackOptions, manager: TrackManager, directory: ProcessDirectory, home: URL, sampleExecutable: String) {
+        self.id = id; self.options = options; self.manager = manager; self.directory = directory
         self.home = home; self.sampleExecutable = sampleExecutable
     }
 
     var isRunning: Bool { state == "running" }
-    var watcherThreadState: AnyObject? { watcher?.threadState }
+    var watcherSource: AnyObject? { watcher?.source }
 
-    /// A track released without `finish` (its manager went away) still stops its timers, kqueue thread
-    /// and captures.
+    /// A track released without `finish` (its manager went away) still stops its clocks, watcher and captures.
     deinit {
-        timer?.cancel(); endTimer?.cancel(); childTimer?.cancel()
-        watcher?.stop()
+        clocks.forEach { $0.cancel() }
         captures.values.forEach { $0.cancel() }
     }
 
-    // MARK: Lifecycle (call on `queue`)
+    // MARK: Lifecycle
 
     func begin(rootUsage: Proc.Usage?) {
-        watcher = ProcWatcher { [weak self] batch in
-            guard let self else { return }
-            self.queue.async { self.handle(batch) }
-        }
+        let (batches, sink) = AsyncStream<[Darwin.kevent]>.makeStream()
+        watcher = ProcWatcher { sink.yield($0) }
         if case .pid(let pid, _) = options.selector, let u = rootUsage {
             addRoot(Proc.Key(pid: pid, start: u.start), name: Proc.name(pid) ?? "pid \(pid)", path: nil, usage: u)
             discoveredOnce = true
         }
         tick()
         guard isRunning else { return }
-        let t = DispatchSource.makeTimerSource(queue: queue)
-        let interval = DispatchTimeInterval.milliseconds(Int(options.intervalSeconds * 1000))
-        t.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(Int(options.intervalSeconds * 100)))
-        t.setEventHandler { [weak self] in self?.tick() }
-        t.resume()
-        timer = t
+        // userInitiated, not utility: on a saturated Mac (exactly when tracking matters) utility work was
+        // starved for seconds, leaving gaps in the samples. Each tick is a few syscalls.
+        clocks.append(Task.detached(priority: .userInitiated) { [weak manager, id] in
+            for await batch in batches { await manager?.handle(id, batch) }
+        })
         // The end does not wait for the next sampling tick.
-        let e = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
-        e.schedule(deadline: DispatchTime(uptimeNanoseconds: endNs), leeway: .milliseconds(20))
-        e.setEventHandler { [weak self] in self?.tick() }
-        e.resume()
-        endTimer = e
-        if options.includeChildren {
-            let c = DispatchSource.makeTimerSource(queue: queue)
-            c.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100), leeway: .milliseconds(20))
-            c.setEventHandler { [weak self] in self?.pollChildren() }
-            c.resume()
-            childTimer = c
-        }
+        clock(every: options.intervalSeconds, until: endNs) { await $0.tick($1) }
+        if options.includeChildren { clock(every: 0.1, until: .max) { await $0.pollChildren($1) } }
+    }
+
+    /// Calls `body` every `interval` seconds and at `end`, until it returns false. A late call is not made up for.
+    private func clock(every interval: Double, until end: UInt64, _ body: @escaping @Sendable (TrackManager, String) async -> Bool) {
+        let step = UInt64(interval * 1e9)
+        clocks.append(Task.detached(priority: .userInitiated) { [weak manager, id] in
+            var next = Proc.nowNs() + step
+            while true {
+                // A tick may be late, but not so late that it misses the end.
+                let slack = next < end ? min(interval / 10, Double(end - next) / 1e9) : 0
+                guard (try? await sleep(untilNs: min(next, end), tolerance: .seconds(max(0.02, slack)))) != nil else { return }
+                guard let manager, await body(manager, id) else { return }
+                let now = Proc.nowNs()
+                while next <= now { next += step }
+            }
+        })
     }
 
     func finish(state newState: String, reason: String) {
         guard isRunning else { return }
-        // A manual stop can reach the queue before the target's pending exit event.
+        // A manual stop can come before the target's pending exit event.
         // Account for a departed root before stopping the watcher and saving the report.
         if newState == "stopped" {
             for member in members.values where member.isRoot && member.exitedAt == nil && !Proc.isAlive(member.key) {
@@ -685,16 +640,15 @@ final class ProcessTrack {
         state = newState
         endReason = reason
         endedAt = Date()
-        timer?.cancel(); timer = nil
-        endTimer?.cancel(); endTimer = nil
-        childTimer?.cancel(); childTimer = nil
-        watcher?.stop(); watcher = nil
+        clocks.forEach { $0.cancel() }
+        clocks.removeAll()
+        watcher = nil
         // Children still running are attributed to what they run now.
         for (_, name) in inflight { byExecutable[name, default: 0] += 1 }
         inflight.removeAll()
         // Captures still running are stopped; their result (if any) arrives later and is saved then.
-        for (spikeID, token) in captures {
-            token.cancel()
+        for (spikeID, capture) in captures {
+            capture.cancel()
             if let i = spikes.firstIndex(where: { $0.id == spikeID }), spikes[i].sampleTopFrames == nil, spikes[i].sampleError == nil {
                 spikes[i].sampleError = "sample capture cancelled: the track ended"
                 spikes[i].sampleFile = nil
@@ -976,10 +930,10 @@ final class ProcessTrack {
 
     // MARK: Child spawn accounting
 
-    private func handle(_ batch: [(key: Proc.Key, flags: UInt32)]) {
-        guard isRunning else { return }
+    func handle(_ batch: [Darwin.kevent]) {
+        guard isRunning, let watcher else { return }
         var rootExited = false
-        for (key, flags) in batch {
+        for (key, flags) in watcher.decode(batch) {
             if flags & UInt32(NOTE_FORK) != 0 {
                 forks += 1
                 bumpBucket()
@@ -1011,7 +965,7 @@ final class ProcessTrack {
 
     /// Lists children of processes that just forked (a few per run, since each listing walks the
     /// kernel process table) and of the roots every 250 ms, to attribute children to executables.
-    private func pollChildren() {
+    func pollChildren() {
         guard isRunning else { return }
         var parents: [Proc.Key] = []
         let take = min(Self.maxForkListingsPerRun, forkedParents.count)
@@ -1088,22 +1042,16 @@ final class ProcessTrack {
             let file = dir.appendingPathComponent("\(id)-\(m.key.pid)-\(f.string(from: Date())).txt")
             s.sampleFile = file.path
             let key = m.key, spikeID = s.id, tool = sampleExecutable
-            let token = CancelToken()
-            captures[spikeID] = token
-            captureGroup.enter()
-            let group = captureGroup
-            DispatchQueue.global(qos: .utility).async { [weak self] in
-                let (frames, error) = SampleCapture.capture(key: key, file: file, tool: tool, cancel: token)
-                group.leave()
-                guard let self else { return }
-                self.queue.async { self.captureFinished(spikeID, frames: frames, error: error) }
+            captures[spikeID] = Task.detached(priority: .utility) { [weak manager, id] in
+                let (frames, error) = await SampleCapture.capture(key: key, file: file, tool: tool)
+                await manager?.captureFinished(id, spikeID, frames: frames, error: error)
             }
         }
         spikes.append(s)
         if spikes.count > 3 { spikes.removeFirst(spikes.count - 3) }
     }
 
-    private func captureFinished(_ spikeID: Int, frames: [String]?, error: String?) {
+    func captureFinished(_ spikeID: Int, frames: [String]?, error: String?) {
         captures[spikeID] = nil
         guard let i = spikes.firstIndex(where: { $0.id == spikeID }) else { return }
         spikes[i].sampleTopFrames = frames
@@ -1199,7 +1147,7 @@ final class ProcessTrack {
     }
 
     /// The held path and Subcommand of the newest Root Instance that has a Command Signature. Its Baseline is looked up
-    /// off the tracker queue, because a lookup can wait for the shared lock or rebuild the index (DUR-015).
+    /// outside the manager, because a lookup can wait for the shared lock or rebuild the index (DUR-015).
     func baselineIdentity() -> (path: String, subcommand: String)? {
         guard durations != nil else { return nil }
         return roots.values.filter({ $0.command.identity != nil }).max(by: { $0.order < $1.order })?.command.identity
@@ -1219,12 +1167,12 @@ enum SampleCapture {
 
     /// Runs `sample <pid> 1 -file <file>` and returns up to 10 top-of-stack lines. The result is dropped
     /// if the process is no longer the instance `key` names (its pid was reused) or the run was cancelled.
-    static func capture(key: Proc.Key, file: URL, tool: String, cancel: CancelToken? = nil) -> ([String]?, String?) {
+    static func capture(key: Proc.Key, file: URL, tool: String) async -> ([String]?, String?) {
         do {
             let dir = file.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             guard Proc.isAlive(key) else { return (nil, "process exited before the capture") }
-            let r = try Subprocess.run(tool, [String(key.pid), "1", "-file", file.path], timeout: 20, cancel: cancel)
+            let r = try await Subprocess.run(tool, [String(key.pid), "1", "-file", file.path], timeout: 20)
             defer { prune(dir) }
             if r.cancelled {
                 try? FileManager.default.removeItem(at: file)
@@ -1276,15 +1224,15 @@ enum SampleCapture {
 
 // MARK: - Manager
 
-/// Runs process tracks for one MCP session or CLI run. Timers only exist while a track runs,
+/// Runs process tracks for one MCP session or CLI run. Clocks only exist while a track runs,
 /// so an idle manager does no work.
-public final class TrackManager: @unchecked Sendable {
+public actor TrackManager {
     public static let maxActive = 4
     public static let maxStoredReports = 50
     /// Finished tracks kept in memory; older ones are read back from disk.
     public static let maxFinishedInMemory = 16
 
-    public let home: URL
+    public nonisolated let home: URL
     public var sampleExecutable = "/usr/bin/sample"
     /// How often name/path tracks rescan the process list.
     var discoveryInterval: UInt64 = ProcessTrack.discoveryInterval
@@ -1292,26 +1240,21 @@ public final class TrackManager: @unchecked Sendable {
     var spikeCaptureInterval: UInt64 = ProcessTrack.spikeCaptureInterval
     var maxMembers = ProcessTrack.maxMembers
     var commandReader = CommandReader.live
-    public let durations: DurationStore
-    /// userInitiated, not utility: on a saturated Mac (exactly when tracking matters) utility work was
-    /// starved for seconds, leaving gaps in the samples. Each tick is a few syscalls.
-    let queue = DispatchQueue(label: "cydeck.tracker", qos: .userInitiated)
+    public nonisolated let durations: DurationStore
     private var tracks: [String: ProcessTrack] = [:]
     private var finishedOrder: [String] = []
     private let directory = ProcessDirectory()
 
-    public init(home: URL = CydeckPaths.home) {
+    /// Without `durations`, the store of this user's home, or a store of its own for another `home`.
+    public init(home: URL = CydeckPaths.home, durations: DurationStore? = nil) {
         self.home = home
-        durations = DurationStore.forHome(home)
+        self.durations = durations ?? (home.standardizedFileURL == CydeckPaths.home.standardizedFileURL ? .current : DurationStore(home: home))
     }
 
-    /// Running tracks end (saved as stopped) when their manager goes away; their kqueue threads, timers
+    /// Running tracks end (saved as stopped) when their manager goes away; their watchers, clocks
     /// and captures stop with them.
     deinit {
-        let held = Array(tracks.values)
-        queue.async {
-            for t in held where t.isRunning { t.finish(state: "stopped", reason: "tracker_released") }
-        }
+        for t in tracks.values where t.isRunning { t.finish(state: "stopped", reason: "tracker_released") }
     }
 
     /// Encoder userInfo flag: encoding for the summary file (keeps internal fields).
@@ -1325,53 +1268,57 @@ public final class TrackManager: @unchecked Sendable {
         return e
     }()
 
-    public func start(_ options: TrackOptions, onTick: ((TrackTickRow) -> Void)? = nil,
-                      onFinish: ((TrackReport) -> Void)? = nil) throws -> TrackReport {
-        let started = try queue.sync { () throws -> (TrackReport, (path: String, subcommand: String)?) in
-            guard tracks.values.filter(\.isRunning).count < Self.maxActive else { throw TrackError.tooManyActive }
-            var rootUsage: Proc.Usage?
-            if case .pid(let pid, let token) = options.selector {
-                guard let u = Proc.usage(pid) else {
-                    throw TrackError.targetNotVisible(Proc.exists(pid)
-                        ? "pid \(pid) is owned by another user; its usage can't be read without root"
-                        : "no process with pid \(pid)")
-                }
-                if let token, token != String(u.start) {
-                    throw TrackError.targetNotVisible("pid \(pid) was reused: startToken differs, the original process exited")
-                }
-                rootUsage = u
-            }
-            let id = "trk-" + UUID().uuidString.prefix(8).lowercased()
-            let track = ProcessTrack(id: id, options: options, queue: queue, directory: directory, home: home,
-                                     sampleExecutable: sampleExecutable)
-            track.onTick = onTick
-            track.onFinish = { [weak self] r in
-                self?.trackFinished(id)
-                onFinish?(r)
-            }
-            track.discoveryInterval = discoveryInterval
-            track.persistInterval = persistInterval
-            track.spikeCaptureInterval = spikeCaptureInterval
-            track.maxMembers = maxMembers
-            track.durations = durations
-            track.commandReader = commandReader
-            tracks[id] = track
-            track.begin(rootUsage: rootUsage)
-            let report = track.report()
-            if track.isRunning { track.persist(report) }
-            return (report, track.baselineIdentity())
-        }
-        return withBaseline(started)
+    private typealias Held = (report: TrackReport, identity: (path: String, subcommand: String)?)
+
+    public nonisolated func start(_ options: TrackOptions, onTick: (@Sendable (TrackTickRow) -> Void)? = nil,
+                                  onFinish: (@Sendable (TrackReport) -> Void)? = nil) async throws -> TrackReport {
+        await withBaseline(try await begin(options, onTick: onTick, onFinish: onFinish))
     }
 
-    /// Adds the Baseline outside `queue`, so a lookup never delays a track tick (DUR-015).
-    private func withBaseline(_ held: (report: TrackReport, identity: (path: String, subcommand: String)?)) -> TrackReport {
+    private func begin(_ options: TrackOptions, onTick: (@Sendable (TrackTickRow) -> Void)?,
+                       onFinish: (@Sendable (TrackReport) -> Void)?) throws -> Held {
+        guard activeCount < Self.maxActive else { throw TrackError.tooManyActive }
+        var rootUsage: Proc.Usage?
+        if case .pid(let pid, let token) = options.selector {
+            guard let u = Proc.usage(pid) else {
+                throw TrackError.targetNotVisible(Proc.exists(pid)
+                    ? "pid \(pid) is owned by another user; its usage can't be read without root"
+                    : "no process with pid \(pid)")
+            }
+            if let token, token != String(u.start) {
+                throw TrackError.targetNotVisible("pid \(pid) was reused: startToken differs, the original process exited")
+            }
+            rootUsage = u
+        }
+        let id = "trk-" + UUID().uuidString.prefix(8).lowercased()
+        let track = ProcessTrack(id: id, options: options, manager: self, directory: directory, home: home,
+                                 sampleExecutable: sampleExecutable)
+        track.onTick = onTick
+        track.onFinish = { [weak self] r in
+            self?.assumeIsolated { $0.trackFinished(id) }
+            onFinish?(r)
+        }
+        track.discoveryInterval = discoveryInterval
+        track.persistInterval = persistInterval
+        track.spikeCaptureInterval = spikeCaptureInterval
+        track.maxMembers = maxMembers
+        track.durations = durations
+        track.commandReader = commandReader
+        tracks[id] = track
+        track.begin(rootUsage: rootUsage)
+        let report = track.report()
+        if track.isRunning { track.persist(report) }
+        return (report, track.baselineIdentity())
+    }
+
+    /// Adds the Baseline outside the actor, so a lookup never delays a track tick (DUR-015).
+    private nonisolated func withBaseline(_ held: Held) async -> TrackReport {
         var report = held.report
-        if let id = held.identity { report.baseline = durations.lookup(path: id.path, subcommand: id.subcommand) }
+        if let id = held.identity { report.baseline = await durations.lookup(path: id.path, subcommand: id.subcommand) }
         return report
     }
 
-    /// On `queue`: remembers finish order and drops the oldest finished tracks from memory.
+    /// Remembers finish order and drops the oldest finished tracks from memory.
     private func trackFinished(_ id: String) {
         finishedOrder.append(id)
         while finishedOrder.count > Self.maxFinishedInMemory {
@@ -1380,72 +1327,91 @@ public final class TrackManager: @unchecked Sendable {
         }
     }
 
+    // MARK: Calls from a track's own tasks
+
+    /// False when the track has ended.
+    fileprivate func tick(_ id: String) -> Bool {
+        tracks[id]?.tick()
+        return tracks[id]?.isRunning == true
+    }
+
+    fileprivate func pollChildren(_ id: String) -> Bool {
+        tracks[id]?.pollChildren()
+        return tracks[id]?.isRunning == true
+    }
+
+    fileprivate func handle(_ id: String, _ batch: [Darwin.kevent]) { tracks[id]?.handle(batch) }
+
+    fileprivate func captureFinished(_ id: String, _ spikeID: Int, frames: [String]?, error: String?) {
+        tracks[id]?.captureFinished(spikeID, frames: frames, error: error)
+    }
+
+    // MARK: Reports
+
+    private func held(_ id: String) -> Held? { tracks[id].map { ($0.report(), $0.baselineIdentity()) } }
+
+    private func stopHeld(_ id: String) -> Held? {
+        tracks[id]?.finish(state: "stopped", reason: "stopped_by_caller")
+        return held(id)
+    }
+
     /// In-session tracks first; otherwise the summary saved by whichever session ran it.
-    public func status(_ id: String) -> TrackReport? {
-        if let held = queue.sync(execute: { tracks[id].map { ($0.report(), $0.baselineIdentity()) } }) { return withBaseline(held) }
+    public nonisolated func status(_ id: String) async -> TrackReport? {
+        if let held = await held(id) { return await withBaseline(held) }
         return Self.load(id, home: home)
     }
 
     /// Stops a track of this session. Throws for a track that exists only on disk (another session's,
     /// or one this session no longer holds), so the caller isn't told a stop happened when it didn't.
-    public func stop(_ id: String) throws -> TrackReport {
-        if let held = queue.sync(execute: { () -> (TrackReport, (path: String, subcommand: String)?)? in
-            guard let t = tracks[id] else { return nil }
-            t.finish(state: "stopped", reason: "stopped_by_caller")
-            return (t.report(), t.baselineIdentity())
-        }) {
-            return withBaseline(held)
-        }
+    public nonisolated func stop(_ id: String) async throws -> TrackReport {
+        if let held = await stopHeld(id) { return await withBaseline(held) }
         if let stored = Self.load(id, home: home) { throw TrackError.notInSession(id: id, state: stored.state) }
         throw TrackError.notFound(id)
     }
 
     /// Ends every running track and waits (up to `captureWait`) for `sample` captures to be reaped, so the
     /// saved summaries are final before the process exits.
-    public func stopAll(reason: String, captureWait: TimeInterval = 3) {
-        let groups = queue.sync { () -> [DispatchGroup] in
-            var groups: [DispatchGroup] = []
-            for t in tracks.values {
-                if t.isRunning { t.finish(state: "stopped", reason: reason) }
-                groups.append(t.captureGroup)
-            }
-            return groups
+    public func stopAll(reason: String, captureWait: TimeInterval = 3) async {
+        var captures: [Task<Void, Never>] = []
+        for t in tracks.values {
+            if t.isRunning { t.finish(state: "stopped", reason: reason) }
+            captures += t.captures.values
         }
-        let end = DispatchTime.now() + captureWait
-        for g in groups { _ = g.wait(timeout: end) }
-        queue.sync {}
+        await wait(for: captures, atMost: captureWait)
     }
 
     /// `cydeck track` after its track ended: stops what still runs, writes the queued Runs (DUR-045), and returns the
     /// final report with its Baseline (DUR-039).
-    public func finalReport(_ id: String, captureWait: TimeInterval = 5) -> TrackReport? {
-        stopAll(reason: "stopped_by_caller", captureWait: captureWait)
-        durations.drain()
-        return status(id)
+    public func finalReport(_ id: String, captureWait: TimeInterval = 5) async -> TrackReport? {
+        await stopAll(reason: "stopped_by_caller", captureWait: captureWait)
+        await durations.drain()
+        return await status(id)
     }
 
-    public var activeCount: Int { queue.sync { tracks.values.filter(\.isRunning).count } }
+    public var activeCount: Int { tracks.values.filter(\.isRunning).count }
 
-    /// What each held track's kqueue thread holds (tests check these are released).
-    func watcherThreadStates() -> [AnyObject] { queue.sync { tracks.values.compactMap { $0.watcherThreadState } } }
+    /// What each held track's watcher waits with (tests check these are released).
+    var watcherSources: [AnyObject] { tracks.values.compactMap(\.watcherSource) }
 
     /// Tracks held in memory (running and recently finished).
-    var heldCount: Int { queue.sync { tracks.count } }
+    var heldCount: Int { tracks.count }
 
     /// Live member instances of a running track in this session, for `wait_for`. Nil if the track is not
     /// running in this session.
     public func memberKeys(_ id: String) -> [Proc.Key]? {
-        queue.sync { tracks[id].flatMap { $0.isRunning ? $0.memberKeys() : nil } }
+        tracks[id].flatMap { $0.isRunning ? $0.memberKeys() : nil }
     }
 
-    public func list(limit: Int = 10) -> [TrackListRow] {
-        let session = queue.sync {
-            tracks.values.map { t -> TrackListRow in
-                let r = t.report()
-                return TrackListRow(trackId: r.trackId, state: r.state, selector: r.selector, startedAt: r.startedAt,
-                                    endedAt: r.endedAt, inThisSession: true)
-            }
+    private var sessionRows: [TrackListRow] {
+        tracks.values.map { t in
+            let r = t.report()
+            return TrackListRow(trackId: r.trackId, state: r.state, selector: r.selector, startedAt: r.startedAt,
+                                endedAt: r.endedAt, inThisSession: true)
         }
+    }
+
+    public nonisolated func list(limit: Int = 10) async -> [TrackListRow] {
+        let session = await sessionRows
         let ids = Set(session.map(\.trackId))
         let stored = Self.storedIDs(home: home).filter { !ids.contains($0) }.prefix(limit).compactMap { id -> TrackListRow? in
             guard let r = Self.load(id, home: home) else { return nil }

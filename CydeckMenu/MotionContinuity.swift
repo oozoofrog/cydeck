@@ -76,40 +76,65 @@ struct DeckMotion: Codable, Sendable {
     }
 }
 
-/// Serialize writes off the presentation thread, in the same order as the input events.
-final class MotionJournal: Sendable {
-    private let queue = DispatchQueue(label: "com.oozoofrog.cydeck.motion-store", qos: .utility)
+/// Encodes and writes off the main actor. Only the main actor moves a finished draft into place, so an older state
+/// never replaces a newer one.
+@MainActor
+final class MotionJournal {
     // A burst of wheel or drag events only needs the most recent complete snapshot.
-    private let pending = OSAllocatedUnfairLock<DeckMotion?>(initialState: nil)
+    private var latest: DeckMotion?
+    private var saved = 0, stored = 0
+    private var writer: Task<Void, Never>?
     private let root: URL
     private let url: URL
+    /// During an update the old and the new app write to the same folder: each journal has a draft of its own.
+    private let draft: URL
 
     init(_ storage: UpdateStorage) {
         root = storage.root
         url = root.appendingPathComponent("motion-v1.json")
+        draft = url.appendingPathExtension("\(UUID().uuidString).draft")
     }
 
     func save(_ state: DeckMotion) {
-        let schedule = pending.withLock { next in
-            let idle = next == nil
-            next = state
-            return idle
-        }
-        guard schedule else { return }
-        queue.async { [pending, root, url] in
-            guard let state = pending.withLock({ value in
-                defer { value = nil }
-                return value
-            }) else { return }
-            do {
-                try UpdateStorage.directory(root)
-                let data = try JSONEncoder().encode(state)
-                try data.write(to: url, options: .atomic)
-            } catch { NSLog("Cydeck could not persist motion state: %@", error.localizedDescription) }
-        }
+        latest = state
+        saved += 1
+        if writer == nil { writer = Task(priority: .utility) { await store() } }
     }
 
-    func flush() { queue.sync {} }
+    private func store() async {
+        while stored < saved, let state = latest {
+            let number = saved
+            let failure = await Self.write(state, to: draft, in: root)
+            // `flush()` may have stored this state or a newer one meanwhile.
+            guard stored < number else { continue }
+            stored = number
+            if let failure { Self.report(failure) }
+            else if rename(draft.path, url.path) != 0 { Self.report(POSIXError(.init(rawValue: errno) ?? .EIO)) }
+        }
+        try? FileManager.default.removeItem(at: draft)
+        writer = nil
+    }
+
+    private nonisolated static func write(_ state: DeckMotion, to file: URL, in root: URL) async -> Error? {
+        do { try encode(state, to: file, in: root, options: []) } catch { return error }
+        return nil
+    }
+
+    private nonisolated static func encode(_ state: DeckMotion, to file: URL, in root: URL, options: Data.WritingOptions) throws {
+        try UpdateStorage.directory(root)
+        try JSONEncoder().encode(state).write(to: file, options: options)
+    }
+
+    private static func report(_ error: Error) {
+        NSLog("Cydeck could not persist motion state: %@", error.localizedDescription)
+    }
+
+    /// The last saved state is on disk when this returns.
+    func flush() {
+        guard stored < saved, let latest else { return }
+        stored = saved
+        do { try Self.encode(latest, to: url, in: root, options: .atomic) } catch { Self.report(error) }
+    }
 
     func load() -> DeckMotion? {
         flush()

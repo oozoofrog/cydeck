@@ -1,51 +1,13 @@
 import Darwin
 import Foundation
 
-/// Cancels a running `Subprocess.run` from another thread: the child's whole process group is
-/// terminated and `run` returns promptly with `cancelled = true`.
-public final class CancelToken: @unchecked Sendable {
-    private let lock = NSLock()
-    private var cancelled = false
-    /// Self-pipe the runner polls; a byte written here wakes it.
-    fileprivate let wakeRead: Int32
-    fileprivate let wakeWrite: Int32
-
-    public init() {
-        var fds: [Int32] = [-1, -1]
-        if pipe(&fds) == 0 {
-            _ = fcntl(fds[0], F_SETFD, FD_CLOEXEC)
-            _ = fcntl(fds[1], F_SETFD, FD_CLOEXEC)
-            _ = fcntl(fds[1], F_SETFL, O_NONBLOCK)
-        }
-        wakeRead = fds[0]
-        wakeWrite = fds[1]
-    }
-
-    deinit {
-        if wakeRead >= 0 { close(wakeRead) }
-        if wakeWrite >= 0 { close(wakeWrite) }
-    }
-
-    public var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
-
-    public func cancel() {
-        lock.lock()
-        let first = !cancelled
-        cancelled = true
-        lock.unlock()
-        if first, wakeWrite >= 0 {
-            var b: UInt8 = 1
-            _ = write(wakeWrite, &b, 1)
-        }
-    }
-}
-
 /// Runs a program with an argv array (no shell) and a timeout, in its own process group so a timeout
 /// or cancellation also ends anything it started: SIGTERM to the group, then SIGKILL to whatever is
 /// left of the group after a 1 s grace, whether or not the pipes are still open. (A descendant that
 /// leaves the group with setsid/setpgid is out of reach.) Output is capped so a chatty child can't grow
 /// memory without bound. Reads never block past the deadline: a grandchild that keeps the pipes open
-/// after the child exited only delays the return by `pipeGrace`.
+/// after the child exited only delays the return by `pipeGrace`. Cancelling the task that calls `run`
+/// ends the group the same way, and `run` returns promptly with `cancelled = true`.
 public enum Subprocess {
     public struct Result: Sendable {
         public var status: Int32
@@ -67,8 +29,21 @@ public enum Subprocess {
     @TaskLocal static var launchObserver: (@Sendable (String) -> Void)?
 
     public static func run(_ executable: String, _ arguments: [String], environment: [String: String]? = nil,
-                           timeout: TimeInterval, currentDirectory: URL? = nil, cancel: CancelToken? = nil) throws -> Result {
+                           timeout: TimeInterval, currentDirectory: URL? = nil) async throws -> Result {
         launchObserver?(executable)
+        let child = try spawn(executable, arguments, environment: environment, currentDirectory: currentDirectory)
+        let deadline = Proc.nowNs() + UInt64(max(0, timeout) * 1e9)
+        let (wakes, wake) = AsyncStream<Wake>.makeStream()
+        // A task of its own: it still has to end and reap the child after the caller is cancelled.
+        let supervisor = Task { await supervise(child, deadline: deadline, wakes: wakes, wake: wake) }
+        return await withTaskCancellationHandler { await supervisor.value } onCancel: { wake.yield(.cancel) }
+    }
+
+    private struct Child: Sendable { var pid: pid_t; var out: Int32; var err: Int32 }
+    private enum Wake: Sendable { case check, cancel }
+
+    private static func spawn(_ executable: String, _ arguments: [String], environment: [String: String]?,
+                              currentDirectory: URL?) throws -> Child {
         var outFDs: [Int32] = [-1, -1], errFDs: [Int32] = [-1, -1]
         guard pipe(&outFDs) == 0 else { throw LaunchError(description: "pipe failed: \(String(cString: strerror(errno)))") }
         guard pipe(&errFDs) == 0 else {
@@ -111,21 +86,25 @@ public enum Subprocess {
             throw LaunchError(description: "could not start \((executable as NSString).lastPathComponent): \(String(cString: strerror(rc)))")
         }
 
+        return Child(pid: pid, out: outFDs[0], err: errFDs[0])
+    }
+
+    private static func supervise(_ child: Child, deadline: UInt64, wakes: AsyncStream<Wake>,
+                                  wake: AsyncStream<Wake>.Continuation) async -> Result {
+        let pid = child.pid
         var out = Data(), err = Data()
-        var open: [Int32: Bool] = [outFDs[0]: true, errFDs[0]: false] // fd -> isStdout
+        var open: [Int32: Bool] = [child.out: true, child.err: false] // fd -> isStdout
         var status: Int32?
         var timedOut = false, cancelled = false
-        let start = Proc.nowNs()
-        let deadline = start + UInt64(max(0, timeout) * 1e9)
         var graceEnd: UInt64?
         var killStage = 0 // 0 none, 1 TERM sent, 2 KILL sent
         var killAt: UInt64 = 0
         var buffer = [UInt8](repeating: 0, count: 16 * 1024)
 
-        func reap(blocking: Bool) {
+        func reap() {
             guard status == nil else { return }
             var st: Int32 = 0
-            let r = waitpid(pid, &st, blocking ? 0 : WNOHANG)
+            let r = waitpid(pid, &st, WNOHANG)
             if r == pid {
                 if (st & 0x7f) == 0 { status = (st >> 8) & 0xff } else { status = 128 + (st & 0x7f) }
             } else if r < 0 && errno == ECHILD {
@@ -144,11 +123,45 @@ public enum Subprocess {
             }
         }
 
+        /// Reads what the pipes hold. Stops after a while, so that a chatty child can't hold up the deadline.
+        func readPipes() {
+            for (fd, isOut) in open {
+                var reads = 0
+                while true {
+                    let n = read(fd, &buffer, buffer.count)
+                    if n > 0 {
+                        let chunk = buffer.prefix(n)
+                        if isOut { if out.count < outputCap { out.append(contentsOf: chunk.prefix(outputCap - out.count)) } }
+                        else if err.count < outputCap { err.append(contentsOf: chunk.prefix(outputCap - err.count)) }
+                        reads += 1
+                        if reads == 64 { wake.yield(.check); break }
+                        continue
+                    }
+                    if n == 0 || (errno != EAGAIN && errno != EINTR) { open[fd] = nil; close(fd) }
+                    break
+                }
+            }
+        }
+
+        // The kernel reports output and the exit at once; the ticks cover the deadlines and anything it misses.
+        let events = KernelEvents { _ in wake.yield(.check) }
+        events?.add(EVFILT_READ, UInt(child.out))
+        events?.add(EVFILT_READ, UInt(child.err))
+        events?.add(EVFILT_PROC, UInt(pid), flags: UInt32(NOTE_EXIT))
+        let ticks = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(50))
+                wake.yield(.check)
+            }
+        }
+        defer { ticks.cancel() }
+        var next = wakes.makeAsyncIterator()
+
         while true {
-            reap(blocking: false)
+            reap()
+            readPipes()
             let now = Proc.nowNs()
-            if cancel?.isCancelled == true, status == nil || !open.isEmpty { cancelled = true }
-            if (cancelled || timedOut) {
+            if cancelled || timedOut {
                 if status == nil || !open.isEmpty { terminateGroup() }
             } else if status == nil, now >= deadline {
                 timedOut = true
@@ -159,42 +172,21 @@ public enum Subprocess {
                 if graceEnd == nil { graceEnd = now + UInt64(pipeGrace * 1e9) }
                 // Child gone but something still holds the pipes: stop reading after the grace period.
                 if now >= graceEnd! || killStage == 2 { break }
-            } else if killStage == 2, now >= killAt + 2_000_000_000 {
-                // SIGKILL sent and still not reaped after 2 s: block on it (it can't outlive SIGKILL).
-                reap(blocking: true)
-                continue
             }
-
-            var fds = open.keys.map { pollfd(fd: $0, events: Int16(POLLIN), revents: 0) }
-            if let c = cancel, c.wakeRead >= 0, !cancelled { fds.append(pollfd(fd: c.wakeRead, events: Int16(POLLIN), revents: 0)) }
-            // Short slices: waitpid is polled, and deadlines are checked between them.
-            let r = poll(&fds, nfds_t(fds.count), 50)
-            if r < 0 && errno != EINTR { break }
-            for p in fds where p.revents != 0 {
-                if p.fd == cancel?.wakeRead { cancelled = true; continue }
-                guard let isOut = open[p.fd] else { continue }
-                while true {
-                    let n = read(p.fd, &buffer, buffer.count)
-                    if n > 0 {
-                        let chunk = buffer.prefix(n)
-                        if isOut { if out.count < outputCap { out.append(contentsOf: chunk.prefix(outputCap - out.count)) } }
-                        else if err.count < outputCap { err.append(contentsOf: chunk.prefix(outputCap - err.count)) }
-                        continue
-                    }
-                    if n == 0 || (errno != EAGAIN && errno != EINTR) { open[p.fd] = nil; close(p.fd) }
-                    break
-                }
-            }
+            if await next.next() == .cancel { cancelled = true }
         }
         for fd in open.keys { close(fd) }
-        if status == nil {
-            killpg(pid, SIGKILL); kill(pid, SIGKILL)
-            reap(blocking: true)
+        // A cancellation that arrived together with the exit still counts, and still ends the rest of the group.
+        wake.finish()
+        while !cancelled, let event = await next.next() { cancelled = event == .cancel }
+        if cancelled, killStage == 0 {
+            killpg(pid, SIGTERM)
+            killStage = 1; killAt = Proc.nowNs() + 1_000_000_000
         }
         if killStage > 0 {
             // Timed out or cancelled: the leader may be gone (and the pipes closed) while something it
             // started ignores SIGTERM. Give the group the rest of its grace period, then SIGKILL it.
-            while killpg(pid, 0) == 0, Proc.nowNs() < killAt { usleep(20_000) }
+            while killpg(pid, 0) == 0, Proc.nowNs() < killAt { try? await Task.sleep(for: .milliseconds(20)) }
             if killpg(pid, 0) == 0 { killpg(pid, SIGKILL) }
         }
         return Result(status: status ?? -1, stdout: String(decoding: out, as: UTF8.self),

@@ -19,14 +19,6 @@ import Testing
         return url
     }
 
-    private func eventually(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-        let deadline = ContinuousClock.now + .seconds(3)
-        while !condition(), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        try #require(condition(), sourceLocation: sourceLocation)
-    }
-
     private static func near(_ a: Rect2D, _ b: Rect2D, _ tolerance: Float = 0.01) -> Bool {
         abs(a.x - b.x) <= tolerance && abs(a.y - b.y) <= tolerance
             && abs(a.width - b.width) <= tolerance && abs(a.height - b.height) <= tolerance
@@ -283,7 +275,7 @@ import Testing
         // Exit flies back to zero on the GPU.
         panel.pointerMoved(nil)
         #expect(panel.parallaxOffset == .zero)
-        try await eventually { host.camera(forViewport: PanelSpatial.viewportID)?.parallaxOffset == .zero }
+        try await waitUntil { host.camera(forViewport: PanelSpatial.viewportID)?.parallaxOffset == .zero }
         #expect(host.camera(forViewport: PanelSpatial.stageViewportID)?.parallaxOffset == .zero)
         await host.engine.waitUntilIdle()
         #expect(host.engine.layoutPassCount == passes)
@@ -594,7 +586,7 @@ import Testing
         // Pointer exit clears reticle and glides every layer back to rest.
         panel.pointerMoved(nil)
         #expect(panel.hoveredFocusKey == nil)
-        try await eventually {
+        try await waitUntil {
             host.spatialTransform(forLayer: ProximityFocus.focusLayerID("metric.battery")) == .identity
                 && (host.spatialTransform(forLayer: ProximityFocus.reticleLayerID("metric.battery"))?.opacity ?? 0) < 0.01
                 && (host.spatialTransform(forLayer: ProximityFocus.previewMetricLayerID(.battery))?.opacity ?? 0) < 0.01
@@ -616,7 +608,7 @@ import Testing
         let model = AppModel(directory: dir, defaults: defaults,
                              lanes: .init(fast: { sample }, processes: { _ in .init() }),
                              activityLease: ActivityLease(acquire: { NSObject() }, release: { _ in }))
-        try await eventually { model.screen.sample != nil }
+        try await waitUntil { model.screen.sample != nil }
         let window = CydeckDeckPanel()
         let deck = DeckHost(model: model, theme: Theme(), window: window)
         deck.restore()

@@ -52,7 +52,7 @@ enum OwnedDirectory {
 final class FileLock {
     private var fd: Int32
 
-    init(_ url: URL, timeout: TimeInterval) throws {
+    init(_ url: URL, timeout: TimeInterval) async throws {
         let dir = url.deletingLastPathComponent()
         try OwnedDirectory.ensure([dir], root: dir.deletingLastPathComponent())
         fd = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0o600)
@@ -67,7 +67,7 @@ final class FileLock {
                 close(fd)
                 throw ConfigError("another Cydeck process is changing this configuration; try again")
             }
-            usleep(50_000)
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { close(fd); throw error }
         }
     }
 
@@ -674,28 +674,19 @@ enum JSONConfigEditor {
         var dev: Int32; var ino: UInt64; var mode: UInt16; var size: Int64; var mtimeSec: Int; var mtimeNsec: Int; var hash: Data
     }
 
-    /// Test hooks by config path: run after the new file and the backup are written, right before the
-    /// final check. Keyed by path so tests running in parallel don't see each other's hooks.
-    nonisolated(unsafe) private static var commitHooks: [String: (URL) -> Void] = [:]
-    private static let hookLock = NSLock()
-
-    static func beforeCommit(_ path: String, _ hook: ((URL) -> Void)?) {
-        hookLock.lock(); defer { hookLock.unlock() }
-        commitHooks[path] = hook
-    }
-
     /// Changes only `mcpServers.cydeck` of a JSON config, as a text edit of that member:
     /// lock → read → `decide` on exactly those bytes → splice → check the result → backup of the bytes
     /// read → temp file (same mode) → final check that the file (and a symlink's target) is unchanged →
     /// rename. Anything unexpected stops the edit with the file untouched. A symlinked config is resolved
-    /// once; the real file is edited.
+    /// once; the real file is edited. `beforeCommit` (tests) runs after the new file and the backup are written,
+    /// right before the final check.
     @discardableResult
-    static func edit(_ url: URL, lockDirectory: URL, backups: BackupStore,
-                     decide: (_ entry: Any?, _ source: Data?) throws -> Decision) throws -> Result {
+    static func edit(_ url: URL, lockDirectory: URL, backups: BackupStore, beforeCommit: ((URL) -> Void)? = nil,
+                     decide: (_ entry: Any?, _ source: Data?) throws -> Decision) async throws -> Result {
         let fm = FileManager.default
         let target = try resolve(url)
         let dir = target.deletingLastPathComponent()
-        let lock = try FileLock(lockDirectory.appendingPathComponent("json-\(RegistrationEntry.fingerprint(Data(target.path.utf8))).lock"), timeout: 10)
+        let lock = try await FileLock(lockDirectory.appendingPathComponent("json-\(RegistrationEntry.fingerprint(Data(target.path.utf8))).lock"), timeout: 10)
         defer { lock.release() }
 
         let original = try AgentRegistrar.readConfigData(target)
@@ -744,10 +735,7 @@ enum JSONConfigEditor {
         close(fd)
         guard ok else { throw abort("could not write in \(dir.path) (left unchanged)") }
 
-        hookLock.lock()
-        let hook = commitHooks[target.path]
-        hookLock.unlock()
-        hook?(target)
+        beforeCommit?(target)
         let changed = "\(name) changed while it was being edited; try again (left unchanged)"
         // The config path must still lead to the file we read, and that file must be exactly as read.
         guard (try? resolve(url)) == target else { throw abort("\(url.lastPathComponent) now points somewhere else; try again (left unchanged)") }

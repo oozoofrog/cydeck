@@ -32,12 +32,12 @@ import Testing
     #expect(next["unavailable"] as? [String] == [])
 }
 
-@Test func trackCursorCarriesEventWatermarkAndLateSpikeCaptureAcrossReads() throws {
+@Test func trackCursorCarriesEventWatermarkAndLateSpikeCaptureAcrossReads() async throws {
     let directory = TestTemp.dir()
     let manager = TrackManager(home: directory)
     let options = try TrackOptions(selector: .pid(getpid(), startToken: nil))
-    var report = try manager.start(options)
-    defer { _ = try? manager.stop(report.trackId) }
+    var report = try await manager.start(options)
+    defer { _ = try? await manager.stop(report.trackId) }
     let spike = TrackReport.Spike(t: Date(), pid: getpid(), name: "worker", cpuPercent: 120)
     report.spikes = [spike]
     func response(_ since: String?) throws -> [String: Any] {
@@ -85,12 +85,12 @@ import Testing
     }
 }
 
-@Test func expiringAStoredTrackRemovesItsCursorIndex() throws {
+@Test func expiringAStoredTrackRemovesItsCursorIndex() async throws {
     let home = TestTemp.dir()
     let manager = TrackManager(home: home)
     let options = try TrackOptions(selector: .pid(getpid(), startToken: nil))
-    let id = try manager.start(options).trackId
-    var report = try manager.stop(id)
+    let id = try await manager.start(options).trackId
+    var report = try await manager.stop(id)
     _ = try TrackDelta.response(report: report, home: home, since: nil) { _ in 1 }
     let directory = TrackDelta.directory(id, home: home)
     #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("index.json").path))
@@ -168,11 +168,11 @@ import Testing
     #expect(try cache.response(base, since: cursor, now: 2) { _ in true }["deltaReset"] as? String == "expired")
 }
 
-@Test func trackDeltaReportsChangesToEverySectionAndPreservesAlwaysFields() throws {
+@Test func trackDeltaReportsChangesToEverySectionAndPreservesAlwaysFields() async throws {
     let home = TestTemp.dir()
     let manager = TrackManager(home: home)
-    let id = try manager.start(TrackOptions(selector: .pid(getpid(), startToken: nil), includeChildren: true)).trackId
-    let base = try manager.stop(id)
+    let id = try await manager.start(TrackOptions(selector: .pid(getpid(), startToken: nil), includeChildren: true)).trackId
+    let base = try await manager.stop(id)
     func response(_ report: TrackReport, _ since: String?) throws -> [String: Any] {
         try TrackDelta.response(report: report, home: home, since: since) { _ in 1 }
     }

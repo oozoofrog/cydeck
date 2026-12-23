@@ -25,8 +25,8 @@ public struct SimulatorUsage: Encodable, Sendable {
     public var truncated = false
     public var devicesOmitted = 0
 
-    public static func measure(store: ActivityStore) -> Self {
-        Self(ProcessTree.measure(store: store, deviceRoots: true), token: directToken)
+    public static func measure(store: ActivityStore) async -> Self {
+        Self(await ProcessTree.measure(store: store, deviceRoots: true), token: directToken)
     }
 
     /// Reads the start token of a Device Root that has no verified sample row, for example a root that

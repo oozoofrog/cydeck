@@ -73,7 +73,7 @@ struct OriginAlertRule: Equatable {
     }
 }
 
-// Confined to the serial sampler queue.
+// Confined to the process scanner actor.
 final class OriginCrossings: @unchecked Sendable {
     private var below: Set<Proc.Key> = []
     private var lastRule: OriginAlertRule?

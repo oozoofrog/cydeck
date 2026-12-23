@@ -67,7 +67,7 @@ Keep measuring the default path when it exists, because it can hold stale data. 
 
 Report paths. Give a path inside the current home as `~/` plus the rest of the Normalized Path. Give any other path as its absolute Normalized Path, without rewriting. Apply this rule to directory entries and to `notMeasured` items. An absolute path outside the home can contain the user name, for example in a volume folder. Accept this. The path is the user's own Xcode setting. The report has mode 0600, and only processes of the same user read it.
 
-Volume Class. Classify the volume of each root before any access to the root. Read the mount table once per pass with `getfsstat` and `MNT_NOWAIT`. Run that read on a helper thread with a 200 ms deadline. Apply step 3 of the Normalized Path to each mount path. Match the Normalized Path of the root against the mount paths by the longest component prefix. Do not stat, open or resolve the root to classify it. Use these classes:
+Volume Class. Classify the volume of each root before any access to the root. Read the mount table once per pass with `getfsstat` and `MNT_NOWAIT`. Run that read in a task of its own with a 200 ms deadline. Apply step 3 of the Normalized Path to each mount path. Match the Normalized Path of the root against the mount paths by the longest component prefix. Do not stat, open or resolve the root to classify it. Use these classes:
 
 | Volume Class | Rule | Enabled in v1 |
 | --- | --- | --- |
@@ -94,7 +94,7 @@ Walk rules. Do not follow symbolic links. Do not cross from the volume of a root
 
 Size Kind. Use allocated bytes from file block counts, `sizeKind` `allocated_blocks`. Deduplicate hard links by volume and inode within a pass, across slices. Count each distinct clone inode separately. Sparse holes contribute no allocated blocks. Count purgeable blocks while allocated. Directory totals cannot predict the bytes reclaimed by deletion.
 
-Storage Slices and pass caps. Run a pass as a sequence of Storage Slices on a utility-QoS serial queue. Run each slice as one queue block. Do all pass work inside slices, including the preference read, the CPU admission test, the mount-table classification, the redirection check, report encoding and file writes. Keep the traversal state in App memory between slices. Measure slice CPU time with `CLOCK_THREAD_CPUTIME_ID` at the start and end of each slice block. The pass CPU time is the sum of the slice CPU times. Use these budgets:
+Storage Slices and pass caps. Run a pass as a sequence of Storage Slices on a utility-priority `TaskLane`. Run each slice as one job. Do all pass work inside slices, including the preference read, the CPU admission test, the mount-table classification, the redirection check, report encoding and file writes. Keep the traversal state in App memory between slices. Measure slice CPU time with `CLOCK_THREAD_CPUTIME_ID` at the start and end of each slice, and around each suspension, because a slice can continue on another thread. The pass CPU time is the sum of the slice CPU times. Use these budgets:
 
 | Budget | Value | Basis |
 | --- | --- | --- |

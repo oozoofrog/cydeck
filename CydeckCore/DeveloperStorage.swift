@@ -187,38 +187,94 @@ public struct StorageVolume: Encodable, Sendable {
     public var network: Bool?
 }
 
-/// Remembers reads that missed their deadline and still block their helper thread, so that a caller starts at most
-/// one blocked thread per key instead of one per call.
-public final class ProbeRegistry: @unchecked Sendable {
-    private let lock = NSLock()
+/// Runs reads that can block their thread, one at a time per key, and remembers those that missed their deadline. A key
+/// thus holds at most one blocked thread, not one per call.
+public actor ProbeRegistry {
+    /// Swift Concurrency has one thread per core. Blocked reads may hold at most half of them.
+    static let maxBlocked = max(1, ProcessInfo.processInfo.activeProcessorCount / 2)
     private var next = 0
+    /// Reads that wait for a thread. A read that leaves this set does not start.
+    private var entered = Set<Int>()
     private var running = Set<Int>()
+    /// The keys of the running reads.
+    private var busy = Set<String>()
+    /// The running reads that missed their deadline, and the latest of them for each key.
+    private var blocked = Set<Int>()
     private var stuck: [String: Int] = [:]
+    private var waiting: [CheckedContinuation<Void, Never>] = []
 
     public init() {}
 
-    /// A probe id, or nil while an earlier read for `key` is blocked.
-    public func start(_ key: String) -> Int? {
-        lock.lock(); defer { lock.unlock() }
-        guard stuck[key] == nil else { return nil }
+    /// Runs `read` in a task of its own and waits at most `deadline` for its value. Nil when it takes longer, while an
+    /// earlier read for `key` is blocked, or while blocked reads hold every thread that reads may use. A `patient` read
+    /// waits for these too, until its own deadline.
+    public nonisolated func value<T: Sendable>(_ key: String, within deadline: TimeInterval, priority: TaskPriority? = nil,
+                                               patient: Bool = false, _ read: @escaping @Sendable () -> T?) async -> T? {
+        let probe = await enter()
+        let (values, sink) = AsyncStream<T?>.makeStream()
+        // Not detached: a read below the caller's priority would lose to the deadline on a busy Mac.
+        Task(priority: priority) {
+            if await self.start(key, probe, patient: patient) {
+                let value = read()
+                await self.finish(key, probe)
+                sink.yield(value)
+            }
+            sink.finish()
+        }
+        let timer = Task {
+            try? await Task.sleep(for: .seconds(deadline), tolerance: .milliseconds(5), clock: .suspending)
+            sink.finish()
+        }
+        defer { timer.cancel() }
+        for await value in values { return value }
+        await leave(key, probe, late: !Task.isCancelled)
+        return nil
+    }
+
+    private func enter() -> Int {
         next += 1
-        running.insert(next)
+        entered.insert(next)
         return next
     }
 
-    public func finish(_ key: String, _ probe: Int) {
-        lock.lock(); defer { lock.unlock() }
+    /// Waits for the running read of `key` and for a free thread. False when the read must not start.
+    private func start(_ key: String, _ probe: Int, patient: Bool) async -> Bool {
+        func refused() -> Bool { !patient && (stuck[key] != nil || blocked.count >= Self.maxBlocked) }
+        // A read that ends and a caller that leaves, also this one, wake the waiting reads.
+        while entered.contains(probe), !refused(), running.count >= Self.maxBlocked || busy.contains(key) {
+            await withCheckedContinuation { waiting.append($0) }
+        }
+        guard entered.remove(probe) != nil, !refused() else { return false }
+        running.insert(probe)
+        busy.insert(key)
+        return true
+    }
+
+    private func finish(_ key: String, _ probe: Int) {
         running.remove(probe)
+        busy.remove(key)
+        blocked.remove(probe)
         if stuck[key] == probe { stuck[key] = nil }
+        wakeWaiting()
     }
 
-    /// Marks `key` as blocked when its read has not finished.
-    public func timedOut(_ key: String, _ probe: Int) {
-        lock.lock(); defer { lock.unlock() }
-        if running.contains(probe) { stuck[key] = probe }
+    /// The caller stopped waiting: a read that has not started never does, and one that is `late` blocks `key`. A cancelled
+    /// caller says nothing about its read.
+    private func leave(_ key: String, _ probe: Int, late: Bool) {
+        if entered.remove(probe) == nil {
+            guard late, running.contains(probe) else { return }
+            blocked.insert(probe)
+            stuck[key] = probe
+        }
+        wakeWaiting()
     }
 
-    public func isBlocked(_ key: String) -> Bool { lock.lock(); defer { lock.unlock() }; return stuck[key] != nil }
+    private func wakeWaiting() {
+        waiting.forEach { $0.resume() }
+        waiting.removeAll()
+    }
+
+    func isBlocked(_ key: String) -> Bool { stuck[key] != nil }
 }
 
 public enum VolumeList {
@@ -228,31 +284,22 @@ public enum VolumeList {
     /// A statistics read that blocks keeps its thread. A later call starts no second read for that mount and lists it
     /// as unavailable until the blocked read returns.
     static let probes = ProbeRegistry()
+    /// `/` and the boot data volume. Blocked reads of other volumes do not take their threads.
+    static let bootProbes = ProbeRegistry()
 
     /// The boot data volume and every mount Finder shows. Local statistics are read in parallel and a
     /// volume that misses the deadline is unavailable; network volumes use the cached mount-table statistics.
     /// At most one statistics read runs per mount path at a time.
     public static func build(mounts: [MountEntry], stats: @escaping @Sendable (MountEntry) -> VolumeStats? = { VolumeStats.live($0) })
-        -> (volumes: [StorageVolume], omitted: Int, unavailable: [String]) {
+        async -> (volumes: [StorageVolume], omitted: Int, unavailable: [String]) {
         let shown = mounts.filter { $0.path == "/" || $0.path == bootData || $0.flags & UInt32(MNT_DONTBROWSE) == 0 }
             .sorted { rank($0.path) == rank($1.path) ? $0.path < $1.path : rank($0.path) < rank($1.path) }
-        let lock = NSLock(), finished = DispatchSemaphore(value: 0)
-        var read: [Int: VolumeStats] = [:]
-        let local = shown.enumerated().filter { $0.element.isLocal }.compactMap { i, mount in
-            probes.start(mount.path).map { (i, mount, $0) }
-        }
-        for (i, mount, probe) in local {
-            Thread.detachNewThread {
-                let value = stats(mount)
-                probes.finish(mount.path, probe)
-                lock.lock(); read[i] = value; lock.unlock()
-                finished.signal()
+        let done = await withTaskGroup(of: (Int, VolumeStats?).self) { group in
+            for (i, mount) in shown.enumerated() where mount.isLocal {
+                group.addTask { (i, await registry(mount.path).value(mount.path, within: deadline) { stats(mount) }) }
             }
+            return await group.reduce(into: [Int: VolumeStats]()) { $0[$1.0] = $1.1 }
         }
-        let end = DispatchTime.now() + deadline
-        for _ in local where finished.wait(timeout: end) == .timedOut { break }
-        lock.lock(); let done = read; lock.unlock()
-        for (i, mount, probe) in local where done[i] == nil { probes.timedOut(mount.path, probe) }
         var volumes: [StorageVolume] = [], unavailable: [String] = []
         for (i, mount) in shown.enumerated() {
             var volume = StorageVolume(mountPath: mount.path, network: mount.isLocal ? nil : true)
@@ -271,6 +318,9 @@ public enum VolumeList {
         }
         return (volumes, mounts.count - volumes.count, unavailable)
     }
+
+    static func registry(_ path: String) -> ProbeRegistry { rank(path) < 2 ? bootProbes : probes }
+    static func isBlocked(_ path: String) async -> Bool { await registry(path).isBlocked(path) }
 
     private static func rank(_ path: String) -> Int { path == "/" ? 0 : path == bootData ? 1 : 2 }
 }
@@ -336,10 +386,10 @@ public struct DeveloperStorage: Encodable, Sendable {
     }
 
     public static func collect(home: URL = CydeckPaths.home, now: Date = Date(), mounts: [MountEntry] = MountEntry.table(),
-                               stats: @escaping @Sendable (MountEntry) -> VolumeStats? = { VolumeStats.live($0) }) -> DeveloperStorage {
+                               stats: @escaping @Sendable (MountEntry) -> VolumeStats? = { VolumeStats.live($0) }) async -> DeveloperStorage {
         let points = HistoryStore(directory: home).points(since: now.addingTimeInterval(-DrainRate.window))
         let running = points.last.map { now.timeIntervalSince($0.t) < HistoryStore.staleAfter } ?? false
-        let list = VolumeList.build(mounts: mounts, stats: stats)
+        let list = await VolumeList.build(mounts: mounts, stats: stats)
         let (report, reason) = StorageFiles.readReport(home: home)
         return DeveloperStorage(appRunning: running, startCommand: running ? nil : "open -b " + CydeckPaths.appBundleIdentifier,
                                 volumes: list.volumes, volumesOmitted: list.omitted, unavailable: list.unavailable,

@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Testing
+@testable import CydeckCore
 
 typealias ProbeObject = [String: Any]
 
@@ -60,7 +61,7 @@ final class ProbeChild {
     private let input = Pipe()
     private let output = Pipe()
     private var pending = Data()
-    private let finished = DispatchGroup()
+    private let exit: Task<Void, Never>
     var pid: Int32 { process.processIdentifier }
 
     init(_ executable: URL, _ arguments: [String], home: URL? = nil, discardOutput: Bool = false) throws {
@@ -74,16 +75,17 @@ final class ProbeChild {
         process.standardInput = input
         process.standardOutput = discardOutput ? FileHandle.nullDevice as Any : output
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
-        finished.enter()
-        process.terminationHandler = { [finished] _ in finished.leave() }
-        do { try process.run() } catch { finished.leave(); throw error }
+        let (running, end) = AsyncStream<Void>.makeStream()
+        exit = Task { for await _ in running {} }
+        process.terminationHandler = { _ in end.finish() }
+        do { try process.run() } catch { end.finish(); throw error }
     }
 
     deinit {
         closeInput()
         if process.isRunning {
             _ = kill(pid, SIGKILL)
-            process.waitUntilExit()
+            process.waitForExit()
         }
     }
 
@@ -92,14 +94,15 @@ final class ProbeChild {
     func signal(_ number: Int32) { if process.isRunning { _ = kill(pid, number) } }
 
     @discardableResult
-    func wait(_ seconds: TimeInterval) throws -> Int32 {
-        guard finished.wait(timeout: .now() + seconds) == .success else {
+    func wait(_ seconds: TimeInterval) async throws -> Int32 {
+        await CydeckCore.wait(for: [exit], atMost: seconds)
+        guard !process.isRunning else {
             throw ProbeFailure("Timed out waiting for PID \(pid) (\(process.arguments ?? []))")
         }
         return process.terminationStatus
     }
 
-    func readLine(timeout: TimeInterval = 12) throws -> Data {
+    func readLine(timeout: TimeInterval = 12) async throws -> Data {
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
         while true {
             if let newline = pending.firstIndex(of: 10) {
@@ -110,10 +113,13 @@ final class ProbeChild {
             let remaining = deadline - ProcessInfo.processInfo.systemUptime
             guard remaining > 0 else { throw ProbeFailure("Timed out reading from PID \(pid)") }
             let handle = output.fileHandleForReading
-            var fd = pollfd(fd: handle.fileDescriptor, events: Int16(POLLIN), revents: 0)
-            let ready = poll(&fd, 1, Int32(ceil(remaining * 1000)))
-            if ready < 0, errno == EINTR { continue }
-            guard ready > 0 else { throw ProbeFailure("No response from PID \(pid)") }
+            let ready = Task { await Descriptor.readable(handle.fileDescriptor) }
+            let limit = Task {
+                try await Task.sleep(for: .seconds(remaining))
+                ready.cancel()
+            }
+            defer { limit.cancel() }
+            guard await ready.value else { throw ProbeFailure("No response from PID \(pid)") }
             let bytes = handle.availableData
             guard !bytes.isEmpty else { throw ProbeFailure("Unexpected EOF from PID \(pid)") }
             pending.append(bytes)
@@ -131,34 +137,34 @@ final class ProbeSession {
     private var id = 0
     private(set) var lastWireBytes = 0
 
-    init(_ fixture: IntegrationFixture, client: String, name: String? = nil) throws {
+    init(_ fixture: IntegrationFixture, client: String, name: String? = nil) async throws {
         let args = ["mcp"] + (name.map { ["--name", $0] } ?? [])
         child = try ProbeChild(fixture.cli, args, home: fixture.home)
-        _ = try request("initialize", ["protocolVersion": "2025-06-18", "capabilities": ProbeObject(),
+        _ = try await request("initialize", ["protocolVersion": "2025-06-18", "capabilities": ProbeObject(),
                                        "clientInfo": ["name": client, "version": "1"]])
         try child.send(Data("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n".utf8))
     }
 
-    func close() throws {
+    func close() async throws {
         child.closeInput()
-        try #require(try child.wait(5) == 0, "MCP server exit")
+        try #require(try await child.wait(5) == 0, "MCP server exit")
     }
 
-    func request(_ method: String, _ params: ProbeObject = [:]) throws -> ProbeObject {
+    func request(_ method: String, _ params: ProbeObject = [:]) async throws -> ProbeObject {
         id += 1
         let message: ProbeObject = ["jsonrpc": "2.0", "id": id, "method": method, "params": params]
         var line = try JSONSerialization.data(withJSONObject: message)
         line.append(10)
         try child.send(line)
-        let bytes = try child.readLine()
+        let bytes = try await child.readLine()
         lastWireBytes = bytes.count + 1
         let response = try probeObject(bytes)
         try #require(response["id"] as? Int == id, "Unexpected response to \(method) (id \(id))")
         return try response.field("result", ProbeObject.self)
     }
 
-    func schemas() throws -> [String: ProbeObject] {
-        let tools = try request("tools/list").field("tools", [ProbeObject].self)
+    func schemas() async throws -> [String: ProbeObject] {
+        let tools = try await request("tools/list").field("tools", [ProbeObject].self)
         var schemas: [String: ProbeObject] = [:]
         for tool in tools {
             let name = try tool.field("name", String.self)
@@ -168,17 +174,17 @@ final class ProbeSession {
         return schemas
     }
 
-    func result(_ tool: String, _ args: ProbeObject) throws -> ProbeObject {
-        try request("tools/call", ["name": tool, "arguments": args])
+    func result(_ tool: String, _ args: ProbeObject) async throws -> ProbeObject {
+        try await request("tools/call", ["name": tool, "arguments": args])
     }
 
-    func rejected(_ tool: String, _ args: ProbeObject) throws {
-        let result = try result(tool, args)
+    func rejected(_ tool: String, _ args: ProbeObject) async throws {
+        let result = try await result(tool, args)
         try #require(result["isError"] as? Bool == true, "Expected rejection of \(tool) \(args)")
     }
 
-    func content(_ tool: String, _ args: ProbeObject, verifyText: Bool = false) throws -> ProbeObject {
-        let result = try result(tool, args)
+    func content(_ tool: String, _ args: ProbeObject, verifyText: Bool = false) async throws -> ProbeObject {
+        let result = try await result(tool, args)
         try #require(result["isError"] as? Bool == false, "Tool failed: \(tool) \(args): \(result)")
         let structured = try result.field("structuredContent", ProbeObject.self)
         if verifyText {

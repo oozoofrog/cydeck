@@ -406,11 +406,13 @@ public final class AgentRegistrar: @unchecked Sendable {
     /// Absolute path of the `cydeck` binary to register; args are always ["mcp"].
     public let binaryPath: String
     public let environment: RegistrationEnvironment
-    private let locks: [AgentTarget: NSLock] = Dictionary(uniqueKeysWithValues: AgentTarget.allCases.map { ($0, NSLock()) })
+    /// One operation at a time per agent, in call order.
+    private let lanes: [AgentTarget: TaskLane] = Dictionary(uniqueKeysWithValues: AgentTarget.allCases.map { ($0, TaskLane()) })
     /// Test hooks: after the status that install/uninstall decide on, and right before a CLI agent's
-    /// config is changed (after the final re-check and the backup).
+    /// config is changed (after the final re-check and the backup), or right before the final check of a JSON edit.
     var afterInspect: ((AgentTarget) -> Void)?
     var beforeCLIChange: ((AgentTarget) -> Void)?
+    var beforeCommit: ((URL) -> Void)?
 
     public init(binaryPath: String, environment: RegistrationEnvironment = .current()) {
         self.binaryPath = binaryPath
@@ -423,9 +425,8 @@ public final class AgentRegistrar: @unchecked Sendable {
 
     // MARK: Status
 
-    public func status(_ target: AgentTarget) -> RegistrationStatus {
-        locks[target]!.lock(); defer { locks[target]!.unlock() }
-        return inspect(target).status
+    public func status(_ target: AgentTarget) async -> RegistrationStatus {
+        await lanes[target]!.run { await self.inspect(target).status }
     }
 
     private struct Inspection {
@@ -433,26 +434,24 @@ public final class AgentRegistrar: @unchecked Sendable {
         var entry: RegistrationEntry?
     }
 
-    private func inspect(_ target: AgentTarget) -> Inspection {
-        autoreleasepool {
-            let url = environment.configURL(target)
-            let cli = target.cliName.flatMap { environment.findCLI($0) }
-            var status = RegistrationStatus(target: target, state: .notInstalled, location: url.path, cliPath: cli)
-            guard environment.agentPresent(target) else {
-                status.state = .agentNotFound
-                let entry = try? readEntry(target, url: url)
-                status.entryFingerprint = entry?.fingerprint
-                return Inspection(status: status, entry: entry)
-            }
-            do {
-                let entry = try readEntry(target, url: url)
-                status.state = classify(entry)
-                status.entryFingerprint = entry?.fingerprint
-                return Inspection(status: status, entry: entry)
-            } catch {
-                status.state = .checkFailed("\(error)")
-                return Inspection(status: status, entry: nil)
-            }
+    private func inspect(_ target: AgentTarget) async -> Inspection {
+        let url = environment.configURL(target)
+        let cli = target.cliName.flatMap { environment.findCLI($0) }
+        var status = RegistrationStatus(target: target, state: .notInstalled, location: url.path, cliPath: cli)
+        guard environment.agentPresent(target) else {
+            status.state = .agentNotFound
+            let entry = try? await readEntry(target, url: url)
+            status.entryFingerprint = entry?.fingerprint
+            return Inspection(status: status, entry: entry)
+        }
+        do {
+            let entry = try await readEntry(target, url: url)
+            status.state = classify(entry)
+            status.entryFingerprint = entry?.fingerprint
+            return Inspection(status: status, entry: entry)
+        } catch {
+            status.state = .checkFailed("\(error)")
+            return Inspection(status: status, entry: nil)
         }
     }
 
@@ -500,10 +499,10 @@ public final class AgentRegistrar: @unchecked Sendable {
     }
 
     /// Reads the entry the agent will use. Throws when that can't be determined (never "not installed" on doubt).
-    private func readEntry(_ target: AgentTarget, url: URL) throws -> RegistrationEntry? {
+    private func readEntry(_ target: AgentTarget, url: URL) async throws -> RegistrationEntry? {
         switch target {
-        case .codex: return try readCodex(url).entry
-        default: return try entry(from: try Self.readConfigData(url), name: url.lastPathComponent)
+        case .codex: return try await readCodex(url).entry
+        default: return try autoreleasepool { try entry(from: try Self.readConfigData(url), name: url.lastPathComponent) }
         }
     }
 
@@ -511,9 +510,9 @@ public final class AgentRegistrar: @unchecked Sendable {
     /// bytes must be the same before and after it, and they are what the entry is judged (and backed up) on.
     /// "Not installed" only for Codex's plain not-found answer, and only if the file doesn't define the
     /// entry anyway (Codex can fail on a file and still print that phrase inside its error).
-    private func readCodex(_ url: URL) throws -> (entry: RegistrationEntry?, bytes: Data?) {
+    private func readCodex(_ url: URL) async throws -> (entry: RegistrationEntry?, bytes: Data?) {
         let before = try Self.readConfigData(url)
-        let r = try runCLI(.codex, ["mcp", "get", Self.serverName, "--json"], check: false)
+        let r = try await runCLI(.codex, ["mcp", "get", Self.serverName, "--json"], check: false)
         let bytes = try Self.readConfigData(url)
         guard bytes == before else { throw ConfigError("\(url.lastPathComponent) changed while it was being checked; try again") }
         if r.succeeded {
@@ -588,20 +587,19 @@ public final class AgentRegistrar: @unchecked Sendable {
 
     /// Registers this binary. An entry that isn't ours (a name conflict) is replaced only when `replacing`
     /// is its fingerprint (`RegistrationStatus.entryFingerprint`), i.e. the user confirmed exactly that entry.
-    public func install(_ target: AgentTarget, replacing: String? = nil) -> RegistrationOutcome {
-        install(target, replacing: replacing, requireConflict: false)
+    public func install(_ target: AgentTarget, replacing: String? = nil) async -> RegistrationOutcome {
+        await install(target, replacing: replacing, requireConflict: false)
     }
 
     /// Applies GUI consent to a name conflict only. The ordinary install contract can also create
     /// or update an owned registration when there is no conflict.
-    package func replaceConfirmedConflict(_ target: AgentTarget, fingerprint: String) -> RegistrationOutcome {
-        install(target, replacing: fingerprint, requireConflict: true)
+    package func replaceConfirmedConflict(_ target: AgentTarget, fingerprint: String) async -> RegistrationOutcome {
+        await install(target, replacing: fingerprint, requireConflict: true)
     }
 
-    private func install(_ target: AgentTarget, replacing: String?, requireConflict: Bool) -> RegistrationOutcome {
-        locks[target]!.lock(); defer { locks[target]!.unlock() }
-        return withProcessLock(target) {
-            let before = inspect(target)
+    private func install(_ target: AgentTarget, replacing: String?, requireConflict: Bool) async -> RegistrationOutcome {
+        await exclusively(target) { [self] in
+            let before = await inspect(target)
             afterInspect?(target)
             if requireConflict {
                 guard case .nameConflict = before.status.state,
@@ -634,9 +632,9 @@ public final class AgentRegistrar: @unchecked Sendable {
             }
             let updating = before.entry != nil
             let result = target.cliName != nil
-                ? changeWithCLI(target, expected: before.entry, install: true)
-                : changeJSON(target, expected: before.entry, install: true)
-            let after = inspect(target).status
+                ? await changeWithCLI(target, expected: before.entry, install: true)
+                : await changeJSON(target, expected: before.entry, install: true)
+            let after = await inspect(target).status
             if let error = result.error {
                 return outcome(target, false, "failed", error, after, backup: result.backup)
             }
@@ -650,10 +648,9 @@ public final class AgentRegistrar: @unchecked Sendable {
         }
     }
 
-    public func uninstall(_ target: AgentTarget) -> RegistrationOutcome {
-        locks[target]!.lock(); defer { locks[target]!.unlock() }
-        return withProcessLock(target) {
-            let before = inspect(target)
+    public func uninstall(_ target: AgentTarget) async -> RegistrationOutcome {
+        await exclusively(target) { [self] in
+            let before = await inspect(target)
             afterInspect?(target)
             switch before.status.state {
             case .notInstalled:
@@ -670,9 +667,9 @@ public final class AgentRegistrar: @unchecked Sendable {
             case .installed, .pathUpdateNeeded:
                 break
             }
-            let result = target.cliName != nil ? changeWithCLI(target, expected: before.entry, install: false)
-                                                : changeJSON(target, expected: before.entry, install: false)
-            let after = inspect(target).status
+            let result = target.cliName != nil ? await changeWithCLI(target, expected: before.entry, install: false)
+                                                : await changeJSON(target, expected: before.entry, install: false)
+            let after = await inspect(target).status
             if let error = result.error { return outcome(target, false, "failed", error, after, backup: result.backup) }
             guard after.state == .notInstalled || after.state == .agentNotFound else {
                 return outcome(target, false, "failed", "removal did not take effect (now: \(after.state.code))" + Self.backupNote(result.backup),
@@ -707,10 +704,11 @@ public final class AgentRegistrar: @unchecked Sendable {
     }
 
     /// Antigravity / Claude Desktop / Cursor: one locked, checked edit of `mcpServers.cydeck`.
-    private func changeJSON(_ target: AgentTarget, expected: RegistrationEntry?, install: Bool) -> Change {
+    private func changeJSON(_ target: AgentTarget, expected: RegistrationEntry?, install: Bool) async -> Change {
         let url = environment.configURL(target)
         do {
-            let r = try JSONConfigEditor.edit(url, lockDirectory: environment.lockDirectory, backups: backups(target)) { current, source in
+            let r = try await JSONConfigEditor.edit(url, lockDirectory: environment.lockDirectory, backups: backups(target),
+                                                    beforeCommit: beforeCommit) { current, source in
                 // Decide on exactly the bytes read under the lock: they must hold the entry that was checked.
                 let entry = current.map { RegistrationEntry.fromJSONConfig($0, source: source) }
                 guard entry == expected else { throw ConfigError(Self.changedMessage(entry)) }
@@ -739,14 +737,14 @@ public final class AgentRegistrar: @unchecked Sendable {
 
     /// Claude Code, Codex: their own CLI writes the config. Right before it runs, the config's bytes
     /// are read once, the entry is re-checked on exactly those bytes, and those bytes are the backup.
-    private func changeWithCLI(_ target: AgentTarget, expected: RegistrationEntry?, install: Bool) -> Change {
+    private func changeWithCLI(_ target: AgentTarget, expected: RegistrationEntry?, install: Bool) async -> Change {
         let url = environment.configURL(target)
         let snapshot: Data?
         do {
             let current: RegistrationEntry?
             if target == .codex {
                 // Codex reads its own config: the bytes it judged (unchanged around it) are the ones we keep.
-                (current, snapshot) = try readCodex(url)
+                (current, snapshot) = try await readCodex(url)
             } else {
                 snapshot = try Self.readConfigData(url)
                 current = try entry(from: snapshot, name: url.lastPathComponent)
@@ -764,37 +762,37 @@ public final class AgentRegistrar: @unchecked Sendable {
         let backup = backupURL?.path
         beforeCLIChange?(target)
         let saved = Self.backupNote(backup)
-        func now() -> String {
-            do { return try readEntry(target, url: url).map { "entry now: \($0.summary)" } ?? "no cydeck entry now" } catch {
+        func now() async -> String {
+            do { return try await readEntry(target, url: url).map { "entry now: \($0.summary)" } ?? "no cydeck entry now" } catch {
                 return "the cydeck entry could not be read back"
             }
         }
         if !install {
-            do { try remove(target) } catch { return Change(error: "\(error); \(now())\(saved)", backup: backup) }
+            do { try await remove(target) } catch { return Change(error: "\(error); \(await now())\(saved)", backup: backup) }
             backups(target).prune(except: backupURL)
             return Change(error: nil, backup: backup)
         }
         // Codex overwrites an existing name in one write; Claude refuses, so remove first.
         if target == .claudeCode, expected != nil {
-            do { try remove(target) } catch { return Change(error: "\(error); \(now())\(saved)", backup: backup) }
+            do { try await remove(target) } catch { return Change(error: "\(error); \(await now())\(saved)", backup: backup) }
         }
         do {
-            try add(target)
+            try await add(target)
             backups(target).prune(except: backupURL)
             return Change(error: nil, backup: backup)
         } catch {
             let addError = "\(error)"
-            let after = try? readEntry(target, url: url)
-            guard let old = expected else { return Change(error: "\(addError); \(now())\(saved)", backup: backup) }
+            let after = try? await readEntry(target, url: url)
+            guard let old = expected else { return Change(error: "\(addError); \(await now())\(saved)", backup: backup) }
             if after == old { return Change(error: "\(addError); the previous entry is unchanged", backup: backup) }
-            guard target == .claudeCode else { return Change(error: "\(addError); \(now())\(saved)", backup: backup) }
+            guard target == .claudeCode else { return Change(error: "\(addError); \(await now())\(saved)", backup: backup) }
             // Claude: we removed the entry; put back exactly what the file held (any entry type).
             let json = String(decoding: old.source ?? old.raw, as: UTF8.self)
             let restoreError: String?
-            do { try runCLI(target, ["mcp", "add-json", "--scope", "user", Self.serverName, json]); restoreError = nil } catch {
+            do { try await runCLI(target, ["mcp", "add-json", "--scope", "user", Self.serverName, json]); restoreError = nil } catch {
                 restoreError = "\(error)"
             }
-            let restored = try? readEntry(target, url: url)
+            let restored = try? await readEntry(target, url: url)
             if let restored, restored == old || restored.sameSettings(old) {
                 // Claude Code rewrites its file in its own format; same settings is a full restore.
                 return Change(error: "\(addError); the previous entry was restored", backup: backup)
@@ -803,7 +801,7 @@ public final class AgentRegistrar: @unchecked Sendable {
                 return Change(error: "\(addError); the previous entry was put back without some settings Claude Code didn't accept (differs in: \(Self.differences(old, restored)))\(saved)",
                               backup: backup)
             }
-            return Change(error: "\(addError); restoring the previous entry failed\(restoreError.map { " (\($0))" } ?? ""); \(now())\(saved)",
+            return Change(error: "\(addError); restoring the previous entry failed\(restoreError.map { " (\($0))" } ?? ""); \(await now())\(saved)",
                           backup: backup)
         }
     }
@@ -819,31 +817,31 @@ public final class AgentRegistrar: @unchecked Sendable {
         return keys.isEmpty ? "formatting only" : keys.sorted().joined(separator: ", ")
     }
 
-    private func add(_ target: AgentTarget) throws {
+    private func add(_ target: AgentTarget) async throws {
         let name = Self.serverName, marker = "\(Self.marker.key)=\(Self.marker.value)"
         switch target {
-        case .claudeCode: try runCLI(target, ["mcp", "add", "--scope", "user", name, "-e", marker, "--", binaryPath, "mcp"])
-        case .codex: try runCLI(target, ["mcp", "add", name, "--env", marker, "--", binaryPath, "mcp"])
+        case .claudeCode: try await runCLI(target, ["mcp", "add", "--scope", "user", name, "-e", marker, "--", binaryPath, "mcp"])
+        case .codex: try await runCLI(target, ["mcp", "add", name, "--env", marker, "--", binaryPath, "mcp"])
         case .antigravity, .claudeDesktop, .cursor: break
         }
     }
 
-    private func remove(_ target: AgentTarget) throws {
+    private func remove(_ target: AgentTarget) async throws {
         let name = Self.serverName
         switch target {
-        case .claudeCode: try runCLI(target, ["mcp", "remove", name, "--scope", "user"])
-        case .codex: try runCLI(target, ["mcp", "remove", name])
+        case .claudeCode: try await runCLI(target, ["mcp", "remove", name, "--scope", "user"])
+        case .codex: try await runCLI(target, ["mcp", "remove", name])
         case .antigravity, .claudeDesktop, .cursor: break
         }
     }
 
     @discardableResult
-    private func runCLI(_ target: AgentTarget, _ args: [String], check: Bool = true) throws -> Subprocess.Result {
+    private func runCLI(_ target: AgentTarget, _ args: [String], check: Bool = true) async throws -> Subprocess.Result {
         guard let cli = target.cliName, let path = environment.findCLI(cli) else {
             throw ConfigError("\(target.displayName) command not found")
         }
-        let r = try Subprocess.run(path, args, environment: environment.childEnvironment, timeout: environment.timeout,
-                                   currentDirectory: environment.home)
+        let r = try await Subprocess.run(path, args, environment: environment.childEnvironment, timeout: environment.timeout,
+                                         currentDirectory: environment.home)
         guard !check || r.succeeded else {
             if r.timedOut { throw ConfigError("\(cli) timed out after \(Int(environment.timeout)) s") }
             throw ConfigError("\(cli) failed: \(Self.firstLine(r))")
@@ -864,18 +862,22 @@ public final class AgentRegistrar: @unchecked Sendable {
         return false
     }
 
-    /// Serializes changes to one agent's config across Cydeck processes (app + CLI).
-    private func withProcessLock(_ target: AgentTarget, _ body: () -> RegistrationOutcome) -> RegistrationOutcome {
+    /// Runs changes to one agent's config one at a time, in this process and across Cydeck processes (app + CLI).
+    private func exclusively(_ target: AgentTarget, _ body: @escaping @Sendable () async -> RegistrationOutcome) async -> RegistrationOutcome {
+        await lanes[target]!.run { await self.withFileLock(target, body) }
+    }
+
+    private func withFileLock(_ target: AgentTarget, _ body: () async -> RegistrationOutcome) async -> RegistrationOutcome {
         let path = environment.configURL(target).path
         let lockURL = environment.lockDirectory.appendingPathComponent("\(target.rawValue)-\(RegistrationEntry.fingerprint(Data(path.utf8))).lock")
         let lock: FileLock
-        do { lock = try FileLock(lockURL, timeout: environment.timeout) } catch {
+        do { lock = try await FileLock(lockURL, timeout: environment.timeout) } catch {
             let status = RegistrationStatus(target: target, state: .checkFailed("\(error)"), location: path,
                                             cliPath: target.cliName.flatMap { environment.findCLI($0) })
             return outcome(target, false, "failed", "\(error)", status)
         }
         defer { lock.release() }
-        return body()
+        return await body()
     }
 }
 

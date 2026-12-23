@@ -5,16 +5,15 @@ import Testing
 
 @Suite(.serialized)
 struct SessionIntegrationTests {
-    @Test func eightLiveSessionsReportTheirCallerWithinTheListBudget() throws {
+    @Test func eightLiveSessionsReportTheirCallerWithinTheListBudget() async throws {
         let fixture = try IntegrationFixture()
-        let servers = try (0..<8).map {
-            try ProbeSession(fixture, client: "probe", name: "probe-\($0)")
-        }
+        var servers: [ProbeSession] = []
+        for i in 0..<8 { servers.append(try await ProbeSession(fixture, client: "probe", name: "probe-\(i)")) }
         let caller = servers[7]
         let expectedPIDs = Set(servers.map { $0.child.pid })
         for _ in 0..<10 {
             let start = ContinuousClock.now
-            let report = try caller.content("get_agent_sessions", ["attribute": false])
+            let report = try await caller.content("get_agent_sessions", ["attribute": false])
             let elapsed = start.duration(to: .now)
             let sessions = try report.field("sessions", [ProbeObject].self)
             #expect(elapsed < .milliseconds(300))
@@ -24,7 +23,7 @@ struct SessionIntegrationTests {
             #expect(sessions.allSatisfy { $0["agentPid"] as? Int32 == getpid() })
         }
         let worker = try ProbeChild(URL(fileURLWithPath: "/usr/bin/yes"), [], discardOutput: true)
-        let ranked = try caller.content("get_agent_sessions", ["limit": 15, "calls": 20], verifyText: true)
+        let ranked = try await caller.content("get_agent_sessions", ["limit": 15, "calls": 20], verifyText: true)
         #expect(caller.lastWireBytes <= 4096)
         #expect(try ranked.field("sessions", [ProbeObject].self).contains { $0["name"] as? String == "probe-7" })
         let rows = try ranked.field("busy", [ProbeObject].self)
@@ -32,41 +31,41 @@ struct SessionIntegrationTests {
         #expect(workerRow["agentPid"] as? Int32 == getpid())
         #expect(!(try workerRow.field("startToken", String.self)).isEmpty)
         worker.signal(SIGTERM)
-        try worker.wait(3)
-        for server in servers { try server.close() }
+        try await worker.wait(3)
+        for server in servers { try await server.close() }
     }
 
-    @Test func stoppedTrackResumesFromItsPrivateCursorInANewServer() throws {
+    @Test func stoppedTrackResumesFromItsPrivateCursorInANewServer() async throws {
         let fixture = try IntegrationFixture()
-        let first = try ProbeSession(fixture, client: "first")
+        let first = try await ProbeSession(fixture, client: "first")
         let tool = "track_processes"
-        let track = try first.content(tool, ["action": "start", "pid": getpid()]).field("trackId", String.self)
-        _ = try first.content(tool, ["action": "stop", "trackId": track])
+        let track = try await first.content(tool, ["action": "start", "pid": getpid()]).field("trackId", String.self)
+        _ = try await first.content(tool, ["action": "stop", "trackId": track])
         let status: ProbeObject = ["action": "status", "trackId": track]
-        let base = try first.content(tool, status)
+        let base = try await first.content(tool, status)
         let cursor = try base.field("cursor", String.self)
-        try first.close()
+        try await first.close()
 
-        let second = try ProbeSession(fixture, client: "second")
+        let second = try await ProbeSession(fixture, client: "second")
         var resume = status
         resume["since"] = cursor
-        let delta = try second.content(tool, resume, verifyText: true)
+        let delta = try await second.content(tool, resume, verifyText: true)
         #expect(delta["delta"] as? Bool == true)
         #expect(try delta.field("state", String.self) == base.field("state", String.self))
         #expect(Set(try delta.field("unchanged", [String].self)) == ["config", "instances", "members", "events", "spikes", "spawn", "notes"])
         #expect(try JSONSerialization.data(withJSONObject: delta, options: .withoutEscapingSlashes).count <= 800)
-        for _ in 0..<8 { _ = try second.content(tool, status) }
-        let expired = try second.content(tool, resume)
+        for _ in 0..<8 { _ = try await second.content(tool, status) }
+        let expired = try await second.content(tool, resume)
         #expect(expired["deltaReset"] as? String == "expired")
         let index = fixture.home.appendingPathComponent("tracks/\(track).cursors/index.json")
         #expect(try filePermissions(index) == 0o600)
         #expect(try (JSONSerialization.jsonObject(with: Data(contentsOf: index)) as? [Any])?.count == 8)
-        try second.close()
+        try await second.close()
     }
 
-    @Test func diskWriterIsAttributedThroughItsLiveParent() throws {
+    @Test func diskWriterIsAttributedThroughItsLiveParent() async throws {
         let fixture = try IntegrationFixture()
-        let server = try ProbeSession(fixture, client: "origin")
+        let server = try await ProbeSession(fixture, client: "origin")
         let file = fixture.home.appendingPathComponent("writer-output")
         let fd = open(file.path, O_WRONLY | O_CREAT | O_EXCL | O_SYNC, 0o600)
         try #require(fd >= 0)
@@ -81,27 +80,28 @@ struct SessionIntegrationTests {
         try parent.run()
         defer {
             try? input.fileHandleForWriting.close()
-            parent.waitUntilExit()
+            parent.waitForExit()
         }
         let parentPID = parent.processIdentifier
         func writerPID() -> Int32? {
             Proc.currentUserTable()?.first { $0.ppid == parentPID && $0.comm == "cat" }?.pid
         }
-        try #require(eventually(5) { writerPID() != nil })
+        try #require(await eventually(5) { writerPID() != nil })
         let writer = try #require(writerPID())
-        let identity = try server.content("find_processes", ["pid": writer]).field("processes", [ProbeObject].self)
+        let identity = try await server.content("find_processes", ["pid": writer]).field("processes", [ProbeObject].self)
         let token = try #require(identity.first?["startToken"] as? String)
-        let queue = DispatchQueue(label: "CydeckTests.diskWriter")
-        let timer = DispatchSource.makeTimerSource(queue: queue)
         let bytes = Data(repeating: 0x72, count: 4096)
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
-        timer.setEventHandler { try? input.fileHandleForWriting.write(contentsOf: bytes) }
-        timer.schedule(deadline: .now(), repeating: .milliseconds(15))
-        timer.resume()
-        defer { timer.cancel(); queue.sync {} }
+        let writing = Task {
+            while !Task.isCancelled {
+                try? input.fileHandleForWriting.write(contentsOf: bytes)
+                try? await Task.sleep(for: .milliseconds(15), tolerance: .zero)
+            }
+        }
+        defer { writing.cancel(); await writing.value }
 
         let selector: ProbeObject = ["pid": writer, "startToken": token]
-        let report = try server.content("get_agent_sessions", [
+        let report = try await server.content("get_agent_sessions", [
             "origin": true, "ancestor": selector, "sort": "disk", "limit": 1
         ], verifyText: true)
         let row = try #require(try report.field("busy", [ProbeObject].self).first)
@@ -111,6 +111,6 @@ struct SessionIntegrationTests {
         #expect(row["agentPid"] as? Int32 == getpid())
         #expect(try row.field("writtenBytes", Double.self) > 0)
         #expect(try row.field("diskBytesPerSecond", Double.self) > 0)
-        try server.close()
+        try await server.close()
     }
 }

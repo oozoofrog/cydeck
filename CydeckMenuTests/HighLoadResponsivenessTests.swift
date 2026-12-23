@@ -1,5 +1,4 @@
 import Foundation
-import os
 import CydeckCore
 import Testing
 @testable import CydeckMenu
@@ -10,52 +9,30 @@ private func temporaryDirectory() throws -> URL {
     return url
 }
 
-@MainActor
-private func waitUntil(_ condition: () -> Bool) async throws {
-    let deadline = ContinuousClock.now + .seconds(5)
-    while !condition(), ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(5))
-    }
-    try #require(condition())
-}
-
 private func fixtureRegistration(_ home: URL) -> AppModel.RegistrationOperations {
     let environment = RegistrationEnvironment(home: home, variables: [:], cliSearchPaths: [], appSearchPaths: [])
     return .init(AgentRegistrar(binaryPath: "/fixtures/cydeck", environment: environment))
 }
 
-/// A gate a lane blocks on until the test opens it; once open it never blocks again.
-private final class Valve: @unchecked Sendable {
-    private let condition = NSCondition()
+/// A gate a lane waits at until the test opens it; once open it never blocks again.
+private actor Valve {
     private var isOpen = false
 
-    func wait() {
-        condition.lock()
-        defer { condition.unlock() }
-        let deadline = Date().addingTimeInterval(5)
-        while !isOpen, condition.wait(until: deadline) {}
+    func wait() async {
+        while !isOpen, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(2)) }
     }
 
-    func open() {
-        condition.lock()
-        isOpen = true
-        condition.broadcast()
-        condition.unlock()
-    }
+    func open() { isOpen = true }
 }
 
-private final class LeaseLog: @unchecked Sendable {
-    let state = OSAllocatedUnfairLock(initialState: (acquired: 0, released: 0))
-    var acquired: Int { state.withLock { $0.acquired } }
-    var released: Int { state.withLock { $0.released } }
+@MainActor private final class LeaseLog {
+    private(set) var acquired = 0, released = 0
 
     var lease: ActivityLease {
-        ActivityLease(acquire: { [state] in
-            state.withLock { $0.acquired += 1 }
+        ActivityLease(acquire: {
+            MainActor.assumeIsolated { self.acquired += 1 }
             return NSObject()
-        }, release: { [state] _ in
-            state.withLock { $0.released += 1 }
-        })
+        }, release: { _ in MainActor.assumeIsolated { self.released += 1 } })
     }
 }
 
@@ -69,28 +46,28 @@ private func inertLease() -> ActivityLease {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let sample = try #require(try PanelFixtures.screen().sample)
-    let calls = OSAllocatedUnfairLock(initialState: 0)
+    let calls = Box(0)
     let valve = Valve()
-    defer { valve.open() }
+    defer { await valve.open() }
     let lanes = AppModel.SamplingLanes(fast: {
-        calls.withLock { $0 += 1 }
-        valve.wait()
+        await calls.change { $0 += 1 }
+        await valve.wait()
         return sample
     }, processes: { _ in .init() })
     let model = AppModel(directory: directory, registration: fixtureRegistration(directory), lanes: lanes,
                          activityLease: inertLease())
 
     // `init` started the first pass, which is now blocked as if the CPU were pinned.
-    try await waitUntil { calls.withLock { $0 } == 1 }
+    try await waitUntil(seconds: 5) { await calls.value == 1 }
     for _ in 0..<8 { model.refresh() }
     try await Task.sleep(for: .milliseconds(150))
-    #expect(calls.withLock { $0 } == 1, "ticks never stack on the sampler queue while a pass is in flight")
+    #expect(await calls.value == 1, "ticks never stack on the sampler queue while a pass is in flight")
     #expect(model.screen.sample == nil)
 
-    valve.open()
-    try await waitUntil { calls.withLock { $0 } == 2 && model.screen.sample != nil }
+    await valve.open()
+    try await waitUntil(seconds: 5) { await calls.value == 2 && model.screen.sample != nil }
     try await Task.sleep(for: .milliseconds(150))
-    #expect(calls.withLock { $0 } == 2, "8 ticks collapse into the active pass plus one coalesced pass")
+    #expect(await calls.value == 2, "8 ticks collapse into the active pass plus one coalesced pass")
     #expect(model.screen.cpuHistory.count >= 2)
 }
 
@@ -100,16 +77,15 @@ private func inertLease() -> ActivityLease {
     let sample = try #require(try PanelFixtures.screen().sample)
     let top = Array((sample.topProcesses ?? []).prefix(2))
     try #require(top.count == 2)
-    let fastCalls = OSAllocatedUnfairLock(initialState: 0)
-    let scans = OSAllocatedUnfairLock(initialState: [UInt64]())
+    let fastCalls = Box(0), scans = Box([UInt64]())
     let valve = Valve()
-    defer { valve.open() }
+    defer { await valve.open() }
     let lanes = AppModel.SamplingLanes(fast: {
-        fastCalls.withLock { $0 += 1 }
+        await fastCalls.change { $0 += 1 }
         return sample
     }, processes: { request in
-        scans.withLock { $0.append(request.generation) }
-        valve.wait()
+        await scans.change { $0.append(request.generation) }
+        await valve.wait()
         var result = AppModel.ProcessScanResult()
         result.fresh = true
         result.top = top
@@ -123,29 +99,44 @@ private func inertLease() -> ActivityLease {
     defer { subscription.cancel() }
 
     #expect(model.setExposed("window", exposed: true))
-    try await waitUntil { scans.withLock { $0.count } == 1 }
-    let stalledFast = fastCalls.withLock { $0 }
+    try await waitUntil(seconds: 5) { await scans.value.count == 1 }
+    let stalledFast = await fastCalls.value
     for _ in 0..<4 {
         let before = model.screen.revision
         model.refresh()
-        try await waitUntil { model.screen.revision > before && model.screen.sample != nil }
+        try await waitUntil(seconds: 5) { model.screen.revision > before && model.screen.sample != nil }
     }
-    #expect(fastCalls.withLock { $0 } > stalledFast, "fast telemetry keeps sampling behind a stalled scan")
+    #expect(await fastCalls.value > stalledFast, "fast telemetry keeps sampling behind a stalled scan")
     #expect(published >= 4, "the HUD keeps publishing while the process scan is stalled")
     #expect(model.screen.topProcesses.isEmpty)
-    #expect(scans.withLock { $0.count } == 1, "overlapping ticks never start a second scan")
+    #expect(await scans.value.count == 1, "overlapping ticks never start a second scan")
 
     // Re-exposing resets the backoff, but the stalled scan stays single-flight: one rescan once it finishes.
     model.setExposed("window", exposed: false)
     #expect(model.setExposed("window", exposed: true))
     model.refresh()
-    #expect(scans.withLock { $0.count } == 1)
+    #expect(await scans.value.count == 1)
 
-    valve.open()
-    try await waitUntil { scans.withLock { $0.count } == 2 && model.screen.topProcesses.count == 2 }
-    let generations = scans.withLock { $0 }
+    await valve.open()
+    try await waitUntil(seconds: 5) { await scans.value.count == 2 && model.screen.topProcesses.count == 2 }
+    let generations = await scans.value
     #expect(generations[0] != generations[1], "the stale scan is discarded; the rescan uses the new generation")
     #expect(model.screen.topProcesses.map(\.pid) == top.map(\.pid))
+}
+
+/// The backoff follows the scan's own work. A scan that only waits for a busy main actor does not slow the next one.
+@Test @MainActor func scanDurationExcludesTheWaitForTheMainActor() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = AppModel(directory: directory, registration: fixtureRegistration(directory), activityLease: inertLease())
+    #expect(model.setExposed("window", exposed: true))
+    try await waitUntil(seconds: 10) { model.scanPolicy.lastScanDuration != nil }
+    model.setExposed("window", exposed: false)
+    #expect(model.setExposed("window", exposed: true))
+    model.refresh()
+    usleep(1_200_000)
+    try await waitUntil(seconds: 10) { model.scanPolicy.lastScanDuration != nil }
+    #expect(try #require(model.scanPolicy.lastScanDuration) < 1)
 }
 
 // MARK: Activity lease
@@ -175,7 +166,7 @@ private func inertLease() -> ActivityLease {
     #expect(log.acquired == 2)
     weak var released = model
     model = nil
-    try await waitUntil { released == nil }
+    try await waitUntil(seconds: 5) { released == nil }
     #expect(log.released == 2, "deinit ends a lease still held")
 }
 
@@ -206,6 +197,10 @@ private func inertLease() -> ActivityLease {
     #expect(policy.isDue(at: 106, cpuPercent: 20))
     policy.began(at: 106)
     policy.finished(duration: 0.01)
+    // Requested at 106, but it waited for the main actor until 107.9: the next scan needs a full interval from there.
+    var late = policy
+    late.finished(duration: 0.01, readAt: 107.9)
+    #expect(!late.isDue(at: 108, cpuPercent: 10) && late.isDue(at: 109.9, cpuPercent: 10))
     #expect(!policy.isDue(at: 107, cpuPercent: 20))
     #expect(policy.isDue(at: 107.98, cpuPercent: 20), "a 2 s tick that fires slightly early still scans")
     #expect(!policy.isDue(at: 109, cpuPercent: 96))

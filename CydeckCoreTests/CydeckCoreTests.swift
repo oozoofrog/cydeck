@@ -69,10 +69,12 @@ private func point(_ secondsAgo: Double, cpu: Double, mem: Double = 50, disk: UI
         #expect(summary?.sampleCount == 300)
     }
 
-    @Test func concurrentWritersDoNotCorruptFile() throws {
+    @Test func concurrentWritersDoNotCorruptFile() async throws {
         let dir = tempDir()
-        DispatchQueue.concurrentPerform(iterations: 40) { i in
-            ActivityStore(directory: dir).record(.init(agent: "a\(i)", tool: "get_system_stats"))
+        await withTaskGroup(of: Void.self) { group in
+            for i in 0..<40 {
+                group.addTask { ActivityStore(directory: dir).record(.init(agent: "a\(i)", tool: "get_system_stats")) }
+            }
         }
         #expect(ActivityStore(directory: dir).recentCalls(limit: 100).count == 40)
     }
@@ -136,8 +138,8 @@ private func point(_ secondsAgo: Double, cpu: Double, mem: Double = 50, disk: UI
 }
 
 @Suite struct SamplerTests {
-    @Test func measurementIsPlausible() {
-        let s = SystemSampler().measure(interval: 0.3, includeProcesses: true)
+    @Test func measurementIsPlausible() async {
+        let s = await SystemSampler().measure(interval: 0.3, includeProcesses: true)
         #expect(s.sampleIntervalSeconds > 0.2)
         #expect((0...100).contains(s.cpu.usagePercent))
         #expect(s.cpu.logicalCores > 0)
@@ -194,8 +196,8 @@ private func point(_ secondsAgo: Double, cpu: Double, mem: Double = 50, disk: UI
         #expect((me?.cpuPercent ?? 0) > 30, "spinning for 0.5s should register (x=\(x))")
     }
 
-    @Test func snapshotRoundTripsThroughJSON() throws {
-        let s = SystemSampler().measure(interval: 0.1)
+    @Test func snapshotRoundTripsThroughJSON() async throws {
+        let s = await SystemSampler().measure(interval: 0.1)
         let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601
         let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
         let data = try e.encode(s)

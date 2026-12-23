@@ -3,8 +3,8 @@ import Testing
 @testable import CydeckCore
 
 struct HardwareSensorsTests {
-    @Test func liveHardware() throws {
-        let sample = SystemSampler().measure(interval: 0.3)
+    @Test func liveHardware() async throws {
+        let sample = await SystemSampler().measure(interval: 0.3)
         #expect(sample.isAvailable("sensors"))
         print("Hardware:", sample.cpu, sample.disk as Any, sample.sensors as Any)
         guard EnvironmentProbe.sysctlString("hw.model") == "Mac16,11" else { return }
@@ -21,29 +21,30 @@ struct HardwareSensorsTests {
         #expect(try #require(sensors.activeExternalPorts) >= sample.network.interfaces.count)
     }
 
-    @Test func latency() {
-        let sampler = SystemSampler(slowMetricsInterval: 30, includeImportantDiskUsage: false)
-        _ = sampler.sample()
+    @Test func latency() async throws {
+        let sampler = PeriodicSampler(slowMetricsInterval: 30)
+        var slowReads = await sampler.sample().readSlowMetrics ? 1 : 0
         let smc = AppleSMCReader()
-        func milliseconds(_ work: () -> Void) -> Double {
-            let start = DispatchTime.now().uptimeNanoseconds
-            work()
-            return Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
-        }
+        func milliseconds(since start: UInt64) -> Double { Double(Proc.nowNs() - start) / 1e6 }
         var times: [Double] = [], smcTimes: [Double] = [], preparation: [Double] = []
         for _ in 0..<3 {
-            Thread.sleep(forTimeInterval: 2.0)
-            let elapsed = milliseconds { _ = sampler.sample(includeProcesses: false) }
+            try await Task.sleep(for: .seconds(2))
+            var start = Proc.nowNs()
+            if await sampler.sample().readSlowMetrics { slowReads += 1 }
+            let elapsed = milliseconds(since: start)
             times.append(elapsed)
             #expect(elapsed < 50)
             if let smc {
-                var temperatures: Snapshot.HardwareSensors?
-                preparation.append(milliseconds { temperatures = smc.prepareTemperatures() })
-                smcTimes.append(milliseconds { _ = smc.read(temperatures) })
+                start = Proc.nowNs()
+                let temperatures = smc.prepareTemperatures()
+                preparation.append(milliseconds(since: start))
+                start = Proc.nowNs()
+                _ = smc.read(temperatures)
+                smcTimes.append(milliseconds(since: start))
             }
         }
         print("Steady sample ms", times, "SMC read ms", smcTimes, "temperature preparation ms", preparation)
-        #expect(sampler.slowMetricReads == 1)
+        #expect(slowReads == 1)
         #expect(SystemSampler(slowMetricsInterval: .greatestFiniteMagnitude).sample().sensors == nil)
     }
 
@@ -79,11 +80,11 @@ struct HardwareSensorsTests {
         #expect(decoded.disk?.readBytesPerSecond == 100 && decoded.disk?.writeBytesPerSecond == 200)
     }
 
-    @Test func sensorResponseBudgetAndDelta() throws {
+    @Test func sensorResponseBudgetAndDelta() async throws {
         typealias Object = [String: Any]
         let harness = MCPHarness()
         defer { harness.close() }
-        var sample = SystemSampler().measure(interval: 0.3, includeProcesses: true)
+        var sample = await SystemSampler().measure(interval: 0.3, includeProcesses: true)
         sample.topProcesses = Array((sample.topProcesses ?? []).prefix(5))
         func response(_ cursor: String? = nil) throws -> Object {
             let message = try harness.server.snapshotResponse(sample, since: cursor, id: 1)

@@ -644,7 +644,7 @@ private final class CyberSoundEngine {
 
         nonisolated func sound(_ sound: NSSound, didFinishPlaying flag: Bool) {
             let key = ObjectIdentifier(sound)
-            DispatchQueue.main.async { self.playing.removeValue(forKey: key) }
+            Task { @MainActor in self.playing.removeValue(forKey: key) }
         }
     }
 

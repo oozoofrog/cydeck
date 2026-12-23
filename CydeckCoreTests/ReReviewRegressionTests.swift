@@ -22,34 +22,20 @@ private func cydeckEntry(_ url: URL) throws -> [String: Any]? {
     return (root["mcpServers"] as? [String: Any])?["cydeck"] as? [String: Any]
 }
 
-private func signedCopy(_ source: String, to dir: URL, name: String) throws -> URL {
+private func signedCopy(_ source: String, to dir: URL, name: String) async throws -> URL {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let url = dir.appendingPathComponent(name)
     try FileManager.default.copyItem(at: URL(fileURLWithPath: source), to: url)
-    let r = try Subprocess.run("/usr/bin/codesign", ["--force", "--sign", "-", url.path], timeout: 120)
+    let r = try await Subprocess.run("/usr/bin/codesign", ["--force", "--sign", "-", url.path], timeout: 120)
     #expect(r.succeeded, "codesign: \(r.stderr)")
     return url
 }
 
 private final class Weak { weak var object: AnyObject?; init(_ o: AnyObject) { object = o } }
 
-private final class Flag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = false
-    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
-    func set() { lock.lock(); value = true; lock.unlock() }
-}
-
-private final class Counter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var n = 0
-    func next() -> Int { lock.lock(); defer { lock.unlock() }; n += 1; return n }
-    var value: Int { lock.lock(); defer { lock.unlock() }; return n }
-}
-
 @Suite struct ReReviewRegistrationTests {
     /// H2: JSONSerialization keeps one of two duplicate keys, the agent may use the other.
-    @Test func duplicateKeysOnTheWayToTheEntryAreRefused() throws {
+    @Test func duplicateKeysOnTheWayToTheEntryAreRefused() async throws {
         let f = try FakeAgents()
         let r = AgentRegistrar(binaryPath: "/x/cydeck", environment: f.environment())
         let cases = [
@@ -60,16 +46,16 @@ private final class Counter: @unchecked Sendable {
         ]
         for text in cases {
             try writeCursor(f, text)
-            guard case .checkFailed(let why) = r.status(.cursor).state else { Issue.record("not refused: \(text)"); continue }
+            guard case .checkFailed(let why) = await r.status(.cursor).state else { Issue.record("not refused: \(text)"); continue }
             #expect(why.contains("twice"), "\(why)")
-            #expect(!r.install(.cursor).ok)
-            #expect(!r.uninstall(.cursor).ok)
+            #expect(await !r.install(.cursor).ok)
+            #expect(await !r.uninstall(.cursor).ok)
             #expect(try String(contentsOf: f.cursorConfig, encoding: .utf8) == text)
         }
         #expect(f.backups(.cursor).isEmpty)
         // Duplicates elsewhere in the document are not ours to judge.
         try writeCursor(f, #"{"other":{"a":1,"a":2},"mcpServers":{}}"#)
-        #expect(r.status(.cursor).state == .notInstalled)
+        #expect(await r.status(.cursor).state == .notInstalled)
     }
 
     /// H2: an Cydeck bundle reached through links is ours only if its binary really is inside it.
@@ -96,24 +82,24 @@ private final class Counter: @unchecked Sendable {
     }
 
     /// H3: consent names the whole entry (env values included) and is checked again on the bytes edited.
-    @Test func replaceConsentIsBoundToTheExactEntry() throws {
+    @Test func replaceConsentIsBoundToTheExactEntry() async throws {
         let f = try FakeAgents()
         let r = AgentRegistrar(binaryPath: "/x/cydeck", environment: f.environment())
         func config(_ value: String) -> String { #"{"mcpServers":{"cydeck":{"command":"/shared","args":["mcp"],"env":{"CUSTOM":"\#(value)"}}}}"# }
         try writeCursor(f, config("first"))
-        let first = r.status(.cursor)
+        let first = await r.status(.cursor)
         let fp = try #require(first.entryFingerprint)
         // Same summary (env values are hidden), different entry.
         try writeCursor(f, config("second"))
-        #expect(r.status(.cursor).state.detail == first.state.detail)
-        #expect(r.status(.cursor).entryFingerprint != fp)
-        let collision = r.install(.cursor, replacing: fp)
+        #expect(await r.status(.cursor).state.detail == first.state.detail)
+        #expect(await r.status(.cursor).entryFingerprint != fp)
+        let collision = await r.install(.cursor, replacing: fp)
         #expect(!collision.ok, "\(collision.message)")
         #expect(try String(contentsOf: f.cursorConfig, encoding: .utf8) == config("second"))
         // The entry changes after the check, before the edit: the edit refuses.
-        let fp2 = try #require(r.status(.cursor).entryFingerprint)
+        let fp2 = try #require(await r.status(.cursor).entryFingerprint)
         r.afterInspect = { _ in try? config("third").write(to: f.cursorConfig, atomically: true, encoding: .utf8) }
-        let race = r.install(.cursor, replacing: fp2)
+        let race = await r.install(.cursor, replacing: fp2)
         r.afterInspect = nil
         #expect(!race.ok && race.message.contains("changed"), "\(race.message)")
         #expect(try String(contentsOf: f.cursorConfig, encoding: .utf8) == config("third"))
@@ -121,35 +107,35 @@ private final class Counter: @unchecked Sendable {
 
         // A CLI agent: checked on the bytes read right before its CLI runs, and those bytes are the backup.
         try config("first").write(to: f.claudeConfig, atomically: true, encoding: .utf8)
-        let cfp = try #require(r.status(.claudeCode).entryFingerprint)
+        let cfp = try #require(await r.status(.claudeCode).entryFingerprint)
         r.afterInspect = { _ in try? config("other").write(to: f.claudeConfig, atomically: true, encoding: .utf8) }
-        let cc = r.install(.claudeCode, replacing: cfp)
+        let cc = await r.install(.claudeCode, replacing: cfp)
         r.afterInspect = nil
         #expect(!cc.ok && cc.message.contains("changed"), "\(cc.message)")
         #expect(!f.calls().contains { $0.hasPrefix("claude mcp add") || $0.hasPrefix("claude mcp remove") })
-        let ok = r.install(.claudeCode, replacing: r.status(.claudeCode).entryFingerprint)
+        let ok = await r.install(.claudeCode, replacing: await r.status(.claudeCode).entryFingerprint)
         #expect(ok.ok, "\(ok.message)")
         #expect(try String(contentsOf: URL(fileURLWithPath: try #require(ok.backup)), encoding: .utf8) == config("other"))
     }
 
     /// H4: a permissions-only change or a re-pointed symlink during the edit stops it (nothing is
     /// "repaired"); the file's mode is kept; a symlinked config is edited at its real file and says so.
-    @Test func commitStopsOnAnyChangeAndKeepsMode() throws {
+    @Test func commitStopsOnAnyChangeAndKeepsMode() async throws {
         let f = try FakeAgents()
         let r = AgentRegistrar(binaryPath: "/x/cydeck", environment: f.environment())
         let empty = #"{"mcpServers":{}}"#
         try writeCursor(f, empty)
         chmod(f.cursorConfig.path, 0o640)
         let mine = f.cursorConfig.path
-        JSONConfigEditor.beforeCommit(mine) { url in chmod(url.path, 0o400) }
-        let modeRace = r.install(.cursor)
-        JSONConfigEditor.beforeCommit(mine, nil)
+        r.beforeCommit = { url in chmod(url.path, 0o400) }
+        let modeRace = await r.install(.cursor)
+        r.beforeCommit = nil
         #expect(!modeRace.ok && modeRace.message.contains("changed"), "\(modeRace.message)")
         #expect(mode(f.cursorConfig) == 0o400)
         #expect(try String(contentsOf: f.cursorConfig, encoding: .utf8) == empty)
         #expect(f.backups(.cursor).isEmpty, "the stopped edit's backup is removed")
         chmod(f.cursorConfig.path, 0o640)
-        #expect(r.install(.cursor).ok)
+        #expect(await r.install(.cursor).ok)
         #expect(mode(f.cursorConfig) == 0o640, "mode kept")
 
         let dir = f.cursorConfig.deletingLastPathComponent()
@@ -160,27 +146,27 @@ private final class Counter: @unchecked Sendable {
         try FileManager.default.removeItem(at: f.cursorConfig)
         try FileManager.default.createSymbolicLink(at: f.cursorConfig, withDestinationURL: old)
         let realOld = try #require(AgentRegistrar.realPath(old.path))
-        JSONConfigEditor.beforeCommit(realOld) { _ in
+        r.beforeCommit = { _ in
             let staging = dir.appendingPathComponent("new-link")
             try? FileManager.default.createSymbolicLink(at: staging, withDestinationURL: new)
             rename(staging.path, mine)
         }
-        let linkRace = r.install(.cursor)
-        JSONConfigEditor.beforeCommit(realOld, nil)
+        let linkRace = await r.install(.cursor)
+        r.beforeCommit = nil
         #expect(!linkRace.ok, "\(linkRace.message)")
         #expect(try String(contentsOf: old, encoding: .utf8) == empty, "former target untouched")
         #expect(try String(contentsOf: new, encoding: .utf8) == foreign, "new target untouched")
 
         try FileManager.default.removeItem(at: f.cursorConfig)
         try FileManager.default.createSymbolicLink(at: f.cursorConfig, withDestinationURL: old)
-        let edited = r.install(.cursor)
+        let edited = await r.install(.cursor)
         #expect(edited.ok && edited.message.contains(realOld), "\(edited.message)")
         #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: mine)) == old.path, "link kept")
     }
 
     /// H5: a failed Claude Code replace puts back exactly the entry the file held, whatever its type
     /// (it used to delete HTTP entries and drop fields, and compared fields in dictionary order).
-    @Test func failedClaudeReplaceRestoresAnyEntryExactly() throws {
+    @Test func failedClaudeReplaceRestoresAnyEntryExactly() async throws {
         let f = try FakeAgents()
         let r = AgentRegistrar(binaryPath: "/x/cydeck", environment: f.environment(["FAKE_FAIL_CLAUDE_ADD": "1"]))
         let entries = [
@@ -192,11 +178,11 @@ private final class Counter: @unchecked Sendable {
             let expected = try #require(try JSONSerialization.jsonObject(with: Data(e.utf8)) as? [String: Any])
             for _ in 0..<4 {
                 try #"{"numStartups":3,"mcpServers":{"cydeck":\#(e)}}"#.write(to: f.claudeConfig, atomically: true, encoding: .utf8)
-                let fp = try #require(r.status(.claudeCode).entryFingerprint)
-                let o = r.install(.claudeCode, replacing: fp)
+                let fp = try #require(await r.status(.claudeCode).entryFingerprint)
+                let o = await r.install(.claudeCode, replacing: fp)
                 #expect(!o.ok && o.message.contains("restored"), "\(o.message)")
                 #expect(NSDictionary(dictionary: try #require(try cydeckEntry(f.claudeConfig))).isEqual(to: expected))
-                #expect(r.status(.claudeCode).entryFingerprint == fp)
+                #expect(await r.status(.claudeCode).entryFingerprint == fp)
             }
         }
         #expect(f.calls().filter { $0.hasPrefix("claude mcp add-json --scope user cydeck") }.count == 12)
@@ -205,16 +191,19 @@ private final class Counter: @unchecked Sendable {
 
 @Suite struct ReReviewSubprocessTests {
     /// M1: the leader exits on TERM and the pipes close, while a descendant ignores TERM.
-    @Test func cancelKillsATermIgnoringDescendantAfterTheLeaderExits() throws {
+    @Test func cancelKillsATermIgnoringDescendantAfterTheLeaderExits() async throws {
         let pidFile = tempDir().appendingPathComponent("child-pid")
-        let token = CancelToken()
-        DispatchQueue.global().asyncAfter(deadline: .now() + 1) { token.cancel() }
-        let r = try Subprocess.run("/bin/sh", ["-c", "trap 'exit 0' TERM; (trap '' TERM; exec /bin/sleep 30) >/dev/null 2>&1 & echo $! > \"$1\"; wait",
-                                               "sh", pidFile.path], timeout: 20, cancel: token)
+        let run = Task {
+            try await Subprocess.run("/bin/sh", ["-c", "trap 'exit 0' TERM; (trap '' TERM; exec /bin/sleep 30) >/dev/null 2>&1 & echo $! > \"$1\"; wait",
+                                                 "sh", pidFile.path], timeout: 20)
+        }
+        try await Task.sleep(for: .seconds(1))
+        run.cancel()
+        let r = try await run.value
         #expect(r.cancelled)
         let pid = Int32(((try? String(contentsOf: pidFile, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
         #expect(pid > 0)
-        #expect(eventually(3) { Proc.usage(pid) == nil }, "the TERM-ignoring descendant survived")
+        #expect(await eventually(3) { Proc.usage(pid) == nil }, "the TERM-ignoring descendant survived")
         if pid > 0, Proc.usage(pid) != nil { kill(pid, SIGKILL) }
     }
 }
@@ -222,7 +211,7 @@ private final class Counter: @unchecked Sendable {
 @Suite struct ReReviewMCPTests {
     /// M4: one validator for every id; cancellation ids match type-exactly; method+result is invalid.
     /// M3: over-long ids are rejected, error lines fit the budget, waits are admitted before parsing.
-    @Test func idsShapesBudgetAndAdmission() throws {
+    @Test func idsShapesBudgetAndAdmission() async throws {
         let h = MCPHarness()
         defer { h.close() }
         let me = Int(getpid())
@@ -232,22 +221,23 @@ private final class Counter: @unchecked Sendable {
         h.send(["jsonrpc": "2.0", "method": "notifications/cancelled", "params": ["requestId": "1"]])
         h.send(["jsonrpc": "2.0", "method": "notifications/cancelled", "params": ["requestId": 1.5]])
         h.send(["jsonrpc": "2.0", "id": 1, "method": "resources/list"])
-        let inUse = try #require(h.response(1, timeout: 10))
+        let inUse = try #require(await h.response(1, timeout: 10))
         #expect((inUse["error"] as? [String: Any])?["code"] as? Int == -32600, "id 1 is still pending: \(inUse)")
 
         h.send(["jsonrpc": "2.0", "id": 5, "method": "ping", "result": [String: Any]()])
-        let both = try #require(h.response(5))
+        let both = try #require(await h.response(5))
         #expect((both["error"] as? [String: Any])?["code"] as? Int == -32600, "\(both)")
 
         let longID = String(repeating: "y", count: 300)
         h.send(["jsonrpc": "2.0", "id": longID, "method": "ping"])
         h.send(["jsonrpc": "2.0", "id": 6, "method": "tools/call",
                 "params": ["name": "track_processes", "arguments": ["action": "status", "trackId": String(repeating: "x", count: 6000)]]])
-        let status = try #require(h.response(6))
+        let status = try #require(await h.response(6))
         #expect((status["result"] as? [String: Any])?["isError"] as? Bool == true)
-        #expect(h.rawLines.allSatisfy { $0.utf8.count <= MCPServer.maxResponseBytes || $0.contains("\"tools\"") },
-                "\(h.rawLines.map(\.utf8.count))")
-        #expect(h.messages().contains { m in
+        let raw = await h.rawLines
+        #expect(raw.allSatisfy { $0.utf8.count <= MCPServer.maxResponseBytes || $0.contains("\"tools\"") },
+                "\(raw.map(\.utf8.count))")
+        #expect(await h.messages().contains { m in
             m["id"] is NSNull && ((m["error"] as? [String: Any])?["message"] as? String)?.contains("at most 256") == true
         })
 
@@ -257,63 +247,64 @@ private final class Counter: @unchecked Sendable {
                     "params": ["name": "wait_for", "arguments": ["condition": "process_exit", "pid": me, "timeoutSeconds": 20]]])
         }
         h.send(["jsonrpc": "2.0", "id": 17, "method": "tools/call", "params": ["name": "wait_for", "arguments": ["condition": "nope"]]])
-        let refused = try #require(h.response(17))
+        let refused = try #require(await h.response(17))
         #expect((refused["error"] as? [String: Any])?["code"] as? Int == -32000, "\(refused)")
         for id in [1] + Array(10..<17) { h.cancel(id) }
     }
 
     /// M3: a client that doesn't read stdout makes the server stop reading stdin (bounded memory).
-    @Test func readerPausesWhileOutputIsNotRead() throws {
+    @Test func readerPausesWhileOutputIsNotRead() async throws {
         let home = tempDir()
-        let released = Flag()
+        let released = Box(false), reads = Box(0)
         let server = MCPServer(history: HistoryStore(directory: home), activity: ActivityStore(directory: home),
                                tracks: TrackManager(home: home), name: "backpressure",
-                               write: { _ in while !released.isSet { usleep(1000) } })
+                               write: { _ in while await !released.value { try? await Task.sleep(for: .milliseconds(1)) } })
         let ping = #"{"jsonrpc":"2.0","id":"\#(String(repeating: "p", count: 200))","method":"ping"}"#
-        let reads = Counter()
-        let done = DispatchSemaphore(value: 0)
-        Thread.detachNewThread {
-            server.run(readLine: { reads.next() <= 10_000 ? ping : nil })
-            done.signal()
+        let done = Inbox<Bool>()
+        Task {
+            await server.run(readLine: {
+                await reads.with { $0.value += 1; return $0.value } <= 10_000 ? ping : nil
+            })
+            done.add(true)
         }
-        Thread.sleep(forTimeInterval: 1.5)
-        let n = reads.value
+        try await Task.sleep(for: .seconds(1.5))
+        let n = await reads.value
         #expect(n < 3_000, "read \(n) lines while nothing was written")
-        released.set()
-        #expect(done.wait(timeout: .now() + 60) == .success)
-        #expect(reads.value > 10_000)
+        await released.with { $0.value = true }
+        #expect(await done.first(within: 60) == true)
+        #expect(await reads.value > 10_000)
     }
 }
 
 @Suite(.serialized) struct ReReviewTrackTests {
     /// M5: an instance that started while the first still ran, but was discovered after it exited, is an
     /// additional instance, not a restart.
-    @Test func overlapNoticedLateIsAnAdditionalInstance() throws {
-        let sleeper = try uniqueSleeper(in: tempDir())
+    @Test func overlapNoticedLateIsAnAdditionalInstance() async throws {
+        let sleeper = try await uniqueSleeper(in: tempDir())
         let a = try Child(sleeper.path, ["60"])
         defer { a.kill() }
-        #expect(eventually { Proc.name(a.pid) == sleeper.lastPathComponent })
+        #expect(await eventually { Proc.name(a.pid) == sleeper.lastPathComponent })
         let m = TrackManager(home: tempDir())
-        m.discoveryInterval = 4_000_000_000
-        let t = try m.start(TrackOptions(selector: .name(sleeper.lastPathComponent, glob: false), durationSeconds: 60, intervalSeconds: 1))
+        await m.with { $0.discoveryInterval = 4_000_000_000 }
+        let t = try await m.start(TrackOptions(selector: .name(sleeper.lastPathComponent, glob: false), durationSeconds: 60, intervalSeconds: 1))
         let b = try Child(sleeper.path, ["60"])
         defer { b.kill() }
-        #expect(eventually { Proc.usage(b.pid) != nil })
-        usleep(250_000)
+        #expect(await eventually { Proc.usage(b.pid) != nil })
+        try await Task.sleep(for: .milliseconds(250))
         a.kill()
-        #expect(eventually(30) { (m.status(t.trackId)?.aggregate.membersSeen ?? 0) >= 2 })
-        let r = try m.stop(t.trackId)
+        #expect(await eventually(30) { (await m.status(t.trackId)?.aggregate.membersSeen ?? 0) >= 2 })
+        let r = try await m.stop(t.trackId)
         #expect(r.additionalInstances == 1 && r.restartCount == 0, "\(r.events.map { ($0.kind, $0.pid) })")
     }
 
     /// M5: a saved summary read back only keeps paths that were checked against a path selector.
-    @Test func savedSummariesDropUncheckedPaths() throws {
+    @Test func savedSummariesDropUncheckedPaths() async throws {
         let home = tempDir()
         let child = try Child("/bin/sleep", ["60"])
         defer { child.kill() }
         let m = TrackManager(home: home)
-        let t = try m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 60))
-        var r = try m.stop(t.trackId)
+        let t = try await m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 60))
+        var r = try await m.stop(t.trackId)
         r.trackId = "trk-legacy01"
         r.selector = "path"
         r.members[0].path = "/legacy/private/child-executable"
@@ -325,8 +316,8 @@ private final class Counter: @unchecked Sendable {
         #expect(!wire.contains("pathMatched"))
     }
 
-    /// M2: dropping managers with running tracks used to leak a kqueue thread each.
-    @Test func droppedManagersStopTheirThreads() throws {
+    /// M2: dropping managers with running tracks used to leak a kqueue each.
+    @Test func droppedManagersReleaseTheirWatchers() async throws {
         let child = try Child("/bin/sleep", ["60"])
         defer { child.kill() }
         let home = tempDir()
@@ -334,20 +325,20 @@ private final class Counter: @unchecked Sendable {
         var ids: [String] = []
         for _ in 0..<12 {
             let m = TrackManager(home: home)
-            let t = try m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 60))
+            let t = try await m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 60))
             ids.append(t.trackId)
-            states += m.watcherThreadStates().map(Weak.init)
+            states += await m.watcherSources.map(Weak.init)
         }
         #expect(states.count == 12)
-        #expect(eventually(10) { states.allSatisfy { $0.object == nil } }, "kqueue threads still running")
-        #expect(eventually(10) { ids.allSatisfy { TrackManager.load($0, home: home)?.state == "stopped" } })
+        #expect(await eventually(10) { states.allSatisfy { $0.object == nil } }, "kqueues still open")
+        #expect(await eventually(10) { ids.allSatisfy { TrackManager.load($0, home: home)?.state == "stopped" } })
     }
 
     /// L2: the exited member holding the highest lifetime peak is evicted; the aggregate keeps exactly its peak.
-    @Test func evictedMembersPeakIsKeptExactly() throws {
+    @Test func evictedMembersPeakIsKeptExactly() async throws {
         let dir = tempDir()
         let name = "cydeck-peak-\(UUID().uuidString.prefix(4).lowercased())"
-        let shell = try signedCopy("/bin/bash", to: dir, name: name)
+        let shell = try await signedCopy("/bin/bash", to: dir, name: name)
         let ready = dir.appendingPathComponent("ready")
         // Shells that wait in `read` on a pipe never written to: no forks while tracked.
         func start(_ script: String) throws -> (Process, Pipe) {
@@ -360,28 +351,28 @@ private final class Counter: @unchecked Sendable {
             try p.run()
             return (p, input)
         }
-        func stop(_ p: Process) { if p.isRunning { p.terminate() }; p.waitUntilExit() }
+        func stop(_ p: Process) { if p.isRunning { p.terminate() }; p.waitForExit() }
         let (big, bigIn) = try start("x=$(head -c 40000000 /dev/zero | tr '\\0' a); unset x; : > '\(ready.path)'; read line")
         defer { stop(big); _ = bigIn }
         let (small, smallIn) = try start("read line")
         defer { stop(small); _ = smallIn }
-        #expect(eventually(120) { FileManager.default.fileExists(atPath: ready.path) })
+        #expect(await eventually(120) { FileManager.default.fileExists(atPath: ready.path) })
         let peak = try #require(Proc.usage(big.processIdentifier)).lifetimeMaxFootprint
         #expect(peak > 30_000_000, "peak \(peak)")
 
         let m = TrackManager(home: tempDir())
-        m.discoveryInterval = 300_000_000
-        m.maxMembers = 2
-        let t = try m.start(TrackOptions(selector: .name(name, glob: false), durationSeconds: 600, intervalSeconds: 1))
+        await m.with { $0.discoveryInterval = 300_000_000 }
+        await m.with { $0.maxMembers = 2 }
+        let t = try await m.start(TrackOptions(selector: .name(name, glob: false), durationSeconds: 600, intervalSeconds: 1))
         #expect(t.aggregate.membersSeen == 2)
-        #expect(eventually(30) { (m.status(t.trackId)?.validSamples ?? 0) >= 1 })
+        #expect(await eventually(30) { (await m.status(t.trackId)?.validSamples ?? 0) >= 1 })
         stop(big)
-        #expect(eventually(30) { (m.status(t.trackId)?.aggregate.liveMembers ?? 0) == 1 })
+        #expect(await eventually(30) { (await m.status(t.trackId)?.aggregate.liveMembers ?? 0) == 1 })
         // A third instance needs the room: the exited big one is evicted.
         let (third, thirdIn) = try start("read line")
         defer { stop(third); _ = thirdIn }
-        #expect(eventually(30) { (m.status(t.trackId)?.aggregate.membersSeen ?? 0) == 3 })
-        let r = try m.stop(t.trackId)
+        #expect(await eventually(30) { (await m.status(t.trackId)?.aggregate.membersSeen ?? 0) == 3 })
+        let r = try await m.stop(t.trackId)
         #expect(!r.members.contains { $0.pid == big.processIdentifier }, "the big one was evicted")
         #expect(r.membersDropped == nil)
         #expect(r.aggregate.largestProcessLifetimePeakBytes == peak)

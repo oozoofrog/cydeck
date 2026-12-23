@@ -19,22 +19,22 @@ import Testing
     private let foreign = #"{"mcpServers":{"cydeck":{"command":"/foreign","args":[],"env":{"TOKEN":"fixture-secret"}}}}"#
 
     @Test(arguments: [AgentTarget.cursor, .claudeCode], Change.allCases)
-    func guardRejectsWhenLockedInspectionDoesNotMatch(target: AgentTarget, change: Change) throws {
-        try refuses(target: target, change: change, afterInspection: false)
+    func guardRejectsWhenLockedInspectionDoesNotMatch(target: AgentTarget, change: Change) async throws {
+        try await refuses(target: target, change: change, afterInspection: false)
     }
 
     @Test(arguments: [AgentTarget.cursor, .claudeCode], Change.allCases)
-    func finalRecheckRejectsChangedEntry(target: AgentTarget, change: Change) throws {
-        try refuses(target: target, change: change, afterInspection: true)
+    func finalRecheckRejectsChangedEntry(target: AgentTarget, change: Change) async throws {
+        try await refuses(target: target, change: change, afterInspection: true)
     }
 
-    private func refuses(target: AgentTarget, change: Change, afterInspection: Bool) throws {
+    private func refuses(target: AgentTarget, change: Change, afterInspection: Bool) async throws {
         let f = try FakeAgents()
         let url = target == .cursor ? f.cursorConfig : f.claudeConfig
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try foreign.write(to: url, atomically: true, encoding: .utf8)
         let registrar = AgentRegistrar(binaryPath: "/fixtures/cydeck", environment: f.environment())
-        let fingerprint = try #require(registrar.status(target).entryFingerprint)
+        let fingerprint = try #require(await registrar.status(target).entryFingerprint)
         var changeCalls = 0
         var mutationError: Error?
         registrar.beforeCLIChange = { _ in changeCalls += 1 }
@@ -47,7 +47,7 @@ import Testing
             try change.text.write(to: url, atomically: true, encoding: .utf8)
         }
 
-        let outcome = registrar.replaceConfirmedConflict(target, fingerprint: fingerprint)
+        let outcome = await registrar.replaceConfirmedConflict(target, fingerprint: fingerprint)
         #expect(mutationError == nil)
         #expect(!outcome.ok)
         #expect(try Data(contentsOf: url) == Data(change.text.utf8))
@@ -56,12 +56,12 @@ import Testing
         #expect(!f.calls().contains { $0.contains("mcp add") || $0.contains("mcp remove") })
     }
 
-    @Test func matchingConflictBacksUpAndReplaces() throws {
+    @Test func matchingConflictBacksUpAndReplaces() async throws {
         let f = try FakeAgents()
         try f.writeDesktop(foreign)
         let registrar = AgentRegistrar(binaryPath: "/fixtures/cydeck", environment: f.environment())
-        let fingerprint = try #require(registrar.status(.claudeDesktop).entryFingerprint)
-        let outcome = registrar.replaceConfirmedConflict(.claudeDesktop, fingerprint: fingerprint)
+        let fingerprint = try #require(await registrar.status(.claudeDesktop).entryFingerprint)
+        let outcome = await registrar.replaceConfirmedConflict(.claudeDesktop, fingerprint: fingerprint)
         #expect(outcome.ok)
         #expect(outcome.action == "replaced")
         let backup = try #require(outcome.backup)

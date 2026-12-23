@@ -144,12 +144,14 @@ final class AppModel {
         var messageDetail: String?
     }
 
-    /// What a heavy process scan needs; built on the main thread, read on the process queue.
+    /// What a heavy process scan needs; built on the main actor.
     struct ProcessScanRequest: Sendable {
         let generation: UInt64
         let sessions: [ActivityStore.Presence]
         let rule: OriginAlertRule?
         let home: URL
+        /// True at most once in 10 s while a Host is exposed.
+        let readsOrphans: Bool
     }
 
     struct ProcessScanResult: Sendable {
@@ -159,58 +161,71 @@ final class AppModel {
         var tree: ProcessTree?
         var orphans: OrphanReport?
         var alerts: [AgentSessions.Busy] = []
+        /// The scan's own work, without its waits for the main actor, and the system uptime of its process-table read.
+        var work: (duration: TimeInterval, readAt: TimeInterval)?
     }
 
     /// The two sampling lanes. The fast lane reads CPU/GPU/MEM/DISK/NET only and never touches the process
     /// table; the heavy lane enumerates processes, builds the origin tree, orphan report and alert crossings.
-    /// Each lane owns its own `SystemSampler` (not thread-safe) and runs on its own serial queue.
+    /// Each lane has its own `SystemSampler`, confined to an actor. `AppModel` starts one pass per lane at a time.
     struct SamplingLanes: Sendable {
-        let fast: @Sendable () -> Snapshot
-        let processes: @Sendable (ProcessScanRequest) -> ProcessScanResult
-        let externalDevices: @Sendable () -> ExternalDeviceReport
+        let fast: @Sendable () async -> Snapshot
+        let processes: @Sendable (ProcessScanRequest) async -> ProcessScanResult
+        let externalDevices: @Sendable () async -> ExternalDeviceReport
 
-        init(fast: @escaping @Sendable () -> Snapshot,
-             processes: @escaping @Sendable (ProcessScanRequest) -> ProcessScanResult,
-             externalDevices: @escaping @Sendable () -> ExternalDeviceReport = { ExternalDeviceProbe.collect() }) {
+        init(fast: @escaping @Sendable () async -> Snapshot,
+             processes: @escaping @Sendable (ProcessScanRequest) async -> ProcessScanResult,
+             externalDevices: @escaping @Sendable () async -> ExternalDeviceReport = { ExternalDeviceProbe.collect() }) {
             self.fast = fast
             self.processes = processes
             self.externalDevices = externalDevices
         }
 
-        fileprivate static func live(gate: ProcessGeneration, orphanPoll: OrphanPoll) -> SamplingLanes {
-            let sampler = SystemSampler(slowMetricsInterval: AppModel.slowMetricsInterval, includeImportantDiskUsage: false)
-            // Its system metrics are discarded: cache disk and battery for good so the scan pays only for the
-            // process table plus the cheap host counters.
-            let processSampler = SystemSampler(slowMetricsInterval: .greatestFiniteMagnitude, includeImportantDiskUsage: false)
-            let crossings = OriginCrossings()
+        fileprivate static func live(gate: ProcessGeneration) -> SamplingLanes {
+            let sampler = PeriodicSampler(slowMetricsInterval: AppModel.slowMetricsInterval)
+            let scanner = ProcessScanner(gate: gate)
             return SamplingLanes(fast: {
-                let before = sampler.slowMetricReads
-                let snapshot = sampler.sample(includeProcesses: false)
-                if sampler.slowMetricReads != before { PanelTrace.marker("slow-sample") }
-                return snapshot
-            }, processes: { request in
-                Self.scanProcesses(request, sampler: processSampler, gate: gate, crossings: crossings, orphanPoll: orphanPoll)
-            })
+                let sample = await sampler.sample()
+                if sample.readSlowMetrics { PanelTrace.marker("slow-sample") }
+                return sample.snapshot
+            }, processes: { await scanner.scan($0) })
         }
+    }
 
-        private static func scanProcesses(_ request: ProcessScanRequest, sampler: SystemSampler, gate: ProcessGeneration,
-                                          crossings: OriginCrossings, orphanPoll: OrphanPoll) -> ProcessScanResult {
+    private actor ProcessScanner {
+        // Its system metrics are discarded: cache disk and battery for good so the scan pays only for the
+        // process table plus the cheap host counters.
+        private let sampler = SystemSampler(slowMetricsInterval: .greatestFiniteMagnitude, includeImportantDiskUsage: false)
+        private let crossings = OriginCrossings()
+        private let gate: ProcessGeneration
+
+        init(gate: ProcessGeneration) { self.gate = gate }
+
+        func scan(_ request: ProcessScanRequest) async -> ProcessScanResult {
             let generation = request.generation
-            var entries: [Proc.Entry] = []
-            let snapshot = sampler.sample { _ in
-                gate.enumerate(generation) {
-                    entries = Proc.currentUserTable() ?? []
-                    return entries.map(\.pid)
-                }
+            let read = await gate.enumerate(generation) { () -> ([Proc.Entry], UInt64) in
+                let started = Proc.nowNs()
+                return (Proc.currentUserTable() ?? [], Proc.nowNs() - started)
             }
+            let readAt = ProcessInfo.processInfo.systemUptime
+            var started = Proc.nowNs()
+            let table = read?.0, entries = table ?? []
+            let snapshot = sampler.sample { _ in table?.map(\.pid) }
             let processes = snapshot.topProcesses ?? []
             var result = ProcessScanResult()
-            result.fresh = sampler.processCPUIsFresh && gate.allows(generation)
+            let work = (read?.1 ?? 0) + Proc.nowNs() - started
+            let current = await gate.allows(generation)
+            started = Proc.nowNs()
+            func timed() -> ProcessScanResult {
+                result.work = (Double(work + Proc.nowNs() - started) / 1e9, readAt)
+                return result
+            }
+            result.fresh = sampler.processCPUIsFresh && current
             let crossed = crossings.crossed(processes: result.fresh ? processes : [], rule: request.rule, generation: generation)
-            guard result.fresh else { return result }
+            guard result.fresh else { return timed() }
             result.top = sampler.topProcesses(sortedBy: .cpu, limit: 3, from: processes, includeParent: false)
             result.tree = ProcessTree(entries: entries, processes: processes, sessions: request.sessions, at: snapshot.timestamp)
-            if !entries.isEmpty, orphanPoll.due() {
+            if !entries.isEmpty, request.readsOrphans {
                 result.orphans = OrphanReport.collect(home: request.home, presences: request.sessions, table: entries,
                                                       now: snapshot.timestamp)
             }
@@ -218,7 +233,7 @@ final class AppModel {
                 let origins = OriginSnapshot(processes: processes, entries: entries, sessions: request.sessions)
                 result.alerts = crossed.compactMap { origins.explain($0, metric: rule.metric) }
             }
-            return result
+            return timed()
         }
     }
 
@@ -227,24 +242,20 @@ final class AppModel {
     private let lanes: SamplingLanes
     private let history: HistoryStore
     private let activity: ActivityStore
-    /// Fast lane. Work items carry their own QoS: user-initiated while a Host is exposed, utility when hidden.
-    private let samplerQueue = DispatchQueue(label: "cydeck.sampler", qos: .utility, autoreleaseFrequency: .workItem)
-    /// Heavy lane: process enumeration, origin tree, orphans and alert crossings. Runs only while exposed.
-    private let processQueue = DispatchQueue(label: "cydeck.processes", qos: .utility, autoreleaseFrequency: .workItem)
-    private let storeQueue = DispatchQueue(label: "cydeck.store", qos: .utility, autoreleaseFrequency: .workItem)
-    private let registrationQueue = DispatchQueue(label: "cydeck.registration", qos: .userInitiated, attributes: .concurrent, autoreleaseFrequency: .workItem)
-    private let loginItemQueue = DispatchQueue(label: "cydeck.loginItem", qos: .userInitiated, autoreleaseFrequency: .workItem)
+    /// History and agent activity files.
+    private let store = TaskLane(priority: .utility)
+    private let loginItem = TaskLane(priority: .userInitiated)
     private let activityPoll = ActivityPoll()
     private let processGate: ProcessGeneration
-    private let orphanPoll: OrphanPoll
+    private var lastOrphanRead: TimeInterval = -.infinity
     private let activityLease: ActivityLease
     private var activityToken: NSObjectProtocol?
-    // Single-flight state for the background lanes; main-thread only.
+    // Single-flight state for the background lanes.
     private var fastInFlight = false
     private var fastPending = false
     private var processInFlight = false
     private var processRescan = false
-    private var scanPolicy = HighLoadPolicy()
+    private(set) var scanPolicy = HighLoadPolicy()
     private var activityInFlight = false
     private var devicesInFlight = false
     private var lastDevicesSample: TimeInterval = -.infinity
@@ -282,7 +293,7 @@ final class AppModel {
             }
             processRescan = false
             exposureChanged?(false)
-            orphanPoll.reset()
+            lastOrphanRead = -.infinity
             if !screen.topProcesses.isEmpty || screen.tree != nil || screen.orphans != nil || screen.externalDevices != nil {
                 screen.tree = nil
                 screen.orphans = nil
@@ -325,9 +336,7 @@ final class AppModel {
          lanes: SamplingLanes? = nil, activityLease: ActivityLease = .live) {
         self.defaults = defaults
         self.activityLease = activityLease
-        let orphanPoll = OrphanPoll()
-        self.orphanPoll = orphanPoll
-        self.lanes = lanes ?? .live(gate: processGate, orphanPoll: orphanPoll)
+        self.lanes = lanes ?? .live(gate: processGate)
         screen.menuBarOptions = .load(from: defaults)
         screen.overlayOptions = .load(from: defaults)
         screen.panelAppearance = .stored(in: defaults)
@@ -343,20 +352,21 @@ final class AppModel {
         self.processGate = processGate
         if let registration { self.registration = registration }
         refreshLaunchAtLogin()
-        storeQueue.async { [weak self, history] in
-            let cutoff = Date().addingTimeInterval(-Self.refreshInterval * Double(Self.sparklineLength))
-            let recent = history.points(since: cutoff)
-            DispatchQueue.main.async {
+        Task { @concurrent [weak self, store, history] in
+            let recent = await store.run {
+                history.points(since: Date().addingTimeInterval(-AppModel.refreshInterval * Double(AppModel.sparklineLength)))
+            }
+            await MainActor.run { [weak self] in
                 guard let self else { return }
-                if self.screen.cpuHistory.isEmpty {
-                    self.screen.cpuHistory = recent.compactMap(\.cpuPercent).suffix(Self.sparklineLength).map { self.point($0) }
+                if screen.cpuHistory.isEmpty {
+                    screen.cpuHistory = recent.compactMap(\.cpuPercent).suffix(Self.sparklineLength).map { self.point($0) }
                 }
-                if self.screen.gpuHistory.isEmpty {
-                    self.screen.gpuHistory = recent.compactMap(\.gpuPercent).suffix(Self.sparklineLength).map { self.point($0) }
+                if screen.gpuHistory.isEmpty {
+                    screen.gpuHistory = recent.compactMap(\.gpuPercent).suffix(Self.sparklineLength).map { self.point($0) }
                 }
-                if !self.screen.cpuHistory.isEmpty || !self.screen.gpuHistory.isEmpty {
-                    self.publishScreen()
-                    self.statusUpdates.send()
+                if !screen.cpuHistory.isEmpty || !screen.gpuHistory.isEmpty {
+                    publishScreen()
+                    statusUpdates.send()
                 }
             }
         }
@@ -375,7 +385,7 @@ final class AppModel {
     }
 
     /// One timer tick. Each background lane is single-flight, so when a pass slows down under 100 % CPU the
-    /// 2 s ticks coalesce instead of piling closures onto the queues.
+    /// 2 s ticks coalesce instead of piling up.
     func refresh() {
         refreshTelemetry()
         refreshProcesses()
@@ -392,15 +402,15 @@ final class AppModel {
         lastDevicesSample = now
         let gate = processGate
         let ticket = gate.ticket()
-        samplerQueue.async(qos: .utility, flags: .enforceQoS) { [weak self, lanes] in
-            let report = lanes.externalDevices()
-            DispatchQueue.main.async {
+        Task(priority: .utility) { @concurrent [weak self, lanes] in
+            let report = await lanes.externalDevices()
+            await MainActor.run { [weak self] in
                 guard let self else { return }
-                self.devicesInFlight = false
+                devicesInFlight = false
                 guard let ticket, gate.allows(ticket) else { return }
-                if self.screen.externalDevices?.slots != report.slots {
-                    self.screen.externalDevices = report
-                    self.publishScreen()
+                if screen.externalDevices?.slots != report.slots {
+                    screen.externalDevices = report
+                    publishScreen()
                 }
             }
         }
@@ -414,16 +424,15 @@ final class AppModel {
         }
         fastInFlight = true
         // An exposed Host is the user waiting on the panel: don't let a background compile starve its updates.
-        let qos: DispatchQoS = (processGate.ticket() != nil || overlayVisible) ? .userInitiated : .utility
-        samplerQueue.async(qos: qos, flags: .enforceQoS) { [weak self, lanes] in
-            let snapshot = lanes.fast()
-            DispatchQueue.main.async {
+        Task(priority: processGate.ticket() != nil || overlayVisible ? .userInitiated : .utility) { @concurrent [weak self, lanes] in
+            let snapshot = await lanes.fast()
+            await MainActor.run { [weak self] in
                 guard let self else { return }
-                self.fastInFlight = false
-                self.apply(snapshot: snapshot)
-                if self.fastPending {
-                    self.fastPending = false
-                    self.refreshTelemetry()
+                fastInFlight = false
+                apply(snapshot: snapshot)
+                if fastPending {
+                    fastPending = false
+                    refreshTelemetry()
                 }
             }
         }
@@ -441,21 +450,24 @@ final class AppModel {
         guard scanPolicy.isDue(at: now, cpuPercent: currentCPUPercent) else { return }
         scanPolicy.began(at: now)
         processInFlight = true
+        let readsOrphans = now - lastOrphanRead >= 10
+        if readsOrphans { lastOrphanRead = now }
         let request = ProcessScanRequest(generation: generation, sessions: screen.agents,
-                                         rule: OriginAlertRule.current(), home: history.directory)
-        processQueue.async { [weak self, lanes] in
-            let started = DispatchTime.now().uptimeNanoseconds
-            let result = lanes.processes(request)
-            let duration = Double(DispatchTime.now().uptimeNanoseconds &- started) / 1e9
-            DispatchQueue.main.async {
-                self?.finishProcessScan(result, request: request, duration: duration)
-            }
+                                         rule: OriginAlertRule.current(), home: history.directory, readsOrphans: readsOrphans)
+        Task(priority: .utility) { @concurrent [weak self, lanes] in
+            let started = Proc.nowNs()
+            let result = await lanes.processes(request)
+            let duration = Double(Proc.nowNs() - started) / 1e9
+            await MainActor.run { [weak self] in self?.finishProcessScan(result, request: request, duration: duration) }
         }
     }
 
     private func finishProcessScan(_ result: ProcessScanResult, request: ProcessScanRequest, duration: TimeInterval) {
         processInFlight = false
-        scanPolicy.finished(duration: duration)
+        if let work = result.work { scanPolicy.finished(duration: work.duration, readAt: work.readAt) }
+        else { scanPolicy.finished(duration: duration) }
+        // The first scan only primes the counters: the next one reads the orphans.
+        if request.readsOrphans, result.orphans == nil { lastOrphanRead = -.infinity }
         if result.fresh, processGate.allows(request.generation) {
             screen.tree = result.tree
             if let orphans = result.orphans { screen.orphans = orphans }
@@ -472,27 +484,26 @@ final class AppModel {
         }
     }
 
-    /// Agent presence and recent calls. Skips the tick while the previous read is still on the store queue.
+    /// Agent presence and recent calls. Skips the tick while the previous read is still running.
     private func refreshActivity() {
         guard !activityInFlight else { return }
         activityInFlight = true
-        storeQueue.async { [weak self, activity, activityPoll] in
-            let due = activityPoll.due(token: activity.changeToken(), recheck: Self.agentRecheckInterval)
-            let agents = due ? activity.connectedAgents() : nil
-            let calls = due ? Array(activity.recentCalls(limit: Self.visibleCallLimit).reversed()) : []
-            DispatchQueue.main.async {
+        Task { @concurrent [weak self, store, activity, activityPoll] in
+            let (agents, calls) = await store.run { () -> ([ActivityStore.Presence]?, [ActivityStore.Call]) in
+                guard activityPoll.due(token: activity.changeToken(), recheck: Self.agentRecheckInterval) else { return (nil, []) }
+                return (activity.connectedAgents(), activity.recentCalls(limit: Self.visibleCallLimit).reversed())
+            }
+            await MainActor.run { [weak self] in
                 guard let self else { return }
-                self.activityInFlight = false
-                guard let agents, self.screen.agents != agents || self.screen.recentCalls != calls else { return }
-                let sessionsChanged = self.screen.agents != agents
-                self.screen.agents = agents
-                if sessionsChanged { self.sessionsChanged?() }
-                if calls.contains(where: { !self.screen.recentCalls.contains($0) }) {
-                    self.screen.quietEvent = PanelTrace.now
-                }
-                self.screen.recentCalls = calls
-                self.publishScreen()
-                self.statusUpdates.send()
+                activityInFlight = false
+                guard let agents, screen.agents != agents || screen.recentCalls != calls else { return }
+                let changed = screen.agents != agents
+                screen.agents = agents
+                if changed { sessionsChanged?() }
+                if calls.contains(where: { !self.screen.recentCalls.contains($0) }) { screen.quietEvent = PanelTrace.now }
+                screen.recentCalls = calls
+                publishScreen()
+                statusUpdates.send()
             }
         }
     }
@@ -538,8 +549,8 @@ final class AppModel {
         recordHistory(HistoryPoint(snapshot: snapshot))
     }
 
-    /// History writes: one batch on the store queue at a time; points that arrive meanwhile wait in a backlog
-    /// capped at `historyBacklogLimit` (oldest dropped), so a disk stall never queues unbounded closures.
+    /// History writes: one batch at a time; points that arrive meanwhile wait in a backlog
+    /// capped at `historyBacklogLimit` (oldest dropped), so a disk stall never queues unbounded work.
     private func recordHistory(_ point: HistoryPoint) {
         historyBacklog.append(point)
         if historyBacklog.count > Self.historyBacklogLimit {
@@ -553,24 +564,27 @@ final class AppModel {
         let batch = historyBacklog
         historyBacklog.removeAll()
         historyWriting = true
-        storeQueue.async { [weak self, history] in
-            var message: String?
-            for point in batch {
-                do {
-                    try history.record(point)
-                    message = nil
-                } catch {
-                    message = "\(error)"
+        Task { @concurrent [weak self, store, history] in
+            let message = await store.run { () -> String? in
+                var message: String?
+                for point in batch {
+                    do {
+                        try history.record(point)
+                        message = nil
+                    } catch {
+                        message = "\(error)"
+                    }
                 }
+                return message
             }
-            DispatchQueue.main.async { [message] in
+            await MainActor.run { [weak self] in
                 guard let self else { return }
-                self.historyWriting = false
-                if self.screen.recordingError != message {
-                    self.screen.recordingError = message
-                    self.publishScreen()
+                historyWriting = false
+                if screen.recordingError != message {
+                    screen.recordingError = message
+                    publishScreen()
                 }
-                self.writeHistory()
+                writeHistory()
             }
         }
     }
@@ -588,13 +602,13 @@ final class AppModel {
     func terminate(_ row: OrphanReport.Row) {
         showTermination(.init(pid: row.pid, name: row.name, message: L10n.text("termination.sending"), isError: false))
         let language = L10n.language
-        registrationQueue.async { [weak self, termination] in
-            let outcome = OrphanTermination.run(pid: row.pid, startToken: row.startToken, agent: row.agent, system: termination)
-            DispatchQueue.main.async {
+        Task(priority: .userInitiated) { @concurrent [weak self, termination] in
+            let outcome = await OrphanTermination.run(pid: row.pid, startToken: row.startToken, agent: row.agent, system: termination)
+            await MainActor.run { [weak self] in
                 guard let self else { return }
-                self.orphanPoll.reset()
+                lastOrphanRead = -.infinity
                 let message = L10n.withLocale(language.rawValue) { outcome.message }
-                self.showTermination(.init(pid: row.pid, name: row.name, message: message, isError: outcome.isError))
+                showTermination(.init(pid: row.pid, name: row.name, message: message, isError: outcome.isError))
             }
         }
     }
@@ -636,15 +650,16 @@ final class AppModel {
     func refreshLaunchAtLogin() {
         guard !screen.launchAtLogin.busy else { return }
         let language = L10n.language
-        loginItemQueue.async { [weak self, launchAtLogin] in
-            let status = launchAtLogin.status()
+        // The lane also delivers the result, so a status read before a change can't overwrite the change.
+        loginItem.add { [weak self, launchAtLogin] in
+            let status = await launchAtLogin.status()
             let next = L10n.withLocale(language.rawValue) {
                 LaunchAtLoginState.refreshed(from: status)
             }
-            DispatchQueue.main.async {
-                guard let self, !self.screen.launchAtLogin.busy, self.screen.launchAtLogin != next else { return }
-                self.screen.launchAtLogin = next
-                self.publishScreen()
+            await MainActor.run { [weak self] in
+                guard let self, !screen.launchAtLogin.busy, screen.launchAtLogin != next else { return }
+                screen.launchAtLogin = next
+                publishScreen()
             }
         }
     }
@@ -657,29 +672,23 @@ final class AppModel {
         screen.launchAtLogin.messageIsError = false
         screen.launchAtLogin.offerSettings = false
         publishScreen()
-        loginItemQueue.async { [weak self, launchAtLogin] in
-            let next: LaunchAtLoginState
-            if launchAtLogin.status() == .unsupported {
-                next = L10n.withLocale(language.rawValue) {
-                    .applied(requested: enabled, after: .unsupported, error: nil)
-                }
-            } else {
-                var failure: Error?
+        loginItem.add { [weak self, launchAtLogin] in
+            var after = await launchAtLogin.status(), failure: Error?
+            if after != .unsupported {
                 do {
-                    try launchAtLogin.setEnabled(enabled)
+                    try await launchAtLogin.setEnabled(enabled)
                 } catch {
                     failure = error
                     LaunchAtLoginOperations.logFailure(error, enabled: enabled)
                 }
-                let finalStatus = launchAtLogin.status()
-                next = L10n.withLocale(language.rawValue) {
-                    .applied(requested: enabled, after: finalStatus, error: failure)
-                }
+                after = await launchAtLogin.status()
             }
-            DispatchQueue.main.async {
+            await MainActor.run { [weak self, after, failure] in
                 guard let self else { return }
-                self.screen.launchAtLogin = next
-                self.publishScreen()
+                screen.launchAtLogin = L10n.withLocale(language.rawValue) {
+                    .applied(requested: enabled, after: after, error: failure)
+                }
+                publishScreen()
             }
         }
     }
@@ -698,21 +707,21 @@ final class AppModel {
             row.operation = L10n.text("agent.checking")
             screen.registrations[t] = row
             checking.insert(t)
-            registrationQueue.async { [weak self, registration] in
-                let status = registration.status(t)
-                DispatchQueue.main.async {
+            Task(priority: .userInitiated) { @concurrent [weak self, registration] in
+                let status = await registration.status(t)
+                await MainActor.run { [weak self] in
                     guard let self else { return }
-                    var row = self.screen.registrations[t] ?? AgentRow()
+                    var row = screen.registrations[t] ?? AgentRow()
                     row.state = status.state
                     row.cliPath = status.cliPath
                     row.fingerprint = status.entryFingerprint
                     row.operation = nil
-                    self.screen.registrations[t] = row
-                    self.checking.remove(t)
-                    if let fingerprint = self.confirmedReplacements.removeValue(forKey: t) {
-                        self.perform(.replace(fingerprint: fingerprint), t)
+                    screen.registrations[t] = row
+                    checking.remove(t)
+                    if let fingerprint = confirmedReplacements.removeValue(forKey: t) {
+                        perform(.replace(fingerprint: fingerprint), t)
                     } else {
-                        self.publishScreen()
+                        publishScreen()
                     }
                 }
             }
@@ -727,21 +736,21 @@ final class AppModel {
     }
 
     struct RegistrationOperations {
-        let status: @Sendable (AgentTarget) -> RegistrationStatus
-        let perform: @Sendable (Action, AgentTarget) -> RegistrationOutcome
+        let status: @Sendable (AgentTarget) async -> RegistrationStatus
+        let perform: @Sendable (Action, AgentTarget) async -> RegistrationOutcome
 
-        init(status: @escaping @Sendable (AgentTarget) -> RegistrationStatus,
-             perform: @escaping @Sendable (Action, AgentTarget) -> RegistrationOutcome) {
+        init(status: @escaping @Sendable (AgentTarget) async -> RegistrationStatus,
+             perform: @escaping @Sendable (Action, AgentTarget) async -> RegistrationOutcome) {
             self.status = status
             self.perform = perform
         }
 
         init(_ registrar: AgentRegistrar) {
-            self.init(status: { registrar.status($0) }, perform: { action, target in
+            self.init(status: { await registrar.status($0) }, perform: { action, target in
                 switch action {
-                case .connect: return registrar.install(target)
-                case .disconnect: return registrar.uninstall(target)
-                case .replace(let fingerprint): return registrar.replaceConfirmedConflict(target, fingerprint: fingerprint)
+                case .connect: return await registrar.install(target)
+                case .disconnect: return await registrar.uninstall(target)
+                case .replace(let fingerprint): return await registrar.replaceConfirmedConflict(target, fingerprint: fingerprint)
                 }
             })
         }
@@ -765,23 +774,22 @@ final class AppModel {
         screen.registrations[target] = row
         publishScreen()
         let language = L10n.language
-        registrationQueue.async { [weak self, registration] in
-            let outcome = registration.perform(action, target)
-            let message = L10n.withLocale(language.rawValue) { Self.message(for: outcome) }
-            DispatchQueue.main.async {
+        Task(priority: .userInitiated) { @concurrent [weak self, registration] in
+            let outcome = await registration.perform(action, target)
+            await MainActor.run { [weak self] in
                 guard let self else { return }
-                var row = self.screen.registrations[target] ?? AgentRow()
+                var row = screen.registrations[target] ?? AgentRow()
                 row.operation = nil
                 row.resultID += 1
                 row.state = outcome.status.state
                 row.cliPath = outcome.status.cliPath
                 row.fingerprint = outcome.status.entryFingerprint
                 row.messageIsError = !outcome.ok
-                row.message = message
+                row.message = L10n.withLocale(language.rawValue) { Self.message(for: outcome) }
                 row.messageDetail = outcome.ok ? nil : outcome.message
-                self.screen.registrations[target] = row
+                screen.registrations[target] = row
                 CyberSoundPlayer.shared.play(outcome.ok ? .success : .warning)
-                self.publishScreen()
+                publishScreen()
             }
         }
     }
@@ -845,23 +853,7 @@ final class AppModel {
 
 }
 
-/// Spaces orphan report reads 10 s apart while a Host is exposed.
-private final class OrphanPoll: @unchecked Sendable {
-    private let lock = NSLock()
-    private var last: TimeInterval?
-
-    func due(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
-        lock.withLock {
-            if let last, now - last < 10 { return false }
-            last = now
-            return true
-        }
-    }
-
-    func reset() { lock.withLock { last = nil } }
-}
-
-/// Remembers the last activity change token; confined to the store queue.
+/// Remembers the last activity change token; used only by jobs on the store lane.
 private final class ActivityPoll: @unchecked Sendable {
     private var token: String?
     private var lastRead = Date.distantPast

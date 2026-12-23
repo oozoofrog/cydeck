@@ -119,11 +119,11 @@ private func json(_ value: some Encodable) throws -> Object {
     #expect(shown > 0 && shown + (many["devicesOmitted"] as? Int ?? 0) == 40)
 }
 
-@Test func simulatorToolIsListedAndAnswersOverStdio() throws {
+@Test func simulatorToolIsListedAndAnswersOverStdio() async throws {
     let h = MCPHarness()
-    h.initialize()
+    await h.initialize()
     h.send(["jsonrpc": "2.0", "id": 1, "method": "tools/list"])
-    let tools = try #require((h.response(1)?["result"] as? Object)?["tools"] as? [Object])
+    let tools = try #require((await h.response(1)?["result"] as? Object)?["tools"] as? [Object])
     let tool = try #require(tools.first { $0["name"] as? String == "get_simulator_usage" })
     #expect(tool["annotations"] as? [String: Bool] == ["readOnlyHint": true, "openWorldHint": false])
     let schema = try #require(tool["outputSchema"] as? Object)
@@ -131,24 +131,24 @@ private func json(_ value: some Encodable) throws -> Object {
     #expect(schemaText.contains("Sum of footprints") && schemaText.contains("counted more than once") && !schemaText.contains("hostServices"))
     #expect(!["budget", "limit", "slot", "claim"].contains { schemaText.lowercased().contains($0) })
     h.call(2, "get_simulator_usage")
-    let result = try #require(h.response(2)?["result"] as? Object)
+    let result = try #require(await h.response(2)?["result"] as? Object)
     #expect(result["isError"] as? Bool == false)
     let body = try #require(result["structuredContent"] as? Object)
     #expect(Set(body.keys).isSuperset(of: ["observedAt", "bootedCount", "devices", "truncated"]) && body["hostServices"] == nil)
     let roots = (Proc.currentUserTable() ?? []).filter { $0.comm == ProcessTree.deviceRootName }.count
     #expect(abs((body["bootedCount"] as? Int ?? -1) - roots) <= 1)
-    #expect((h.line(2) ?? "").contains("/Users/") == false)
+    #expect((await h.line(2) ?? "").contains("/Users/") == false)
     h.call(3, "get_simulator_usage", ["limit": 1])
-    #expect((h.response(3)?["result"] as? Object)?["isError"] as? Bool == true)
+    #expect((await h.response(3)?["result"] as? Object)?["isError"] as? Bool == true)
     h.close()
-    #expect(h.finished.wait(timeout: .now() + 5) == .success)
+    #expect(await h.ended(within: 5))
 }
 
-@Test func syntheticDeviceRootGetsOneRowWithoutIdentityOrOwner() throws {
+@Test func syntheticDeviceRootGetsOneRowWithoutIdentityOrOwner() async throws {
     let dir = TestTemp.dir()
     let binary = dir.appendingPathComponent(ProcessTree.deviceRootName)
     try FileManager.default.copyItem(atPath: "/bin/bash", toPath: binary.path)
-    let signed = try Subprocess.run("/usr/bin/codesign", ["-f", "-s", "-", binary.path], timeout: 30)
+    let signed = try await Subprocess.run("/usr/bin/codesign", ["-f", "-s", "-", binary.path], timeout: 30)
     try #require(signed.succeeded)
     let marker = "cydeck-sim-marker-\(getpid())"
     let root = try Child(binary.path, ["-c", "sleep 60 & sleep 60 & wait", marker])
@@ -156,15 +156,15 @@ private func json(_ value: some Encodable) throws -> Object {
         for entry in Proc.currentUserTable() ?? [] where entry.ppid == root.pid { Darwin.kill(entry.pid, SIGTERM) }
         root.kill()
     }
-    try #require(eventually(10) {
+    try #require(await eventually(10) {
         (Proc.currentUserTable() ?? []).filter { $0.ppid == root.pid }.count == 2
             && (Proc.currentUserTable() ?? []).contains { $0.pid == root.pid && $0.comm == ProcessTree.deviceRootName }
     })
     let h = MCPHarness()
-    h.initialize()
+    await h.initialize()
     h.call(1, "get_simulator_usage")
-    let body = try #require((h.response(1)?["result"] as? Object)?["structuredContent"] as? Object)
-    let line = h.line(1) ?? ""
+    let body = try #require((await h.response(1)?["result"] as? Object)?["structuredContent"] as? Object)
+    let line = await h.line(1) ?? ""
     h.close()
     let row = try #require((body["devices"] as? [Object])?.first { $0["rootPid"] as? Int32 == root.pid })
     #expect(row["processCount"] as? Int == 3)
@@ -233,24 +233,18 @@ private func json(_ value: some Encodable) throws -> Object {
     #expect(devices.contains { ($0["topOmitted"] as? Int ?? 0) > 0 })
 }
 
-private final class Launches: @unchecked Sendable {
-    private let lock = NSLock()
-    private var paths: [String] = []
-    func add(_ path: String) { lock.lock(); paths.append(path); lock.unlock() }
-    var all: [String] { lock.lock(); defer { lock.unlock() }; return paths }
-}
-
-@Test func simulatorUsageStartsNoSubprocess() throws {
-    let launches = Launches()
+@Test func simulatorUsageStartsNoSubprocess() async throws {
+    let quiet = Inbox<String>(), launches = Inbox<String>()
     let h = MCPHarness()
     defer { h.close() }
-    let response = try Subprocess.$launchObserver.withValue({ launches.add($0) }) {
-        try h.server.simulatorResponse(SimulatorUsage.measure(store: ActivityStore(directory: TestTemp.dir())), id: 1)
+    let response = try await Subprocess.$launchObserver.withValue({ quiet.add($0) }) {
+        try h.server.simulatorResponse(await SimulatorUsage.measure(store: ActivityStore(directory: TestTemp.dir())), id: 1)
     }
-    #expect(launches.all.isEmpty, "SIM-032, SIM-033: \(launches.all)")
+    let started = await quiet.all()
+    #expect(started.isEmpty, "SIM-032, SIM-033: \(started)")
     #expect(response["result"] != nil)
-    try Subprocess.$launchObserver.withValue({ launches.add($0) }) { _ = try Subprocess.run("/usr/bin/true", [], timeout: 5) }
-    #expect(launches.all == ["/usr/bin/true"], "the hook sees a launch")
+    try await Subprocess.$launchObserver.withValue({ launches.add($0) }) { _ = try await Subprocess.run("/usr/bin/true", [], timeout: 5) }
+    #expect(await launches.all() == ["/usr/bin/true"], "the hook sees a launch")
 }
 
 private func cydeckBinary() throws -> String {
@@ -274,7 +268,7 @@ private func runCLI(_ arguments: [String], stdin: String? = nil) throws -> (stat
     if let stdin { input.fileHandleForWriting.write(Data(stdin.utf8)) }
     try input.fileHandleForWriting.close()
     let out = output.fileHandleForReading.readDataToEndOfFile(), err = errors.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
+    process.waitForExit()
     return (process.terminationStatus, String(decoding: out, as: UTF8.self), String(decoding: err, as: UTF8.self))
 }
 

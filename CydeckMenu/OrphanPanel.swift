@@ -2,15 +2,15 @@ import Foundation
 import CydeckCore
 
 
-/// Runs the Lineage Recorder only during Active Recording (ADR 0009), on its own queue and 1 s interval.
-/// All state lives on the timeline's queue.
+/// Runs the Lineage Recorder only during Active Recording (ADR 0009), on its own timeline and 1 s interval.
+/// All state lives on the timeline.
 final class LineageController: @unchecked Sendable {
     struct Inputs { var exposed = false; var closedPanel = false }
 
     private let timeline: StorageTimeline
     private let recorder: LineageRecorder
     private let presences: () -> [ActivityStore.Presence]
-    private let drain: (() -> Void) -> Void
+    private let drain: (@escaping () -> Void) async -> Void
     /// Keeps the recorder's timer on time while recording, for example with both Hosts closed (ORP-004). Returns the release.
     private let keepTimely: () -> () -> Void
     private var inputs = Inputs()
@@ -18,9 +18,10 @@ final class LineageController: @unchecked Sendable {
     private var hadLive = false
     private var cancel: (() -> Void)?
     private var release: (() -> Void)?
+    private var ended = false
 
     init(timeline: StorageTimeline, recorder: LineageRecorder, presences: @escaping () -> [ActivityStore.Presence],
-         closedPanel: Bool, drain: @escaping (() -> Void) -> Void = { $0() }, keepTimely: @escaping () -> () -> Void = { {} }) {
+         closedPanel: Bool, drain: @escaping (@escaping () -> Void) async -> Void = { $0() }, keepTimely: @escaping () -> () -> Void = { {} }) {
         self.timeline = timeline
         self.recorder = recorder
         self.presences = presences
@@ -30,11 +31,11 @@ final class LineageController: @unchecked Sendable {
     }
 
     static func live(home: URL = CydeckPaths.home, defaults: UserDefaults = .standard) -> LineageController {
-        let timeline = DispatchTimeline(label: "cydeck.lineage")
+        let timeline = LaneTimeline()
         let activity = ActivityStore(directory: home)
         let cache = PresenceCache(activity: activity)
         return LineageController(timeline: timeline, recorder: LineageRecorder(home: home), presences: { cache.read() },
-                                 closedPanel: defaults.bool(forKey: Lineage.closedPanelKey), drain: timeline.sync, keepTimely: {
+                                 closedPanel: defaults.bool(forKey: Lineage.closedPanelKey), drain: timeline.finish, keepTimely: {
             // App Nap can delay the timers of an accessory app without a visible window.
             let token = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Lineage recording")
             return { ProcessInfo.processInfo.endActivity(token) }
@@ -42,7 +43,7 @@ final class LineageController: @unchecked Sendable {
     }
 
     /// Reuses `connectedAgents()` across 1 s ticks while the `agents/` folder is unchanged and every cached PID lives.
-    /// Confined to the lineage timeline's serial queue.
+    /// Confined to the lineage timeline.
     private final class PresenceCache: @unchecked Sendable {
         private let activity: ActivityStore
         private var token: String?
@@ -78,8 +79,13 @@ final class LineageController: @unchecked Sendable {
     /// The app's presence poll saw a change.
     func sessionsChanged() { _ = timeline.after(0) { [self] in evaluate() } }
 
-    /// Ends the coverage interval before the app quits.
-    func shutdown() { drain { [self] in halt() } }
+    /// Ends the coverage interval before the app quits. A change that arrives later starts no new one.
+    func shutdown() async {
+        await drain { [self] in
+            ended = true
+            halt()
+        }
+    }
 
     /// The 60 s grace counts from the first presence read without a live Session, also when recording did not run.
     private func wanted(_ live: [ActivityStore.Presence]) -> Bool {
@@ -91,7 +97,7 @@ final class LineageController: @unchecked Sendable {
     }
 
     private func evaluate() {
-        if wanted(presences()) {
+        if !ended, wanted(presences()) {
             if cancel == nil { schedule(0) }
         } else {
             halt()

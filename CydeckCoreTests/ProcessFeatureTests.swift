@@ -24,7 +24,7 @@ final class Child {
 
     func kill() {
         if process.isRunning { process.terminate() }
-        process.waitUntilExit()
+        process.waitForExit()
     }
 
     deinit { kill() }
@@ -32,20 +32,20 @@ final class Child {
 
 /// Polls `condition` until it holds or `timeout` passes.
 @discardableResult
-func eventually(_ timeout: TimeInterval = 30, _ condition: () -> Bool) -> Bool {
+func eventually(_ timeout: TimeInterval = 30, _ condition: () async throws -> Bool) async rethrows -> Bool {
     let end = Date().addingTimeInterval(timeout)
     while Date() < end {
-        if condition() { return true }
-        usleep(50_000)
+        if try await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(50))
     }
-    return condition()
+    return try await condition()
 }
 
 /// Copies /bin/sleep under a unique name (ad-hoc signed so it runs), for name/path tracking tests.
-func uniqueSleeper(in dir: URL) throws -> URL {
+func uniqueSleeper(in dir: URL) async throws -> URL {
     let url = dir.appendingPathComponent("cydeck-sleeper-\(UUID().uuidString.prefix(6).lowercased())")
     try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: url)
-    let r = try Subprocess.run("/usr/bin/codesign", ["--force", "--sign", "-", url.path], timeout: 30)
+    let r = try await Subprocess.run("/usr/bin/codesign", ["--force", "--sign", "-", url.path], timeout: 30)
     #expect(r.succeeded, "codesign: \(r.stderr)")
     return url
 }
@@ -53,10 +53,10 @@ func uniqueSleeper(in dir: URL) throws -> URL {
 // MARK: - find_processes
 
 @Suite(.serialized) struct FindProcessesTests {
-    @Test func findsByPidAndDetectsReuse() throws {
+    @Test func findsByPidAndDetectsReuse() async throws {
         let child = try Child("/bin/sleep", ["30"])
         defer { child.kill() }
-        #expect(eventually { Proc.name(child.pid) == "sleep" })
+        #expect(await eventually { Proc.name(child.pid) == "sleep" })
         let r = ProcessFinder.find(.pid(child.pid, startToken: nil))
         let row = try #require(r.processes.first)
         #expect(row.name == "sleep")
@@ -69,15 +69,15 @@ func uniqueSleeper(in dir: URL) throws -> URL {
         let reused = ProcessFinder.find(.pid(child.pid, startToken: "12345"))
         #expect(reused.processes.isEmpty)
         #expect(reused.note?.contains("reused") == true)
-        #expect(throws: TrackError.self) {
-            _ = try TrackManager(home: tempDir()).start(TrackOptions(selector: .pid(child.pid, startToken: "12345")))
+        await #expect(throws: TrackError.self) {
+            _ = try await TrackManager(home: tempDir()).start(TrackOptions(selector: .pid(child.pid, startToken: "12345")))
         }
     }
 
-    @Test func findsByNameGlobAndPath() throws {
+    @Test func findsByNameGlobAndPath() async throws {
         let child = try Child("/bin/sleep", ["30"])
         defer { child.kill() }
-        #expect(eventually { Proc.name(child.pid) == "sleep" })
+        #expect(await eventually { Proc.name(child.pid) == "sleep" })
         let exact = ProcessFinder.find(.name("SLEEP", glob: false), limit: 15)
         #expect(exact.matched >= 1)
         #expect(exact.processes.allSatisfy { $0.path == nil })
@@ -121,25 +121,25 @@ func uniqueSleeper(in dir: URL) throws -> URL {
 // MARK: - track_processes
 
 @Suite(.serialized) struct TrackTests {
-    func manager() -> TrackManager {
+    func manager() async -> TrackManager {
         let m = TrackManager(home: tempDir())
-        m.discoveryInterval = 300_000_000
+        await m.with { $0.discoveryInterval = 300_000_000 }
         return m
     }
 
-    @Test func firstCPUSampleIsNullAndPidTrackEndsOnExit() throws {
+    @Test func firstCPUSampleIsNullAndPidTrackEndsOnExit() async throws {
         let child = try Child("/bin/sleep", ["2"])
         defer { child.kill() }
-        let m = manager()
-        let finished = DispatchSemaphore(value: 0)
-        let started = try m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 30, intervalSeconds: 1),
-                                  onFinish: { _ in finished.signal() })
+        let m = await manager()
+        let finished = Inbox<TrackReport>()
+        let started = try await m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 30, intervalSeconds: 1),
+                                  onFinish: { finished.add($0) })
         #expect(started.aggregate.cpuPercent == nil, "first CPU sample must be null, not 0")
         #expect(started.validSamples == 0)
         #expect(started.members.first?.cpuPercent == nil)
         #expect((started.aggregate.footprintBytes?.last ?? 0) > 0)
-        #expect(finished.wait(timeout: .now() + 60) == .success)
-        let r = try #require(m.status(started.trackId))
+        #expect(await finished.first(within: 60) != nil)
+        let r = try #require(await m.status(started.trackId))
         #expect(r.state == "ended")
         #expect(r.endReason == "target_exited")
         #expect(r.validSamples >= 1)
@@ -149,37 +149,37 @@ func uniqueSleeper(in dir: URL) throws -> URL {
         #expect(r.restartCount == nil)
     }
 
-    @Test func execRenamesMember() throws {
+    @Test func execRenamesMember() async throws {
         let child = try Child.sh("sleep 0.6; exec /bin/sleep 5")
         defer { child.kill() }
-        let m = manager()
-        let r0 = try m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 30, intervalSeconds: 1))
+        let m = await manager()
+        let r0 = try await m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 30, intervalSeconds: 1))
         #expect(r0.members.first?.name == "sh")
-        #expect(eventually(30) { m.status(r0.trackId)?.members.first?.name == "sleep" })
-        let r = try #require(m.status(r0.trackId))
+        #expect(await eventually(30) { await m.status(r0.trackId)?.members.first?.name == "sleep" })
+        let r = try #require(await m.status(r0.trackId))
         // macOS /bin/sh re-execs bash first, so the chain is sh → bash → sleep.
         #expect(r.events.contains { $0.kind == "exec" && $0.name == "sleep" && $0.detail?.hasPrefix("was ") == true }, "\(r.events)")
         #expect(r.state == "running", "exec keeps the pid and start time: same instance")
-        _ = try m.stop(r0.trackId)
+        _ = try await m.stop(r0.trackId)
     }
 
-    @Test func nameTrackCountsRestarts() throws {
+    @Test func nameTrackCountsRestarts() async throws {
         let dir = tempDir()
-        let sleeper = try uniqueSleeper(in: dir)
+        let sleeper = try await uniqueSleeper(in: dir)
         let name = sleeper.lastPathComponent
-        let m = manager()
+        let m = await manager()
         let a = try Child(sleeper.path, ["30"])
         defer { a.kill() }
-        #expect(eventually { Proc.name(a.pid) == name })
-        let start = try m.start(TrackOptions(selector: .name(name, glob: false), durationSeconds: 60, intervalSeconds: 1))
+        #expect(await eventually { Proc.name(a.pid) == name })
+        let start = try await m.start(TrackOptions(selector: .name(name, glob: false), durationSeconds: 60, intervalSeconds: 1))
         #expect(start.instances.count == 1)
         #expect(start.restartCount == 0)
         a.kill()
         let b = try Child(sleeper.path, ["30"])
         defer { b.kill() }
         // b starts after a exited (no instance running in between): a restart, not an additional instance.
-        #expect(eventually(30) { (m.status(start.trackId)?.restartCount ?? 0) == 1 })
-        let r = try #require(m.status(start.trackId))
+        #expect(await eventually(30) { (await m.status(start.trackId)?.restartCount ?? 0) == 1 })
+        let r = try #require(await m.status(start.trackId))
         #expect(r.instances.count == 2)
         #expect(r.instances.first { $0.pid == a.pid }?.exitedAt != nil)
         #expect(r.instances.first { $0.pid == b.pid }?.exitedAt == nil)
@@ -196,25 +196,23 @@ func uniqueSleeper(in dir: URL) throws -> URL {
 
         // Path selector reports paths.
         let selector = try ProcessSelector.parse(pid: nil, startToken: nil, name: nil, path: sleeper.path, match: nil)
-        let byPath = try m.start(TrackOptions(selector: selector, durationSeconds: 30, intervalSeconds: 1))
+        let byPath = try await m.start(TrackOptions(selector: selector, durationSeconds: 30, intervalSeconds: 1))
         let real = try #require(ProcessSelector.realPath(sleeper.path))
         #expect(byPath.members.first?.path == real)
         #expect(byPath.members.first?.pid == b.pid)
         #expect(byPath.restartCount == 0, "instances found by the first scan are not restarts")
-        m.stopAll(reason: "test")
+        await m.stopAll(reason: "test")
     }
 
-    @Test func countsShortLivedChildSpawns() throws {
+    @Test func countsShortLivedChildSpawns() async throws {
         let child = try Child.sh("sleep 1; i=0; while [ $i -lt 150 ]; do /usr/bin/true; i=$((i+1)); done; sleep 1")
         defer { child.kill() }
-        let m = manager()
-        let finished = DispatchSemaphore(value: 0)
-        var final: TrackReport?
+        let m = await manager()
+        let finished = Inbox<TrackReport>()
         // The track ends when the shell exits; the duration is only a backstop for a very busy Mac.
-        _ = try m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), includeChildren: true, durationSeconds: 600, intervalSeconds: 1),
-                        onFinish: { final = $0; finished.signal() })
-        #expect(finished.wait(timeout: .now() + 300) == .success)
-        let r = try #require(final)
+        _ = try await m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), includeChildren: true, durationSeconds: 600, intervalSeconds: 1),
+                        onFinish: { finished.add($0) })
+        let r = try #require(await finished.first(within: 300))
         #expect(r.endReason == "target_exited")
         let spawn = try #require(r.spawn)
         #expect(spawn.method == "kqueue+polling")
@@ -231,17 +229,17 @@ func uniqueSleeper(in dir: URL) throws -> URL {
         #expect(spawn.byExecutable.contains { $0.name == "true" || $0.name == "sleep" || $0.name == "sh" })
     }
 
-    @Test func spikeCaptureIsRateLimited() throws {
+    @Test func spikeCaptureIsRateLimited() async throws {
         let busy = try Child.sh("while :; do :; done")
         defer { busy.kill() }
-        let m = manager()
+        let m = await manager()
         // Captures are limited to one per interval; make the interval longer than the test can run.
-        m.spikeCaptureInterval = 3_600_000_000_000
+        await m.with { $0.spikeCaptureInterval = 3_600_000_000_000 }
         // A low threshold: on a saturated machine the spinning shell gets well under a full core.
-        let start = try m.start(TrackOptions(selector: .pid(busy.pid, startToken: nil), durationSeconds: 600, intervalSeconds: 1,
+        let start = try await m.start(TrackOptions(selector: .pid(busy.pid, startToken: nil), durationSeconds: 600, intervalSeconds: 1,
                                              spikeCpuPercent: 10))
-        #expect(eventually(240) { (m.status(start.trackId)?.spikesRateLimited ?? 0) >= 2 })
-        let r = try m.stop(start.trackId)
+        #expect(await eventually(240) { (await m.status(start.trackId)?.spikesRateLimited ?? 0) >= 2 })
+        let r = try await m.stop(start.trackId)
         #expect(r.spikes.count == 1, "one thread capture per interval")
         let spike = try #require(r.spikes.first)
         #expect(spike.cpuPercent >= 10)
@@ -250,24 +248,24 @@ func uniqueSleeper(in dir: URL) throws -> URL {
         #expect(r.state == "stopped")
     }
 
-    @Test func persistsAndLimitsActiveTracks() throws {
+    @Test func persistsAndLimitsActiveTracks() async throws {
         let home = tempDir()
         let m = TrackManager(home: home)
         let child = try Child("/bin/sleep", ["30"])
         defer { child.kill() }
         var ids: [String] = []
         for _ in 0..<TrackManager.maxActive {
-            ids.append(try m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 60)).trackId)
+            ids.append(try await m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 60)).trackId)
         }
-        #expect(throws: TrackError.self) { _ = try m.start(TrackOptions(selector: .pid(child.pid, startToken: nil))) }
-        _ = try m.stop(ids[0])
-        #expect(m.activeCount == TrackManager.maxActive - 1)
+        await #expect(throws: TrackError.self) { _ = try await m.start(TrackOptions(selector: .pid(child.pid, startToken: nil))) }
+        _ = try await m.stop(ids[0])
+        #expect(await m.activeCount == TrackManager.maxActive - 1)
         // Another session (or after this one ends) reads the saved summary.
         let other = TrackManager(home: home)
-        #expect(other.status(ids[0])?.state == "stopped")
-        #expect(other.status(ids[1])?.state == "running", "owner process is alive")
-        #expect(other.list().count == TrackManager.maxActive)
-        m.stopAll(reason: "session_ended")
+        #expect(await other.status(ids[0])?.state == "stopped")
+        #expect(await other.status(ids[1])?.state == "running", "owner process is alive")
+        #expect(await other.list().count == TrackManager.maxActive)
+        await m.stopAll(reason: "session_ended")
         #expect(TrackManager.load(ids[1], home: home)?.endReason == "session_ended")
         #expect(TrackManager.load("../etc/passwd", home: home) == nil)
     }
@@ -298,29 +296,29 @@ func uniqueSleeper(in dir: URL) throws -> URL {
 // MARK: - wait_for
 
 @Suite(.serialized) struct WaitTests {
-    @Test func processExitIsMet() throws {
+    @Test func processExitIsMet() async throws {
         let child = try Child("/bin/sleep", ["1"])
         defer { child.kill() }
         let token = try #require(Proc.usage(child.pid)).start
-        let r = Waiter(condition: .processExit(pid: child.pid, startToken: String(token)), timeout: 55).run()
+        let r = try await Waiter(condition: .processExit(pid: child.pid, startToken: String(token)), timeout: 55).run()
         #expect(r.state == "met")
         #expect(r.lastObservation?.processAlive == false)
     }
 
-    @Test func processExitUnavailableWhenNotVisible() {
-        let r = Waiter(condition: .processExit(pid: 99_999_999 % Int32.max, startToken: nil), timeout: 5).run()
+    @Test func processExitUnavailableWhenNotVisible() async throws {
+        let r = try await Waiter(condition: .processExit(pid: 99_999_999 % Int32.max, startToken: nil), timeout: 5).run()
         #expect(r.state == "unavailable")
-        let root = Waiter(condition: .processExit(pid: 1, startToken: nil), timeout: 5).run()
+        let root = try await Waiter(condition: .processExit(pid: 1, startToken: nil), timeout: 5).run()
         #expect(root.state == "unavailable")
         #expect(root.reason?.contains("another user") == true)
     }
 
-    @Test func cpuIdleTimesOutWithCulprits() throws {
+    @Test func cpuIdleTimesOutWithCulprits() async throws {
         let busy = try Child.sh("while :; do :; done")
         defer { busy.kill() }
         // Below 0 % can never hold, so the wait must time out however little CPU a saturated Mac gives
         // the spinning shell; what it reports is the shell as the culprit.
-        let r = Waiter(condition: .cpuIdle(.selector(.pid(busy.pid, startToken: nil)), belowPercent: 0), timeout: 4).run()
+        let r = try await Waiter(condition: .cpuIdle(.selector(.pid(busy.pid, startToken: nil)), belowPercent: 0), timeout: 4).run()
         #expect(r.state == "timed_out")
         #expect(r.lastObservation?.valid == true)
         #expect((r.lastObservation?.cpuPercent ?? 0) > 0)
@@ -328,52 +326,51 @@ func uniqueSleeper(in dir: URL) throws -> URL {
         #expect((r.culprits?.first?.cpuPercent ?? 0) > 0)
     }
 
-    @Test func cpuIdleMetForIdleProcess() throws {
+    @Test func cpuIdleMetForIdleProcess() async throws {
         let idle = try Child("/bin/sleep", ["30"])
         defer { idle.kill() }
-        let r = Waiter(condition: .cpuIdle(.selector(.pid(idle.pid, startToken: nil)), belowPercent: 20), timeout: 55).run()
+        let r = try await Waiter(condition: .cpuIdle(.selector(.pid(idle.pid, startToken: nil)), belowPercent: 20), timeout: 55).run()
         #expect(r.state == "met")
         #expect(r.elapsedSeconds >= 1.5, "needs two consecutive 1 s observations")
     }
 
-    @Test func systemCPUIdleReturnsObservation() {
-        let r = Waiter(condition: .cpuIdle(.system, belowPercent: 101), timeout: 55).run()
+    @Test func systemCPUIdleReturnsObservation() async throws {
+        let r = try await Waiter(condition: .cpuIdle(.system, belowPercent: 101), timeout: 55).run()
         #expect(r.state == "met")
         #expect(r.lastObservation?.cpuPercent != nil)
-        let t = Waiter(condition: .cpuIdle(.system, belowPercent: 0), timeout: 1.5).run()
+        let t = try await Waiter(condition: .cpuIdle(.system, belowPercent: 0), timeout: 1.5).run()
         #expect(t.state == "timed_out")
         #expect(t.culprits != nil)
     }
 
-    @Test func unknownTrackIsUnavailable() {
-        let r = Waiter(condition: .cpuIdle(.track("trk-nope"), belowPercent: 20), timeout: 2, tracks: TrackManager(home: tempDir())).run()
+    @Test func unknownTrackIsUnavailable() async throws {
+        let r = try await Waiter(condition: .cpuIdle(.track("trk-nope"), belowPercent: 20), timeout: 2, tracks: TrackManager(home: tempDir())).run()
         #expect(r.state == "unavailable")
     }
 
-    @Test func cancelSuppressesCompletion() throws {
+    @Test func cancelSuppressesCompletion() async throws {
         let child = try Child("/bin/sleep", ["30"])
         defer { child.kill() }
         let w = Waiter(condition: .processExit(pid: child.pid, startToken: nil), timeout: 3)
-        let called = DispatchSemaphore(value: 0)
-        w.start { _ in called.signal() }
-        usleep(300_000)
-        w.cancel()
-        // Well past the 3 s timeout: a cancelled wait never completes.
-        #expect(called.wait(timeout: .now() + 6) == .timedOut)
+        let wait = Task { try await w.run() }
+        try await Task.sleep(for: .milliseconds(300))
+        wait.cancel()
+        // A cancelled wait ends without a result.
+        await #expect(throws: CancellationError.self) { try await wait.value }
     }
 }
 
 // MARK: - Diagnosis, environment, sampler
 
 @Suite struct DiagnosisTests {
-    func snapshot() -> Snapshot {
-        var sample = SystemSampler().measure(interval: 0.1)
+    func snapshot() async -> Snapshot {
+        var sample = await SystemSampler().measure(interval: 0.1)
         sample.cpu.loadAverage1m = 0
         return sample
     }
 
-    @Test func busyCPUIsAnIssue() {
-        var s = snapshot()
+    @Test func busyCPUIsAnIssue() async {
+        var s = await snapshot()
         s.cpu.usagePercent = 97
         s.memory.pressure = "normal"
         s.thermalState = "nominal"
@@ -389,8 +386,8 @@ func uniqueSleeper(in dir: URL) throws -> URL {
         #expect(d.evidence.first?.detail.contains("swift-frontend") == true)
     }
 
-    @Test func allClearAndInsufficientData() {
-        var s = snapshot()
+    @Test func allClearAndInsufficientData() async {
+        var s = await snapshot()
         s.cpu.usagePercent = 10
         s.memory.pressure = "normal"
         s.thermalState = "nominal"
@@ -417,7 +414,7 @@ func uniqueSleeper(in dir: URL) throws -> URL {
         #expect(many.evidence.first?.metric == "thermal" || many.evidence.first?.metric == "diskFree")
     }
 
-    @Test func firstSampleMarksRatesUnavailable() {
+    @Test func firstSampleMarksRatesUnavailable() async {
         let sampler = SystemSampler()
         let first = sampler.sample()
         #expect(first.unavailable?.contains("cpu") == true)
@@ -425,8 +422,8 @@ func uniqueSleeper(in dir: URL) throws -> URL {
         // The kernel's CPU tick counters can stall for a moment under load; that sample is then
         // reported unavailable rather than 0%, and a later one succeeds.
         var second = sampler.sample()
-        #expect(eventually(30) {
-            usleep(300_000)
+        #expect(await eventually(30) {
+            try? await Task.sleep(for: .milliseconds(300))
             second = sampler.sample()
             return second.isAvailable("cpu")
         })
@@ -443,8 +440,8 @@ func uniqueSleeper(in dir: URL) throws -> URL {
         #expect(uncached.slowMetricReads == 3)
     }
 
-    @Test func environmentReport() {
-        let e = EnvironmentProbe.collect(includeToolchain: false)
+    @Test func environmentReport() async {
+        let e = await EnvironmentProbe.collect(includeToolchain: false)
         #expect(e.toolchain == nil)
         #expect(e.memoryBytes > 0 && e.logicalCores > 0)
         #expect(!e.macOSVersion.isEmpty)

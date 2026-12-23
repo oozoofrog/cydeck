@@ -67,27 +67,27 @@ private func socketHolder(_ descriptor: FileHandle) throws -> Process {
 
 private func stopHolder(_ child: Process) {
     if child.isRunning { child.terminate() }
-    child.waitUntilExit()
+    child.waitForExit()
 }
 
-@Test func tcpPortLookupAndWaitOverStdio() throws {
+@Test func tcpPortLookupAndWaitOverStdio() async throws {
     let fixture = try IntegrationFixture()
-    let session = try ProbeSession(fixture, client: "port-check")
-    func call(_ tool: String, _ args: ProbeObject) throws -> ProbeObject {
-        let payload = try session.content(tool, args)
+    let session = try await ProbeSession(fixture, client: "port-check")
+    func call(_ tool: String, _ args: ProbeObject) async throws -> ProbeObject {
+        let payload = try await session.content(tool, args)
         #expect(session.lastWireBytes <= 4096)
         return payload
     }
-    func find(_ port: Int, _ extra: ProbeObject = [:]) throws -> ProbeObject {
+    func find(_ port: Int, _ extra: ProbeObject = [:]) async throws -> ProbeObject {
         var args = extra
         args["port"] = port
-        return try call("find_processes", args)
+        return try await call("find_processes", args)
     }
-    func wait(_ port: Int, timeout: Int = 1) throws -> ProbeObject {
-        try call("wait_for", ["condition": "port_listening", "port": port, "timeoutSeconds": timeout])
+    func wait(_ port: Int, timeout: Int = 1) async throws -> ProbeObject {
+        try await call("wait_for", ["condition": "port_listening", "port": port, "timeoutSeconds": timeout])
     }
 
-    let schemas = try session.schemas()
+    let schemas = try await session.schemas()
     #expect(schemas["find_processes"]?["port"] != nil)
     #expect(schemas["wait_for"]?["port"] != nil)
     #expect(schemas["track_processes"]?["port"] == nil)
@@ -97,17 +97,17 @@ private func stopHolder(_ child: Process) {
         ["name": "test", "probeFree": true],
     ]
     for args in invalid {
-        try session.rejected("find_processes", args)
+        try await session.rejected("find_processes", args)
         #expect(session.lastWireBytes <= 4096)
     }
 
     for family in [AF_INET, AF_INET6] {
         let listener = try LoopbackSocket(family: family), port = listener.port
-        let bound = try find(port), probed = try find(port, ["probeFree": true])
+        let bound = try await find(port), probed = try await find(port, ["probeFree": true])
         #expect(bound["portState"] as? String == "unknown")
         #expect(probed["portState"] as? String == "in_use")
         try listener.listen()
-        let lsof = try Subprocess.run("/usr/sbin/lsof", ["-nP", "-a", "-u", String(geteuid()),
+        let lsof = try await Subprocess.run("/usr/sbin/lsof", ["-nP", "-a", "-u", String(geteuid()),
                                                         "-iTCP:\(port)", "-sTCP:LISTEN", "-Fp"], timeout: 5)
         try #require(lsof.succeeded, "\(lsof.stderr)")
         let owners = Set(lsof.stdout.split(separator: "\n").filter { $0.first == "p" }.compactMap { Int($0.dropFirst()) })
@@ -117,7 +117,7 @@ private func stopHolder(_ child: Process) {
         let clock = ContinuousClock()
         for _ in 0..<20 {
             let start = clock.now
-            let report = try find(port, ["match": "exact", "probeFree": true])
+            let report = try await find(port, ["match": "exact", "probeFree": true])
             let duration = start.duration(to: clock.now).components
             samples.append(Double(duration.seconds) * 1000 + Double(duration.attoseconds) / 1e15)
             #expect(report["portState"] as? String == "listening")
@@ -133,7 +133,7 @@ private func stopHolder(_ child: Process) {
         let median = (samples[9] + samples[10]) / 2
         print("Port lookup over \(family == AF_INET ? "IPv4" : "IPv6"): 20 scans, median \(String(format: "%.1f", median)) ms, \(Proc.allPids().count) host processes")
 
-        let observed = try wait(port)
+        let observed = try await wait(port)
         #expect(observed["state"] as? String == "met")
         #expect(try observed.field("elapsedSeconds", Double.self) <= 0.3)
         #expect((observed["lastObservation"] as? ProbeObject)?["portListening"] as? Bool == true)
@@ -141,11 +141,11 @@ private func stopHolder(_ child: Process) {
         #expect((observed["processes"] as? [ProbeObject])?.first?["pid"] as? Int == Int(getpid()))
 
         try listener.handle.close()
-        let free = try find(port, ["probeFree": true])
+        let free = try await find(port, ["probeFree": true])
         #expect(free["portState"] as? String == "free")
         let rebound = try LoopbackSocket(family: family, port: port)
         try rebound.handle.close()
-        let timeout = try wait(port)
+        let timeout = try await wait(port)
         #expect(timeout["state"] as? String == "timed_out")
         #expect(try timeout.field("reason", String.self).contains("other users"))
         #expect((timeout["lastObservation"] as? ProbeObject)?["portListening"] as? Bool == false)
@@ -163,8 +163,8 @@ private func stopHolder(_ child: Process) {
     try clientSocket.handle.close()
     let peer = try checkedSocketResult(accept(v4.handle.fileDescriptor, nil, nil))
     defer { Darwin.close(peer) }
-    let both = try find(v4.port).field("processes", [ProbeObject].self)
-    let owner = try call("find_processes", ["pid": Int(getpid())]).field("processes", [ProbeObject].self)
+    let both = try await find(v4.port).field("processes", [ProbeObject].self)
+    let owner = try await call("find_processes", ["pid": Int(getpid())]).field("processes", [ProbeObject].self)
     #expect(both.count == 1)
     let row = try #require(both.first), identity = try #require(owner.first)
     #expect(try row.field("pid", Int.self) == identity.field("pid", Int.self))
@@ -173,25 +173,23 @@ private func stopHolder(_ child: Process) {
     #expect(try row.field("startToken", String.self) == identity.field("startToken", String.self))
 
     let delayed = try LoopbackSocket(family: AF_INET)
-    let transition = DispatchGroup()
-    transition.enter()
-    DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(550)) {
-        defer { transition.leave() }
+    let transition = Task {
+        try await Task.sleep(for: .milliseconds(550))
         do { try delayed.listen() } catch { Issue.record("Delayed listener failed: \(error)") }
     }
-    defer { transition.wait() }
-    let becameReady = try wait(delayed.port, timeout: 3)
+    let becameReady = try await wait(delayed.port, timeout: 3)
+    try await transition.value
     #expect(becameReady["state"] as? String == "met")
     #expect(try (0.5...2.1).contains(becameReady.field("elapsedSeconds", Double.self)))
 
     var holders = [Process]()
     defer { holders.forEach(stopHolder) }
     for _ in 0..<20 { holders.append(try socketHolder(delayed.handle)) }
-    let limited = try find(delayed.port, ["limit": 15])
+    let limited = try await find(delayed.port, ["limit": 15])
     #expect(limited["matched"] as? Int == 21)
     #expect(limited["truncated"] as? Bool == true)
-    let waiting = try wait(delayed.port)
+    let waiting = try await wait(delayed.port)
     #expect(waiting["matched"] as? Int == 21)
     #expect(try (1...15).contains(waiting.field("processes", [ProbeObject].self).count))
-    try session.close()
+    try await session.close()
 }

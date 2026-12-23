@@ -1,7 +1,6 @@
 import AppKit
 import Combine
 import CydeckCore
-import os
 import Swiftal
 import Testing
 @testable import CydeckMenu
@@ -10,15 +9,6 @@ private func transitionDirectory() throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
-}
-
-@MainActor
-private func eventually(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-    let deadline = ContinuousClock.now + .seconds(3)
-    while !condition(), ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(5))
-    }
-    try #require(condition(), sourceLocation: sourceLocation)
 }
 
 /// Test clock shared by the host under test and the assertions.
@@ -101,10 +91,10 @@ struct PanelTransitionTests {
     func headerTargetsActivateExactlyOnce(width: Int) throws {
         var screen = try PanelFixtures.screen()
         screen.overlayOptions = .init(isEnabled: true)
-        let events = OSAllocatedUnfairLock(initialState: [String]())
+        nonisolated(unsafe) var events: [String] = []
         let actions = SwiftalPanelActions(setOverlayOptions: { options in
-            events.withLock { $0.append(options.surfaceLock == .panel ? "pin" : "unpin") }
-        }, onClose: { events.withLock { $0.append("close") } })
+            events.append(options.surfaceLock == .panel ? "pin" : "unpin")
+        }, onClose: { events.append("close") })
         let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: 760), standalone: true)
         let engine = SwiftalEngine(root: SwiftalMainPanelView(state: state, actions: actions, streams: .init(screen)),
                                    viewport: Size2D(width: Float(width), height: 760))
@@ -116,7 +106,7 @@ struct PanelTransitionTests {
             #expect(frame.x >= 0 && frame.maxX <= Float(width))
             #expect(engine.handleTap(at: Point2D(x: frame.midX, y: frame.midY)))
         }
-        #expect(events.withLock { $0 } == ["pin", "close"])
+        #expect(events == ["pin", "close"])
     }
 }
 
@@ -200,17 +190,17 @@ extension PanelLifecycleTests {
 
         // 6 · 7: process tab slide and TRACE disclosure.
         panel.processController.update { $0.tab = .trace }
-        try await eventually { panel.currentTransitions.processTabPosition != nil }
+        try await waitUntil { panel.currentTransitions.processTabPosition != nil }
         #expect(panel.currentTransitions.processTabReveal < 1)
         panel.processController.update { $0.expanded.insert("fixture.node") }
-        try await eventually { panel.currentTransitions.traceReveal < 1 }
+        try await waitUntil { panel.currentTransitions.traceReveal < 1 }
         #expect(panel.currentTransitions.traceRevealParent == "fixture.node")
 
         // 9 · 10: settings drawer and star morph + neon sweep.
         panel.toggleSettings()
         #expect(panel.currentTransitions.settingsReveal == 0 && !panel.currentTransitions.settingsClosing)
         panel.triggerGitHubStar()
-        try await eventually { panel.gitHubStarState == .starred }
+        try await waitUntil { panel.gitHubStarState == .starred }
         t = panel.currentTransitions
         #expect(t.starBlend == 0 && t.starFromColor != nil && t.starFlashEpoch == clock.now)
 
@@ -223,7 +213,7 @@ extension PanelLifecycleTests {
 
         // Every target settles to its exact end state, and the shared task stops by itself.
         clock.now += 1
-        try await eventually { !panel.isTransitionTaskRunning }
+        try await waitUntil { !panel.isTransitionTaskRunning }
         let settled = panel.currentTransitions
         #expect(panel.currentImplantBlend == 1)
         #expect(settled.isInterpolationSettled, "\(settled)")
@@ -255,7 +245,7 @@ extension PanelLifecycleTests {
         panel.toggleSettings()
         panel.setAnatomyMode(.internal, animated: false)
         clock.now += 1
-        try await eventually { !panel.isTransitionTaskRunning }
+        try await waitUntil { !panel.isTransitionTaskRunning }
         await host.engine.waitUntilIdle()
         let warned = frames(host.engine.latestScene)
         #expect(warned["metric.inspector"] != nil && warned["inspector.cause"] != nil)
@@ -263,7 +253,7 @@ extension PanelLifecycleTests {
             $0.identifier == "panel.warnings" || $0.identifier == "panel.warningBar" } == false)
         source.send(calm)
         clock.now += 1
-        try await eventually { !panel.isTransitionTaskRunning }
+        try await waitUntil { !panel.isTransitionTaskRunning }
         await host.engine.waitUntilIdle()
         #expect(frames(host.engine.latestScene) == warned)
     }

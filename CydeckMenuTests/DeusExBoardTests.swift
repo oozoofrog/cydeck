@@ -17,12 +17,6 @@ struct DeusExBoardTests {
     nonisolated static let identifiers = ["history.b1"] + MetricID.allCases.map { "history.b2." + $0.rawValue }
     nonisolated static let meshes = ["history.b1", "history.b2"]
 
-    private func eventually(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-        let deadline = ContinuousClock.now + .seconds(3)
-        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
-        try #require(condition(), sourceLocation: sourceLocation)
-    }
-
     private func key(_ characters: String, keyCode: UInt16 = 0, _ flags: NSEvent.ModifierFlags = .command) throws -> NSEvent {
         try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
                                       context: nil, characters: characters, charactersIgnoringModifiers: characters,
@@ -231,7 +225,7 @@ struct DeusExBoardTests {
         let fan = try #require(screen.sample?.sensors?.fans.first)
         screen.sample?.sensors?.fans = [fan].map { var next = $0; next.rpm = 3210; return next }
         source.send(screen)
-        try await eventually { host.engine.latestScene?.textRuns.contains { $0.text.contains("3210") || $0.text.contains("3,210") } == true }
+        try await waitUntil { host.engine.latestScene?.textRuns.contains { $0.text.contains("3210") || $0.text.contains("3,210") } == true }
         #expect(host.engine.latestScene?.primitives.contains { $0.motion.isAnimated } == false)
 
         panel.toggleSettings()
@@ -245,7 +239,7 @@ struct DeusExBoardTests {
         let fixture = try ThemeHostFixture(.dem, hud: true)
         defer { fixture.tearDown() }
         let model = fixture.model
-        try await eventually { model.screen.sample != nil }
+        try await waitUntil { model.screen.sample != nil }
         let saved = model.overlayOptions
         #expect(saved.isEnabled)
         let window = ExposedDeckPanel()
@@ -263,17 +257,17 @@ struct DeusExBoardTests {
 
         // CYDECK brings the saved HUD back, and DEM takes it away again.
         model.setPanelAppearance(.cydeck)
-        try await eventually { deck.mode == .compact }
+        try await waitUntil { deck.mode == .compact }
         #expect(model.overlayOptions == saved)
         model.setPanelAppearance(.dem)
-        try await eventually { deck.mode == .hidden }
+        try await waitUntil { deck.mode == .hidden }
         #expect(model.overlayOptions == saved)
     }
 
     @Test func settingsGrowTheWindowFromItsTopLeftCorner() async throws {
         let fixture = try ThemeHostFixture(.dem)
         defer { fixture.tearDown() }
-        try await eventually { fixture.model.screen.sample != nil }
+        try await waitUntil { fixture.model.screen.sample != nil }
         let screen = try #require(NSScreen.main)
         let window = ExposedDeckPanel()
         let deck = DeckHost(model: fixture.model, theme: Theme(options: .init(reduceMotion: true)), window: window)
@@ -297,6 +291,8 @@ struct DeusExBoardTests {
     @Test func updatesStayOutOfThePanelAndReachTheStatusMenu() async throws {
         let fixture = try ThemeHostFixture(.dem)
         defer { fixture.tearDown() }
+        // The board appears with the first sample.
+        try await waitUntil { fixture.model.screen.sample != nil }
         let panel = PanelHost(id: "dem-update", model: fixture.model, theme: Theme(), confirm: { _, _ in })
         panel.open(on: nil)
         defer { panel.softwareUpdate = nil; panel.close() }
@@ -308,7 +304,8 @@ struct DeusExBoardTests {
             panel.softwareUpdate = notice
             await host.engine.waitUntilIdle()
             let scene = host.engine.buildSceneSync()
-            #expect(identifiers(scene) == Self.identifiers && scene.meshes3D.map(\.id) == Self.meshes, "\(phase)")
+            #expect(identifiers(scene) == Self.identifiers, "\(phase)")
+            #expect(scene.meshes3D.map(\.id) == Self.meshes, "\(phase)")
             #expect(!panel.updateOwnsInput)
 
             let item = AppDelegate.updateItem(notice, target: nil, action: action)
@@ -322,7 +319,7 @@ struct DeusExBoardTests {
         let fixture = try ThemeHostFixture(.cydeck, hud: true)
         defer { fixture.tearDown() }
         let model = fixture.model
-        try await eventually { model.screen.sample != nil }
+        try await waitUntil { model.screen.sample != nil }
         let window = ExposedDeckPanel()
         let deck = DeckHost(model: model, theme: Theme(), window: window)
         defer { deck.panel.softwareUpdate = nil; deck.hide(); window.orderOut(nil) }
@@ -333,7 +330,7 @@ struct DeusExBoardTests {
         #expect(window.updateOwnsInput)
 
         model.setPanelAppearance(.dem)
-        try await eventually { deck.mode == .hidden }
+        try await waitUntil { deck.mode == .hidden }
         #expect(deck.panel.softwareUpdate == ready && !window.updateOwnsInput)
         // The update no longer blocks the board or its way back to CYDECK.
         deck.open(statusItemFrame: nil, screen: NSScreen.main)
@@ -342,7 +339,7 @@ struct DeusExBoardTests {
         #expect(identifiers(board.engine.buildSceneSync()) == Self.identifiers)
 
         model.setPanelAppearance(.cydeck)
-        try await eventually { window.updateOwnsInput }
+        try await waitUntil { window.updateOwnsInput }
         await board.engine.waitUntilIdle()
         #expect(deck.panel.softwareUpdate == ready)
         #expect(try #require(deck.hostingView).engine.buildSceneSync()

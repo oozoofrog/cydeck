@@ -277,21 +277,11 @@ final class FrameCell: ObservableObject {
     }
 }
 
-final class Exposure: @unchecked Sendable {
-    private let lock = NSLock()
-    private var exposed = true
-    var isCurrent: Bool { lock.withLock { exposed } }
+@MainActor
+final class Exposure {
+    private(set) var isCurrent = true
 
-    func invalidate() { lock.withLock { exposed = false } }
-
-    @discardableResult
-    func drawIfCurrent(_ draw: () -> Void) -> Bool {
-        lock.withLock {
-            guard exposed else { return false }
-            draw()
-            return true
-        }
-    }
+    func invalidate() { isCurrent = false }
 }
 
 @MainActor

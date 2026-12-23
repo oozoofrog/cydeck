@@ -76,9 +76,11 @@ final class UpdateSoundPlayer: NSObject, AVAudioPlayerDelegate {
             .sink { [weak self] _ in self?.refresh() }.store(in: &observers)
         let workspace = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification] {
-            workspace.publisher(for: name).receive(on: DispatchQueue.main).sink { [weak self] note in
-                self?.asleep = note.name == NSWorkspace.screensDidSleepNotification
-                self?.refresh()
+            workspace.publisher(for: name).sink { [weak self] _ in
+                Task { @MainActor in
+                    self?.asleep = name == NSWorkspace.screensDidSleepNotification
+                    self?.refresh()
+                }
             }.store(in: &observers)
         }
         DisplayOptions.observeChanges { [weak self] in self?.refresh() }.store(in: &observers)

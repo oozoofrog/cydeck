@@ -31,9 +31,9 @@ private func environment(home: URL, cydeck: URL, preference: Any? = nil, mounts:
                        preference: { preference }, mounts: { mounts }, macOSMajor: 27, onEntry: onEntry)
 }
 
-private func run(_ env: StorageEnvironment) throws -> StorageReport {
+private func run(_ env: StorageEnvironment) async throws -> StorageReport {
     let pass = StoragePass(env)
-    for _ in 0..<10_000 where pass.slice() { break }
+    for _ in 0..<10_000 { if await pass.slice() { break } }
     return try #require(pass.report)
 }
 
@@ -43,7 +43,7 @@ private func encoded(_ report: StorageReport) -> String {
 
 final class VirtualTimeline: StorageTimeline {
     var current: Date
-    private var events: [(at: Date, seq: Int, block: () -> Void)] = []
+    private var events: [(at: Date, seq: Int, block: () async -> Void)] = []
     private var seq = 0
     private var cancelled = Set<Int>()
     /// Start and end of every event that advanced the clock (a slice that walked entries).
@@ -53,14 +53,14 @@ final class VirtualTimeline: StorageTimeline {
 
     func now() -> Date { current }
 
-    func after(_ delay: TimeInterval, _ block: @escaping () -> Void) -> () -> Void {
+    func after(_ delay: TimeInterval, _ block: @escaping () async -> Void) -> () -> Void {
         seq += 1
         let id = seq
         events.append((current.addingTimeInterval(max(0, delay)), id, block))
         return { [weak self] in self?.cancelled.insert(id) }
     }
 
-    func run(until end: Date) {
+    func run(until end: Date) async {
         while true {
             events.removeAll { cancelled.contains($0.seq) }
             guard let i = events.indices.min(by: { (events[$0].at, events[$0].seq) < (events[$1].at, events[$1].seq) }),
@@ -68,7 +68,7 @@ final class VirtualTimeline: StorageTimeline {
             let event = events.remove(at: i)
             current = max(current, event.at)
             let start = current
-            event.block()
+            await event.block()
             if current > start { slices.append((start, current)) }
         }
         current = max(current, end)
@@ -101,7 +101,7 @@ private final class AppRun {
         scheduler.start()
     }
 
-    func run(_ seconds: TimeInterval) { timeline.run(until: timeline.current.addingTimeInterval(seconds)) }
+    func run(_ seconds: TimeInterval) async { await timeline.run(until: timeline.current.addingTimeInterval(seconds)) }
     var started: [Date] { passes.compactMap(\.startedAt) }
 }
 
@@ -140,7 +140,7 @@ private final class AppRun {
     #expect(!StoragePass.enabled(.bootData, major: 15) && !StoragePass.enabled(.localOther, major: 27) && !StoragePass.enabled(.localOther, major: 30))
 }
 
-@Test func passMeasuresOnlyTheAllowlistInOrder() throws {
+@Test func passMeasuresOnlyTheAllowlistInOrder() async throws {
     let root = try fixture()
     defer { try? FileManager.default.removeItem(at: root) }
     let home = root.appendingPathComponent("home"), cydeck = root.appendingPathComponent("cydeck")
@@ -159,7 +159,7 @@ private final class AppRun {
     }
     try file(home.appendingPathComponent("Build/DD/obj"), 80_000)
 
-    let report = try run(environment(home: home, cydeck: cydeck, preference: "~/Build/DD/"))
+    let report = try await run(environment(home: home, cydeck: cydeck, preference: "~/Build/DD/"))
     let ordered = support.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
     let fixed = ["~/Library/Caches/org.swift.swiftpm", "~/Library/Developer/Xcode/Archives"] + ordered.prefix(8).map { "~/Library/Developer/Xcode/" + $0 }
         + ["~/Library/Developer/CoreSimulator/Caches", "~/Library/Developer/Xcode/DerivedData", "~/Build/DD", "~/Library/Developer/CoreSimulator/Devices"]
@@ -182,11 +182,11 @@ private final class AppRun {
     #expect(StorageFiles.readReport(home: cydeck).report == report || StorageFiles.readReport(home: cydeck).report?.directories == report.directories)
 
     try FileManager.default.removeItem(at: lib.appendingPathComponent("Developer/Xcode/Archives"))
-    let missing = try run(environment(home: home, cydeck: cydeck))
+    let missing = try await run(environment(home: home, cydeck: cydeck))
     #expect(!encoded(missing).contains("Archives") && missing.directories.count == 12, "STO-025")
 }
 
-@Test func xcodeSettingValuesMapToTheReportedLocation() throws {
+@Test func xcodeSettingValuesMapToTheReportedLocation() async throws {
     let root = try fixture()
     defer { try? FileManager.default.removeItem(at: root) }
     let home = root.appendingPathComponent("home"), cydeck = root.appendingPathComponent("cydeck")
@@ -197,7 +197,7 @@ private final class AppRun {
                                     (outside.path, "custom"), ("relative/DD", "unresolved"), (5, "unresolved"),
                                     (root.path + "/a/../DD", "unresolved")]
     for (value, expected) in values {
-        let report = try run(environment(home: home, cydeck: cydeck, preference: value))
+        let report = try await run(environment(home: home, cydeck: cydeck, preference: value))
         #expect(report.derivedDataLocation == expected, "STO-045 \(String(describing: value))")
         let text = encoded(report)
         #expect(!text.contains("relative") && !text.contains(".."))
@@ -216,7 +216,7 @@ private final class AppRun {
     let mounts = bootOnly + [StorageMount(path: "/Volumes/Ext", local: true), StorageMount(path: "/Volumes/Net", local: false)]
     for (value, reason, path) in [("/Volumes/Ext/DD", "volume_unqualified", "/Volumes/Ext/DD"), ("/Volumes/Net/DD", "network_volume", "/Volumes/Net/DD"),
                                   ("~/Documents/DD", "protected_location", "~/Documents/DD"), ("/tmp/cydeck-\(UUID().uuidString)/DD", "redirected", nil)] {
-        let report = try run(environment(home: home, cydeck: cydeck, preference: value, mounts: mounts))
+        let report = try await run(environment(home: home, cydeck: cydeck, preference: value, mounts: mounts))
         let item = try #require(report.notMeasured.first, "STO-044 \(value)")
         #expect(item.reason == reason && item.source == "xcode_setting" && report.derivedDataLocation == "custom")
         #expect(item.path == (path ?? StoragePath.normalize(value, home: home.path)), "STO-023")
@@ -224,7 +224,7 @@ private final class AppRun {
     }
 }
 
-@Test func walkCountsAllocatedBlocksOnceWithoutFollowingLinksOrChangingFiles() throws {
+@Test func walkCountsAllocatedBlocksOnceWithoutFollowingLinksOrChangingFiles() async throws {
     let root = try fixture()
     defer { try? FileManager.default.removeItem(at: root) }
     let home = root.appendingPathComponent("home"), cydeck = root.appendingPathComponent("cydeck")
@@ -252,7 +252,7 @@ private final class AppRun {
     let before = try manifest()
     var sizes: Set<UInt64> = []
     for _ in 0..<3 {
-        let report = try run(environment(home: home, cydeck: cydeck))
+        let report = try await run(environment(home: home, cydeck: cydeck))
         let entry = try #require(report.directories.first)
         #expect(entry.complete && report.directories.count == 1)
         sizes.insert(entry.sizeBytes)
@@ -263,7 +263,7 @@ private final class AppRun {
     #expect(size >= UInt64(3 * mib) && size < UInt64(3 * mib + mib / 2), "one hard link, two clone inodes, no sparse holes, no link targets (STO-004)")
 }
 
-@Test func unreadableItemsMarkTheEntryIncomplete() throws {
+@Test func unreadableItemsMarkTheEntryIncomplete() async throws {
     let root = try fixture()
     let home = root.appendingPathComponent("home"), cydeck = root.appendingPathComponent("cydeck")
     let locked = home.appendingPathComponent("Library/Caches/org.swift.swiftpm/locked")
@@ -272,21 +272,24 @@ private final class AppRun {
     try file(home.appendingPathComponent("Library/Developer/CoreSimulator/Caches/x"), 1000)
     chmod(locked.path, 0)
     defer { chmod(locked.path, 0o755); try? FileManager.default.removeItem(at: root) }
-    let report = try run(environment(home: home, cydeck: cydeck))
+    let report = try await run(environment(home: home, cydeck: cydeck))
     #expect(report.directories.first { $0.path == "~/Library/Caches/org.swift.swiftpm" }?.complete == false, "STO-026")
     #expect(report.directories.first { $0.path == "~/Library/Developer/CoreSimulator/Caches" }?.complete == true)
 }
 
-@Test func mountTableTimeoutEndsThePassWithoutAWalk() throws {
+@Test func mountTableTimeoutEndsThePassWithoutAWalk() async throws {
     let root = try fixture()
     defer { try? FileManager.default.removeItem(at: root) }
     let home = root.appendingPathComponent("home"), cydeck = root.appendingPathComponent("cydeck")
     try file(home.appendingPathComponent("Library/Developer/Xcode/DerivedData/x"), 1000)
     var env = environment(home: home, cydeck: cydeck, preference: 1)
-    env.mounts = { Thread.sleep(forTimeInterval: 30); return bootOnly }
+    let gate = Gate()
+    defer { gate.open() }
+    env.mounts = { gate.pass(); return bootOnly }
+    try await waitForFreeThreads()
     let start = Date()
     let pass = StoragePass(env)
-    #expect(pass.slice())
+    #expect(await pass.slice())
     #expect(Date().timeIntervalSince(start) < 1, "STO-044")
     let report = try #require(pass.report)
     #expect(report.endReason == "mount_table_timeout" && report.directories.isEmpty)
@@ -297,7 +300,7 @@ private final class AppRun {
     #expect(report.notMeasured.contains { $0.reason == "unresolved_setting" && $0.path == nil })
 }
 
-@Test func slicesAndThePassStopAtTheirWallBudgets() throws {
+@Test func slicesAndThePassStopAtTheirWallBudgets() async throws {
     let root = try fixture()
     defer { try? FileManager.default.removeItem(at: root) }
     let home = root.appendingPathComponent("home"), cydeck = root.appendingPathComponent("cydeck")
@@ -309,17 +312,17 @@ private final class AppRun {
     let app = AppRun(at: t0, home: home, cydeck: cydeck, wallPerEntry: 0.001)
     var scheduled: Date??
     app.onEntry = { if scheduled == nil { scheduled = StorageFiles.readSchedule(home: cydeck) } }
-    app.run(119)
+    await app.run(119)
     #expect(app.started.isEmpty && StorageFiles.readSchedule(home: cydeck) == nil)
-    app.run(2)
+    await app.run(2)
     let start = try #require(app.started.first)
     #expect(start == t0.addingTimeInterval(120), "STO-043")
     #expect(scheduled == .some(.some(start)), "STO-042: persisted before the walk of the first slice")
     app.deferred = true
-    app.timeline.run(until: start.addingTimeInterval(5 * 3600 - 1))
+    await app.timeline.run(until: start.addingTimeInterval(5 * 3600 - 1))
     app.deferred = false
     app.scheduler.conditionsChanged()
-    app.timeline.run(until: start.addingTimeInterval(5 * 3600 + 10))
+    await app.timeline.run(until: start.addingTimeInterval(5 * 3600 + 10))
 
     let pass = try #require(app.passes.first)
     let report = try #require(pass.report)
@@ -332,7 +335,7 @@ private final class AppRun {
     #expect(report.notMeasured.contains { $0.path == "~/Library/Developer/CoreSimulator/Devices" && $0.reason == "not_reached" })
 }
 
-@Test func passCPUCapAndAdmissionSkips() throws {
+@Test func passCPUCapAndAdmissionSkips() async throws {
     let root = try fixture()
     defer { try? FileManager.default.removeItem(at: root) }
     let home = root.appendingPathComponent("home"), cydeck = root.appendingPathComponent("cydeck")
@@ -343,16 +346,16 @@ private final class AppRun {
     let t0 = Date(timeIntervalSince1970: 2_000_000_000)
     let app = AppRun(at: t0, home: home, cydeck: cydeck, cpuPerEntry: 1.0 / 64)
     app.appCPU = 0
-    app.run(121)
+    await app.run(121)
     let pass = try #require(app.passes.first)
     #expect(pass.slices == 1 && pass.slicesSkippedForCpu == 0)
-    app.run(30)
+    await app.run(30)
     app.appCPU = 0.45
-    app.run(31)
+    await app.run(31)
     #expect(pass.slices == 1 && pass.slicesSkippedForCpu == 1, "STO-019: 450 ms in the window skips the slice")
-    app.run(60)
+    await app.run(60)
     #expect(pass.slices == 2)
-    app.run(6 * 3600)
+    await app.run(6 * 3600)
     let report = try #require(pass.report)
     #expect(report.endReason == "pass_cpu_cap" && report.cpuSeconds >= 30 && report.cpuSeconds <= 30.01 && report.slicesSkippedForCpu == 1, "STO-018")
     #expect(report.cpuSeconds / Double(report.slices) <= 0.110)
@@ -360,7 +363,7 @@ private final class AppRun {
     #expect(report.directories.first { $0.path == "~/Library/Developer/Xcode/DerivedData" }?.complete == false)
 }
 
-@Test func deferralHoldsPassStartsAndSlices() throws {
+@Test func deferralHoldsPassStartsAndSlices() async throws {
     let root = try fixture()
     defer { try? FileManager.default.removeItem(at: root) }
     let home = root.appendingPathComponent("home"), cydeck = root.appendingPathComponent("cydeck")
@@ -370,34 +373,34 @@ private final class AppRun {
     let t0 = Date(timeIntervalSince1970: 2_000_000_000)
     let app = AppRun(at: t0, home: home, cydeck: cydeck, cpuPerEntry: 0.01)
     app.deferred = true
-    app.run(3 * 3600)
+    await app.run(3 * 3600)
     #expect(app.started.isEmpty, "STO-021: no pass start while deferred")
     app.deferred = false
     let cleared = app.timeline.current
-    app.run(15 * 60)
+    await app.run(15 * 60)
     let start = try #require(app.started.first)
     #expect(start.timeIntervalSince(cleared) <= 15 * 60)
     let pass = try #require(app.passes.first)
     let slices = pass.slices
     app.deferred = true
-    app.run(2 * 3600)
+    await app.run(2 * 3600)
     #expect(pass.slices == slices, "no slice while deferred mid-pass")
     app.deferred = false
     app.scheduler.conditionsChanged()
-    app.run(1)
+    await app.run(1)
     #expect(pass.slices == slices + 1, "a notification starts the slice within 1 s")
-    app.run(10)
+    await app.run(10)
     app.deferred = true
-    app.run(10)
+    await app.run(10)
     app.deferred = false
     app.scheduler.conditionsChanged()
-    app.run(1)
+    await app.run(1)
     #expect(pass.slices == slices + 1, "a cleared condition inside a pause waits for the pause end")
-    app.run(40)
+    await app.run(40)
     #expect(pass.slices == slices + 2)
 }
 
-@Test func passesStartAtMostOncePerIntervalAcrossRestarts() throws {
+@Test func passesStartAtMostOncePerIntervalAcrossRestarts() async throws {
     let root = try fixture()
     defer { try? FileManager.default.removeItem(at: root) }
     let home = root.appendingPathComponent("home"), cydeck = root.appendingPathComponent("cydeck")
@@ -405,12 +408,12 @@ private final class AppRun {
     let t0 = Date(timeIntervalSince1970: 2_000_000_000)
     var starts: [Date] = []
     let first = AppRun(at: t0, home: home, cydeck: cydeck)
-    first.run(3600)
+    await first.run(3600)
     starts += first.started
     #expect(starts == [t0.addingTimeInterval(120)], "STO-043")
     for restart in stride(from: 3600.0, to: 18 * 3600, by: 2 * 3600) {
         let app = AppRun(at: t0.addingTimeInterval(restart), home: home, cydeck: cydeck)
-        app.run(min(2 * 3600, 18 * 3600 - restart))
+        await app.run(min(2 * 3600, 18 * 3600 - restart))
         starts += app.started
     }
     #expect(starts.count == 3, "STO-020: three intervals, one pass each")
@@ -421,9 +424,9 @@ private final class AppRun {
     try Data(#"{"schemaVersion":99,"lastPassStartedAt":"2001-01-01T00:00:00Z"}"#.utf8).write(to: schedule)
     let launch = t0.addingTimeInterval(30 * 3600)
     let app = AppRun(at: launch, home: home, cydeck: cydeck)
-    app.run(6 * 3600 - 1)
+    await app.run(6 * 3600 - 1)
     #expect(app.started.isEmpty, "STO-050: an unknown schedule schema counts as a pass at launch")
-    app.run(2)
+    await app.run(2)
     #expect(app.started == [launch.addingTimeInterval(6 * 3600)])
     #expect(StorageFiles.readSchedule(home: cydeck) == .some(.some(launch.addingTimeInterval(6 * 3600))))
     let text = try String(contentsOf: schedule, encoding: .utf8)
@@ -434,7 +437,7 @@ private final class AppRun {
     #expect(stat(StorageFiles.directory(cydeck).path, &st) == 0 && st.st_mode & 0o777 == 0o700)
 }
 
-@Test func wallCapEndsThePassInAPauseAndWhileDeferred() throws {
+@Test func wallCapEndsThePassInAPauseAndWhileDeferred() async throws {
     let root = try fixture()
     defer { try? FileManager.default.removeItem(at: root) }
     let home = root.appendingPathComponent("home")
@@ -445,26 +448,26 @@ private final class AppRun {
 
     // One entry per second gives 2 s slices every 62 s, so the cap falls 20 s into a pause (18000 mod 62 = 20).
     let paced = AppRun(at: t0, home: home, cydeck: root.appendingPathComponent("paced"), wallPerEntry: 1)
-    paced.run(121)
+    await paced.run(121)
     let start = try #require(paced.started.first)
-    paced.timeline.run(until: start.addingTimeInterval(5 * 3600 + 120))
+    await paced.timeline.run(until: start.addingTimeInterval(5 * 3600 + 120))
     let report = try #require(paced.passes.first?.report)
     #expect(report.endReason == "pass_wall_cap" && report.measuredAt.timeIntervalSince(start) <= 5 * 3600 + 0.001, "STO-017 in a pause")
     #expect(report.measuredAt.timeIntervalSince(start) >= 5 * 3600 - 0.001)
     for (a, b) in zip(paced.timeline.slices, paced.timeline.slices.dropFirst()) { #expect(b.start.timeIntervalSince(a.end) >= 60) }
 
     let held = AppRun(at: t0, home: home, cydeck: root.appendingPathComponent("held"), wallPerEntry: 0.01)
-    held.run(121)
+    await held.run(121)
     let heldStart = try #require(held.started.first)
     held.deferred = true
-    held.timeline.run(until: heldStart.addingTimeInterval(5 * 3600 + 3600))
+    await held.timeline.run(until: heldStart.addingTimeInterval(5 * 3600 + 3600))
     let heldReport = try #require(held.passes.first?.report, "STO-017: the cap ends the pass while deferred")
     #expect(heldReport.endReason == "pass_wall_cap" && heldReport.measuredAt.timeIntervalSince(heldStart) <= 5 * 3600 + 0.001)
     #expect(StorageFiles.readReport(home: root.appendingPathComponent("held")).report?.endReason == "pass_wall_cap")
     #expect(held.passes.first?.slices == 1, "no slice walked while deferred")
 }
 
-@Test func admissionReadsTheLastSixtySecondsAfterADeferralOrSleep() throws {
+@Test func admissionReadsTheLastSixtySecondsAfterADeferralOrSleep() async throws {
     let root = try fixture()
     defer { try? FileManager.default.removeItem(at: root) }
     let home = root.appendingPathComponent("home"), cydeck = root.appendingPathComponent("cydeck")
@@ -474,35 +477,35 @@ private final class AppRun {
     let t0 = Date(timeIntervalSince1970: 2_000_000_000)
     let app = AppRun(at: t0, home: home, cydeck: cydeck, cpuPerEntry: 0.01)
     app.appCPU = 0
-    app.run(121)
+    await app.run(121)
     let pass = try #require(app.passes.first)
     #expect(pass.slices == 1)
     app.deferred = true
     for _ in 0..<15 {
-        app.run(60)
+        await app.run(60)
         app.appCPU! += 0.2
     }
     app.appCPU! += 0.5
     app.deferred = false
     app.scheduler.conditionsChanged()
-    app.run(1)
+    await app.run(1)
     #expect(pass.slices == 1 && pass.slicesSkippedForCpu == 1, "STO-019: 500 ms in the last 60 s skips the slice after a deferral")
-    app.run(60)
+    await app.run(60)
     #expect(pass.slices == 2 && pass.slicesSkippedForCpu == 1)
 
     // An 8 h sleep: the late timer ends the pass at the cap and the next pass waits a full window before its first slice.
     let slept = app.timeline.current.addingTimeInterval(8 * 3600)
     app.timeline.current = slept
-    app.run(1)
+    await app.run(1)
     #expect(pass.report?.endReason == "pass_wall_cap")
-    app.run(58)
+    await app.run(58)
     #expect(app.passes.count == 2 && app.passes[1].startedAt == nil, "no slice within 60 s of the baseline")
-    app.run(2)
+    await app.run(2)
     let next = try #require(app.passes.last)
     #expect(next.startedAt == slept.addingTimeInterval(60) && next.slices == 1)
 }
 
-@Test func inaccessibleRootsAreNotMeasured() throws {
+@Test func inaccessibleRootsAreNotMeasured() async throws {
     let root = try fixture()
     let home = root.appendingPathComponent("home"), cydeck = root.appendingPathComponent("cydeck")
     let simulator = home.appendingPathComponent("Library/Developer/CoreSimulator")
@@ -514,14 +517,14 @@ private final class AppRun {
     chmod(simulator.path, 0)
     chmod(swiftpm.path, 0)
     defer { chmod(simulator.path, 0o755); chmod(swiftpm.path, 0o755); try? FileManager.default.removeItem(at: root) }
-    let report = try run(environment(home: home, cydeck: cydeck))
+    let report = try await run(environment(home: home, cydeck: cydeck))
     #expect(report.directories.map(\.path) == ["~/Library/Developer/Xcode/DerivedData"], "STO-025: no entry for a root that was not opened")
     let unreadable = report.notMeasured.filter { $0.reason == "unreadable" }.compactMap(\.path)
     #expect(Set(unreadable) == ["~/Library/Developer/CoreSimulator/Devices", "~/Library/Developer/CoreSimulator/Caches",
                                 "~/Library/Caches/org.swift.swiftpm"], "STO-046")
 }
 
-@Test func aScheduleWriteFailureStartsNoPass() throws {
+@Test func aScheduleWriteFailureStartsNoPass() async throws {
     let root = try fixture()
     defer { try? FileManager.default.removeItem(at: root) }
     let home = root.appendingPathComponent("home"), cydeck = root.appendingPathComponent("cydeck")
@@ -531,11 +534,11 @@ private final class AppRun {
     var entries = 0
     let first = AppRun(at: t0, home: home, cydeck: cydeck)
     first.onEntry = { entries += 1 }
-    first.run(6 * 3600 + 61)
+    await first.run(6 * 3600 + 61)
     #expect(first.started.isEmpty && first.passes.allSatisfy { $0.slices == 0 && $0.report == nil }, "STO-042")
     #expect(first.passes.count == 2, "the next attempt waits one interval")
     let relaunch = AppRun(at: t0.addingTimeInterval(1800), home: home, cydeck: cydeck)
     relaunch.onEntry = { entries += 1 }
-    relaunch.run(3600)
+    await relaunch.run(3600)
     #expect(relaunch.started.isEmpty && entries == 0, "STO-020: a relaunch walks nothing without a persisted start")
 }

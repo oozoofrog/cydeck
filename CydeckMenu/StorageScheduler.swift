@@ -2,31 +2,51 @@ import Foundation
 import IOKit.ps
 import CydeckCore
 
-/// Wall-clock time and delayed work on one serial queue.
+/// Time and delayed work. Blocks run one at a time, each to its end.
 protocol StorageTimeline: AnyObject {
     func now() -> Date
-    /// Runs `block` on the timeline's queue after `delay` seconds; the returned closure cancels it.
-    func after(_ delay: TimeInterval, _ block: @escaping () -> Void) -> () -> Void
+    /// Runs `block` on the timeline after `delay` seconds. Only a block of the timeline may call the returned closure,
+    /// which cancels it.
+    func after(_ delay: TimeInterval, _ block: @escaping () async -> Void) -> () -> Void
 }
 
-final class DispatchTimeline: StorageTimeline, @unchecked Sendable {
-    private let queue: DispatchQueue
+final class LaneTimeline: StorageTimeline {
+    private let lane = TaskLane(priority: .utility)
 
-    init(label: String = "cydeck.storage") { queue = DispatchQueue(label: label, qos: .utility, autoreleaseFrequency: .workItem) }
-
-    func sync(_ block: () -> Void) { queue.sync(execute: block) }
+    /// Read and written only on the lane.
+    private final class Entry: @unchecked Sendable {
+        let block: () async -> Void
+        var cancelled = false
+        init(_ block: @escaping () async -> Void) { self.block = block }
+    }
 
     func now() -> Date { Date() }
 
-    func after(_ delay: TimeInterval, _ block: @escaping () -> Void) -> () -> Void {
-        let item = DispatchWorkItem(block: block)
-        queue.asyncAfter(wallDeadline: .now() + max(0, delay), execute: item)
-        return { item.cancel() }
+    func after(_ delay: TimeInterval, _ block: @escaping () async -> Void) -> () -> Void {
+        let entry = Entry(block)
+        let job: TaskLane.Job = { if !entry.cancelled { await entry.block() } }
+        guard delay > 0 else {
+            lane.add(job)
+            return { entry.cancelled = true }
+        }
+        // The continuous clock also runs while the Mac sleeps.
+        let timer = Task { [lane] in
+            try? await Task.sleep(for: .seconds(delay), clock: .continuous)
+            if !Task.isCancelled { lane.add(job) }
+        }
+        return { entry.cancelled = true; timer.cancel() }
+    }
+
+    /// Runs `block` after the blocks that are already due, and no block after it.
+    func finish(_ block: @escaping () -> Void) async {
+        let entry = Entry { block() }
+        lane.add { await entry.block() }
+        await lane.finish()
     }
 }
 
 /// Starts at most one Storage Pass per six hours, spaces slices by at least 60 s and holds them while a
-/// deferral condition holds (ADR 0010 Schedule and Deferral). All state lives on the timeline's queue.
+/// deferral condition holds (ADR 0010 Schedule and Deferral). All state lives on the timeline.
 final class StorageScheduler: @unchecked Sendable {
     static let interval: TimeInterval = 6 * 3600, launchDelay: TimeInterval = 120
     /// The deferral recheck also records an App CPU reading, so it runs once per admission window, well within the
@@ -51,7 +71,7 @@ final class StorageScheduler: @unchecked Sendable {
     }
 
     static func live(home: URL = CydeckPaths.home) -> StorageScheduler {
-        StorageScheduler(timeline: DispatchTimeline(), home: home, deferred: liveDeferred) { StoragePass(.live(cydeckHome: home)) }
+        StorageScheduler(timeline: LaneTimeline(), home: home, deferred: liveDeferred) { StoragePass(.live(cydeckHome: home)) }
     }
 
     /// Battery power, Low Power Mode, or thermal state serious or critical.
@@ -85,11 +105,11 @@ final class StorageScheduler: @unchecked Sendable {
         _ = timeline.after(0) { [self] in
             guard waiting, !deferred() else { return }
             cancel?()
-            due()
+            await due()
         }
     }
 
-    private func schedule(_ delay: TimeInterval, _ block: @escaping () -> Void) {
+    private func schedule(_ delay: TimeInterval, _ block: @escaping () async -> Void) {
         cancel?()
         cancel = timeline.after(delay, block)
     }
@@ -116,14 +136,14 @@ final class StorageScheduler: @unchecked Sendable {
             let next = makePass()
             next.recordBaseline()
             pass = next
-            schedule(max(Self.pause, start.timeIntervalSince(timeline.now()))) { [self] in due() }
+            schedule(max(Self.pause, start.timeIntervalSince(timeline.now()))) { [self] in await due() }
         }
     }
 
     /// Waits `delay`, or less when the pass wall cap comes first.
     private func wait(_ delay: TimeInterval) {
         let cap = pass?.wallCapAt.map { max(0, $0.timeIntervalSince(timeline.now())) }
-        schedule(min(delay, cap ?? delay)) { [self] in due() }
+        schedule(min(delay, cap ?? delay)) { [self] in await due() }
     }
 
     private func ended(_ pass: StoragePass) {
@@ -132,7 +152,7 @@ final class StorageScheduler: @unchecked Sendable {
         arm((pass.startedAt ?? timeline.now()).addingTimeInterval(Self.interval))
     }
 
-    private func due() {
+    private func due() async {
         guard let pass else { return }
         if pass.endAtWallCap() { return ended(pass) }
         if deferred() {
@@ -143,7 +163,7 @@ final class StorageScheduler: @unchecked Sendable {
         }
         waiting = false
         let starting = pass.startedAt == nil
-        if pass.slice() {
+        if await pass.slice() {
             ended(pass)
         } else {
             wait(Self.pause)

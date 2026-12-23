@@ -1,6 +1,5 @@
 import AppKit
 import Combine
-import os
 import CydeckCore
 import SwiftUI
 import Swiftal
@@ -14,16 +13,6 @@ private final class TestHUDPanel: CydeckDeckPanel {
         didSet { NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: self) }
     }
     override var occlusionState: NSWindow.OcclusionState { exposed ? .visible : [] }
-}
-
-@MainActor
-private func waitUntil(seconds: Double = 3, sourceLocation: SourceLocation = #_sourceLocation,
-                       _ condition: () -> Bool) async throws {
-    let deadline = ContinuousClock.now + .seconds(seconds)
-    while !condition(), ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(10))
-    }
-    try #require(condition(), sourceLocation: sourceLocation)
 }
 
 /// Isolated defaults + model with a fixed sample (no live sampling drift between assertions).
@@ -1209,8 +1198,8 @@ struct OverlayHUDTests {
         saturatedSample.cpu.usagePercent = 100
         let calm = calmSample
         let saturated = saturatedSample
-        let current = OSAllocatedUnfairLock(initialState: calm)
-        let lanes = AppModel.SamplingLanes(fast: { current.withLock { $0 } }, processes: { _ in .init() })
+        let current = Box(calm)
+        let lanes = AppModel.SamplingLanes(fast: { await current.value }, processes: { _ in .init() })
         let model = AppModel(directory: directory, defaults: defaults, lanes: lanes,
                              activityLease: ActivityLease(acquire: { NSObject() }, release: { _ in }))
         let panel = TestHUDPanel()
@@ -1225,7 +1214,7 @@ struct OverlayHUDTests {
         await view.engine.waitUntilIdle()
         #expect(view.metalView.renderer.isAnimating)
 
-        current.withLock { $0 = saturated }
+        await current.set(saturated)
         model.refresh()
         for _ in 0..<80 where model.screen.sample?.cpu.usagePercent != 100 || !host.isMotionRunning {
             try await Task.sleep(for: .milliseconds(10))

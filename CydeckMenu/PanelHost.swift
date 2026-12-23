@@ -954,7 +954,7 @@ final class PanelHost {
             } },
             onClose: onClose,
             onQuit: { run { host in
-                if let embedded = host.embedded { embedded.unavailable() } else { NSApp.terminate(nil) }
+                if let embedded = host.embedded { embedded.unavailable() } else { NSApp.terminateFromRunLoop() }
             } },
             onTerminateOrphan: { row in run { $0.terminate($0, row) } },
             onToggleSettings: { run { $0.toggleSettings() } },

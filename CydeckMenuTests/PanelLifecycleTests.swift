@@ -1,7 +1,6 @@
 import Swiftal
 import AppKit
 import Combine
-import os
 import CydeckCore
 import Testing
 @testable import CydeckMenu
@@ -12,26 +11,16 @@ private func temporaryDirectory() throws -> URL {
     return url
 }
 
-@MainActor
-private func waitUntil(seconds: Double = 3, sourceLocation: SourceLocation = #_sourceLocation,
-                       _ condition: () -> Bool) async throws {
-    let deadline = ContinuousClock.now + .seconds(seconds)
-    while !condition(), ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(10))
-    }
-    try #require(condition(), sourceLocation: sourceLocation)
-}
-
 @Test(KoreanUI()) @MainActor func firstExposureAppliesRegistrationResultsToHostRows() async throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let environment = RegistrationEnvironment(home: directory, variables: [:], cliSearchPaths: [], appSearchPaths: [])
     let registrar = AgentRegistrar(binaryPath: "/fixtures/cydeck", environment: environment)
-    let complete = DispatchSemaphore(value: 0)
+    let complete = Turnstile()
     let operations = AppModel.RegistrationOperations(status: {
-        _ = complete.wait(timeout: .now() + 3)
-        return registrar.status($0)
-    }, perform: { _, target in registrar.uninstall(target) })
+        await complete.pass()
+        return await registrar.status($0)
+    }, perform: { _, target in await registrar.uninstall(target) })
     let model = AppModel(directory: directory, registration: operations)
     let host = PanelHost(id: "window", model: model, theme: Theme()) { _, _ in }
     host.open(on: nil)
@@ -41,7 +30,7 @@ private func waitUntil(seconds: Double = 3, sourceLocation: SourceLocation = #_s
     #expect(checking.agentRows.count == 5)
     #expect(checking.agentRows.values.allSatisfy { $0.registration.operation == "확인 중…" })
 
-    for _ in AgentTarget.allCases { complete.signal() }
+    await complete.admit(AgentTarget.allCases.count)
     try await waitUntil { host.appliedData?.agentRows.values.allSatisfy { $0.registration.state != nil } == true }
     let applied = try #require(host.appliedData)
     #expect(applied.screen.revision > checking.screen.revision)
@@ -56,38 +45,33 @@ private func waitUntil(seconds: Double = 3, sourceLocation: SourceLocation = #_s
     let subscription = model.screenUpdates.sink { _ in closedUpdates += 1 }
     defer { subscription.cancel() }
     model.refreshRegistrations()
-    for _ in AgentTarget.allCases { complete.signal() }
+    await complete.admit(AgentTarget.allCases.count)
     try await waitUntil { model.screen.registrations.values.allSatisfy { !$0.busy } }
     #expect(closedUpdates == 0)
     #expect(host.appliedData == nil)
 }
 
-@Test func lastExposureRejectsScanPausedImmediatelyBeforeEnumeration() async {
+@Test @MainActor func lastExposureRejectsScanPausedImmediatelyBeforeEnumeration() async {
     let gate = ProcessGeneration()
-    let reachedEntry = DispatchSemaphore(value: 0)
-    let resumeScan = DispatchSemaphore(value: 0)
+    let reachedEntry = Turnstile(), resumeScan = Turnstile()
+    let enumerations = Inbox<Int>()
     _ = gate.setExposed("window", true)
     let queued = gate.ticket()
-    let result = await withCheckedContinuation { continuation in
-        DispatchQueue.global().async {
-            var enumerations = 0
-            let sample = SystemSampler().sample { _ in
-                reachedEntry.signal()
-                _ = resumeScan.wait(timeout: .now() + 3)
-                return gate.enumerate(queued) {
-                    enumerations += 1
-                    return []
-                }
-            }
-            continuation.resume(returning: (enumerations, sample.topProcesses))
+    let scan = Task.detached {
+        await reachedEntry.admit()
+        await resumeScan.pass()
+        let table = await gate.enumerate(queued) { () -> [Int32] in
+            enumerations.add(1)
+            return []
         }
-        #expect(reachedEntry.wait(timeout: .now() + 3) == .success)
-        #expect(gate.setExposed("window", false) == .last)
-        #expect(gate.setExposed("window", true) == .first)
-        resumeScan.signal()
+        return SystemSampler().sample { _ in table }.topProcesses
     }
-    #expect(result.0 == 0)
-    #expect(result.1 == nil)
+    #expect(await reachedEntry.pass())
+    #expect(gate.setExposed("window", false) == .last)
+    #expect(gate.setExposed("window", true) == .first)
+    await resumeScan.admit()
+    #expect(await scan.value == nil)
+    #expect(await enumerations.all().isEmpty)
     #expect(gate.enumerate(gate.ticket()) { [42] } == [42])
 }
 
@@ -98,36 +82,20 @@ private func waitUntil(seconds: Double = 3, sourceLocation: SourceLocation = #_s
     let registrar = AgentRegistrar(binaryPath: "/fixtures/cydeck", environment: environment)
     let gate = ProcessGeneration()
     let model = AppModel(directory: directory, registration: .init(registrar), processGate: gate)
-    let reachedEntry = DispatchSemaphore(value: 0)
-    let resumeScan = DispatchSemaphore(value: 0)
-    let scanFinished = DispatchSemaphore(value: 0)
-    let enumerated = OSAllocatedUnfairLock(initialState: false)
     weak var closingHost: PanelHost?
+    var queued: UInt64?
     var closeTraces = 0
     let host = PanelHost(id: "window", model: model, theme: Theme(),
                          traceClose: { _ in
                              closeTraces += 1
                              #expect(closingHost?.shown == true)
-                             resumeScan.signal()
-                             #expect(scanFinished.wait(timeout: .now() + 3) == .success)
-                             #expect(!enumerated.withLock { $0 })
+                             #expect(gate.enumerate(queued) { true } == nil, "a queued scan reads nothing from here on")
                          }) { _, _ in }
     closingHost = host
     host.open(on: nil)
     host.attachExposedContent()
-    let queued = try #require(gate.ticket())
-    DispatchQueue.global().async {
-        _ = SystemSampler().sample { _ in
-            reachedEntry.signal()
-            _ = resumeScan.wait(timeout: .now() + 3)
-            return gate.enumerate(queued) {
-                enumerated.withLock { $0 = true }
-                return []
-            }
-        }
-        scanFinished.signal()
-    }
-    #expect(reachedEntry.wait(timeout: .now() + 3) == .success)
+    queued = gate.ticket()
+    #expect(gate.enumerate(queued) { true } == true)
     host.close()
     #expect(closeTraces == 1)
     #expect(!host.shown)
@@ -147,20 +115,20 @@ private func waitUntil(seconds: Double = 3, sourceLocation: SourceLocation = #_s
     let environment = RegistrationEnvironment(home: directory, variables: [:], cliSearchPaths: [], appSearchPaths: [apps.path])
     let registrar = AgentRegistrar(binaryPath: "/fixtures/cydeck", environment: environment)
     let real = AppModel.RegistrationOperations(registrar)
-    let canCheck = DispatchSemaphore(value: 0)
-    let calls = OSAllocatedUnfairLock(initialState: [AppModel.Action]())
+    let canCheck = Turnstile()
+    let calls = Box([AppModel.Action]())
     let target = AgentTarget.claudeDesktop
     let operations = AppModel.RegistrationOperations(status: {
-        if $0 == target { _ = canCheck.wait(timeout: .now() + 3) }
-        return real.status($0)
+        if $0 == target { await canCheck.pass() }
+        return await real.status($0)
     }, perform: { action, target in
-        calls.withLock { $0.append(action) }
-        return real.perform(action, target)
+        await calls.change { $0.append(action) }
+        return await real.perform(action, target)
     })
     let model = AppModel(directory: directory, registration: operations)
 
     model.setExposed("window", exposed: true)
-    canCheck.signal()
+    await canCheck.admit()
     try await waitUntil { model.screen.registrations[target]?.busy == false }
     let consent = try #require(ReplacementConsent(target: target, row: model.screen.registrations[target]))
     model.setExposed("window", exposed: false)
@@ -172,11 +140,11 @@ private func waitUntil(seconds: Double = 3, sourceLocation: SourceLocation = #_s
     let replace = AppModel.Action.replace(fingerprint: consent.fingerprint)
     model.perform(replace, target)
     model.perform(replace, target)
-    #expect(calls.withLock { $0.isEmpty })
+    #expect(await calls.value.isEmpty)
 
-    canCheck.signal()
+    await canCheck.admit()
     try await waitUntil { model.screen.registrations[target]?.resultID == 1 }
-    #expect(calls.withLock { $0 } == [replace])
+    #expect(await calls.value == [replace])
     #expect(model.screen.registrations[target]?.messageIsError == true)
     #expect(try String(contentsOf: config, encoding: .utf8) == otherEntry)
 }
@@ -592,7 +560,7 @@ struct PanelLifecycleTests {
         #expect(rightOrigin.x == 1440 - 380 - 6 && rightOrigin.y == 875 - 6 - 600)
     }
 
-    @Test func gitHubStarServiceCallsGhPutEndpointAndFallsBackOnError() {
+    @Test func gitHubStarServiceCallsGhPutEndpointAndFallsBackOnError() async {
         nonisolated(unsafe) var capturedCLI: String?
         nonisolated(unsafe) var capturedArgs: [String] = []
         let ok = GitHubStarService(findCLI: { "/opt/homebrew/bin/gh" }, runCLI: { cli, args, _ in
@@ -600,15 +568,15 @@ struct PanelLifecycleTests {
             capturedArgs = args
             return 0
         })
-        #expect(ok.starSync() == .starredViaAPI)
+        #expect(await ok.star() == .starredViaAPI)
         #expect(capturedCLI == "/opt/homebrew/bin/gh")
         #expect(capturedArgs == ["api", "-X", "PUT", "/user/starred/oozoofrog/cydeck"])
 
         let unauthenticated = GitHubStarService(findCLI: { "/opt/homebrew/bin/gh" }, runCLI: { _, _, _ in 1 })
-        #expect(unauthenticated.starSync() == .fallbackToBrowser)
+        #expect(await unauthenticated.star() == .fallbackToBrowser)
 
         let missing = GitHubStarService(findCLI: { nil }, runCLI: { _, _, _ in 0 })
-        #expect(missing.starSync() == .fallbackToBrowser)
+        #expect(await missing.star() == .fallbackToBrowser)
     }
 
     @Test func gitHubStarButtonStarsViaAPIThenOpensRepoOnSecondClick() async throws {

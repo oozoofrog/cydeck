@@ -1,5 +1,4 @@
 import Foundation
-import os
 import Testing
 @testable import CydeckMenu
 
@@ -135,12 +134,12 @@ struct CyberSoundTests {
 
     @Test @MainActor func firstUseSynthesizesOncePerCueOffMainThread() async throws {
         try await withDefaults { defaults in
-            let counts = OSAllocatedUnfairLock(initialState: [CyberSoundCue: Int]())
+            let synthesized = Inbox<CyberSoundCue>()
             var time = 0.0
             var played: [CyberSoundCue] = []
             let player = CyberSoundPlayer(defaults: defaults, now: { time }, synthesize: { cue in
                 #expect(!Thread.isMainThread)
-                counts.withLock { $0[cue, default: 0] += 1 }
+                synthesized.add(cue)
                 return CyberSynth.wavData(for: cue)
             }, playData: { cue, _ in played.append(cue) })
             let cues = CyberSoundCue.allCases
@@ -150,7 +149,7 @@ struct CyberSoundTests {
             #expect(played.isEmpty)
             await player.waitForPlayback()
             #expect(played == cues + cues)
-            for cue in cues { #expect(counts.withLock { $0[cue] } == 1) }
+            #expect(await synthesized.all().sorted { $0.rawValue < $1.rawValue } == cues.sorted { $0.rawValue < $1.rawValue })
         }
     }
 

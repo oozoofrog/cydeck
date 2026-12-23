@@ -81,7 +81,7 @@ private func denyCreate(_ directory: URL, _ deny: Bool) throws {
     chmod.executableURL = URL(fileURLWithPath: "/bin/chmod")
     chmod.arguments = deny ? ["+a", "everyone deny add_file", directory.path] : ["-N", directory.path]
     try chmod.run()
-    chmod.waitUntilExit()
+    chmod.waitForExit()
     try #require(chmod.terminationStatus == 0)
 }
 
@@ -265,7 +265,7 @@ private let rowKeys: Set<String> = ["pid", "startToken", "name", "memoryBytes", 
     #expect(blocked.start(presences: []) && v.reads == 2)
 }
 
-@Test func recordingReadsNoSecretsAndNeedsNoPrivileges() throws {
+@Test func recordingReadsNoSecretsAndNeedsNoPrivileges() async throws {
     let home = TestTemp.dir()
     let marker = "cydeck-lineage-marker-\(UUID().uuidString.prefix(8))"
     let process = Process()
@@ -273,7 +273,7 @@ private let rowKeys: Set<String> = ["pid", "startToken", "name", "memoryBytes", 
     process.arguments = ["-c", "/bin/sleep 60; : \(marker)", marker]
     process.environment = ["CYDECK_SECRET": marker, "PATH": "/usr/bin:/bin"]
     try process.run()
-    defer { process.terminate(); process.waitUntilExit() }
+    defer { process.terminate(); process.waitForExit() }
     let me = getpid()
     let token = try #require(Proc.usage(me).map { String($0.start) })
     var presence = ActivityStore.Presence(name: "test-agent", pid: 999_999, client: nil, connectedAt: Date(), lastSeen: Date(), startToken: "1")
@@ -282,7 +282,7 @@ private let rowKeys: Set<String> = ["pid", "startToken", "name", "memoryBytes", 
     let recorder = LineageRecorder(home: home)
     #expect(recorder.start(presences: [presence]), "ORP-006: a standard user records")
     defer { recorder.stop() }
-    try #require(eventually(10) {
+    try #require(await eventually(10) {
         recorder.tick(presences: [presence])
         return lines(home).contains { $0["name"] as? String == "sleep" } && lines(home).contains { $0["pid"] as? Int32 == process.processIdentifier }
     })
@@ -295,13 +295,13 @@ private let rowKeys: Set<String> = ["pid", "startToken", "name", "memoryBytes", 
     }
 }
 
-@Test func detachedJobThatReparentsBeforeTheFirstObservationStaysUnreported() throws {
+@Test func detachedJobThatReparentsBeforeTheFirstObservationStaysUnreported() async throws {
     let home = TestTemp.dir()
-    let sleeper = try uniqueSleeper(in: TestTemp.dir())
+    let sleeper = try await uniqueSleeper(in: TestTemp.dir())
     let launcher = try Child("/bin/sh", ["-c", "nohup '\(sleeper.path)' 60 >/dev/null 2>&1 &"])
-    launcher.process.waitUntilExit()
+    launcher.process.waitForExit()
     var job: Int32?
-    try #require(eventually(10) {
+    try #require(await eventually(10) {
         job = Proc.currentUserTable()?.first { $0.ppid == 1 && Proc.path($0.pid) == sleeper.path }?.pid
         return job != nil
     })
@@ -463,11 +463,11 @@ private let rowKeys: Set<String> = ["pid", "startToken", "name", "memoryBytes", 
     #expect(OrphanReport.collect(home: home, presences: [], table: []).evictedRecords == 0, "ORP-049 after 7 days")
 }
 
-@Test func readersNeverWriteAndOnlyOneWriterRecords() throws {
+@Test func readersNeverWriteAndOnlyOneWriterRecords() async throws {
     let home = TestTemp.dir()
     let child = try Child("/bin/sleep", ["60"])
     defer { child.kill() }
-    try #require(eventually(5) { Proc.usage(child.pid) != nil })
+    try #require(await eventually(5) { Proc.usage(child.pid) != nil })
     let token = String(Proc.usage(child.pid)!.start)
     let agent = LineageIdentity(pid: getpid(), startToken: "1")
     try write(home, [session(agent, at: Date()), descendant(child.pid, token, agent: agent, name: "sleep", at: Date()),
@@ -488,7 +488,7 @@ private let rowKeys: Set<String> = ["pid", "startToken", "name", "memoryBytes", 
     #expect(direct.processes.map(\.pid) == [child.pid])
     let h = MCPHarness(home: home)
     h.call(1, "get_orphan_processes")
-    let body = try #require((h.response(1)?["result"] as? Object)?["structuredContent"] as? Object)
+    let body = try #require((await h.response(1)?["result"] as? Object)?["structuredContent"] as? Object)
     h.close()
     #expect((body["processes"] as? [Object])?.first?["pid"] as? Int32 == child.pid)
     let cli = try runCLI(["orphans", "--json"], home: home), text = try runCLI(["orphans"], home: home)
@@ -502,55 +502,42 @@ private let rowKeys: Set<String> = ["pid", "startToken", "name", "memoryBytes", 
     #expect(try snapshot().filter { $0.key != ".writer.lock" } == before)
 }
 
-@Test func reportsStayReadableDuringRepeatedCompactions() throws {
+@Test func reportsStayReadableDuringRepeatedCompactions() async throws {
     let home = TestTemp.dir(), now = Date()
     let agent = LineageIdentity(pid: 90, startToken: "1")
     try write(home, [session(agent, at: now)] + (0..<300).map { descendant(Int32(20_000 + $0), "1", agent: agent, at: now) as any Encodable }
               + [CoverageRecord(interval: "a", event: "start", at: now)])
     let store = LineageStore(home: home)
-    let done = DispatchSemaphore(value: 0)
-    let counts = Counts()
-    DispatchQueue.global().async {
-        for _ in 0..<100 { counts.add(OrphanReport.collect(home: home, presences: [], table: []).unreadableRecords) }
-        done.signal()
-    }
+    let reader = Task { (0..<100).map { _ in OrphanReport.collect(home: home, presences: [], table: []).unreadableRecords } }
     for i in 0..<40 {
         try store.append([try JSONLinesFile.encoder.encode(CoverageRecord(interval: "a", event: "heartbeat", at: now + Double(i)))])
         try store.compact(now: now + Double(i)) { _ in true }
         #expect(try FileManager.default.attributesOfItem(atPath: store.fileURL.path)[.posixPermissions] as? Int == 0o600)
     }
-    done.wait()
-    let all = counts.all
+    let all = await reader.value
     #expect(all.count == 100 && all.allSatisfy { $0 == 0 }, "ORP-045")
-}
-
-private final class Counts: @unchecked Sendable {
-    private let lock = NSLock()
-    private var values: [Int] = []
-    func add(_ n: Int) { lock.withLock { values.append(n) } }
-    var all: [Int] { lock.withLock { values } }
 }
 
 // MARK: Surface
 
-@Test func orphanToolIsReadOnlyAndTakesNoArguments() throws {
+@Test func orphanToolIsReadOnlyAndTakesNoArguments() async throws {
     let h = MCPHarness()
     defer { h.close() }
-    h.initialize()
+    await h.initialize()
     h.send(["jsonrpc": "2.0", "id": 1, "method": "tools/list"])
-    let tools = try #require((h.response(1)?["result"] as? Object)?["tools"] as? [Object])
+    let tools = try #require((await h.response(1)?["result"] as? Object)?["tools"] as? [Object])
     let tool = try #require(tools.first { $0["name"] as? String == "get_orphan_processes" })
     #expect(tool["annotations"] as? [String: Bool] == ["readOnlyHint": true, "openWorldHint": false], "ORP-020")
     #expect((tool["description"] as? String)?.contains("An empty list covers only the time since coverageSince") == true, "ORP-026")
     #expect(((tool["inputSchema"] as? Object)?["properties"] as? Object)?.isEmpty == true, "ORP-027: no action argument")
     h.call(2, "get_orphan_processes", ["signal": "TERM"])
-    #expect((h.response(2)?["result"] as? Object)?["isError"] as? Bool == true)
+    #expect((await h.response(2)?["result"] as? Object)?["isError"] as? Bool == true)
     h.call(3, "get_orphan_processes")
-    let body = try #require((h.response(3)?["result"] as? Object)?["structuredContent"] as? Object)
+    let body = try #require((await h.response(3)?["result"] as? Object)?["structuredContent"] as? Object)
     #expect(Set(body.keys) == reportKeys && body["reason"] is NSNull && body["coverageSince"] is NSNull, "ORP-021 over stdio")
 }
 
-@Test func orphansCommandPrintsTheToolObject() throws {
+@Test func orphansCommandPrintsTheToolObject() async throws {
     let home = TestTemp.dir()
     let empty = try runCLI(["orphans", "--json"], home: home)
     #expect(empty.status == 0, "ORP-029: \(empty.err)")
@@ -564,7 +551,7 @@ private final class Counts: @unchecked Sendable {
     }
     let child = try Child("/bin/sleep", ["60"])
     defer { child.kill() }
-    try #require(eventually(5) { Proc.usage(child.pid) != nil })
+    try #require(await eventually(5) { Proc.usage(child.pid) != nil })
     let agent = LineageIdentity(pid: getpid(), startToken: "1")
     try write(home, [session(agent, at: Date()), descendant(child.pid, String(Proc.usage(child.pid)!.start), agent: agent, name: "sleep", at: Date()),
                      CoverageRecord(interval: "a", event: "start", at: Date())])
@@ -580,27 +567,27 @@ private final class Counts: @unchecked Sendable {
 
 // MARK: Termination
 
-@Test func terminationReverifiesAndSendsOneSigtermToThePidAlone() throws {
+@Test func terminationReverifiesAndSendsOneSigtermToThePidAlone() async throws {
     var signals: [(Int32, Int32)] = []
-    var tokens: [Int32: String] = [50: "5", 60: "6"]
+    nonisolated(unsafe) var tokens: [Int32: String] = [50: "5", 60: "6"]
     func system(agents: Set<LineageIdentity> = [], table: [Proc.Entry]? = [Proc.Entry(pid: 50, ppid: 1, comm: "w", startSec: 5, startUsec: 0)]) -> OrphanTermination.System {
         .init(owned: { _ in true }, token: { tokens[$0] }, table: { table }, liveAgents: { agents },
               signal: { signals.append(($0, $1)); return 0 }, wait: { _ in tokens[50] = nil })
     }
     let agent = LineageIdentity(pid: 60, startToken: "old")
     tokens[50] = "replaced"
-    #expect(OrphanTermination.run(pid: 50, startToken: "5", agent: agent, system: system()) == .refused("process_replaced"), "ORP-033")
+    #expect(await OrphanTermination.run(pid: 50, startToken: "5", agent: agent, system: system()) == .refused("process_replaced"), "ORP-033")
     #expect(signals.isEmpty)
     tokens[50] = "5"
-    #expect(OrphanTermination.run(pid: 50, startToken: "5", agent: .init(pid: 60, startToken: "6"), system: system()) == .refused("agent_running"))
+    #expect(await OrphanTermination.run(pid: 50, startToken: "5", agent: .init(pid: 60, startToken: "6"), system: system()) == .refused("agent_running"))
     let under = [Proc.Entry(pid: 50, ppid: 70, comm: "w", startSec: 5, startUsec: 0), Proc.Entry(pid: 70, ppid: 1, comm: "a", startSec: 1, startUsec: 0)]
-    #expect(OrphanTermination.run(pid: 50, startToken: "5", agent: agent, system: system(agents: [.init(pid: 70, startToken: "7")], table: under)) == .refused("agent_ancestor"))
+    #expect(await OrphanTermination.run(pid: 50, startToken: "5", agent: agent, system: system(agents: [.init(pid: 70, startToken: "7")], table: under)) == .refused("agent_ancestor"))
     #expect(signals.isEmpty)
-    #expect(OrphanTermination.run(pid: 50, startToken: "5", agent: agent, system: system()) == .exited)
+    #expect(await OrphanTermination.run(pid: 50, startToken: "5", agent: agent, system: system()) == .exited)
     #expect(signals.count == 1 && signals[0] == (50, SIGTERM), "ORP-034, ORP-036")
 }
 
-@Test func signalResistantCandidateGetsOneSigtermAndStaysRunning() throws {
+@Test func signalResistantCandidateGetsOneSigtermAndStaysRunning() async throws {
     let home = TestTemp.dir()
     let stubborn = try Child("/bin/sh", ["-c", "trap '' TERM; while :; do /bin/sleep 0.2; done"])
     let parent = try Child("/bin/sh", ["-c", "/bin/sleep 60 & wait"])
@@ -610,7 +597,7 @@ private final class Counts: @unchecked Sendable {
         if let grandchild { kill(grandchild, SIGTERM) }
         stubborn.kill(); parent.kill()
     }
-    try #require(eventually(10) {
+    try #require(await eventually(10) {
         grandchild = Proc.currentUserTable()?.first { $0.ppid == parent.pid && $0.comm == "sleep" }?.pid
         return grandchild != nil && Proc.usage(stubborn.pid) != nil
     })
@@ -620,13 +607,13 @@ private final class Counts: @unchecked Sendable {
     let live = system.signal
     system.signal = { sent.append(($0, $1)); return live($0, $1) }
     let token = String(Proc.usage(stubborn.pid)!.start)
-    #expect(OrphanTermination.run(pid: stubborn.pid, startToken: token, agent: agent, system: system) == .stillRunning, "ORP-035")
+    #expect(await OrphanTermination.run(pid: stubborn.pid, startToken: token, agent: agent, system: system) == .stillRunning, "ORP-035")
     #expect(sent.count == 1 && sent[0] == (stubborn.pid, SIGTERM), "ORP-036: one SIGTERM, no SIGKILL")
     #expect(Proc.usage(stubborn.pid).map { String($0.start) } == token)
 
     let childToken = String(Proc.usage(grandchild!)!.start)
     let parentToken = String(Proc.usage(parent.pid)!.start)
-    #expect(OrphanTermination.run(pid: parent.pid, startToken: parentToken, agent: agent, system: system) == .exited)
+    #expect(await OrphanTermination.run(pid: parent.pid, startToken: parentToken, agent: agent, system: system) == .exited)
     #expect(Proc.usage(grandchild!).map { String($0.start) } == childToken, "ORP-034: the child still runs")
 }
 
@@ -647,6 +634,6 @@ private func runCLI(_ arguments: [String], home: URL) throws -> (status: Int32, 
     process.standardError = errors
     try process.run()
     let out = output.fileHandleForReading.readDataToEndOfFile(), err = errors.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
+    process.waitForExit()
     return (process.terminationStatus, String(decoding: out, as: UTF8.self), String(decoding: err, as: UTF8.self))
 }

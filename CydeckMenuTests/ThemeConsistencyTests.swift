@@ -1,6 +1,5 @@
 import AppKit
 @_spi(Fixtures) import CydeckCore
-import os
 import Swiftal
 import Testing
 @testable import CydeckMenu
@@ -81,15 +80,15 @@ import Testing
     }
 
     @Test func dialogButtonsFireOnce() throws {
-        let fired = OSAllocatedUnfairLock(initialState: [String]())
+        nonisolated(unsafe) var fired: [String] = []
         let content = try #require(try dialogs(.en).first)
-        let engine = SwiftalEngine(root: dialog(content, cancel: { fired.withLock { $0.append("cancel") } },
-                                                confirm: { fired.withLock { $0.append("confirm") } }), viewport: dialogViewport)
+        let engine = SwiftalEngine(root: dialog(content, cancel: { fired.append("cancel") },
+                                                confirm: { fired.append("confirm") }), viewport: dialogViewport)
         let scene = engine.buildSceneSync()
         for (id, expected) in [("dialog.cancel", ["cancel"]), ("dialog.confirm", ["cancel", "confirm"])] {
             let frame = try node(id, in: scene).frame
             #expect(engine.handleTap(at: Point2D(x: frame.midX, y: frame.midY)))
-            #expect(fired.withLock { $0 } == expected)
+            #expect(fired == expected)
         }
     }
 

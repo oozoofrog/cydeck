@@ -347,9 +347,12 @@ struct SwiftalMainPanelView: SwiftalView {
         let elapsed = Signal(start)
         bootTime = elapsed
         let ticks = Array(stride(from: Motion.glyphInterval, to: deadline, by: Motion.glyphInterval)) + [deadline]
-        for tick in ticks where tick > start {
-            DispatchQueue.global().asyncAfter(deadline: .now() + tick - start) { [weak elapsed] in
-                elapsed?.update { $0 = max($0, tick) }
+        let now = Proc.nowNs()
+        Task.detached { [weak elapsed] in
+            for tick in ticks where tick > start {
+                try? await sleep(untilNs: now + UInt64((tick - start) * 1e9), tolerance: .milliseconds(1))
+                guard let elapsed else { return }
+                elapsed.update { $0 = max($0, tick) }
             }
         }
     }

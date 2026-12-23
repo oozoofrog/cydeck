@@ -39,7 +39,12 @@ struct HighLoadPolicy: Equatable {
     }
 
     mutating func began(at now: TimeInterval) { lastScanStart = now }
-    mutating func finished(duration: TimeInterval) { lastScanDuration = max(0, duration) }
+    /// `duration` is the scan's own work and `readAt` the time of its process-table read. A scan that first waited for the
+    /// main actor counts from that read: two reads in a short time give no valid CPU values.
+    mutating func finished(duration: TimeInterval, readAt: TimeInterval? = nil) {
+        lastScanDuration = max(0, duration)
+        if let readAt, let started = lastScanStart { lastScanStart = max(started, readAt) }
+    }
 
     /// Forgets the backoff so the next tick scans at once (a Host was just exposed).
     mutating func reset() {

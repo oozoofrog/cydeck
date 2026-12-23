@@ -35,17 +35,17 @@ func press(_ element: AXUIElement) throws {
     guard result == .success else { throw CheckError("Could not press the status item (AX error \(result.rawValue)).") }
 }
 
-func waitUntil(_ predicate: () throws -> Bool) throws -> Bool {
+func waitUntil(_ predicate: () throws -> Bool) async throws -> Bool {
     let clock = ContinuousClock()
     let deadline = clock.now + .seconds(3)
     repeat {
         if try predicate() { return true }
-        Thread.sleep(forTimeInterval: 0.1)
+        try await Task.sleep(for: .milliseconds(100))
     } while clock.now < deadline
     return try predicate()
 }
 
-func check(bundleID: String) throws {
+func check(bundleID: String) async throws {
     let matches = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
     guard matches.count == 1, let target = matches.first else {
         throw CheckError("Expected one running app with bundle identifier \(bundleID). Found \(matches.count).")
@@ -62,11 +62,11 @@ func check(bundleID: String) throws {
     let initial = try deck(of: app)
     guard (initial?.height ?? 0) < 200 else { throw CheckError("Close the expanded panel first.") }
     try press(statusItem)
-    guard try waitUntil({ (try deck(of: app)?.height ?? 0) >= 200 }) else {
+    guard try await waitUntil({ (try deck(of: app)?.height ?? 0) >= 200 }) else {
         throw CheckError("The panel did not expand.")
     }
     try press(statusItem)
-    guard try waitUntil({ try deck(of: app) == initial }) else {
+    guard try await waitUntil({ try deck(of: app) == initial }) else {
         throw CheckError("The panel did not return to the previous HUD or hidden state.")
     }
     print("The status item opened and closed the Cydeck panel.")
@@ -74,7 +74,7 @@ func check(bundleID: String) throws {
 
 do {
     guard CommandLine.arguments.count == 2 else { throw CheckError("Usage: check-popover.swift <bundle-identifier>") }
-    try check(bundleID: CommandLine.arguments[1])
+    try await check(bundleID: CommandLine.arguments[1])
 } catch {
     FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
     exit(1)

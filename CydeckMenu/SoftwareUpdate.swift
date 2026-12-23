@@ -155,7 +155,7 @@ final class SoftwareUpdate {
         var commit: @MainActor (UpdateInstaller.Prepared, @escaping @Sendable () async -> Bool) async throws -> Void = {
             try await UpdateInstaller.commit($0, installed: Bundle.main.bundleURL, launch: $1)
         }
-        var terminate: @MainActor () -> Void = { NSApp.terminate(nil) }
+        var terminate: @MainActor () -> Void = { NSApp.terminateFromRunLoop() }
     }
 
     private let operations: Operations
@@ -742,12 +742,14 @@ final class SoftwareUpdate {
         show(phase, offset: offset)
     }
 
-    func shouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    /// `finish` also ends before the app quits. The reply needs a main-actor job: see `terminateFromRunLoop()`.
+    func shouldTerminate(_ sender: NSApplication, finish: @escaping @MainActor () async -> Void) -> NSApplication.TerminateReply {
         guard !replacing else { return .terminateCancel }
-        guard prepared != nil || preparation != nil else { return .terminateNow }
-        stopping = true
+        let staged = prepared != nil || preparation != nil
+        if staged { stopping = true }
         Task {
-            await shutdown()
+            if staged { await shutdown() }
+            await finish()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
@@ -830,5 +832,13 @@ final class SoftwareUpdate {
         var releasing = false
         var failed = false
         var expired = false
+    }
+}
+
+extension NSApplication {
+    /// Quits the app. A main-actor job must use this and not `terminate`: `terminate` waits in a nested run loop for the
+    /// reply of `shouldTerminate`, and that run loop starts no main-actor job while another one is still on the stack.
+    func terminateFromRunLoop() {
+        RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { NSApp.terminate(nil) } }
     }
 }

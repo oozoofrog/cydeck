@@ -62,8 +62,8 @@ struct LaunchAtLoginState: Equatable, Sendable {
 }
 
 struct LaunchAtLoginOperations: Sendable {
-    let status: @Sendable () -> LaunchAtLoginState.Status
-    let setEnabled: @Sendable (Bool) throws -> Void
+    let status: @Sendable () async -> LaunchAtLoginState.Status
+    let setEnabled: @Sendable (Bool) async throws -> Void
     let openSettings: @MainActor @Sendable () -> Void
 
     static var supportsLoginItem: Bool {

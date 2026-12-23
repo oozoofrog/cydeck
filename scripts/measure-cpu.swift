@@ -92,7 +92,7 @@ struct Reading: Encodable {
                 proc_pid_rusage(pid, RUSAGE_INFO_V2, $0)
             }
         }
-        time = DispatchTime.now().uptimeNanoseconds
+        time = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         guard status == 0, Identity(pid) == identity else { return nil }
         // proc_pid_rusage reports user/system CPU times in Mach absolute time units.
         cpu = machToNanoseconds(usage.ri_user_time &+ usage.ri_system_time)
@@ -140,7 +140,7 @@ func sysctlString(_ key: String) -> String {
 
 func wait(until deadline: UInt64) {
     while true {
-        let now = DispatchTime.now().uptimeNanoseconds
+        let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         guard now < deadline else { return }
         let remaining = deadline - now
         var delay = timespec(tv_sec: Int(remaining / 1_000_000_000), tv_nsec: Int(remaining % 1_000_000_000))
@@ -172,7 +172,7 @@ func measure(_ options: Options) -> Report {
                         identity: identity, frameLimitsFPS: limits, frameLimitHosts: hosts)
     guard let identity else { report.rejected.append("PID unavailable before warmup"); return report }
     let second: UInt64 = 1_000_000_000
-    if !options.smoke { wait(until: DispatchTime.now().uptimeNanoseconds + 10 * second) }
+    if !options.smoke { wait(until: clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 10 * second) }
     guard let initial = Reading(options.pid, identity: identity) else {
         report.rejected.append("Initial reading missing or process changed")
         return report

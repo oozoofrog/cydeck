@@ -36,7 +36,7 @@ import Testing
     #expect(busy.agentPid == nil && busy.unattributed == "ancestry_unreadable")
 }
 
-@Test func legacySessionHasNoFabricatedAgentAndCallsAreNewestFirst() throws {
+@Test func legacySessionHasNoFabricatedAgentAndCallsAreNewestFirst() async throws {
     let store = ActivityStore(directory: TestTemp.dir())
     let date = Date()
     let old = ActivityStore.Presence(name: "legacy", pid: getpid(), client: nil, connectedAt: date, lastSeen: date)
@@ -45,7 +45,7 @@ import Testing
         store.record(.init(date: date.addingTimeInterval(Double(i)), agent: "legacy", tool: "tool-\(i)", detail: "private-marker"))
     }
     store.record(.init(date: date, agent: "legacy", tool: "late-append", detail: nil))
-    let report = AgentSessions.collect(store: store, caller: "legacy", calls: 3, attribute: false)
+    let report = await AgentSessions.collect(store: store, caller: "legacy", calls: 3, attribute: false)
     let data = try MCPServer.encoder.encode(report)
     let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
     let row = try #require((json["sessions"] as? [[String:Any]])?.first)

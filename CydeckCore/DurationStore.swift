@@ -157,7 +157,7 @@ enum DurationClock {
     }
 }
 
-/// A Run waiting in the writer queue. It holds no digest; the writer signs it under the lock.
+/// A Run waiting for the writer. It holds no digest; the writer signs it under the lock.
 struct PendingRun: Sendable {
     var path: String
     var subcommand: String
@@ -197,8 +197,8 @@ struct StoredRun {
 // MARK: - Store
 
 /// The Duration Store: `durations/` under the Cydeck home with `v1.jsonl`, its lock file and `key.json`.
-/// Runs go through a serial writer queue; lookups use a per-process index and write nothing.
-public final class DurationStore: @unchecked Sendable {
+/// One task at a time writes the queued Runs; lookups use a per-process index and write nothing.
+public actor DurationStore {
     static let maxBatch = 50
     static let maxRunsPerSignature = 64
     static let maxSignatures = 128
@@ -206,105 +206,103 @@ public final class DurationStore: @unchecked Sendable {
     static let compactAt = 16_384
     public static let drainBound: TimeInterval = 2
 
-    let directory: URL
-    var runsURL: URL { directory.appendingPathComponent("v1.jsonl") }
-    var keyURL: URL { directory.appendingPathComponent("key.json") }
-    var lockURL: URL { directory.appendingPathComponent(".v1.jsonl.lock") }
+    nonisolated let directory: URL
+    nonisolated var runsURL: URL { directory.appendingPathComponent("v1.jsonl") }
+    nonisolated var keyURL: URL { directory.appendingPathComponent("key.json") }
+    nonisolated var lockURL: URL { directory.appendingPathComponent(".v1.jsonl.lock") }
 
-    private let state = NSLock()
+    /// Keeps `record` and `drain` calls in order. Its jobs only queue a Run; `flush` writes it at `.utility`.
+    private let inbox = TaskLane(priority: .userInitiated)
     private var queued: [PendingRun] = []
-    private var held = false
+    private var flushing: Task<Void, Never>?
+    private var drains = 0
     private var drainDeadline: UInt64?
-    private let writer = DispatchQueue(label: "cydeck.durations", qos: .utility, autoreleaseFrequency: .workItem)
     private var appendedSinceCount = 0
     private var compacted = false
 
     private struct FileID: Equatable { var dev: Int32; var ino: UInt64; var size: Int64; var sec: Int; var nsec: Int }
     private struct Entry { var tenths: [Int]; var newest: Int; var resolution: Int }
     private struct Index { var ids: [FileID?]; var key: SymmetricKey?; var entries: [String: Entry]; var expiresAt: Int }
-    private let indexLock = NSLock()
     private var index: Index?
 
-    private static let registryLock = NSLock()
-    nonisolated(unsafe) private static var registry: [String: DurationStore] = [:]
-
-    /// The store of `home` shared by everything in this process.
-    public static func forHome(_ home: URL) -> DurationStore {
-        registryLock.lock(); defer { registryLock.unlock() }
-        let path = home.standardizedFileURL.path
-        if let s = registry[path] { return s }
-        let s = DurationStore(home: home)
-        registry[path] = s
-        return s
-    }
+    /// The store of this user's Cydeck home, shared by everything in this process.
+    public static let current = DurationStore(home: CydeckPaths.home)
 
     init(home: URL) { directory = home.appendingPathComponent("durations", isDirectory: true) }
 
     // MARK: Writer
 
     /// Test hook: while true, queued Runs wait (a drain still writes them).
-    var holdsWrites: Bool {
-        get { state.lock(); defer { state.unlock() }; return held }
-        set {
-            state.lock(); held = newValue; state.unlock()
-            if !newValue { writer.async { [self] in flush() } }
+    var holdsWrites = false { didSet { if !holdsWrites { _ = flush() } } }
+
+    var queuedCount: Int { queued.count }
+
+    /// Constant work for the caller: another task writes the Run.
+    nonisolated func record(_ run: PendingRun) { inbox.add { await self.enqueue(run) } }
+
+    private func enqueue(_ run: PendingRun) {
+        queued.append(run)
+        if !holdsWrites { _ = flush() }
+    }
+
+    /// Writes the Runs recorded before this call, waiting at most `timeout` for the exclusive lock.
+    public nonisolated func drain(timeout: TimeInterval = DurationStore.drainBound) async {
+        await inbox.run {}
+        await writeQueued(timeout: timeout)
+    }
+
+    private func writeQueued(timeout: TimeInterval) async {
+        drains += 1
+        drainDeadline = Proc.nowNs() + UInt64(timeout * 1e9)
+        // The deadline also ends a flush that already waits for the lock. A batch it left behind gets one more try.
+        await flushing?.value
+        await flush().value
+        drains -= 1
+        if drains == 0 { drainDeadline = nil }
+    }
+
+    private func deadlinePassed() -> Bool { drainDeadline.map { Proc.nowNs() >= $0 } ?? false }
+
+    /// The running flush, or a new one.
+    private func flush() -> Task<Void, Never> {
+        if let flushing { return flushing }
+        let task = Task(priority: .utility) {
+            while !holdsWrites || drainDeadline != nil {
+                let batch = Array(queued.prefix(Self.maxBatch))
+                // A batch that could not be written stays queued for the next flush or the drain.
+                guard !batch.isEmpty, (try? await write(batch)) == true else { break }
+                queued.removeFirst(batch.count)
+            }
+            flushing = nil
         }
-    }
-
-    var queuedCount: Int { state.lock(); defer { state.unlock() }; return queued.count }
-
-    /// Constant work for the caller: the Run goes on the writer queue.
-    func record(_ run: PendingRun) {
-        state.lock(); queued.append(run); let hold = held; state.unlock()
-        if !hold { writer.async { [self] in flush() } }
-    }
-
-    /// Writes the queued Runs, waiting at most `timeout` for the exclusive lock.
-    public func drain(timeout: TimeInterval = DurationStore.drainBound) {
-        state.lock(); drainDeadline = Proc.nowNs() + UInt64(timeout * 1e9); state.unlock()
-        writer.sync { flush() }
-        state.lock(); drainDeadline = nil; state.unlock()
-    }
-
-    private func deadlinePassed() -> Bool {
-        state.lock(); defer { state.unlock() }
-        return drainDeadline.map { Proc.nowNs() >= $0 } ?? false
-    }
-
-    private func flush() {
-        while true {
-            state.lock()
-            guard !held || drainDeadline != nil else { state.unlock(); return }
-            let batch = Array(queued.prefix(Self.maxBatch))
-            state.unlock()
-            guard !batch.isEmpty else { return }
-            // A batch that could not be written stays queued for the next flush or the drain.
-            guard (try? write(batch)) == true else { return }
-            state.lock(); queued.removeFirst(min(batch.count, queued.count)); state.unlock()
-        }
+        flushing = task
+        return task
     }
 
     /// False when the drain bound passed before the lock was free; throws when the batch could not be written.
-    private func write(_ batch: [PendingRun]) throws -> Bool {
-        try withWriteLock(gaveUp: deadlinePassed) {
-            let key = try currentKey()
-            var lines = Data(), n = 0
-            for run in batch where key.notBefore.map({ run.exitedAt >= $0 }) ?? true {
-                lines.append(contentsOf: Self.line(run, sig: CommandSignature.digest(key: key.key, path: run.path, subcommand: run.subcommand)).utf8)
-                n += 1
-            }
-            guard n > 0 else { return }
-            if !compacted {
-                try compact()
-                compacted = true
-                appendedSinceCount = 0
-            } else if appendedSinceCount + n > Self.maxBatch {
-                appendedSinceCount = 0
-                if lineCount() + n > Self.compactAt { try compact() }
-            }
-            try append(lines)
-            appendedSinceCount += n
-        } != nil
+    private func write(_ batch: [PendingRun]) async throws -> Bool {
+        try await withWriteLock(gaveUp: { $0.deadlinePassed() }) { store in try store.append(batch) } != nil
+    }
+
+    /// Under the exclusive lock.
+    private func append(_ batch: [PendingRun]) throws {
+        let key = try currentKey()
+        var lines = Data(), n = 0
+        for run in batch where key.notBefore.map({ run.exitedAt >= $0 }) ?? true {
+            lines.append(contentsOf: Self.line(run, sig: CommandSignature.digest(key: key.key, path: run.path, subcommand: run.subcommand)).utf8)
+            n += 1
+        }
+        guard n > 0 else { return }
+        if !compacted {
+            try compact()
+            compacted = true
+            appendedSinceCount = 0
+        } else if appendedSinceCount + n > Self.maxBatch {
+            appendedSinceCount = 0
+            if lineCount() + n > Self.compactAt { try compact() }
+        }
+        try append(lines)
+        appendedSinceCount += n
     }
 
     static func line(_ r: PendingRun, sig: String) -> String {
@@ -332,7 +330,8 @@ public final class DurationStore: @unchecked Sendable {
 
     /// Runs `body` under the exclusive lock; nil when `gaveUp` turned true while the lock was held elsewhere.
     @discardableResult
-    func withWriteLock<T>(gaveUp: () -> Bool = { false }, _ body: () throws -> T) throws -> T? {
+    func withWriteLock<T>(gaveUp: (isolated DurationStore) -> Bool = { _ in false },
+                          _ body: (isolated DurationStore) throws -> T) async throws -> T? {
         try ensureDirectory()
         let fd = open(lockURL.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw StoreError.io("open duration lock: \(String(cString: strerror(errno)))") }
@@ -340,11 +339,11 @@ public final class DurationStore: @unchecked Sendable {
         fchmod(fd, 0o600)
         while flock(fd, LOCK_EX | LOCK_NB) != 0 {
             guard errno == EWOULDBLOCK || errno == EINTR else { throw StoreError.io("flock: \(String(cString: strerror(errno)))") }
-            if gaveUp() { return nil }
-            usleep(5_000)
+            if gaveUp(self) { return nil }
+            try await Task.sleep(for: .milliseconds(5))
         }
         defer { flock(fd, LOCK_UN) }
-        return try body()
+        return try body(self)
     }
 
     private func readFile(_ url: URL) -> Data? {
@@ -459,9 +458,8 @@ public final class DurationStore: @unchecked Sendable {
     }
 
     /// `cydeck baselines clear`: deletes every Run and replaces the key, so Runs that exited before now are dropped.
-    public static func clear(home: URL) throws {
-        let store = DurationStore(home: home)
-        try store.withWriteLock {
+    public static func clear(home: URL) async throws {
+        try await DurationStore(home: home).withWriteLock { store in
             unlink(store.runsURL.path)
             try store.writeKey(notBefore: Int(Date().timeIntervalSince1970.rounded(.up)))
         }
@@ -470,15 +468,16 @@ public final class DurationStore: @unchecked Sendable {
     // MARK: Lookup
 
     /// The Baseline of an executable path and Subcommand, or nil without a matching Run. Takes only the shared lock.
-    func lookup(path: String, subcommand: String) -> Baseline? {
+    func lookup(path: String, subcommand: String) async -> Baseline? {
         let fd = open(lockURL.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
-        while flock(fd, LOCK_SH) != 0 { guard errno == EINTR else { return nil } }
+        while flock(fd, LOCK_SH | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK || errno == EINTR, (try? await Task.sleep(for: .milliseconds(5))) != nil else { return nil }
+        }
         defer { flock(fd, LOCK_UN) }
         let ids = [fileID(runsURL), fileID(keyURL)]
         let now = Int(Date().timeIntervalSince1970)
-        indexLock.lock(); defer { indexLock.unlock() }
         if let current = index, current.ids == ids, now < current.expiresAt {} else { index = rebuild(ids, now: now) }
         guard let key = index?.key else { return nil }
         let sig = CommandSignature.digest(key: key, path: path, subcommand: subcommand)

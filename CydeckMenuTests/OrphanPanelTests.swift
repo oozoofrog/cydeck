@@ -1,6 +1,5 @@
 import Swiftal
 import Foundation
-import os
 @testable import CydeckCore
 import Testing
 @testable import CydeckMenu
@@ -16,7 +15,7 @@ private func row(endedAt: Date?, endedAfter: Date?) -> OrphanReport.Row {
                      session: "claude-code", endedAt: endedAt, endedAfter: endedAfter, agent: .init(pid: 99, startToken: "9"))
 }
 
-@Test func lineageRecorderReadsTheTableOnlyDuringActiveRecording() throws {
+@Test func lineageRecorderReadsTheTableOnlyDuringActiveRecording() async throws {
     let home = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: home) }
     let table = try #require(Proc.currentUserTable())
@@ -34,40 +33,45 @@ private func row(endedAt: Date?, endedAfter: Date?) -> OrphanReport.Row {
     func readsAfter(_ date: Date) -> Int { reads.filter { $0 > date }.count }
 
     controller.sessionsChanged()
-    timeline.run(until: t0 + 10)
+    await timeline.run(until: t0 + 10)
     #expect(reads.isEmpty, "ORP-042: Closed-Panel Recording is off without a stored setting")
 
     controller.update { $0.exposed = true }
-    timeline.run(until: t0 + 20)
+    await timeline.run(until: t0 + 20)
     #expect((10...11).contains(reads.count), "one read per second: \(reads.count)")
     #expect(zip(reads, reads.dropFirst()).allSatisfy { $1.timeIntervalSince($0) == 1 }, "ORP-041")
 
     controller.update { $0.exposed = false }
     let closed = timeline.now()
-    timeline.run(until: t0 + 40)
+    await timeline.run(until: t0 + 40)
     #expect(readsAfter(closed) == 0, "ORP-041: no read after the last Host closes")
 
     controller.update { $0.closedPanel = true }
-    timeline.run(until: t0 + 50)
+    await timeline.run(until: t0 + 50)
     #expect(readsAfter(t0 + 40) >= 9, "Closed-Panel Recording reads with both Hosts closed")
     controller.update { $0.closedPanel = false }
     let off = timeline.now()
-    timeline.run(until: t0 + 60)
+    await timeline.run(until: t0 + 60)
     #expect(readsAfter(off) == 0, "ORP-042: turning the setting off stops the reads")
 
     controller.update { $0.exposed = true }
-    timeline.run(until: t0 + 65)
+    await timeline.run(until: t0 + 65)
     live = []
     let ended = timeline.now()
-    timeline.run(until: t0 + 160)
+    await timeline.run(until: t0 + 160)
     #expect(readsAfter(ended + 50) > 0 && readsAfter(ended + 62) == 0, "ORP-041: the 60 s grace ends the reads")
     #expect(!controller.isRecording)
     #expect(OrphanReport.collect(home: home, presences: [], table: []).coverageGaps == 2, "three coverage intervals")
     #expect(!FileManager.default.fileExists(atPath: home.appendingPathComponent("settings.json").path))
-    controller.shutdown()
+    live = [presence]
+    await controller.shutdown()
+    let quit = timeline.now()
+    controller.sessionsChanged()
+    await timeline.run(until: quit + 10)
+    #expect(readsAfter(quit) == 0 && !controller.isRecording, "a change that arrives while the app quits starts no interval")
 }
 
-@Test func recorderObservesTwoSecondDescendantsWithAHostExposedAndWithBothHostsClosed() throws {
+@Test func recorderObservesTwoSecondDescendantsWithAHostExposedAndWithBothHostsClosed() async throws {
     for exposed in [true, false] {
         let home = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: home) }
@@ -98,8 +102,8 @@ private func row(endedAt: Date?, endedAfter: Date?) -> OrphanReport.Row {
         let controller = LineageController(timeline: timeline, recorder: LineageRecorder(home: home, probe: probe), presences: { [presence] },
                                            closedPanel: !exposed)
         controller.update { $0.exposed = exposed }
-        timeline.run(until: t0 + 50)
-        controller.shutdown()
+        await timeline.run(until: t0 + 50)
+        await controller.shutdown()
         let intervals = zip(reads, reads.dropFirst()).map { $1.timeIntervalSince($0) }
         #expect(intervals.allSatisfy { abs($0 - 1) < 1e-6 }, "reads start 1 s apart: \(Set(intervals))")
         let text = try String(contentsOf: Lineage.directory(home: home).appendingPathComponent("v1.jsonl"), encoding: .utf8)
@@ -108,7 +112,7 @@ private func row(endedAt: Date?, endedAfter: Date?) -> OrphanReport.Row {
     }
 }
 
-@Test func graceCountsFromTheLastSessionAlsoWithoutRecording() throws {
+@Test func graceCountsFromTheLastSessionAlsoWithoutRecording() async throws {
     let home = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: home) }
     let t0 = Date(timeIntervalSince1970: 1_800_000_000)
@@ -122,17 +126,17 @@ private func row(endedAt: Date?, endedAfter: Date?) -> OrphanReport.Row {
     var live = [presence]
     let controller = LineageController(timeline: timeline, recorder: LineageRecorder(home: home, probe: probe), presences: { live }, closedPanel: false)
     controller.sessionsChanged()
-    timeline.run(until: t0 + 3600)
+    await timeline.run(until: t0 + 3600)
     live = []
     controller.sessionsChanged()
     let ended = timeline.now()
-    timeline.run(until: ended + 10)
+    await timeline.run(until: ended + 10)
     #expect(reads.isEmpty)
     controller.update { $0.exposed = true }
-    timeline.run(until: ended + 120)
+    await timeline.run(until: ended + 120)
     #expect(reads.first.map { $0 <= ended + 11 } == true, "the grace starts when the last Session disappears, not at the last change before")
     #expect(reads.last.map { $0 < ended + 61 } == true, "and still ends 60 s later")
-    controller.shutdown()
+    await controller.shutdown()
 }
 
 @Test(KoreanUI()) @MainActor func confirmationDialogsRestoreFocusToTheInitiatingRow() throws {
@@ -187,20 +191,17 @@ private func row(endedAt: Date?, endedAfter: Date?) -> OrphanReport.Row {
 @Test(KoreanUI()) @MainActor func confirmedTerminationSignalsOnceAndShowsTheResult() async throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let signals = OSAllocatedUnfairLock(initialState: [Int32]())
+    let signals = Inbox<Int32>()
     let system = OrphanTermination.System(owned: { _ in true }, token: { $0 == 4321 ? "77" : nil }, table: { [] }, liveAgents: { [] },
-                                          signal: { pid, signal in signals.withLock { $0.append(signal) }; return pid == 4321 ? 0 : ESRCH },
+                                          signal: { pid, signal in signals.add(signal); return pid == 4321 ? 0 : ESRCH },
                                           wait: { _ in })
     let model = AppModel(directory: directory, termination: system)
     let consent = TerminationConsent(row: row(endedAt: nil, endedAfter: Date()))
     consent.confirm(model)
-    let deadline = ContinuousClock.now + .seconds(3)
-    while model.screen.terminations.first?.message == "SIGTERM을 보내는 중…" || model.screen.terminations.isEmpty, ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(10))
-    }
+    try await waitUntil { model.screen.terminations.first.map { $0.message != "SIGTERM을 보내는 중…" } ?? false }
     let result = try #require(model.screen.terminations.first)
     #expect(result.pid == 4321 && result.isError && result.message == "SIGTERM을 보냈지만 2초 뒤에도 실행 중입니다", "ORP-035")
-    #expect(signals.withLock { $0 } == [SIGTERM], "ORP-036")
+    #expect(await signals.all() == [SIGTERM], "ORP-036")
 }
 
 struct OrphanPanelTests {

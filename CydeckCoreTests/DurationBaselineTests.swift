@@ -39,18 +39,18 @@ private func pending(_ path: String, _ sub: String = "", pid: Int32, token: UInt
 
 /// Writes `runs` as the whole `v1.jsonl`, signed with the store's key (created if needed).
 @discardableResult
-private func fixture(_ store: DurationStore, _ runs: [PendingRun], extra: String = "") throws -> [String] {
-    let key = try #require(try store.withWriteLock { try store.currentKey() })
+private func fixture(_ store: DurationStore, _ runs: [PendingRun], extra: String = "") async throws -> [String] {
+    let key = try #require(try await store.withWriteLock { try $0.currentKey() })
     let lines = runs.map { DurationStore.line($0, sig: CommandSignature.digest(key: key.key, path: $0.path, subcommand: $0.subcommand)) }
     try Data((lines.joined() + extra).utf8).write(to: store.runsURL)
     chmod(store.runsURL.path, 0o600)
     return lines
 }
 
-private func signedCopy(_ source: String, to url: URL) throws -> String {
+private func signedCopy(_ source: String, to url: URL) async throws -> String {
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try FileManager.default.copyItem(at: URL(fileURLWithPath: source), to: url)
-    let r = try Subprocess.run("/usr/bin/codesign", ["--force", "--sign", "-", url.path], timeout: 30)
+    let r = try await Subprocess.run("/usr/bin/codesign", ["--force", "--sign", "-", url.path], timeout: 30)
     #expect(r.succeeded, "codesign: \(r.stderr)")
     return ProcessSelector.realPath(url.path) ?? url.path
 }
@@ -66,17 +66,7 @@ private func spawn(_ path: String, _ args: [String], in dir: URL? = nil) throws 
     return p
 }
 
-private final class Box<T>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: T
-    init(_ value: T) { stored = value }
-    var value: T {
-        get { lock.lock(); defer { lock.unlock() }; return stored }
-        set { lock.lock(); stored = newValue; lock.unlock() }
-    }
-}
-
-private func end(_ p: Process) { if p.isRunning { p.terminate() }; p.waitUntilExit() }
+private func end(_ p: Process) { if p.isRunning { p.terminate() }; p.waitForExit() }
 
 private func keyPaths(_ value: Any, _ prefix: String = "") -> Set<String> {
     if let d = value as? [String: Any] {
@@ -215,11 +205,11 @@ private let liveCommand: ObservedCommand = {
 
 @Suite(.serialized) struct DurationStoreTests {
     /// DUR-043, DUR-010, DUR-031, DUR-009.
-    @Test func lineFormatAndModes() throws {
+    @Test func lineFormatAndModes() async throws {
         let home = TestTemp.dir()
         let store = DurationStore(home: home)
         for i in 0..<3 { store.record(pending(home.path + "/tool", "test", pid: 500 + Int32(i), token: 12_345 + UInt64(i), tenths: 15 + i)) }
-        store.drain()
+        await store.drain()
         let text = try String(contentsOf: store.runsURL, encoding: .utf8)
         let lines = text.split(separator: "\n").map(String.init)
         #expect(lines.count == 3 && text.hasSuffix("\n"))
@@ -247,37 +237,37 @@ private let liveCommand: ObservedCommand = {
         // A compaction keeps the modes.
         let other = DurationStore(home: home)
         other.record(pending("/x/y", pid: 9, token: 9))
-        other.drain()
+        await other.drain()
         #expect(lineCount(store) == 4)
         for url in [store.runsURL, store.lockURL, store.keyURL] { #expect(mode(url.path) == 0o600) }
     }
 
     /// DUR-014, DUR-044.
-    @Test func readableRunsOnlyAndDeduplication() throws {
+    @Test func readableRunsOnlyAndDeduplication() async throws {
         let home = TestTemp.dir()
         let store = DurationStore(home: home)
-        #expect(store.lookup(path: "/a", subcommand: "") == nil)
+        #expect(await store.lookup(path: "/a", subcommand: "") == nil)
         #expect(!FileManager.default.fileExists(atPath: store.directory.path), "a lookup writes nothing")
-        let lines = try fixture(store, [pending("/a", pid: 7, token: 70, tenths: 100, res: 20), pending("/a", pid: 7, token: 70, tenths: 200, res: 3),
+        let lines = try await fixture(store, [pending("/a", pid: 7, token: 70, tenths: 100, res: 20), pending("/a", pid: 7, token: 70, tenths: 200, res: 3),
                                         pending("/a", pid: 7, token: 70, tenths: 300, res: 3)])
-        #expect(store.lookup(path: "/a", subcommand: "")?.runs == 1)
+        #expect(await store.lookup(path: "/a", subcommand: "")?.runs == 1)
         let kept = DurationStore.retained(storedRuns(store), now: nowSeconds)
         #expect(kept.count == 1 && kept[0].durationTenths == 200)
-        try fixture(store, (0..<5).map { pending("/a", pid: 10 + Int32($0), token: 1, tenths: 10) }, extra: "{\"sig\":broken\nnot json\n")
-        #expect(store.lookup(path: "/a", subcommand: "")?.runs == 5)
+        try await fixture(store, (0..<5).map { pending("/a", pid: 10 + Int32($0), token: 1, tenths: 10) }, extra: "{\"sig\":broken\nnot json\n")
+        #expect(await store.lookup(path: "/a", subcommand: "")?.runs == 5)
         try FileManager.default.removeItem(at: store.runsURL)
-        #expect(store.lookup(path: "/a", subcommand: "") == nil)
-        try fixture(store, [])
+        #expect(await store.lookup(path: "/a", subcommand: "") == nil)
+        try await fixture(store, [])
         try Data(lines.joined().utf8).write(to: store.runsURL)
         let writer = DurationStore(home: home)
         writer.record(pending("/b", pid: 8, token: 80))
-        writer.drain()
+        await writer.drain()
         let after = try String(contentsOf: store.runsURL, encoding: .utf8)
         #expect(after.contains(lines[1]) && !after.contains(lines[0]) && !after.contains(lines[2]) && lineCount(store) == 2)
     }
 
     /// DUR-013: per-signature, signature-count and age limits, at read time and after compaction.
-    @Test func retentionLimits() throws {
+    @Test func retentionLimits() async throws {
         let home = TestTemp.dir()
         let store = DurationStore(home: home)
         let now = nowSeconds
@@ -285,27 +275,29 @@ private let liveCommand: ObservedCommand = {
         runs.append(pending("/b0", pid: 2000, token: 1, exitedAt: now - 2000))
         runs += (1...127).map { j in pending("/b\(j)", pid: 2000 + Int32(j), token: 1, exitedAt: now - 500 + j) }
         runs.append(pending("/c", pid: 3000, token: 1, exitedAt: now - DurationStore.maxAgeSeconds - 100))
-        try fixture(store, runs)
-        let a = try #require(store.lookup(path: "/a", subcommand: ""))
+        try await fixture(store, runs)
+        let a = try #require(await store.lookup(path: "/a", subcommand: ""))
         #expect(a.runs == 64 && a.maxSeconds == 1)
-        #expect(store.lookup(path: "/b0", subcommand: "") == nil && store.lookup(path: "/b1", subcommand: "") != nil)
-        #expect(store.lookup(path: "/c", subcommand: "") == nil)
+        #expect(await store.lookup(path: "/b0", subcommand: "") == nil)
+        #expect(await store.lookup(path: "/b1", subcommand: "") != nil)
+        #expect(await store.lookup(path: "/c", subcommand: "") == nil)
         let writer = DurationStore(home: home)
         writer.record(pending("/d", pid: 4000, token: 1))
-        writer.drain()
+        await writer.drain()
         let pids = Set(storedRuns(store).map(\.pid))
         // The compaction runs before the append: it sees 129 signatures and drops only the one with the oldest newest Run.
         #expect(!pids.contains(1000) && !pids.contains(2000) && !pids.contains(3000) && pids.contains(2001) && pids.contains(4000))
         #expect(pids.count == 64 + 127 + 1)
-        #expect(store.lookup(path: "/b1", subcommand: "") == nil && store.lookup(path: "/d", subcommand: "") != nil)
+        #expect(await store.lookup(path: "/b1", subcommand: "") == nil)
+        #expect(await store.lookup(path: "/d", subcommand: "") != nil)
     }
 
     /// DUR-041: rejected key files give no Baseline and stay untouched until the writer replaces them.
-    @Test func keyFileRules() throws {
+    @Test func keyFileRules() async throws {
         let home = TestTemp.dir()
         let store = DurationStore(home: home)
-        try fixture(store, (0..<5).map { pending("/a", pid: 10 + Int32($0), token: 1) })
-        #expect(store.lookup(path: "/a", subcommand: "")?.runs == 5)
+        try await fixture(store, (0..<5).map { pending("/a", pid: 10 + Int32($0), token: 1) })
+        #expect(await store.lookup(path: "/a", subcommand: "")?.runs == 5)
         let good = try Data(contentsOf: store.keyURL)
         let fm = FileManager.default
         let replacements: [() throws -> Void] = [
@@ -320,91 +312,99 @@ private let liveCommand: ObservedCommand = {
             try good.write(to: store.keyURL); chmod(store.keyURL.path, 0o600)
             try replace()
             let before = stamps(store)
-            #expect(store.lookup(path: "/a", subcommand: "") == nil)
+            #expect(await store.lookup(path: "/a", subcommand: "") == nil)
             #expect(stamps(store) == before)
         }
         let writer = DurationStore(home: home)
         writer.record(pending("/new", pid: 99, token: 1))
-        writer.drain()
-        #expect(try store.readKey() != nil && mode(store.keyURL.path) == 0o600)
+        await writer.drain()
+        #expect(try await store.readKey() != nil && mode(store.keyURL.path) == 0o600)
         #expect(storedRuns(store).map(\.pid) == [99])
-        #expect(store.lookup(path: "/new", subcommand: "")?.runs == 1)
+        #expect(await store.lookup(path: "/new", subcommand: "")?.runs == 1)
     }
 
     /// DUR-012, DUR-041: a valid key that fails to open for a transient reason is not a rejected key. The writer keeps
     /// `v1.jsonl` and the key, and writes the queued Run once the key reads again.
-    @Test func transientKeyReadFailureKeepsTheRuns() throws {
+    @Test func transientKeyReadFailureKeepsTheRuns() async throws {
         let home = TestTemp.dir()
         let store = DurationStore(home: home)
-        try fixture(store, (0..<5).map { pending("/a", pid: 10 + Int32($0), token: 1) })
+        try await fixture(store, (0..<5).map { pending("/a", pid: 10 + Int32($0), token: 1) })
         let before = stamps(store)
         let writer = DurationStore(home: home)
-        writer.openKeyFile = { _ in errno = EMFILE; return -1 }
+        await writer.with { $0.openKeyFile = { _ in errno = EMFILE; return -1 } }
         writer.record(pending("/a", pid: 99, token: 1))
-        writer.drain()
+        await writer.drain()
         #expect(stamps(store) == before, "no file changed")
-        #expect(storedRuns(store).count == 5 && writer.queuedCount == 1)
-        #expect(writer.lookup(path: "/a", subcommand: "") == nil, "no key read")
-        writer.openKeyFile = { open($0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK) }
-        writer.drain()
-        #expect(storedRuns(store).count == 6 && writer.queuedCount == 0)
-        #expect(writer.lookup(path: "/a", subcommand: "")?.runs == 6, "the failed read was not cached")
+        #expect(await writer.queuedCount == 1 && storedRuns(store).count == 5)
+        #expect(await writer.lookup(path: "/a", subcommand: "") == nil, "no key read")
+        await writer.with { $0.openKeyFile = { open($0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK) } }
+        await writer.drain()
+        #expect(await writer.queuedCount == 0 && storedRuns(store).count == 6)
+        #expect(await writer.lookup(path: "/a", subcommand: "")?.runs == 6, "the failed read was not cached")
     }
 
     /// DUR-027, DUR-042: the clear drops queued Runs that exited before it, and later Runs match again.
-    @Test func clearRotatesTheKeyAndDropsEarlierRuns() throws {
+    @Test func clearRotatesTheKeyAndDropsEarlierRuns() async throws {
         let home = TestTemp.dir()
         let store = DurationStore(home: home)
         store.record(pending("/a", pid: 1, token: 1))
-        store.drain()
+        await store.drain()
         let oldKey = try Data(contentsOf: store.keyURL)
-        store.holdsWrites = true
+        await store.with { $0.holdsWrites = true }
         store.record(pending("/a", pid: 2, token: 2))
-        try DurationStore.clear(home: home)
+        try await DurationStore.clear(home: home)
         #expect(!FileManager.default.fileExists(atPath: store.runsURL.path))
-        let key = try #require(try store.readKey())
+        let key = try #require(try await store.readKey())
         #expect(try Data(contentsOf: store.keyURL) != oldKey && key.notBefore != nil)
-        store.holdsWrites = false
-        store.drain()
+        await store.with { $0.holdsWrites = false }
+        await store.drain()
         #expect(storedRuns(store).allSatisfy { $0.exitedAt >= key.notBefore! })
         #expect(storedRuns(store).isEmpty)
         store.record(pending("/a", pid: 3, token: 3, exitedAt: key.notBefore! + 1))
-        store.drain()
-        #expect(store.lookup(path: "/a", subcommand: "")?.runs == 1)
+        await store.drain()
+        #expect(await store.lookup(path: "/a", subcommand: "")?.runs == 1)
     }
 
     /// DUR-012, DUR-046: concurrent writers lose nothing and keep the file bound.
-    @Test func concurrentWritersKeepEveryRunAndTheBound() throws {
+    @Test func concurrentWritersKeepEveryRunAndTheBound() async throws {
         let home = TestTemp.dir()
-        DispatchQueue.concurrentPerform(iterations: 8) { w in
-            let writer = DurationStore(home: home)
-            for i in 0..<100 { writer.record(pending("/job\(i)", pid: Int32(w * 1000 + i + 1), token: UInt64(w + 1))) }
-            writer.drain(timeout: 30)
+        await withTaskGroup(of: Void.self) { group in
+            for w in 0..<8 {
+                group.addTask {
+                    let writer = DurationStore(home: home)
+                    for i in 0..<100 { writer.record(pending("/job\(i)", pid: Int32(w * 1000 + i + 1), token: UInt64(w + 1))) }
+                    await writer.drain(timeout: 30)
+                }
+            }
         }
         let store = DurationStore(home: home)
         #expect(storedRuns(store).count == 800 && lineCount(store) == 800)
         let now = nowSeconds
-        try fixture(store, (0..<16_384).map { i in pending("/fill\(i % 128)", pid: Int32(i + 1), token: 7, exitedAt: now - i % 1000) })
-        let counts = NSLock()
-        var largest = 0
-        DispatchQueue.concurrentPerform(iterations: 8) { w in
-            let writer = DurationStore(home: home)
-            for b in 0..<4 {
-                for i in 0..<50 { writer.record(pending("/w\(w)", pid: Int32(100_000 + w * 1000 + b * 50 + i), token: 9)) }
-                writer.drain(timeout: 30)
-                let n = (try? store.withSharedLockForTests { lineCount(store) }) ?? 0
-                counts.lock(); largest = max(largest, n); counts.unlock()
+        try await fixture(store, (0..<16_384).map { i in pending("/fill\(i % 128)", pid: Int32(i + 1), token: 7, exitedAt: now - i % 1000) })
+        let largest = await withTaskGroup(of: Int.self) { group in
+            for w in 0..<8 {
+                group.addTask {
+                    let writer = DurationStore(home: home)
+                    var largest = 0
+                    for b in 0..<4 {
+                        for i in 0..<50 { writer.record(pending("/w\(w)", pid: Int32(100_000 + w * 1000 + b * 50 + i), token: 9)) }
+                        await writer.drain(timeout: 30)
+                        largest = max(largest, (try? store.withSharedLockForTests { lineCount(store) }) ?? 0)
+                    }
+                    return largest
+                }
             }
+            return await group.reduce(0, max)
         }
         #expect(largest <= 16_776 && largest > 0)
     }
 
     /// DUR-035: an index rebuild at the file bound (median reported; the 50 ms budget applies to release builds).
-    @Test func rebuildAtTheFileBound() throws {
+    @Test func rebuildAtTheFileBound() async throws {
         let home = TestTemp.dir()
         let store = DurationStore(home: home)
         let now = nowSeconds
-        try fixture(store, (0..<16_776).map { i in
+        try await fixture(store, (0..<16_776).map { i in
             PendingRun(path: "/job\(i % 128)", subcommand: "", pid: 10_000 + Int32(i % 89_000), startToken: String(10_000_000_000_000_000_000 + UInt64(i)),
                        durationTenths: 25_919_999, exitedAt: now - i % 5000, resolutionTenths: 1209)
         })
@@ -413,7 +413,7 @@ private let liveCommand: ObservedCommand = {
             var t = [timespec(tv_sec: now - i, tv_nsec: 0), timespec(tv_sec: now - i, tv_nsec: 0)]
             utimensat(AT_FDCWD, store.runsURL.path, &t, 0)
             let start = Proc.nowNs()
-            #expect(store.lookup(path: "/job\(i % 128)", subcommand: "")?.runs == 64)
+            #expect(await store.lookup(path: "/job\(i % 128)", subcommand: "")?.runs == 64)
             times.append(Double(Proc.nowNs() - start) / 1e6)
         }
         times.sort()
@@ -428,7 +428,7 @@ private let liveCommand: ObservedCommand = {
 }
 
 extension DurationStore {
-    func withSharedLockForTests<T>(_ body: () -> T) throws -> T {
+    nonisolated func withSharedLockForTests<T>(_ body: () -> T) throws -> T {
         let fd = open(lockURL.path, O_RDONLY | O_CLOEXEC)
         guard fd >= 0 else { throw StoreError.io("no lock") }
         defer { close(fd) }
@@ -442,18 +442,18 @@ extension DurationStore {
 
 @Suite(.serialized) struct DurationRecordingTests {
     /// DUR-001, DUR-002, DUR-003 (1 s interval), DUR-018, DUR-022 to DUR-026, DUR-030, DUR-034.
-    @Test func trackRunsAndAgentAccess() throws {
+    @Test func trackRunsAndAgentAccess() async throws {
         let home = TestTemp.dir()
-        let sleeper = try signedCopy("/bin/sleep", to: home.appendingPathComponent("cydeck-dur-\(UUID().uuidString.prefix(6).lowercased())"))
+        let sleeper = try await signedCopy("/bin/sleep", to: home.appendingPathComponent("cydeck-dur-\(UUID().uuidString.prefix(6).lowercased())"))
         let name = (sleeper as NSString).lastPathComponent
-        let store = DurationStore.forHome(home)
-        let manager = TrackManager(home: home)
-        manager.discoveryInterval = 200_000_000
-        let started = try manager.start(TrackOptions(selector: .name(name, glob: false), durationSeconds: 120, intervalSeconds: 1))
+        let store = DurationStore(home: home)
+        let manager = TrackManager(home: home, durations: store)
+        await manager.with { $0.discoveryInterval = 200_000_000 }
+        let started = try await manager.start(TrackOptions(selector: .name(name, glob: false), durationSeconds: 120, intervalSeconds: 1))
         let job = try Child.sh("for i in 1 2 3 4 5; do '\(sleeper)' 2; done")
         defer { job.kill() }
-        #expect(eventually(40) { store.drain(); return storedRuns(store).count == 5 })
-        let report = try #require(manager.status(started.trackId))
+        #expect(await eventually(40) { await store.drain(); return storedRuns(store).count == 5 })
+        let report = try #require(await manager.status(started.trackId))
         #expect(report.instances.count == 3 && report.instancesOmitted == 2)
         let runs = storedRuns(store)
         #expect(runs.count == 5 && Set(runs.map(\.pid)).count == 5)
@@ -464,7 +464,7 @@ extension DurationStore {
         }
         let baseline = try #require(report.baseline)
         #expect(baseline.label == name && baseline.runs == 5 && baseline.medianSeconds != nil)
-        _ = try manager.stop(started.trackId)
+        _ = try await manager.stop(started.trackId)
         var fitted = report
         fitted.events = Array(repeating: .init(t: Date(), kind: "exec", pid: 1, name: String(repeating: "e", count: 300)), count: 8)
         fitted.notes = Array(repeating: String(repeating: "n", count: 400), count: 10)
@@ -473,25 +473,25 @@ extension DurationStore {
         let long = try spawn(sleeper, ["60"])
         defer { end(long) }
         let before = stamps(store)
-        let h = MCPHarness(home: home)
-        h.initialize()
+        let h = MCPHarness(home: home, durations: store)
+        await h.initialize()
         h.call(1, "track_processes", ["action": "start", "name": name, "durationSeconds": 60, "intervalSeconds": 1])
-        let start = try #require(sc(h.response(1)))
+        let start = try #require(sc(await h.response(1)))
         #expect((start["baseline"] as? [String: Any])?["runs"] as? Int == 5, "\(start)")
         let id = try #require(start["trackId"] as? String)
         h.call(2, "track_processes", ["action": "status", "trackId": id])
-        let full = try #require(sc(h.response(2)))
+        let full = try #require(sc(await h.response(2)))
         #expect((full["baseline"] as? [String: Any])?["label"] as? String == name)
         h.call(3, "track_processes", ["action": "status", "trackId": id, "since": try #require(full["cursor"] as? String)])
-        let delta = try #require(sc(h.response(3)))
+        let delta = try #require(sc(await h.response(3)))
         #expect(delta["delta"] as? Bool == true && delta["baseline"] != nil)
         #expect(!(delta["unchanged"] as? [String] ?? []).contains("baseline"))
         h.call(4, "find_processes", ["pid": Int(long.processIdentifier), "includeBaseline": true])
-        let found = try #require(sc(h.response(4)))
+        let found = try #require(sc(await h.response(4)))
         #expect((found["baselines"] as? [[String: Any]])?.count == 1)
         #expect((found["processes"] as? [[String: Any]])?.first?["baselineIndex"] as? Int == 0)
         let cli = try JSONSerialization.jsonObject(with: MCPServer.encoder.encode(
-            Args.find(["pid": Int(long.processIdentifier), "includeBaseline": true], durations: store)))
+            await Args.find(["pid": Int(long.processIdentifier), "includeBaseline": true], durations: store)))
         #expect(keyPaths(cli) == keyPaths(found), "DUR-034")
         h.call(5, "find_processes", ["pid": Int(long.processIdentifier)])
         h.call(6, "get_top_processes", ["limit": 3])
@@ -506,42 +506,42 @@ extension DurationStore {
         h.call(15, "get_developer_storage")
         h.call(16, "get_agent_sessions")
         h.call(17, "wait_for", ["condition": "process_started", "name": name, "timeoutSeconds": 5])
-        for i in 5...17 { #expect(!hasBaselineKey(try #require(sc(h.response(i)))), "DUR-026 call \(i)") }
-        #expect((sc(h.response(17))?["processes"] as? [Any])?.isEmpty == false, "process_started returned rows")
+        for i in 5...17 { #expect(!hasBaselineKey(try #require(sc(await h.response(i)), "call \(i)")), "DUR-026 call \(i)") }
+        #expect((sc(await h.response(17))?["processes"] as? [Any])?.isEmpty == false, "process_started returned rows")
         #expect(stamps(store) == before, "DUR-030: lookups write nothing")
         let short = try spawn(sleeper, ["1"])
         defer { end(short) }
         h.call(18, "wait_for", ["condition": "process_exit", "pid": Int(short.processIdentifier), "timeoutSeconds": 10])
-        let exited = try #require(sc(h.response(18)))
+        let exited = try #require(sc(await h.response(18)))
         #expect(exited["state"] as? String == "met" && !hasBaselineKey(exited), "DUR-026 process_exit: \(exited)")
         h.close()
-        _ = h.finished.wait(timeout: .now() + 30)
+        _ = await h.ended(within: 30)
     }
 
     /// DUR-004, DUR-007, DUR-008, DUR-009, DUR-018, DUR-036, DUR-039 (after exit).
-    @Test func xcodebuildFixturePrivacyAndCensoring() throws {
+    @Test func xcodebuildFixturePrivacyAndCensoring() async throws {
         let home = TestTemp.dir()
         let dir = home.appendingPathComponent("bin", isDirectory: true)
-        let tool = try signedCopy("/usr/bin/tail", to: dir.appendingPathComponent("xcodebuild"))
+        let tool = try await signedCopy("/usr/bin/tail", to: dir.appendingPathComponent("xcodebuild"))
         let marker = "M" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(31)
         try Data().write(to: dir.appendingPathComponent("test"))
         try Data().write(to: dir.appendingPathComponent(String(marker)))
-        let store = DurationStore.forHome(home)
-        let manager = TrackManager(home: home)
-        manager.discoveryInterval = 200_000_000
+        let store = DurationStore(home: home)
+        let manager = TrackManager(home: home, durations: store)
+        await manager.with { $0.discoveryInterval = 200_000_000 }
         let a = try spawn(tool, ["-f", "/dev/null", "test", String(marker)], in: dir)
         let b = try spawn(tool, ["-f", "/dev/null", "test", String(marker)], in: dir)
         defer { end(a); end(b) }
-        #expect(eventually { Proc.path(a.processIdentifier) != nil && Proc.path(b.processIdentifier) != nil })
-        let track = try manager.start(TrackOptions(selector: .path(tool, glob: false, args: String(marker)), durationSeconds: 60, intervalSeconds: 1))
-        #expect(eventually { manager.status(track.trackId)?.aggregate.liveMembers == 2 })
+        #expect(await eventually { Proc.path(a.processIdentifier) != nil && Proc.path(b.processIdentifier) != nil })
+        let track = try await manager.start(TrackOptions(selector: .path(tool, glob: false, args: String(marker)), durationSeconds: 60, intervalSeconds: 1))
+        #expect(await eventually { await manager.status(track.trackId)?.aggregate.liveMembers == 2 })
         end(a)
-        #expect(eventually(15) { store.drain(); return storedRuns(store).count == 1 })
-        _ = try manager.stop(track.trackId)
-        store.drain()
+        #expect(await eventually(15) { await store.drain(); return storedRuns(store).count == 1 })
+        _ = try await manager.stop(track.trackId)
+        await store.drain()
         #expect(storedRuns(store).count == 1, "the live instance is censored")
-        #expect(manager.status(track.trackId)?.baseline?.label == "xcodebuild test")
-        #expect(store.lookup(path: tool, subcommand: "test")?.runs == 1)
+        #expect(await manager.status(track.trackId)?.baseline?.label == "xcodebuild test")
+        #expect(await store.lookup(path: tool, subcommand: "test")?.runs == 1)
         let text = try String(contentsOf: store.runsURL, encoding: .utf8)
         #expect(!text.contains("test") && !text.contains("xcodebuild") && !text.contains(dir.path) && !text.contains(NSHomeDirectory()))
         let everything = FileManager.default.enumerator(atPath: home.path)!.compactMap { $0 as? String }
@@ -549,210 +549,211 @@ extension DurationStore {
             .compactMap { try? Data(contentsOf: home.appendingPathComponent($0)) }
         #expect(!everything.contains { $0.range(of: Data(marker.utf8)) != nil }, "DUR-007: argsContain never stored")
 
-        let blind = TrackManager(home: home)
-        blind.commandReader = CommandReader(path: { Proc.path($0) }, arguments: { _ in nil })
+        let blind = TrackManager(home: home, durations: store)
+        await blind.with { $0.commandReader = CommandReader(path: { Proc.path($0) }, arguments: { _ in nil }) }
         let c = try spawn(tool, ["-f", "/dev/null"])
         defer { end(c) }
-        #expect(eventually { Proc.path(c.processIdentifier) != nil })
-        let t2 = try blind.start(TrackOptions(selector: .pid(c.processIdentifier, startToken: nil), durationSeconds: 60, intervalSeconds: 1))
+        #expect(await eventually { Proc.path(c.processIdentifier) != nil })
+        let t2 = try await blind.start(TrackOptions(selector: .pid(c.processIdentifier, startToken: nil), durationSeconds: 60, intervalSeconds: 1))
         end(c)
-        #expect(eventually(15) { blind.status(t2.trackId)?.state != "running" })
-        store.drain()
+        #expect(await eventually(15) { await blind.status(t2.trackId)?.state != "running" })
+        await store.drain()
         #expect(storedRuns(store).count == 1, "DUR-036: unreadable arguments of an allowlisted tool")
-        blind.commandReader = CommandReader(path: { _ in nil }, arguments: { Proc.arguments($0) })
+        await blind.with { $0.commandReader = CommandReader(path: { _ in nil }, arguments: { Proc.arguments($0) }) }
         let d = try spawn("/bin/sleep", ["1"])
         defer { end(d) }
-        let t3 = try blind.start(TrackOptions(selector: .pid(d.processIdentifier, startToken: nil), durationSeconds: 60, intervalSeconds: 1))
-        #expect(eventually(15) { blind.status(t3.trackId)?.state != "running" })
-        store.drain()
+        let t3 = try await blind.start(TrackOptions(selector: .pid(d.processIdentifier, startToken: nil), durationSeconds: 60, intervalSeconds: 1))
+        #expect(await eventually(15) { await blind.status(t3.trackId)?.state != "running" })
+        await store.drain()
         #expect(storedRuns(store).count == 1, "DUR-036: no path read")
     }
 
     /// DUR-004: a track that ends by `duration_elapsed`, or that becomes `interrupted`, records no Run for a live Root
     /// Instance. The instance that exited before the end keeps its one Run.
-    @Test func censoredAtDurationElapsedAndInterrupted() throws {
+    @Test func censoredAtDurationElapsedAndInterrupted() async throws {
         let home = TestTemp.dir()
-        let store = DurationStore.forHome(home)
-        let sleeper = try signedCopy("/bin/sleep", to: home.appendingPathComponent("cydeck-cen-\(UUID().uuidString.prefix(6).lowercased())"))
+        let store = DurationStore(home: home)
+        let sleeper = try await signedCopy("/bin/sleep", to: home.appendingPathComponent("cydeck-cen-\(UUID().uuidString.prefix(6).lowercased())"))
         let name = (sleeper as NSString).lastPathComponent
         let live = try spawn(sleeper, ["60"])
         let short = try spawn(sleeper, ["2"])
         defer { end(live); end(short) }
-        #expect(eventually { Proc.path(live.processIdentifier) != nil && Proc.path(short.processIdentifier) != nil })
-        let manager = TrackManager(home: home)
-        manager.discoveryInterval = 200_000_000
-        let track = try manager.start(TrackOptions(selector: .name(name, glob: false), durationSeconds: 10, intervalSeconds: 1))
-        #expect(eventually(30) { manager.status(track.trackId)?.state != "running" })
-        let ended = try #require(manager.status(track.trackId))
+        #expect(await eventually { Proc.path(live.processIdentifier) != nil && Proc.path(short.processIdentifier) != nil })
+        let manager = TrackManager(home: home, durations: store)
+        await manager.with { $0.discoveryInterval = 200_000_000 }
+        let track = try await manager.start(TrackOptions(selector: .name(name, glob: false), durationSeconds: 10, intervalSeconds: 1))
+        #expect(await eventually(30) { await manager.status(track.trackId)?.state != "running" })
+        let ended = try #require(await manager.status(track.trackId))
         #expect(ended.endReason == "duration_elapsed", "\(ended.endReason ?? "-")")
-        store.drain()
+        await store.drain()
         #expect(storedRuns(store).map(\.pid) == [short.processIdentifier], "duration_elapsed: only the instance that exited")
         #expect(ended.baseline?.runs == 1)
 
         // The session of a running track died: its stored report reads as interrupted and adds no Run.
         let dead = try spawn("/usr/bin/true", [])
-        dead.waitUntilExit()
+        dead.waitForExit()
         var running = ended
         running.trackId = "trk-interrupted"
         running.state = "running"; running.endReason = nil; running.endedAt = nil
         try TrackManager.fileEncoder.encode(TrackManager.Stored(sessionPid: dead.processIdentifier, report: running))
             .write(to: TrackManager.tracksDir(home).appendingPathComponent(running.trackId + ".json"))
-        let reader = TrackManager(home: home)
-        #expect(reader.status(running.trackId)?.state == "interrupted")
-        #expect(reader.list().contains { $0.trackId == running.trackId && $0.state == "interrupted" })
-        reader.durations.drain()
+        let reader = TrackManager(home: home, durations: store)
+        #expect(await reader.status(running.trackId)?.state == "interrupted")
+        #expect(await reader.list().contains { $0.trackId == running.trackId && $0.state == "interrupted" })
+        await reader.durations.drain()
         #expect(storedRuns(store).map(\.pid) == [short.processIdentifier], "interrupted: no new Run")
     }
 
     /// DUR-005, DUR-006, DUR-028, DUR-029, DUR-032, DUR-039.
-    @Test func pidTracksWaitsAndDeduplication() throws {
+    @Test func pidTracksWaitsAndDeduplication() async throws {
         let home = TestTemp.dir()
-        let store = DurationStore.forHome(home)
-        let soloStore = DurationStore.forHome(TestTemp.dir())
-        let sleeper = try signedCopy("/bin/sleep", to: home.appendingPathComponent(String(repeating: "é", count: 40)))
+        let store = DurationStore(home: home)
+        let soloStore = DurationStore(home: TestTemp.dir())
+        let sleeper = try await signedCopy("/bin/sleep", to: home.appendingPathComponent(String(repeating: "é", count: 40)))
         // 6 s jobs observed from 3 s after their start: a Run near 6 s comes from the kernel start, near 3 s from the admission.
         let job = try spawn(sleeper, ["6"])
         let solo = try spawn("/bin/sleep", ["6"])
         defer { end(job); end(solo) }
-        usleep(3_000_000)
-        let manager = TrackManager(home: home)
-        let track = try manager.start(TrackOptions(selector: .pid(job.processIdentifier, startToken: nil), durationSeconds: 60, intervalSeconds: 1))
-        let soloWait = Box<WaitResult?>(nil)
-        let group = DispatchGroup()
-        DispatchQueue.global().async(group: group) {
-            soloWait.value = Waiter(condition: .processExit(pid: solo.processIdentifier, startToken: nil), timeout: 20, durations: soloStore).run()
+        try await Task.sleep(for: .seconds(3))
+        let manager = TrackManager(home: home, durations: store)
+        let track = try await manager.start(TrackOptions(selector: .pid(job.processIdentifier, startToken: nil), durationSeconds: 60, intervalSeconds: 1))
+        let soloWait = Task {
+            try await Waiter(condition: .processExit(pid: solo.processIdentifier, startToken: nil), timeout: 20, durations: soloStore).run()
         }
-        let wait = Waiter(condition: .processExit(pid: job.processIdentifier, startToken: nil), timeout: 20, durations: store).run()
-        group.wait()
-        #expect(wait.state == "met" && soloWait.value?.state == "met")
-        #expect(eventually(10) { manager.status(track.trackId)?.state != "running" })
-        store.drain()
+        let wait = try await Waiter(condition: .processExit(pid: job.processIdentifier, startToken: nil), timeout: 20, durations: store).run()
+        let soloState = try await soloWait.value.state
+        #expect(wait.state == "met" && soloState == "met")
+        #expect(await eventually(10) { await manager.status(track.trackId)?.state != "running" })
+        await store.drain()
         let runs = storedRuns(store)
         #expect(runs.count == 2, "one Run from the track and one from the wait")
         #expect(runs.allSatisfy { abs(Double($0.durationTenths) / 10 - 6) <= 1.1 }, "DUR-005: from the kernel start: \(runs.map(\.durationTenths))")
-        soloStore.drain()
+        await soloStore.drain()
         let soloRuns = storedRuns(soloStore)
         #expect(soloRuns.count == 1, "DUR-028: one Run from the wait alone")
         #expect(soloRuns.allSatisfy { abs(Double($0.durationTenths) / 10 - 6) <= 1.1 && $0.resolutionTenths <= 5 },
                 "DUR-028: the wait's own Run: \(soloRuns.map { ($0.durationTenths, $0.resolutionTenths) })")
-        let baseline = try #require(store.lookup(path: sleeper, subcommand: ""))
+        let baseline = try #require(await store.lookup(path: sleeper, subcommand: ""))
         #expect(baseline.runs == 1, "DUR-032")
-        let label = try #require(manager.status(track.trackId)?.baseline?.label)
+        let label = try #require(await manager.status(track.trackId)?.baseline?.label)
         #expect(label.utf8.count <= 64 && (sleeper as NSString).lastPathComponent.hasPrefix(label) && label == baseline.label)
 
         let tree = try spawn("/bin/sh", ["-c", "/bin/sleep 1 & /bin/sleep 1 & /bin/sleep 1 & wait"])
         defer { end(tree) }
-        let t2 = try manager.start(TrackOptions(selector: .pid(tree.processIdentifier, startToken: nil), includeChildren: true,
+        let t2 = try await manager.start(TrackOptions(selector: .pid(tree.processIdentifier, startToken: nil), includeChildren: true,
                                                 durationSeconds: 60, intervalSeconds: 1))
-        #expect(eventually(15) { manager.status(t2.trackId)?.state != "running" })
-        store.drain()
+        #expect(await eventually(15) { await manager.status(t2.trackId)?.state != "running" })
+        await store.drain()
         #expect(storedRuns(store).count == 3, "DUR-006: only the root")
         #expect(storedRuns(store).last?.pid == tree.processIdentifier)
 
         let slow = try spawn("/bin/sleep", ["30"])
         defer { end(slow) }
-        #expect(Waiter(condition: .processExit(pid: slow.processIdentifier, startToken: nil), timeout: 2, durations: store).run().state == "timed_out")
+        #expect(try await Waiter(condition: .processExit(pid: slow.processIdentifier, startToken: nil), timeout: 2, durations: store).run().state == "timed_out")
         end(slow)
-        #expect(Waiter(condition: .processExit(pid: slow.processIdentifier, startToken: nil), timeout: 2, durations: store).run().state == "unavailable")
-        store.drain()
+        #expect(try await Waiter(condition: .processExit(pid: slow.processIdentifier, startToken: nil), timeout: 2, durations: store).run().state == "unavailable")
+        await store.drain()
         #expect(!storedRuns(store).contains { $0.pid == slow.processIdentifier }, "DUR-029")
     }
 
     /// DUR-045: the Server writes queued Runs when its input closes.
-    @Test func serverDrainsOnInputClose() throws {
+    @Test func serverDrainsOnInputClose() async throws {
         let home = TestTemp.dir()
-        let store = DurationStore.forHome(home)
-        store.holdsWrites = true
-        defer { store.holdsWrites = false }
+        let store = DurationStore(home: home)
+        await store.with { $0.holdsWrites = true }
+        defer { await store.with { $0.holdsWrites = false } }
         let job = try spawn("/bin/sleep", ["1"])
         defer { end(job) }
-        let h = MCPHarness(home: home)
-        h.initialize()
+        let h = MCPHarness(home: home, durations: store)
+        await h.initialize()
         h.call(1, "track_processes", ["action": "start", "pid": Int(job.processIdentifier), "durationSeconds": 30, "intervalSeconds": 1])
-        _ = h.response(1)
-        #expect(eventually(10) { store.queuedCount == 1 })
+        _ = await h.response(1)
+        #expect(await eventually(10) { await store.queuedCount == 1 })
         #expect(storedRuns(store).isEmpty)
         h.close()
-        _ = h.finished.wait(timeout: .now() + 30)
-        #expect(storedRuns(store).count == 1 && store.queuedCount == 0)
+        _ = await h.ended(within: 30)
+        #expect(await store.queuedCount == 0 && storedRuns(store).count == 1)
     }
 
     /// DUR-045, DUR-039: queued Runs are written by the shutdown that the Server's SIGTERM, SIGINT and SIGHUP handlers
     /// call while its input is still open, by the end of `cydeck track` (also after its SIGINT handler stopped the
     /// track), and by `cydeck wait process_exit` after `met`. The final report of `cydeck track` carries the label.
-    @Test func recordersDrainOnEveryExit() throws {
+    @Test func recordersDrainOnEveryExit() async throws {
         let home = TestTemp.dir()
-        let store = DurationStore.forHome(home)
-        store.holdsWrites = true
-        defer { store.holdsWrites = false }
+        let store = DurationStore(home: home)
+        await store.with { $0.holdsWrites = true }
+        defer { await store.with { $0.holdsWrites = false } }
 
         let a = try spawn("/bin/sleep", ["1"])
         defer { end(a) }
-        let h = MCPHarness(home: home)
-        h.initialize()
+        let h = MCPHarness(home: home, durations: store)
+        await h.initialize()
         h.call(1, "track_processes", ["action": "start", "pid": Int(a.processIdentifier), "durationSeconds": 30, "intervalSeconds": 1])
-        _ = h.response(1)
-        #expect(eventually(10) { store.queuedCount == 1 })
-        h.server.shutdown()
-        #expect(storedRuns(store).count == 1 && store.queuedCount == 0, "Server signal route")
+        _ = await h.response(1)
+        #expect(await eventually(10) { await store.queuedCount == 1 })
+        await h.server.shutdown()
+        #expect(await store.queuedCount == 0 && storedRuns(store).count == 1, "Server signal route")
         h.close()
-        _ = h.finished.wait(timeout: .now() + 30)
+        _ = await h.ended(within: 30)
 
         let b = try spawn("/bin/sleep", ["1"])
         defer { end(b) }
-        let manager = TrackManager(home: home)
-        let t = try manager.start(TrackOptions(selector: .pid(b.processIdentifier, startToken: nil), durationSeconds: 30, intervalSeconds: 1))
-        #expect(eventually(10) { store.queuedCount == 1 })
-        _ = try? manager.stop(t.trackId)
-        let final = try #require(manager.finalReport(t.trackId, captureWait: 1))
-        #expect(storedRuns(store).count == 2 && store.queuedCount == 0, "cydeck track")
+        let manager = TrackManager(home: home, durations: store)
+        let t = try await manager.start(TrackOptions(selector: .pid(b.processIdentifier, startToken: nil), durationSeconds: 30, intervalSeconds: 1))
+        #expect(await eventually(10) { await store.queuedCount == 1 })
+        _ = try? await manager.stop(t.trackId)
+        let final = try #require(await manager.finalReport(t.trackId, captureWait: 1))
+        #expect(await store.queuedCount == 0 && storedRuns(store).count == 2, "cydeck track")
         #expect(final.baseline?.label == "sleep" && final.baseline?.runs == 2, "DUR-039: \(String(describing: final.baseline))")
 
         let c = try spawn("/bin/sleep", ["1"])
         defer { end(c) }
-        let w = Waiter(condition: .processExit(pid: c.processIdentifier, startToken: nil), timeout: 20, durations: store).runToExit()
+        let w = try await Waiter(condition: .processExit(pid: c.processIdentifier, startToken: nil), timeout: 20, durations: store).runToExit()
         #expect(w.state == "met")
-        #expect(storedRuns(store).count == 3 && store.queuedCount == 0, "cydeck wait process_exit")
+        #expect(await store.queuedCount == 0 && storedRuns(store).count == 3, "cydeck wait process_exit")
     }
 
-    /// DUR-015: Baseline lookups run off the tracker queue. A store lock held elsewhere, or an index rebuild after each
+    /// DUR-015: Baseline lookups run outside the tracker's actor. A store lock held elsewhere, or an index rebuild after each
     /// recorded Run, never delays a tick, also when every tick persists the report.
-    @Test func lookupsNeverDelayTheTrackTick() throws {
+    @Test func lookupsNeverDelayTheTrackTick() async throws {
         let home = TestTemp.dir()
-        let store = DurationStore.forHome(home)
-        try fixture(store, (0..<DurationStore.maxSignatures).flatMap { sig in
+        let store = DurationStore(home: home)
+        try await fixture(store, (0..<DurationStore.maxSignatures).flatMap { sig in
             (0..<DurationStore.maxRunsPerSignature).map { i in pending("/fixtures/job\(sig)", pid: Int32(1000 + sig * 64 + i), token: 1) }
         })
-        let sleeper = try signedCopy("/bin/sleep", to: home.appendingPathComponent("cydeck-tick-\(UUID().uuidString.prefix(6).lowercased())"))
+        let sleeper = try await signedCopy("/bin/sleep", to: home.appendingPathComponent("cydeck-tick-\(UUID().uuidString.prefix(6).lowercased())"))
         let name = (sleeper as NSString).lastPathComponent
-        let manager = TrackManager(home: home)
-        manager.discoveryInterval = 200_000_000
-        manager.persistInterval = 0
-        let ticks = Box<[UInt64]>([])
-        let track = try manager.start(TrackOptions(selector: .name(name, glob: false), durationSeconds: 60, intervalSeconds: 1),
-                                      onTick: { _ in ticks.value.append(Proc.nowNs()) })
+        let manager = TrackManager(home: home, durations: store)
+        await manager.with { $0.discoveryInterval = 200_000_000 }
+        await manager.with { $0.persistInterval = 0 }
+        let ticks = Inbox<UInt64>()
+        let track = try await manager.start(TrackOptions(selector: .name(name, glob: false), durationSeconds: 60, intervalSeconds: 1),
+                                      onTick: { _ in ticks.add(Proc.nowNs()) })
         let job = try Child.sh("for i in 1 2 3 4 5 6 7 8; do '\(sleeper)' 1; done")
         defer { job.kill() }
-        #expect(eventually(20) { store.drain(); return storedRuns(store).contains { $0.startToken != 1 } }, "a recorded Run of the job")
+        #expect(await eventually(20) { await store.drain(); return storedRuns(store).contains { $0.startToken != 1 } }, "a recorded Run of the job")
 
         // Another process holds the exclusive lock, as during its compaction.
         let fd = open(store.lockURL.path, O_RDWR | O_CLOEXEC)
         #expect(fd >= 0 && flock(fd, LOCK_EX) == 0)
-        let blocked = Box(false)
-        DispatchQueue.global().async { _ = manager.status(track.trackId); blocked.value = true }
+        let blocked = Box(true)
+        Task {
+            _ = await manager.status(track.trackId)
+            await blocked.with { $0.value = false }
+        }
         let listStart = Proc.nowNs()
-        _ = manager.list()
-        manager.queue.sync {}
-        #expect(Double(Proc.nowNs() - listStart) / 1e9 < 0.5, "list and the tracker queue stay free while a lookup waits")
-        usleep(2_500_000)
-        #expect(!blocked.value, "the status lookup waited for the shared lock")
+        _ = await manager.list()
+        await manager.with { _ in }
+        #expect(Double(Proc.nowNs() - listStart) / 1e9 < 0.5, "list and the tracker stay free while a lookup waits")
+        try await Task.sleep(for: .seconds(2.5))
+        #expect(await blocked.value, "the status lookup waited for the shared lock")
         flock(fd, LOCK_UN)
         close(fd)
-        #expect(eventually(5) { blocked.value })
-        #expect(eventually(30) { store.drain(); return manager.status(track.trackId)?.baseline?.runs == 8 })
-        _ = try manager.stop(track.trackId)
+        #expect(await eventually(5) { await !blocked.value })
+        #expect(await eventually(30) { await store.drain(); return await manager.status(track.trackId)?.baseline?.runs == 8 })
+        _ = try await manager.stop(track.trackId)
 
-        let times = ticks.value
+        let times = await ticks.all()
         let gaps = zip(times.dropFirst(), times).map { Double($0 - $1) / 1e9 }
         let worst = gaps.max() ?? 0
         print("DUR-015 worst tick gap \(worst) s over \(gaps.count) ticks")
@@ -761,35 +762,36 @@ extension DurationStore {
     }
 
     /// DUR-033: at most 3 Baselines, counted omissions, and the 4,096-byte check with long paths.
-    @Test func findProcessesBaselineBudget() throws {
+    @Test func findProcessesBaselineBudget() async throws {
         let home = TestTemp.dir()
-        let store = DurationStore.forHome(home)
+        let store = DurationStore(home: home)
         let prefix = "cydeck-bl-\(UUID().uuidString.prefix(6).lowercased())"
-        let paths = try (0..<5).map { try signedCopy("/bin/sleep", to: home.appendingPathComponent("\(prefix)-\($0)")) }
+        var paths: [String] = [], longPaths: [String] = []
+        for i in 0..<5 { paths.append(try await signedCopy("/bin/sleep", to: home.appendingPathComponent("\(prefix)-\(i)"))) }
         var deep = home
         while deep.path.utf8.count < 880 { deep.appendPathComponent(String(repeating: "d", count: 100), isDirectory: true) }
-        let longPaths = try (0..<5).map { try signedCopy("/bin/sleep", to: deep.appendingPathComponent("\(prefix)-long-\($0)")) }
+        for i in 0..<5 { longPaths.append(try await signedCopy("/bin/sleep", to: deep.appendingPathComponent("\(prefix)-long-\(i)"))) }
         #expect(longPaths.allSatisfy { $0.utf8.count > 900 && $0.utf8.count < 1024 })
-        try fixture(store, (paths + longPaths).enumerated().map { pending($1, pid: Int32(50 + $0), token: 1) })
+        try await fixture(store, (paths + longPaths).enumerated().map { pending($1, pid: Int32(50 + $0), token: 1) })
         var children: [Process] = []
         defer { children.forEach(end) }
         for path in paths + longPaths { for _ in 0..<3 { children.append(try spawn(path, ["60"])) } }
-        #expect(eventually { children.allSatisfy { Proc.path($0.processIdentifier) != nil } })
-        let h = MCPHarness(home: home)
-        h.initialize()
+        #expect(await eventually { children.allSatisfy { Proc.path($0.processIdentifier) != nil } })
+        let h = MCPHarness(home: home, durations: store)
+        await h.initialize()
         h.call(1, "find_processes", ["name": prefix + "-?", "match": "glob", "limit": 15, "includeBaseline": true])
-        let r = try #require(sc(h.response(1)))
+        let r = try #require(sc(await h.response(1)))
         #expect(((r["processes"] as? [Any])?.count ?? 0) + (r["processesOmitted"] as? Int ?? 0) == 15 && r["matched"] as? Int == 15)
         #expect((r["baselines"] as? [[String: Any]])?.count == 3 && (1...2).contains(r["baselinesOmitted"] as? Int ?? 0))
-        #expect((try #require(h.line(1))).utf8.count <= 4096)
+        #expect((try #require(await h.line(1))).utf8.count <= 4096)
         h.call(2, "find_processes", ["path": deep.path + "/*", "match": "glob", "limit": 15, "includeBaseline": true])
-        let long = try #require(sc(h.response(2)))
+        let long = try #require(sc(await h.response(2)))
         let rows = long["processes"] as? [[String: Any]] ?? []
         let shown = (long["baselines"] as? [Any])?.count ?? 0
-        #expect((try #require(h.line(2))).utf8.count <= 4096)
+        #expect((try #require(await h.line(2))).utf8.count <= 4096)
         #expect(long["matched"] as? Int == 15 && rows.count + (long["processesOmitted"] as? Int ?? 0) == 15 && rows.count < 15)
         #expect(rows.allSatisfy { ($0["baselineIndex"] as? Int).map { $0 < shown } ?? false })
         h.close()
-        _ = h.finished.wait(timeout: .now() + 30)
+        _ = await h.ended(within: 30)
     }
 }

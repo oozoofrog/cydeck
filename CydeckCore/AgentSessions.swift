@@ -44,9 +44,9 @@ public struct AgentSessions: Encodable {
 
     public static func collect(store: ActivityStore, caller: String? = nil, calls: Int = 5,
                                attribute: Bool = true, limit: Int = 10, origin: Bool = false,
-                               sort: OriginMetric = .cpu, filter: OriginFilter = .init()) -> AgentSessions {
+                               sort: OriginMetric = .cpu, filter: OriginFilter = .init()) async -> AgentSessions {
         let sampler = SystemSampler()
-        let snapshot = attribute ? sampler.measure(interval: 1, includeProcesses: true) : nil
+        let snapshot = attribute ? await sampler.measure(interval: 1, includeProcesses: true) : nil
         let presences = store.connectedAgents()
         let sessions = presences.map { p in
             Session(name: p.name, serverStartToken: origin && p.startToken.flatMap(UInt64.init).map { Proc.isAlive(.init(pid: p.pid, start: $0)) } == true ? p.startToken : nil, serverPid: p.pid, client: p.client, connectedAt: p.connectedAt,

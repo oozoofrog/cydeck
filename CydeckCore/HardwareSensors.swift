@@ -335,20 +335,17 @@ final class IOReportEnergySampler {
     }
 }
 
-/// Serializes access to the driver handles. A periodic caller can prepare one
-/// reading just ahead of its next tick. No repeating timer or work after release.
-final class HardwareSampler: @unchecked Sendable {
+/// Owns the driver handles. A periodic caller can prepare one reading just ahead of its next tick.
+final class HardwareSampler {
     struct Reading {
         var sensors: Snapshot.HardwareSensors
         let rates: (read: Double?, write: Double?)
     }
 
-    private let queue = DispatchQueue(label: "cydeck.hardware", qos: .utility, autoreleaseFrequency: .workItem)
     private let smc = AppleSMCReader()
     private let energy = IOReportEnergySampler()
     private var throughput = DiskThroughputSampler()
     private var prepared: (time: Double, reading: Reading)?
-    private var generation = 0
 
     private func collect() -> Reading {
         var sensors = smc?.prepareTemperatures() ?? Snapshot.HardwareSensors()
@@ -356,24 +353,14 @@ final class HardwareSampler: @unchecked Sendable {
         return Reading(sensors: sensors, rates: throughput.sample())
     }
 
-    func sample(cadence: Double?) -> Reading {
-        queue.sync {
-            generation &+= 1
-            let ticket = generation
-            let now = ProcessInfo.processInfo.systemUptime
-            defer { prepared = nil }
-            if let cadence, (0.05...5).contains(cadence) {
-                queue.asyncAfter(deadline: .now() + cadence * 0.9) { [weak self] in
-                    guard let self, generation == ticket else { return }
-                    let reading = collect()
-                    prepared = (ProcessInfo.processInfo.systemUptime, reading)
-                }
-            }
-            var reading: Reading
-            if let prepared, now - prepared.time <= 0.75 { reading = prepared.reading }
-            else { reading = collect() }
-            if let smc { reading.sensors = smc.read(reading.sensors) }
-            return reading
-        }
+    func prepare() { prepared = (ProcessInfo.processInfo.systemUptime, autoreleasepool { collect() }) }
+
+    func sample() -> Reading {
+        defer { prepared = nil }
+        var reading: Reading
+        if let prepared, ProcessInfo.processInfo.systemUptime - prepared.time <= 0.75 { reading = prepared.reading }
+        else { reading = autoreleasepool { collect() } }
+        if let smc { reading.sensors = smc.read(reading.sensors) }
+        return reading
     }
 }

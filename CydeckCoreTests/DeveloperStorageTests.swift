@@ -56,7 +56,7 @@ private let fixedStats: @Sendable (MountEntry) -> VolumeStats? = { m in
 }
 
 @Suite(.serialized) struct DeveloperStorageTests {
-    @Test func volumeListShowsBootDataAndFinderVolumesAndCountsTheRest() throws {
+    @Test func volumeListShowsBootDataAndFinderVolumesAndCountsTheRest() async throws {
         let mounts = [
             MountEntry(path: "/", fromName: "/dev/disk3s1s1", flags: local),
             MountEntry(path: "/dev", fileSystem: "devfs", flags: local | hidden),
@@ -67,7 +67,7 @@ private let fixedStats: @Sendable (MountEntry) -> VolumeStats? = { m in
             MountEntry(path: "/Volumes/Gone", fileSystem: "smbfs", flags: 0),
             MountEntry(path: "/Volumes/Broken", flags: local),
         ]
-        let list = VolumeList.build(mounts: mounts) { $0.path == "/Volumes/Broken" ? nil : fixedStats($0) }
+        let list = await VolumeList.build(mounts: mounts) { $0.path == "/Volumes/Broken" ? nil : fixedStats($0) }
         #expect(list.volumes.map(\.mountPath) == ["/", "/System/Volumes/Data", "/Volumes/Broken", "/Volumes/Gone", "/Volumes/Image", "/Volumes/Share"])
         #expect(list.volumes.count + list.omitted == mounts.count, "STO-008")
         #expect(list.unavailable == ["/Volumes/Broken", "/Volumes/Gone"])
@@ -87,52 +87,108 @@ private let fixedStats: @Sendable (MountEntry) -> VolumeStats? = { m in
         #expect(!keys.contains { $0.lowercased().contains("sum") || $0.lowercased().contains("total") && $0 != "totalBytes" }, "STO-054")
     }
 
-    @Test func volumeListReturnsWithinTheDeadlineWhenOneVolumeBlocks() {
+    @Test func volumeListReturnsWithinTheDeadlineWhenOneVolumeBlocks() async {
         let mounts = [MountEntry(path: "/", flags: local), MountEntry(path: "/Volumes/Stuck", flags: local)]
+        let gate = Gate()
+        defer { gate.open() }
         let start = Date()
-        let list = VolumeList.build(mounts: mounts) { m in
-            if m.path == "/Volumes/Stuck" { Thread.sleep(forTimeInterval: 30) }
+        let list = await VolumeList.build(mounts: mounts) { m in
+            if m.path == "/Volumes/Stuck" { gate.pass() }
             return fixedStats(m)
         }
         #expect(Date().timeIntervalSince(start) < 0.2, "STO-012")
         #expect(list.unavailable == ["/Volumes/Stuck"] && list.volumes[0].availableBytes == 200 * gib)
     }
 
-    @Test func liveVolumeListReadsTheBootVolume() throws {
+    @Test func liveVolumeListReadsTheBootVolume() async throws {
         let table = MountEntry.table()
         #expect(table.contains { $0.path == "/" })
-        let list = VolumeList.build(mounts: table)
+        let list = await VolumeList.build(mounts: table)
         let boot = try #require(list.volumes.first)
         #expect(boot.mountPath == "/" && (boot.totalBytes ?? 0) > 0 && boot.availableBytes != nil)
         #expect(list.volumes.count + list.omitted == table.count)
         if let container = list.volumes.first(where: { $0.mountPath == VolumeList.bootData })?.apfsContainer {
             #expect(container.hasPrefix("disk") && container == boot.apfsContainer, "STO-053: one APFS container")
         }
+        // The next tests read the same paths with fixed values: a slow live read must not refuse them.
+        for mount in table { #expect(await eventually(10) { await !VolumeList.isBlocked(mount.path) }) }
     }
 
-    @Test func aBlockedVolumeKeepsOneThreadAcrossCalls() throws {
+    @Test func aBlockedVolumeKeepsOneReadAcrossCalls() async throws {
         let stuck = "/Volumes/Blocked-\(UUID().uuidString.prefix(8))"
-        final class Probe: @unchecked Sendable { let lock = NSLock(); var calls = 0; let gate = DispatchSemaphore(value: 0) }
-        let probe = Probe()
+        let gate = Gate()
         let mounts = [MountEntry(path: "/", flags: local), MountEntry(path: stuck, flags: local)]
         let stats: @Sendable (MountEntry) -> VolumeStats? = { m in
             guard m.path == stuck else { return fixedStats(m) }
-            probe.lock.lock(); probe.calls += 1; probe.lock.unlock()
-            probe.gate.wait()
+            gate.pass()
             return fixedStats(m)
         }
         for _ in 0..<3 {
-            let list = VolumeList.build(mounts: mounts, stats: stats)
+            let list = await VolumeList.build(mounts: mounts, stats: stats)
             #expect(list.unavailable == [stuck] && list.volumes[0].availableBytes == 200 * gib, "STO-012")
         }
-        probe.lock.lock(); let blocked = probe.calls; probe.lock.unlock()
-        #expect(blocked == 1, "one blocked thread per mount, not one per call")
-        probe.gate.signal()
-        let deadline = Date().addingTimeInterval(5)
-        while VolumeList.probes.isBlocked(stuck), Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
-        probe.gate.signal()
-        let list = VolumeList.build(mounts: mounts, stats: stats)
-        #expect(list.unavailable.isEmpty && probe.calls == 2, "a mount that answers again is read again")
+        #expect(gate.arrivals == 1, "one blocked read per mount, not one per call")
+        gate.open()
+        #expect(await eventually(5) { await !VolumeList.isBlocked(stuck) })
+        gate.open()
+        let list = await VolumeList.build(mounts: mounts, stats: stats)
+        #expect(list.unavailable.isEmpty && gate.arrivals == 2, "a mount that answers again is read again")
+    }
+
+    @Test func blockedVolumesDoNotHideTheBootVolume() async {
+        let gate = Gate(), prefix = "/Volumes/Blocked-\(UUID().uuidString.prefix(8))-"
+        let stuck = (0..<ProbeRegistry.maxBlocked + 1).map { prefix + "\($0)" }
+        let mounts = (["/", VolumeList.bootData] + stuck).map { MountEntry(path: $0, flags: local) }
+        for _ in 0..<2 {
+            let list = await VolumeList.build(mounts: mounts) { m in
+                if m.path.hasPrefix(prefix) { gate.pass() }
+                return fixedStats(m)
+            }
+            #expect(list.unavailable == stuck.sorted() && list.volumes.prefix(2).allSatisfy { $0.availableBytes != nil })
+        }
+        for _ in 0..<gate.arrivals { gate.open() }
+        for path in stuck { #expect(await eventually(5) { await !VolumeList.isBlocked(path) }) }
+    }
+
+    @Test func blockedReadsLeaveThreadsFree() async throws {
+        let registry = ProbeRegistry(), gate = Gate(), mounts = ProbeRegistry.maxBlocked * 4
+        let start = ContinuousClock.now
+        let values = await withTaskGroup(of: Int?.self) { group in
+            for i in 0..<mounts { group.addTask { await registry.value("mount-\(i)", within: 0.1) { gate.pass(); return i } } }
+            return await group.reduce(into: [Int?]()) { $0.append($1) }
+        }
+        #expect(values.count == mounts && values.allSatisfy { $0 == nil })
+        #expect(ContinuousClock.now - start < .seconds(3))
+        let blocked = gate.arrivals
+        #expect((1...ProbeRegistry.maxBlocked).contains(blocked))
+        for _ in 0..<blocked { gate.open() }
+        #expect(await eventually(5) { await registry.value("again", within: 1) { 7 } == 7 }, "ended reads free their threads")
+    }
+
+    /// The wait for a free thread counts towards the deadline, and a read that missed it there never starts.
+    @Test func waitingForAThreadCountsTowardsTheDeadline() async throws {
+        let registry = ProbeRegistry(), start = ContinuousClock.now
+        await withTaskGroup(of: Void.self) { group in
+            for i in 0..<ProbeRegistry.maxBlocked * 3 {
+                group.addTask { _ = await registry.value("mount-\(i)", within: 0.2) { usleep(150_000); return i } }
+            }
+        }
+        #expect(ContinuousClock.now - start < .milliseconds(400))
+        let cancelled = Task { () -> Int? in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await registry.value("cancelled", within: 5) { 1 }
+        }
+        _ = await cancelled.value
+        #expect(await eventually(5) { await registry.value("next", within: 1) { 2 } == 2 }, "the late reads free their threads")
+    }
+
+    @Test func moreReadsThanThreadsAllAnswer() async throws {
+        let registry = ProbeRegistry()
+        let values = await withTaskGroup(of: Int?.self) { group in
+            for i in 0..<64 { group.addTask { await registry.value("mount-\(i)", within: 5) { i } } }
+            return await group.reduce(into: Set<Int>()) { if let value = $1 { $0.insert(value) } }
+        }
+        #expect(values == Set(0..<64))
     }
 
     @Test func trimmingKeepsTheBootDataVolume() {
@@ -166,35 +222,35 @@ private let fixedStats: @Sendable (MountEntry) -> VolumeStats? = { m in
         #expect(filtered.windowSeconds == 1800 && filtered.diskSamples == 61, "STO-048: points without diskReadAt are ignored")
     }
 
-    @Test func toolReportsStorageVolumesAndDrainInOneCall() throws {
+    @Test func toolReportsStorageVolumesAndDrainInOneCall() async throws {
         let home = TestTemp.dir()
         let now = wholeSecond()
         try writeHistory(home, drainFixture(end: now, span: 1800, drop: Int64(6 * gib)))
         try StorageFiles.write(report(at: now.addingTimeInterval(-120)), StorageFiles.report, home: home)
         let h = MCPHarness(home: home)
-        h.initialize()
+        await h.initialize()
         h.call(1, "get_developer_storage")
-        let s = try #require(structured(h.response(1)), "STO-030")
+        let s = try #require(structured(await h.response(1)), "STO-030")
         #expect(s["volumes"] is [Any] && s["storage"] is Object && s["drain"] is Object)
         let storage = try #require(s["storage"] as? Object)
         #expect(storage["scope"] as? String == "current_user" && storage["sizeKind"] as? String == "allocated_blocks" && storage["schemaVersion"] as? Int == 1)
         #expect((s["ageSeconds"] as? Int).map { (120...130).contains($0) } == true)
         #expect(s["appRunning"] as? Bool == true && s["startCommand"] == nil)
-        let line = try #require(h.line(1))
+        let line = try #require(await h.line(1))
         #expect(line.utf8.count <= 9216)
         h.call(2, "get_developer_storage", ["x": 1])
-        #expect((h.response(2)?["result"] as? Object)?["isError"] as? Bool == true)
+        #expect((await h.response(2)?["result"] as? Object)?["isError"] as? Bool == true)
         h.close()
-        _ = h.finished.wait(timeout: .now() + 5)
+        _ = await h.ended(within: 5)
     }
 
-    @Test func toolGivesNullStorageWithAReasonAndTheStartCommand() throws {
+    @Test func toolGivesNullStorageWithAReasonAndTheStartCommand() async throws {
         let home = TestTemp.dir()
         let now = wholeSecond()
         let h = MCPHarness(home: home)
-        h.initialize()
+        await h.initialize()
         h.call(1, "get_developer_storage")
-        let missing = try #require(structured(h.response(1)))
+        let missing = try #require(structured(await h.response(1)))
         #expect(missing.keys.contains("storage") && missing["storage"] is NSNull && missing["storageReason"] as? String == "no_report", "STO-032")
         #expect(missing["appRunning"] as? Bool == false, "STO-033")
         #expect((missing["startCommand"] as? String)?.contains("open -b " + CydeckPaths.appBundleIdentifier) == true)
@@ -205,35 +261,35 @@ private let fixedStats: @Sendable (MountEntry) -> VolumeStats? = { m in
         try FileManager.default.createDirectory(at: StorageFiles.directory(home), withIntermediateDirectories: true)
         try JSONSerialization.data(withJSONObject: future).write(to: StorageFiles.directory(home).appendingPathComponent(StorageFiles.report))
         h.call(2, "get_developer_storage")
-        let unsupported = try #require(structured(h.response(2)))
+        let unsupported = try #require(structured(await h.response(2)))
         #expect(unsupported["storage"] is NSNull && unsupported["storageReason"] as? String == "unsupported_schema", "STO-052")
         try Data("{not json".utf8).write(to: StorageFiles.directory(home).appendingPathComponent(StorageFiles.report))
         h.call(3, "get_developer_storage")
-        #expect(structured(h.response(3))?["storageReason"] as? String == "unreadable")
+        #expect(structured(await h.response(3))?["storageReason"] as? String == "unreadable")
         h.close()
-        _ = h.finished.wait(timeout: .now() + 5)
+        _ = await h.ended(within: 5)
     }
 
-    @Test func ageAndPersistedHistoryUseTheCallTime() throws {
+    @Test func ageAndPersistedHistoryUseTheCallTime() async throws {
         let home = TestTemp.dir()
         let now = wholeSecond()
         try StorageFiles.write(report(at: now.addingTimeInterval(-120)), StorageFiles.report, home: home)
         try writeHistory(home, drainFixture(end: now.addingTimeInterval(-600), span: 1200, drop: Int64(gib)))
         let mounts = [MountEntry(path: "/", flags: local)]
-        let stopped = DeveloperStorage.collect(home: home, now: now, mounts: mounts, stats: fixedStats)
+        let stopped = await DeveloperStorage.collect(home: home, now: now, mounts: mounts, stats: fixedStats)
         #expect(stopped.ageSeconds == 120, "STO-031")
         #expect(!stopped.appRunning && stopped.drain.drainBytesPerHour != nil && stopped.drain.windowSeconds == 1200, "STO-048")
         try writeHistory(home, drainFixture(end: now.addingTimeInterval(-61 * 60), span: 1200, drop: Int64(gib)))
-        let old = DeveloperStorage.collect(home: home, now: now, mounts: mounts, stats: fixedStats)
+        let old = await DeveloperStorage.collect(home: home, now: now, mounts: mounts, stats: fixedStats)
         #expect(old.drain.drainBytesPerHour == nil && old.drain.reason != nil)
     }
 
-    @Test func fullResultFitsTheResponseBudgetWithOmittedCounts() throws {
+    @Test func fullResultFitsTheResponseBudgetWithOmittedCounts() async throws {
         let home = TestTemp.dir()
         let now = wholeSecond()
         let mounts = [MountEntry(path: "/", flags: local), MountEntry(path: "/System/Volumes/Data", flags: local | hidden)]
             + (0..<30).map { MountEntry(path: "/Volumes/External Volume Number \($0) With A Long Name", flags: local) }
-        var full = DeveloperStorage.collect(home: home, now: now, mounts: mounts, stats: fixedStats)
+        var full = await DeveloperStorage.collect(home: home, now: now, mounts: mounts, stats: fixedStats)
         full.storage = report(at: now, directories: 14, longPaths: true)
         full.storageReason = nil
         let server = MCPServer(history: HistoryStore(directory: home), activity: ActivityStore(directory: home),
@@ -252,10 +308,10 @@ private let fixedStats: @Sendable (MountEntry) -> VolumeStats? = { m in
         #expect(MCPServer.encodeLine(response).count <= 9216)
     }
 
-    @Test func historyPointsCarryTheDiskReadTimeOutsideStatsHistory() throws {
+    @Test func historyPointsCarryTheDiskReadTimeOutsideStatsHistory() async throws {
         let sampler = SystemSampler(slowMetricsInterval: 0.3)
         let a = HistoryPoint(snapshot: sampler.sample()), b = HistoryPoint(snapshot: sampler.sample())
-        Thread.sleep(forTimeInterval: 0.4)
+        try await Task.sleep(for: .seconds(0.4))
         let c = HistoryPoint(snapshot: sampler.sample())
         #expect(a.diskAvailableBytes != nil && a.diskReadAt != nil, "STO-047")
         #expect(a.diskReadAt == b.diskReadAt && c.diskReadAt != a.diskReadAt)
@@ -265,17 +321,17 @@ private let fixedStats: @Sendable (MountEntry) -> VolumeStats? = { m in
         let home = TestTemp.dir()
         try writeHistory(home, drainFixture(end: wholeSecond(), span: 300, drop: Int64(gib)))
         let h = MCPHarness(home: home)
-        h.initialize()
+        await h.initialize()
         h.call(1, "get_stats_history", ["minutes": 10, "maxPoints": 60])
-        _ = h.response(1)
+        _ = await h.response(1)
         h.call(2, "get_stats_history", ["minutes": 10])
-        _ = h.response(2)
+        _ = await h.response(2)
         for id in [1, 2] {
-            let line = try #require(h.line(id))
+            let line = try #require(await h.line(id))
             #expect(line.contains("diskAvailableBytes") && !line.contains("diskReadAt"), "STO-049")
         }
         h.close()
-        _ = h.finished.wait(timeout: .now() + 5)
+        _ = await h.ended(within: 5)
     }
 
     @Test func storageFilesArePrivateAndVersioned() throws {

@@ -94,7 +94,7 @@ final class StudioSamples {
                     guard !Task.isCancelled else { return }
                     receive(frame.screen, frame.points)
                 }
-                do { try await Task.sleep(for: .seconds(AppModel.refreshInterval)) }
+                do { try await source.pause() }
                 catch { return }
             }
         }
@@ -243,6 +243,16 @@ private struct StudioLiveSource {
         let cutoff = Date().addingTimeInterval(-3600)
         let recent: [HistoryPoint] = Self.readTail("history.jsonl", limit: HistoryStore.capacity)
         frame.points = recent.filter { $0.t >= cutoff }
+    }
+
+    /// Waits for the next pass and reads the sensors shortly before it.
+    func pause() async throws {
+        let next = Proc.nowNs() + UInt64(AppModel.refreshInterval * 1e9)
+        if let delay = sampler.preparationDelay {
+            try await Task.sleep(for: .seconds(delay))
+            sampler.prepare()
+        }
+        try await sleep(untilNs: next)
     }
 
     mutating func next() -> StudioFrame {

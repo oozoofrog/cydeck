@@ -9,59 +9,59 @@ import Testing
 private func tempDir() -> URL { TestTemp.dir() }
 
 /// Copies a system binary under `name` in `dir` (ad-hoc signed so it runs).
-private func copyBinary(_ source: String, to dir: URL, name: String) throws -> URL {
+private func copyBinary(_ source: String, to dir: URL, name: String) async throws -> URL {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let url = dir.appendingPathComponent(name)
     try FileManager.default.copyItem(at: URL(fileURLWithPath: source), to: url)
-    let r = try Subprocess.run("/usr/bin/codesign", ["--force", "--sign", "-", url.path], timeout: 120)
+    let r = try await Subprocess.run("/usr/bin/codesign", ["--force", "--sign", "-", url.path], timeout: 120)
     #expect(r.succeeded, "codesign: \(r.stderr)")
     return URL(fileURLWithPath: ProcessSelector.realPath(url.path) ?? url.path)
 }
 
-private func manager(_ home: URL = tempDir()) -> TrackManager {
+private func manager(_ home: URL = tempDir()) async -> TrackManager {
     let m = TrackManager(home: home)
-    m.discoveryInterval = 300_000_000
+    await m.with { $0.discoveryInterval = 300_000_000 }
     return m
 }
 
 @Suite(.serialized) struct WaitRegressionTests {
     /// Review MEDIUM 5: a wrong startToken, a name matching nothing, an exited pid and a finished track
     /// all reported cpu_idle as met.
-    @Test func cpuIdleNeedsALiveMatchingInstance() throws {
+    @Test func cpuIdleNeedsALiveMatchingInstance() async throws {
         let child = try Child("/bin/sleep", ["60"])
         defer { child.kill() }
-        let wrong = Waiter(condition: .cpuIdle(.selector(.pid(child.pid, startToken: "12345")), belowPercent: 50), timeout: 5).run()
+        let wrong = try await Waiter(condition: .cpuIdle(.selector(.pid(child.pid, startToken: "12345")), belowPercent: 50), timeout: 5).run()
         #expect(wrong.state == "unavailable")
         #expect(wrong.reason?.contains("reused") == true)
 
-        let nobody = Waiter(condition: .cpuIdle(.selector(.name("no-such-\(UUID().uuidString.prefix(8))", glob: false)), belowPercent: 50),
+        let nobody = try await Waiter(condition: .cpuIdle(.selector(.name("no-such-\(UUID().uuidString.prefix(8))", glob: false)), belowPercent: 50),
                             timeout: 3).run()
         #expect(nobody.state == "unavailable", "no match is never idle: \(nobody.state)")
 
         // A busy process that is killed mid-wait: the wait ends unavailable, not met.
         let busy = try Child.sh("while :; do :; done")
         defer { busy.kill() }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { busy.kill() }
-        let gone = Waiter(condition: .cpuIdle(.selector(.pid(busy.pid, startToken: nil)), belowPercent: 0.001), timeout: 55).run()
+        Task { try? await Task.sleep(for: .seconds(2)); busy.kill() }
+        let gone = try await Waiter(condition: .cpuIdle(.selector(.pid(busy.pid, startToken: nil)), belowPercent: 0.001), timeout: 55).run()
         #expect(gone.state == "unavailable", "\(gone.state) \(gone.reason ?? "")")
         #expect(gone.reason?.contains("exited") == true)
 
         // A track that already finished is not a running track.
-        let m = manager()
-        let t = try m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 60))
-        _ = try m.stop(t.trackId)
-        let ended = Waiter(condition: .cpuIdle(.track(t.trackId), belowPercent: 50), timeout: 3, tracks: m).run()
+        let m = await manager()
+        let t = try await m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 60))
+        _ = try await m.stop(t.trackId)
+        let ended = try await Waiter(condition: .cpuIdle(.track(t.trackId), belowPercent: 50), timeout: 3, tracks: m).run()
         #expect(ended.state == "unavailable")
     }
 
     /// Review MEDIUM 6: a 2.2 s timeout returned after ~3.1 s (it waited for the next 1 s tick).
     /// Re-review L2: the sampling period is set far past the timeout, so only the deadline timer can end
     /// the wait in time (without it this takes 30 s and fails).
-    @Test func timeoutDoesNotWaitForTheNextTick() {
+    @Test func timeoutDoesNotWaitForTheNextTick() async throws {
         let begin = Proc.nowNs()
         let waiter = Waiter(condition: .cpuIdle(.system, belowPercent: 0), timeout: 2.2)
         waiter.tickPeriod = 30
-        let r = waiter.run()
+        let r = try await waiter.run()
         let wall = Double(Proc.nowNs() - begin) / 1e9
         #expect(r.state == "timed_out")
         #expect(r.elapsedSeconds <= 2.2)
@@ -71,16 +71,14 @@ private func manager(_ home: URL = tempDir()) -> TrackManager {
     }
 
     /// Review MEDIUM 6: a 70 s track with a 60 s interval ran to ~120 s. Scaled: 12 s with a 10 s interval.
-    @Test func trackEndsAtItsDurationNotTheNextTick() throws {
+    @Test func trackEndsAtItsDurationNotTheNextTick() async throws {
         let child = try Child("/bin/sleep", ["120"])
         defer { child.kill() }
-        let m = manager()
-        let done = DispatchSemaphore(value: 0)
-        var final: TrackReport?
-        _ = try m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 12, intervalSeconds: 10),
-                        onFinish: { final = $0; done.signal() })
-        #expect(done.wait(timeout: .now() + 120) == .success)
-        let r = try #require(final)
+        let m = await manager()
+        let done = Inbox<TrackReport>()
+        _ = try await m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 12, intervalSeconds: 10),
+                        onFinish: { done.add($0) })
+        let r = try #require(await done.first(within: 120))
         #expect(r.endReason == "duration_elapsed")
         let ran = try #require(r.endedAt).timeIntervalSince(r.startedAt)
         // The next tick would have been at 20 s.
@@ -90,18 +88,18 @@ private func manager(_ home: URL = tempDir()) -> TrackManager {
 
 @Suite(.serialized) struct TrackRegressionTests {
     /// Review MEDIUM 7: exec to another path with the same short name kept the old cached path.
-    @Test func execToSameNameElsewhereRefreshesThePath() throws {
+    @Test func execToSameNameElsewhereRefreshesThePath() async throws {
         let root = tempDir()
         let name = "cydeck-x\(UUID().uuidString.prefix(4).lowercased())"
-        let a = try copyBinary("/bin/bash", to: root.appendingPathComponent("a"), name: name)
-        let b = try copyBinary("/bin/sleep", to: root.appendingPathComponent("b"), name: name)
+        let a = try await copyBinary("/bin/bash", to: root.appendingPathComponent("a"), name: name)
+        let b = try await copyBinary("/bin/sleep", to: root.appendingPathComponent("b"), name: name)
         let marker = root.appendingPathComponent("go")
         let child = try Child(a.path, ["-c", "while [ ! -e '\(marker.path)' ]; do /bin/sleep 0.1; done; exec '\(b.path)' 60"])
         defer { child.kill() }
         let directory = ProcessDirectory()
-        #expect(eventually { directory.scan()?.first { $0.pid == child.pid }?.path == a.path })
+        #expect(await eventually { directory.scan()?.first { $0.pid == child.pid }?.path == a.path })
         try "".write(to: marker, atomically: true, encoding: .utf8)
-        #expect(eventually { Proc.path(child.pid) == b.path })
+        #expect(await eventually { Proc.path(child.pid) == b.path })
         // Same pid, start time and short name: only the path changed.
         let selector = ProcessSelector.path(b.path, glob: false)
         let row = directory.scan(refreshPath: selector.pathRefreshFilter)?.first { $0.pid == child.pid }
@@ -111,17 +109,17 @@ private func manager(_ home: URL = tempDir()) -> TrackManager {
     }
 
     /// Review MEDIUM 8: descendants of a path-matched process got absolute paths in the report and on disk.
-    @Test func onlySelectorMatchesCarryPaths() throws {
+    @Test func onlySelectorMatchesCarryPaths() async throws {
         let root = tempDir()
         let name = "cydeck-p\(UUID().uuidString.prefix(4).lowercased())"
-        let parent = try copyBinary("/bin/bash", to: root, name: name)
+        let parent = try await copyBinary("/bin/bash", to: root, name: name)
         let child = try Child(parent.path, ["-c", "while :; do /bin/sleep 0.5; done"])
         defer { child.kill() }
         let home = tempDir()
-        let m = manager(home)
-        let t = try m.start(TrackOptions(selector: .path(parent.path, glob: false), includeChildren: true, durationSeconds: 120, intervalSeconds: 1))
-        #expect(eventually(60) { (m.status(t.trackId)?.aggregate.membersSeen ?? 0) >= 3 })
-        let r = try m.stop(t.trackId)
+        let m = await manager(home)
+        let t = try await m.start(TrackOptions(selector: .path(parent.path, glob: false), includeChildren: true, durationSeconds: 120, intervalSeconds: 1))
+        #expect(await eventually(60) { (await m.status(t.trackId)?.aggregate.membersSeen ?? 0) >= 3 })
+        let r = try await m.stop(t.trackId)
         for member in r.members {
             #expect(member.path == (member.name == name ? parent.path : nil), "\(member.name) has \(member.path ?? "no path")")
         }
@@ -135,16 +133,16 @@ private func manager(_ home: URL = tempDir()) -> TrackManager {
 
     /// Review MEDIUM 9: phantom roots past the member limit, totals shrinking on eviction, and every new
     /// instance counted as a restart while the original still ran.
-    @Test func memberLimitCountsAndRestartSemantics() throws {
+    @Test func memberLimitCountsAndRestartSemantics() async throws {
         let dir = tempDir()
-        let sleeper = try uniqueSleeper(in: dir)
+        let sleeper = try await uniqueSleeper(in: dir)
         let name = sleeper.lastPathComponent
-        let m = manager()
-        m.maxMembers = 2
+        let m = await manager()
+        await m.with { $0.maxMembers = 2 }
         let a = try Child(sleeper.path, ["120"]), b = try Child(sleeper.path, ["120"]), c = try Child(sleeper.path, ["120"])
         defer { [a, b, c].forEach { $0.kill() } }
-        #expect(eventually { [a, b, c].allSatisfy { Proc.name($0.pid) == name } })
-        let t = try m.start(TrackOptions(selector: .name(name, glob: false), durationSeconds: 600, intervalSeconds: 1))
+        #expect(await eventually { [a, b, c].allSatisfy { Proc.name($0.pid) == name } })
+        let t = try await m.start(TrackOptions(selector: .name(name, glob: false), durationSeconds: 600, intervalSeconds: 1))
         #expect(t.aggregate.membersSeen == 3)
         #expect(t.membersDropped == 1)
         #expect(t.instances.count == 2, "the refused instance is not recorded as an instance")
@@ -154,21 +152,21 @@ private func manager(_ home: URL = tempDir()) -> TrackManager {
         let measured = Set(t.instances.map(\.pid))
         let victim = try #require([a, b, c].first { measured.contains($0.pid) })
         victim.kill()
-        #expect(eventually(60) { (m.status(t.trackId)?.aggregate.liveMembers ?? 2) == 1 })
+        #expect(await eventually(60) { (await m.status(t.trackId)?.aggregate.liveMembers ?? 2) == 1 })
         let d = try Child(sleeper.path, ["120"])
         defer { d.kill() }
-        #expect(eventually(60) { (m.status(t.trackId)?.additionalInstances ?? 0) >= 1 })
-        var r = try #require(m.status(t.trackId))
+        #expect(await eventually(60) { (await m.status(t.trackId)?.additionalInstances ?? 0) >= 1 })
+        var r = try #require(await m.status(t.trackId))
         #expect(r.restartCount == 0)
         #expect(r.aggregate.membersSeen >= 4, "evicting an exited member doesn't lower the total")
 
         // All gone, then a new one: that's a restart.
         [b, c, d].forEach { $0.kill() }
-        #expect(eventually(60) { (m.status(t.trackId)?.aggregate.liveMembers ?? -1) == 0 })
+        #expect(await eventually(60) { (await m.status(t.trackId)?.aggregate.liveMembers ?? -1) == 0 })
         let e = try Child(sleeper.path, ["120"])
         defer { e.kill() }
-        #expect(eventually(60) { (m.status(t.trackId)?.restartCount ?? 0) == 1 })
-        r = try m.stop(t.trackId)
+        #expect(await eventually(60) { (await m.status(t.trackId)?.restartCount ?? 0) == 1 })
+        r = try await m.stop(t.trackId)
         #expect(r.aggregate.membersSeen >= 5)
         #expect((r.aggregate.largestProcessLifetimePeakBytes ?? 0) > 0, "the peak survives evictions")
     }
@@ -179,7 +177,6 @@ private func manager(_ home: URL = tempDir()) -> TrackManager {
         defer { child.kill() }
         let u = try #require(Proc.usage(child.pid))
         let watcher = try #require(ProcWatcher { _ in })
-        defer { watcher.stop() }
         #expect(!watcher.watch(Proc.Key(pid: child.pid, start: u.start &+ 1), forks: false), "another instance with this pid")
         #expect(watcher.watch(Proc.Key(pid: child.pid, start: u.start), forks: false))
         #expect(watcher.count == 1)
@@ -187,7 +184,7 @@ private func manager(_ home: URL = tempDir()) -> TrackManager {
 
     /// Review MEDIUM 12: a stop left an in-flight `sample` (and what it started) running and the saved
     /// summary pointing at a capture that never finished.
-    @Test func stopReapsSampleCapturesAndFinalizesTheReport() throws {
+    @Test func stopReapsSampleCapturesAndFinalizesTheReport() async throws {
         let dir = tempDir()
         let pids = dir.appendingPathComponent("pids")
         // A stand-in for /usr/bin/sample that hangs and leaves a grandchild holding its output.
@@ -197,18 +194,18 @@ private func manager(_ home: URL = tempDir()) -> TrackManager {
         let busy = try Child.sh("while :; do :; done")
         defer { busy.kill() }
         let home = tempDir()
-        let m = manager(home)
-        m.sampleExecutable = tool.path
-        let t = try m.start(TrackOptions(selector: .pid(busy.pid, startToken: nil), durationSeconds: 600, intervalSeconds: 1,
+        let m = await manager(home)
+        await m.with { $0.sampleExecutable = tool.path }
+        let t = try await m.start(TrackOptions(selector: .pid(busy.pid, startToken: nil), durationSeconds: 600, intervalSeconds: 1,
                                          spikeCpuPercent: 10, sampleOnSpike: true))
-        #expect(eventually(240) { FileManager.default.fileExists(atPath: pids.path) })
+        #expect(await eventually(240) { FileManager.default.fileExists(atPath: pids.path) })
         let ids = ((try? String(contentsOf: pids, encoding: .utf8)) ?? "").split(separator: " ")
             .compactMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
         #expect(ids.count == 2)
         let begin = Proc.nowNs()
-        m.stopAll(reason: "test")
+        await m.stopAll(reason: "test")
         #expect(Double(Proc.nowNs() - begin) / 1e9 < 30)
-        for pid in ids { #expect(eventually(30) { !Proc.exists(pid) || Proc.usage(pid) == nil }, "pid \(pid) still running") }
+        for pid in ids { #expect(await eventually(30) { !Proc.exists(pid) || Proc.usage(pid) == nil }, "pid \(pid) still running") }
         let saved = try #require(TrackManager.load(t.trackId, home: home))
         let spike = try #require(saved.spikes.first)
         #expect(spike.sampleError?.contains("cancelled") == true, "\(spike)")
@@ -217,26 +214,26 @@ private func manager(_ home: URL = tempDir()) -> TrackManager {
 
     /// Review MEDIUM 13: finished tracks stayed in memory forever; pruning could delete a running track's
     /// summary; sample files had no limit.
-    @Test func retentionIsBounded() throws {
+    @Test func retentionIsBounded() async throws {
         let home = tempDir()
         let child = try Child("/bin/sleep", ["120"])
         defer { child.kill() }
         let m = TrackManager(home: home)
         var ids: [String] = []
         for _ in 0..<(TrackManager.maxFinishedInMemory + 4) {
-            let t = try m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 60))
-            _ = try m.stop(t.trackId)
+            let t = try await m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 60))
+            _ = try await m.stop(t.trackId)
             ids.append(t.trackId)
         }
-        #expect(m.heldCount <= TrackManager.maxFinishedInMemory)
-        #expect(m.status(ids[0])?.state == "stopped", "evicted tracks are read back from disk")
+        #expect(await m.heldCount <= TrackManager.maxFinishedInMemory)
+        #expect(await m.status(ids[0])?.state == "stopped", "evicted tracks are read back from disk")
 
         // The oldest saved summary belongs to a running track of a live session: pruning keeps it.
-        let running = try m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 600))
+        let running = try await m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 600))
         let url = home.appendingPathComponent("tracks/\(running.trackId).json")
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000)], ofItemAtPath: url.path)
         // An evicted track is no longer this session's to stop: an explicit error, not a silent status.
-        #expect(throws: TrackError.self) { _ = try m.stop(ids[0]) }
+        await #expect(throws: TrackError.self) { _ = try await m.stop(ids[0]) }
         let template = try #require(TrackManager.load(ids[1], home: home))
         for i in 0..<(TrackManager.maxStoredReports + 5) {
             var copy = template
@@ -245,7 +242,7 @@ private func manager(_ home: URL = tempDir()) -> TrackManager {
         }
         #expect(FileManager.default.fileExists(atPath: url.path), "a running track's summary is never pruned")
         #expect(TrackManager.storedIDs(home: home).count <= TrackManager.maxStoredReports + 1)
-        m.stopAll(reason: "test")
+        await m.stopAll(reason: "test")
 
         let samples = tempDir()
         for i in 0..<(SampleCapture.maxFiles + 5) {
@@ -262,12 +259,12 @@ private func manager(_ home: URL = tempDir()) -> TrackManager {
     }
 
     /// Review MEDIUM 11: the ladder now also shortens long strings and frames and counts omitted threads.
-    @Test func fittingPreservesIdentityAndTotals() throws {
+    @Test func fittingPreservesIdentityAndTotals() async throws {
         let child = try Child("/bin/sleep", ["30"])
         defer { child.kill() }
-        let m = manager()
-        let t = try m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 60))
-        var r = try m.stop(t.trackId)
+        let m = await manager()
+        let t = try await m.start(TrackOptions(selector: .pid(child.pid, startToken: nil), durationSeconds: 60))
+        var r = try await m.stop(t.trackId)
         r.members[0].path = "/" + String(repeating: "x", count: 3000)
         r.spikes = [.init(t: Date(), pid: 1, name: "n", cpuPercent: 1,
                           threads: (0..<5).map { Proc.ThreadSample(name: "t\($0)", cpuPercent: 1, userSeconds: 0, systemSeconds: 0) },
@@ -284,46 +281,95 @@ private func manager(_ home: URL = tempDir()) -> TrackManager {
 
 @Suite struct SubprocessRegressionTests {
     /// Review MEDIUM 12: readers stayed blocked when a grandchild kept the pipe open.
-    @Test func grandchildHoldingThePipeDoesNotBlock() throws {
+    @Test func grandchildHoldingThePipeDoesNotBlock() async throws {
         let begin = Proc.nowNs()
-        let r = try Subprocess.run("/bin/sh", ["-c", "/bin/sleep 30 & echo started"], timeout: 60)
+        let r = try await Subprocess.run("/bin/sh", ["-c", "/bin/sleep 30 & echo started"], timeout: 60)
         let took = Double(Proc.nowNs() - begin) / 1e9
         #expect(r.status == 0 && r.stdout.contains("started"))
         #expect(took < 20, "returned after \(took) s")
     }
 
-    @Test func cancelEndsTheWholeProcessGroup() throws {
+    @Test func aCancelledCallerNeverGetsASuccess() async throws {
+        for _ in 0..<20 {
+            let r = try await Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return try await Subprocess.run("/usr/bin/true", [], timeout: 10)
+            }.value
+            #expect(r.cancelled && !r.succeeded)
+        }
+    }
+
+    /// The leader exits at once and leaves a member of its group behind, while the cancellation arrives.
+    @Test func aCancelledCallerLeavesNoGroupMember() async throws {
+        let dir = tempDir()
+        var left: [Int32] = []
+        var round = 0
+        // Few cancellations meet the short time in which the leader ends: go on until one does.
+        while round < 60 || (left.isEmpty && round < 1_000) {
+            defer { round += 1 }
+            let file = dir.appendingPathComponent("pid-\(round)")
+            let run = Task { try await Subprocess.run("/bin/sh", ["-c", "/bin/sleep 300 >/dev/null 2>&1 & echo $! > '\(file.path)'"], timeout: 10) }
+            // The leader ends right after it creates the file: cancel from then on, a little later each time.
+            let limit = Proc.nowNs() + 5_000_000_000
+            while access(file.path, F_OK) != 0, Proc.nowNs() < limit { await Task.yield() }
+            try await Task.sleep(for: .microseconds(round % 60 * 20))
+            run.cancel()
+            let r = try await run.value
+            guard let pid = (try? String(contentsOf: file, encoding: .utf8)).flatMap({ Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }) else { continue }
+            if r.cancelled { left.append(pid) } else { kill(pid, SIGKILL) }
+        }
+        #expect(!left.isEmpty, "no cancellation met a running group")
+        #expect(await eventually(5) { left.allSatisfy { kill($0, 0) != 0 } })
+    }
+
+    @Test func eventsReceivedBeforeUnwatchStillCount() async throws {
+        let (batches, sink) = AsyncStream<[Darwin.kevent]>.makeStream()
+        let watcher = try #require(ProcWatcher { sink.yield($0) })
+        let child = try Child("/bin/sleep", ["60"])
+        let key = Proc.Key(pid: child.pid, start: try #require(Proc.usage(child.pid)).start)
+        #expect(watcher.watch(key, forks: true))
+        child.kill()
+        var iterator = batches.makeAsyncIterator()
+        let batch = try #require(await iterator.next())
+        watcher.unwatch(key)
+        #expect(watcher.count == 0)
+        let events = watcher.decode(batch)
+        #expect(events.contains { $0.key == key && $0.flags & UInt32(NOTE_EXIT) != 0 })
+    }
+
+    @Test func cancelEndsTheWholeProcessGroup() async throws {
         let dir = tempDir()
         let pids = dir.appendingPathComponent("pids")
-        let token = CancelToken()
-        DispatchQueue.global().asyncAfter(deadline: .now() + 1) { token.cancel() }
-        let r = try Subprocess.run("/bin/sh", ["-c", "/bin/sleep 300 & echo $! > '\(pids.path)'; wait"], timeout: 120, cancel: token)
+        let run = Task { try await Subprocess.run("/bin/sh", ["-c", "/bin/sleep 300 & echo $! > '\(pids.path)'; wait"], timeout: 120) }
+        try await Task.sleep(for: .seconds(1))
+        run.cancel()
+        let r = try await run.value
         #expect(r.cancelled)
         #expect(!r.succeeded)
         let grandchild = Int32(((try? String(contentsOf: pids, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
         #expect(grandchild > 0)
-        #expect(eventually(30) { !Proc.exists(grandchild) || Proc.usage(grandchild) == nil })
+        #expect(await eventually(30) { !Proc.exists(grandchild) || Proc.usage(grandchild) == nil })
     }
 
-    @Test func timeoutKillsAndReportsIt() throws {
-        let r = try Subprocess.run("/bin/sleep", ["60"], timeout: 1)
+    @Test func timeoutKillsAndReportsIt() async throws {
+        let r = try await Subprocess.run("/bin/sleep", ["60"], timeout: 1)
         #expect(r.timedOut && !r.succeeded)
     }
 }
 
 @Suite struct MetricsRegressionTests {
-    private func snapshot(unavailable: [String]?) -> Snapshot {
-        var s = SystemSampler().measure(interval: 0.1)
+    private func snapshot(unavailable: [String]?) async -> Snapshot {
+        var s = await SystemSampler().measure(interval: 0.1)
         s.unavailable = unavailable
         return s
     }
 
     /// Review MEDIUM 15: unavailable readings were stored and summarized as zeros.
-    @Test func unavailableMetricsAreNotZeros() throws {
-        let bad = HistoryPoint(snapshot: snapshot(unavailable: ["cpu", "memory", "network", "memoryPressure", "disk"]))
+    @Test func unavailableMetricsAreNotZeros() async throws {
+        let bad = HistoryPoint(snapshot: await snapshot(unavailable: ["cpu", "memory", "network", "memoryPressure", "disk"]))
         #expect(bad.cpuPercent == nil && bad.memoryUsedPercent == nil && bad.receivedBytesPerSecond == nil)
         #expect(bad.memoryPressure == "unknown" && bad.diskAvailableBytes == nil)
-        var good = HistoryPoint(snapshot: snapshot(unavailable: nil))
+        var good = HistoryPoint(snapshot: await snapshot(unavailable: nil))
         good.cpuPercent = 40
         let summary = try #require(HistorySummary.make(from: [good, bad, good], maxPoints: 2))
         #expect(summary.cpuPercent?.min == 40, "the missing reading isn't a 0 % minimum")
@@ -331,13 +377,13 @@ private func manager(_ home: URL = tempDir()) -> TrackManager {
         let empty = try #require(HistorySummary.make(from: [bad], maxPoints: 1))
         #expect(empty.cpuPercent == nil)
         #expect(empty.text.contains("CPU not measured"))
-        let text = snapshot(unavailable: ["cpu", "memory"]).summary
+        let text = await snapshot(unavailable: ["cpu", "memory"]).summary
         #expect(text.contains("CPU usage could not be measured") && text.contains("Memory usage could not be read"))
     }
 
     /// Review MEDIUM 15: heavy_work said ready without pressure or disk readings.
-    @Test func readyNeedsEveryReading() {
-        var s = snapshot(unavailable: nil)
+    @Test func readyNeedsEveryReading() async {
+        var s = await snapshot(unavailable: nil)
         s.cpu.usagePercent = 5
         s.cpu.loadAverage1m = 0
         s.memory.pressure = "normal"
@@ -352,8 +398,8 @@ private func manager(_ home: URL = tempDir()) -> TrackManager {
     }
 
     /// Review LOW 17: 15 points into 11 dropped the newest (100 %) sample.
-    @Test func downsampleKeepsTheNewestPoint() {
-        var base = HistoryPoint(snapshot: snapshot(unavailable: nil))
+    @Test func downsampleKeepsTheNewestPoint() async {
+        var base = HistoryPoint(snapshot: await snapshot(unavailable: nil))
         let now = Date()
         let pts = (0..<15).map { i -> HistoryPoint in
             base.t = now.addingTimeInterval(Double(i)); base.cpuPercent = i == 14 ? 100 : 0; return base

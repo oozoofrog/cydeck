@@ -73,7 +73,7 @@ struct StorageEnvironment {
 }
 
 /// One Storage Pass over the Known Developer Directories, run as resumable Storage Slices (ADR 0010).
-/// Not thread-safe: the scheduler calls it from one serial queue.
+/// Not thread-safe: the scheduler calls it on one timeline.
 final class StoragePass {
     static let sliceWall: TimeInterval = 2, sliceCPU: TimeInterval = 0.1
     static let passCPU: TimeInterval = 30, passWall: TimeInterval = 5 * 3600
@@ -147,8 +147,9 @@ final class StoragePass {
 
     /// Runs one Storage Slice. Returns true when the pass ended: its report was written, or the pass did not start
     /// because `lastPassStartedAt` could not be persisted (STO-042). In that case `startedAt` stays nil.
-    func slice() -> Bool {
-        let c0 = env.threadCPU(), w0 = env.now()
+    func slice() async -> Bool {
+        var c0 = env.threadCPU()
+        let w0 = env.now()
         if startedAt == nil {
             do {
                 try StorageFiles.write(StorageSchedule(lastPassStartedAt: w0), StorageFiles.schedule, home: env.cydeckHome)
@@ -157,7 +158,7 @@ final class StoragePass {
             }
             startedAt = w0
         }
-        let start = startedAt!
+        let start = startedAt!, spent = cpu
         func passCPU(_ c: TimeInterval) -> TimeInterval { cpu + c - c0 }
         func cap(_ t: Date, _ c: TimeInterval) -> String? {
             if t.timeIntervalSince(start) >= Self.passWall { return "pass_wall_cap" }
@@ -175,10 +176,18 @@ final class StoragePass {
             return false
         }
         slices += 1
-        if !prepared, !prepare() {
-            finish("mount_table_timeout", cpu: passCPU(env.threadCPU()))
+        if !prepared {
+            collectRoots()
+            // The slice can continue on another thread: count this thread's CPU time first.
             cpu = passCPU(env.threadCPU())
-            return true
+            let mounts = await Self.readMounts(env.mounts, probes: env.mountProbes)
+            c0 = env.threadCPU()
+            guard let mounts else {
+                finish("mount_table_timeout", cpu: passCPU(env.threadCPU()))
+                cpu = passCPU(env.threadCPU())
+                return true
+            }
+            classifyRoots(mounts)
         }
         let stride = max(1, env.budgetCheckStride)
         var steps = 0
@@ -186,7 +195,7 @@ final class StoragePass {
             if steps % stride == 0 {
                 let t = env.now(), c = env.threadCPU()
                 if let reason = cap(t, c) { finish(reason, cpu: passCPU(c)); break }
-                if t.timeIntervalSince(w0) >= Self.sliceWall || c - c0 >= Self.sliceCPU { break }
+                if t.timeIntervalSince(w0) >= Self.sliceWall || passCPU(c) - spent >= Self.sliceCPU { break }
             }
             guard step() else { finish("complete", cpu: passCPU(env.threadCPU())); break }
             env.onEntry()
@@ -208,9 +217,8 @@ final class StoragePass {
 
     // MARK: Roots
 
-    /// Reads the preference and the Xcode entry names, builds the allowlist in ADR order and classifies each root
-    /// from the mount table without touching it. False when the mount-table read missed its deadline.
-    private func prepare() -> Bool {
+    /// Reads the preference and the Xcode entry names and builds the allowlist in ADR order.
+    private func collectRoots() {
         prepared = true
         let home = StoragePath.normalize(env.home, home: env.home) ?? env.home
         homePath = home
@@ -237,13 +245,14 @@ final class StoragePass {
             }
         }
         roots.append(fixed("Library/Developer/CoreSimulator/Devices"))
+    }
 
-        guard let mounts = Self.readMounts(env.mounts, probes: env.mountProbes) else { return false }
+    /// Classifies each root from the mount table without touching it.
+    private func classifyRoots(_ mounts: [StorageMount]) {
         for i in roots.indices where roots[i].state == .pending {
-            let (reason, mount) = Self.classify(roots[i].path!, home: home, mounts: mounts, major: env.macOSMajor)
+            let (reason, mount) = Self.classify(roots[i].path!, home: homePath, mounts: mounts, major: env.macOSMajor)
             if let reason { roots[i].state = .notMeasured(reason) } else { roots[i].mountPath = mount! }
         }
-        return true
     }
 
     /// nil when the preference is absent; `.some(nil)` for a value ADR 0010 does not accept.
@@ -254,24 +263,10 @@ final class StoragePass {
         return .some(path)
     }
 
-    /// Reads the mount table on a helper thread with a deadline. While an earlier read is still blocked, no second
-    /// thread starts and the read counts as a missed deadline.
-    static func readMounts(_ read: @escaping @Sendable () -> [StorageMount], probes: ProbeRegistry) -> [StorageMount]? {
-        final class Box: @unchecked Sendable { var value: [StorageMount]?; let lock = NSLock() }
-        guard let probe = probes.start("mount_table") else { return nil }
-        let box = Box(), done = DispatchSemaphore(value: 0)
-        Thread.detachNewThread {
-            let value = read()
-            probes.finish("mount_table", probe)
-            box.lock.lock(); box.value = value; box.lock.unlock()
-            done.signal()
-        }
-        guard done.wait(timeout: .now() + mountDeadline) == .success else {
-            probes.timedOut("mount_table", probe)
-            return nil
-        }
-        box.lock.lock(); defer { box.lock.unlock() }
-        return box.value
+    /// Reads the mount table with a deadline. While an earlier read is still blocked, no second one starts and the read
+    /// counts as a missed deadline.
+    static func readMounts(_ read: @escaping @Sendable () -> [StorageMount], probes: ProbeRegistry) async -> [StorageMount]? {
+        await probes.value("mount_table", within: mountDeadline) { read() }
     }
 
     /// Volume Class, then Excluded Locations, then volume qualification; all lexical. Returns a reason or the mount path.

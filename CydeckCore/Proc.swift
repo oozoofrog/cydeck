@@ -11,12 +11,13 @@ public enum Proc {
         return (UInt64(info.numer), UInt64(max(info.denom, 1)))
     }()
 
-    /// Converts Mach absolute time units to nanoseconds (same clock as `DispatchTime.uptimeNanoseconds`).
+    /// Converts Mach absolute time units to nanoseconds (the clock of `nowNs()`).
     @inline(__always) static func ns(_ abs: UInt64) -> UInt64 {
         timebase.numer == timebase.denom ? abs : abs &* timebase.numer / timebase.denom
     }
 
-    public static func nowNs() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
+    /// Nanoseconds since boot, without the time the Mac slept.
+    public static func nowNs() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
 
     /// Identity of one process instance: a pid plus its start time, so a reused pid is a different instance.
     public struct Key: Hashable, Sendable, Comparable {
@@ -227,7 +228,7 @@ public enum Proc {
 /// scans only call `proc_pidpath` for new processes. An exec usually changes the short name and so the
 /// key, but not always (/a/tool → /b/tool keeps "tool"), so path lookups re-read the path of every
 /// process that could match (`refreshPath`), and `invalidate` drops a pid known to have exec'd.
-/// Not thread-safe; use from one queue.
+/// Not thread-safe; use from one actor or task.
 public final class ProcessDirectory {
     public struct Row: Sendable {
         public var pid: Int32

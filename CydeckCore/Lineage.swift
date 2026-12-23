@@ -289,7 +289,7 @@ public final class LineageStore: @unchecked Sendable {
     }
 }
 
-/// The Lineage Recorder of ADR 0009. The app calls it from one queue, once per interval during Active Recording.
+/// The Lineage Recorder of ADR 0009. The app calls it on one timeline, once per interval during Active Recording.
 public final class LineageRecorder {
     public struct Probe {
         public var table: () -> [Proc.Entry]?
@@ -653,11 +653,11 @@ public enum OrphanTermination {
         public var liveAgents: () -> Set<LineageIdentity>
         /// Returns 0 or the errno value.
         public var signal: (Int32, Int32) -> Int32
-        public var wait: (TimeInterval) -> Void
+        public var wait: @Sendable (TimeInterval) async -> Void
 
         public init(owned: @escaping (Int32) -> Bool, token: @escaping (Int32) -> String?, table: @escaping () -> [Proc.Entry]?,
                     liveAgents: @escaping () -> Set<LineageIdentity>, signal: @escaping (Int32, Int32) -> Int32,
-                    wait: @escaping (TimeInterval) -> Void) {
+                    wait: @escaping @Sendable (TimeInterval) async -> Void) {
             self.owned = owned; self.token = token; self.table = table; self.liveAgents = liveAgents; self.signal = signal; self.wait = wait
         }
 
@@ -673,11 +673,11 @@ public enum OrphanTermination {
                     if let pid = p.agentPid, let t = p.agentStartToken { keys.insert(.init(pid: pid, startToken: t)) }
                 }
                 return keys.filter { token($0.pid) == $0.startToken }
-            }, signal: { kill($0, $1) == 0 ? 0 : errno }, wait: { Thread.sleep(forTimeInterval: $0) })
+            }, signal: { kill($0, $1) == 0 ? 0 : errno }, wait: { try? await Task.sleep(for: .seconds($0), tolerance: .milliseconds(10), clock: .suspending) })
         }
     }
 
-    public static func run(pid: Int32, startToken: String, agent: LineageIdentity, system: System, delay: TimeInterval = 2) -> Outcome {
+    public static func run(pid: Int32, startToken: String, agent: LineageIdentity, system: System, delay: TimeInterval = 2) async -> Outcome {
         guard pid > 1 else { return .refused("invalid_pid") }
         guard system.owned(pid) else { return .refused("not_current_user") }
         guard system.token(agent.pid) != agent.startToken else { return .refused("agent_running") }
@@ -689,7 +689,7 @@ public enum OrphanTermination {
         guard system.token(pid) == startToken else { return .refused("process_replaced") }
         let code = system.signal(pid, SIGTERM)
         guard code == 0 else { return code == ESRCH ? .exited : .failed(code) }
-        system.wait(delay)
+        await system.wait(delay)
         return system.token(pid) == startToken ? .stillRunning : .exited
     }
 }

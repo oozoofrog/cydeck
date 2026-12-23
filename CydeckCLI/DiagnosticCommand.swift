@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import CydeckCore
 
-func diagnosticCommand(_ command: String, raw: [String]) throws {
+func diagnosticCommand(_ command: String, raw: [String]) async throws {
     let selectors: Set<String> = ["pid", "name", "path", "port", "start-token", "match", "args-contain"]
     let values: Set<String>
     var flags: Set<String> = ["json"]
@@ -46,7 +46,7 @@ func diagnosticCommand(_ command: String, raw: [String]) throws {
     let json = args.flags.contains("json")
     switch command {
     case "find":
-        let result = try Args.find(wire)
+        let result = try await Args.find(wire)
         if result.note == "process table could not be read" || result.scanAvailable == false { throw CLIError("process table could not be read") }
         if json { try printJSON(result) } else {
             print(result.summaryLine)
@@ -64,7 +64,7 @@ func diagnosticCommand(_ command: String, raw: [String]) throws {
     case "diagnose":
         let purpose = args.options["purpose"] ?? "slowdown"
         guard ["slowdown", "heavy_work"].contains(purpose) else { throw CLIError("--purpose must be slowdown or heavy_work") }
-        let report = Diagnosis.run(purpose: purpose)
+        let report = await Diagnosis.run(purpose: purpose)
         if json { try printJSON(report) } else { print(report.summaryLine) }
         switch report.readiness ?? report.status {
         case "issue_detected", "caution": exit(3)
@@ -72,13 +72,13 @@ func diagnosticCommand(_ command: String, raw: [String]) throws {
         default: break
         }
     case "env":
-        let report = EnvironmentProbe.collect(includeToolchain: !args.flags.contains("no-toolchain"))
+        let report = await EnvironmentProbe.collect(includeToolchain: !args.flags.contains("no-toolchain"))
         if json { try printJSON(report) } else { print(report.summaryLine) }
     default:
         let condition = try Args.waitCondition(wire)
         let timeout = try Args.waitTimeout(wire, condition: condition)
         signal(SIGINT) { _ in _exit(130) }
-        let report = Waiter(condition: condition, timeout: timeout, durations: .forHome(CydeckPaths.home)).runToExit()
+        let report = try await Waiter(condition: condition, timeout: timeout, durations: .current).runToExit()
         if json { try printJSON(report) } else { print(report.summaryLine) }
         if report.state == "timed_out" { exit(3) }
         if report.state == "unavailable" { exit(4) }

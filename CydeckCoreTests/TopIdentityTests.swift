@@ -3,10 +3,10 @@ import Foundation
 import Testing
 @testable import CydeckCore
 
-@Test func rankedProcessRetainsSampleIdentity() throws {
+@Test func rankedProcessRetainsSampleIdentity() async throws {
     let pid = getpid()
     let sampler = SystemSampler()
-    let snapshot = sampler.measure(interval: 0.1, includeProcesses: true)
+    let snapshot = await sampler.measure(interval: 0.1, includeProcesses: true)
     let own = try #require(snapshot.topProcesses?.first { $0.pid == pid })
     let found = try #require(ProcessFinder.find(.pid(pid, startToken: nil)).processes.first)
     let row = try #require(sampler.topProcesses(sortedBy: .memory, limit: 1, from: [own]).first)

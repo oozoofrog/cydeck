@@ -288,26 +288,29 @@ final class DeckHost: NSObject, NSWindowDelegate {
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in self?.sync(reposition: true) }.store(in: &observers)
         NotificationCenter.default.publisher(for: NSNotification.Name.NSProcessInfoPowerStateDidChange)
-            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                guard let self else { return }
-                self.lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-                self.panel.lowPower = self.lowPower
-                if self.lowPower && self.flight != nil { self.completeFlight() }
-                self.sync()
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+                    self.panel.lowPower = self.lowPower
+                    if self.lowPower && self.flight != nil { self.completeFlight() }
+                    self.sync()
+                }
             }.store(in: &observers)
         let workspace = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification,
                      NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
-            workspace.publisher(for: name).receive(on: DispatchQueue.main).sink { [weak self] note in
-                guard let self else { return }
-                switch note.name {
-                case NSWorkspace.screensDidSleepNotification: self.asleep = true
-                case NSWorkspace.screensDidWakeNotification: self.asleep = false
-                case NSWorkspace.sessionDidResignActiveNotification: self.inactive = true
-                default: self.inactive = false
+            workspace.publisher(for: name).sink { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    switch name {
+                    case NSWorkspace.screensDidSleepNotification: self.asleep = true
+                    case NSWorkspace.screensDidWakeNotification: self.asleep = false
+                    case NSWorkspace.sessionDidResignActiveNotification: self.inactive = true
+                    default: self.inactive = false
+                    }
+                    self.sync(reposition: true)
                 }
-                self.sync(reposition: true)
             }.store(in: &observers)
         }
     }

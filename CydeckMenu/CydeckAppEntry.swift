@@ -80,10 +80,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         DisplayOptions.observeChanges { [weak self] in self?.updateSettings() }
             .store(in: &observers)
         NotificationCenter.default.publisher(for: NSNotification.Name.NSProcessInfoPowerStateDidChange)
-            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                guard let self else { return }
-                self.dialog?.settings(Theme(options: self.deck.panel.effectiveDisplayOptions))
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.dialog?.settings(Theme(options: self.deck.panel.effectiveDisplayOptions))
+                }
             }
             .store(in: &observers)
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
@@ -109,12 +110,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        updates.shouldTerminate(sender)
+        updates.shouldTerminate(sender) { [lineage] in await lineage.shutdown() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         deck.flushMotion()
-        lineage.shutdown()
     }
 
     private func updateSettings() {
@@ -346,7 +346,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         guard !updates.updateOwnsInput else { return }
         if confirmed { consent.confirm(model) }
         let focus = consent.focus
-        DispatchQueue.main.async { [weak host] in
+        Task { @MainActor [weak host] in
             guard let host, !host.updateOwnsInput else { return }
             host.restoreFocus(focus, presentation: presentation)
         }

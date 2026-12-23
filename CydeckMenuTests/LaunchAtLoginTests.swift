@@ -1,6 +1,5 @@
 import Swiftal
 import Foundation
-import os
 import CydeckCore
 import Testing
 @testable import CydeckMenu
@@ -9,15 +8,6 @@ private func temporaryDirectory() throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
-}
-
-@MainActor
-private func waitUntil(_ condition: () -> Bool) async throws {
-    let deadline = ContinuousClock.now + .seconds(3)
-    while !condition(), ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(10))
-    }
-    try #require(condition())
 }
 
 @Test(KoreanUI()) func launchAtLoginStateRefreshMapsAllStatuses() {
@@ -70,11 +60,11 @@ private func waitUntil(_ condition: () -> Bool) async throws {
     #expect(notFound.message?.contains("/Applications") == true)
 }
 
-@Test func liveLaunchAtLoginMatchesTestHost() {
+@Test func liveLaunchAtLoginMatchesTestHost() async {
     // Xcode runs this suite inside Cydeck.app. SwiftPM uses a standalone runner.
     let hosted = Bundle.main.bundleIdentifier == "com.oozoofrog.cydeck"
     #expect(LaunchAtLoginOperations.supportsLoginItem == hosted)
-    #expect((LaunchAtLoginOperations.live.status() != .unsupported) == hosted)
+    #expect((await LaunchAtLoginOperations.live.status() != .unsupported) == hosted)
 }
 
 @Test @MainActor func appModelTogglesAndRefreshesLaunchAtLoginState() async throws {
@@ -82,19 +72,19 @@ private func waitUntil(_ condition: () -> Bool) async throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
 
-    let current = OSAllocatedUnfairLock(initialState: LaunchAtLoginState.Status.notRegistered)
-    let calls = OSAllocatedUnfairLock(initialState: [Bool]())
-    let shouldFail = OSAllocatedUnfairLock(initialState: false)
-    let settingsOpened = OSAllocatedUnfairLock(initialState: 0)
+    let current = Box(LaunchAtLoginState.Status.notRegistered)
+    let calls = Box([Bool]())
+    let shouldFail = Box(false)
+    var settingsOpened = 0
 
     let operations = LaunchAtLoginOperations(
-        status: { current.withLock { $0 } },
+        status: { await current.value },
         setEnabled: { enabled in
-            calls.withLock { $0.append(enabled) }
-            if shouldFail.withLock({ $0 }) { throw FakeError() }
-            current.withLock { $0 = enabled ? .enabled : .notRegistered }
+            await calls.change { $0.append(enabled) }
+            if await shouldFail.value { throw FakeError() }
+            await current.set(enabled ? .enabled : .notRegistered)
         },
-        openSettings: { settingsOpened.withLock { $0 += 1 } }
+        openSettings: { settingsOpened += 1 }
     )
 
     let environment = RegistrationEnvironment(home: directory, variables: [:], cliSearchPaths: [], appSearchPaths: [])
@@ -117,25 +107,25 @@ private func waitUntil(_ condition: () -> Bool) async throws {
     try await waitUntil { view.engine.latestScene?.accessibilityNodes.contains { $0.identifier == "cydeck.launchAtLogin" } == true }
     await activate("cydeck.launchAtLogin")
     try await waitUntil { host.appliedData?.screen.launchAtLogin.status == .enabled && host.appliedData?.screen.launchAtLogin.busy == false }
-    #expect(calls.withLock { $0 } == [true])
+    #expect(await calls.value == [true])
 
-    shouldFail.withLock { $0 = true }
+    await shouldFail.set(true)
     await activate("cydeck.launchAtLogin")
     try await waitUntil { host.appliedData?.screen.launchAtLogin.messageIsError == true && host.appliedData?.screen.launchAtLogin.busy == false }
     #expect(host.appliedData?.screen.launchAtLogin.isEnabled == true)
     #expect(host.appliedData?.screen.launchAtLogin.offerSettings == true)
 
-    current.withLock { $0 = .requiresApproval }
+    await current.set(.requiresApproval)
     model.refreshLaunchAtLogin()
     try await waitUntil { host.appliedData?.screen.launchAtLogin.status == .requiresApproval }
     #expect(host.appliedData?.screen.launchAtLogin.offerSettings == true)
     #expect(host.appliedData?.screen.launchAtLogin.messageIsError == false)
 
     await activate("cydeck.loginSettings")
-    try await waitUntil { settingsOpened.withLock { $0 } == 1 }
-    #expect(settingsOpened.withLock { $0 } == 1)
+    try await waitUntil { settingsOpened == 1 }
+    #expect(settingsOpened == 1)
 
-    current.withLock { $0 = .enabled }
+    await current.set(.enabled)
     model.refreshLaunchAtLogin()
     try await waitUntil { host.appliedData?.screen.launchAtLogin.status == .enabled }
     #expect(host.appliedData?.screen.launchAtLogin.message == nil)
@@ -145,10 +135,10 @@ private func waitUntil(_ condition: () -> Bool) async throws {
 @Test(KoreanUI()) @MainActor func unsupportedEnvironmentSkipsServiceMutation() async throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let calls = OSAllocatedUnfairLock(initialState: 0)
+    let calls = Box(0)
     let operations = LaunchAtLoginOperations(
         status: { .unsupported },
-        setEnabled: { _ in calls.withLock { $0 += 1 } },
+        setEnabled: { _ in await calls.change { $0 += 1 } },
         openSettings: {}
     )
     let environment = RegistrationEnvironment(home: directory, variables: [:], cliSearchPaths: [], appSearchPaths: [])
@@ -156,7 +146,7 @@ private func waitUntil(_ condition: () -> Bool) async throws {
     let model = AppModel(directory: directory, registration: .init(registrar), launchAtLogin: operations)
     model.setLaunchAtLogin(true)
     try await waitUntil { !model.screen.launchAtLogin.busy && model.screen.launchAtLogin.message != nil }
-    #expect(calls.withLock { $0 } == 0)
+    #expect(await calls.value == 0)
     #expect(model.screen.launchAtLogin.status == .unsupported)
     #expect(model.screen.launchAtLogin.message == "로그인 시 자동 실행을 설정하려면 Cydeck 앱을 여세요.")
 }

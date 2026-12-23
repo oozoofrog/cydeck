@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// `wait_for`: block (asynchronously) until a condition holds or a timeout passes.
+/// `wait_for`: suspend until a condition holds or a timeout passes.
 public enum WaitCondition: Sendable {
     public enum Scope: Sendable {
         case system
@@ -91,6 +91,7 @@ public struct WaitResult: Codable, Sendable {
     }
 }
 
+/// One wait. Its state belongs to the task that calls `run()`.
 public final class Waiter: @unchecked Sendable {
     public static let timeoutRange = 1.0...55.0
     public static let requiredConsecutive = 2
@@ -98,17 +99,12 @@ public final class Waiter: @unchecked Sendable {
     public let condition: WaitCondition
     public let timeout: TimeInterval
     private let tracks: TrackManager?
-    private let queue = DispatchQueue(label: "cydeck.wait", qos: .userInitiated)
-    /// Sampling period override (tests: a period far past the timeout shows the deadline timer ends the wait).
+    /// Sampling period override (tests: a period far past the timeout shows that the deadline ends the wait).
     var tickPeriod: TimeInterval?
-    var readObservation: ((UInt64) -> Observed)?
-    var readDisk: (String) -> Snapshot.Disk? = SystemSampler.readDisk
-    private var timer: DispatchSourceTimer?
-    private var deadlineTimer: DispatchSourceTimer?
-    private var completion: ((WaitResult) -> Void)?
+    var readObservation: ((UInt64) async -> Observed)?
+    var readDisk: @Sendable (String) -> Snapshot.Disk? = { SystemSampler.readDisk(at: $0) }
     private var startNs: UInt64 = 0
     private var deadlineNs: UInt64 = 0
-    private var startDate = Date()
     private var consecutive = 0
     private var last: WaitResult.Observation?
     /// Why the latest observation was not valid, reported if the wait ends without a valid one.
@@ -148,68 +144,41 @@ public final class Waiter: @unchecked Sendable {
         self.durations = durations
     }
 
-    /// Calls `completion` once on a background queue, unless `cancel()` comes first. The timeout is a
-    /// timer of its own, so the result never waits for the next sampling tick.
-    public func start(completion: @escaping (WaitResult) -> Void) {
-        queue.async { [self] in
-            self.completion = completion
-            startNs = Proc.nowNs()
-            deadlineNs = startNs + UInt64(timeout * 1e9)
-            startDate = Date()
-            if let why = prepare() {
-                finish("unavailable", reason: why)
-                return
-            }
-            switch condition {
-            case .memoryPressureNormal, .diskFree, .processStarted, .portListening:
-                tick()
-                guard self.completion != nil else { return }
-            default: break
-            }
-            let period: DispatchTimeInterval
-            if let p = tickPeriod { period = .milliseconds(Int(p * 1000)) }
-            else if case .processStarted = condition { period = .milliseconds(450) }
-            else if case .portListening = condition { period = .milliseconds(450) }
-            else if case .processExit = condition { period = .milliseconds(Int(Self.exitPollSeconds * 1000)) } else { period = .seconds(1) }
-            let t = DispatchSource.makeTimerSource(queue: queue)
-            t.schedule(deadline: .now() + period, repeating: period, leeway: .milliseconds(50))
-            t.setEventHandler { [weak self] in self?.tick() }
-            t.resume()
-            timer = t
-            let d = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
-            d.schedule(deadline: DispatchTime(uptimeNanoseconds: deadlineNs), leeway: .milliseconds(10))
-            d.setEventHandler { [weak self] in self?.timedOut() }
-            d.resume()
-            deadlineTimer = d
+    /// Waits for the condition or the timeout. The result never waits for a sampling tick after the timeout.
+    /// Throws only `CancellationError`, when the calling task is cancelled.
+    public func run() async throws -> WaitResult {
+        startNs = Proc.nowNs()
+        deadlineNs = startNs + UInt64(timeout * 1e9)
+        if let why = await prepare() { return finish("unavailable", reason: why) }
+        let period: Double
+        switch condition {
+        case .processStarted, .portListening: period = 0.45
+        case .processExit: period = Self.exitPollSeconds
+        default: period = 1
         }
-    }
-
-    public func cancel() {
-        queue.async { [self] in
-            completion = nil
-            stopTimers()
+        let step = UInt64((tickPeriod ?? period) * 1e9)
+        var next = startNs + step
+        switch condition {
+        case .memoryPressureNormal, .diskFree, .processStarted, .portListening:
+            if let result = await tick() { return result }
+            next = Proc.nowNs() + step
+        default: break
         }
-    }
-
-    /// Blocking variant for the CLI and tests.
-    public func run() -> WaitResult {
-        let done = DispatchSemaphore(value: 0)
-        var result: WaitResult?
-        start { result = $0; done.signal() }
-        done.wait()
-        return result!
+        while true {
+            try await sleep(untilNs: min(next, deadlineNs))
+            if Proc.nowNs() >= deadlineNs { return timedOut() }
+            if let result = await tick() { return result }
+            // Ticks that a slow observation overran are dropped, not caught up.
+            let now = Proc.nowNs()
+            while next <= now { next += step }
+        }
     }
 
     /// `cydeck wait`: `run()`, then a `met` wait writes its queued Run before the process exits (DUR-045).
-    public func runToExit() -> WaitResult {
-        let result = run()
-        if result.state == "met" { durations?.drain() }
+    public func runToExit() async throws -> WaitResult {
+        let result = try await run()
+        if result.state == "met" { await durations?.drain() }
         return result
-    }
-
-    private func stopTimers() {
-        timer?.cancel(); timer = nil
-        deadlineTimer?.cancel(); deadlineTimer = nil
     }
 
     // MARK: Steps
@@ -223,7 +192,7 @@ public final class Waiter: @unchecked Sendable {
         }
     }
 
-    private func prepare() -> String? {
+    private func prepare() async -> String? {
         switch condition {
         case .processExit(let pid, let token):
             guard let u = Proc.usage(pid) else {
@@ -246,7 +215,7 @@ public final class Waiter: @unchecked Sendable {
                 guard prevTicks != nil else { return "CPU counters could not be read" }
                 baseline = Self.userProcessCPU()
             case .track(let id):
-                guard let keys = tracks?.memberKeys(id) else { return "no running track \(id) in this session" }
+                guard let keys = await tracks?.memberKeys(id) else { return "no running track \(id) in this session" }
                 primeGroup(keys)
             case .selector(let selector):
                 if case .pid(let pid, let token) = selector {
@@ -257,18 +226,19 @@ public final class Waiter: @unchecked Sendable {
                     if let token, token != String(u.start) { return "pid \(pid) was reused: startToken differs, the original process already exited" }
                     pidKey = Proc.Key(pid: pid, start: u.start)
                 }
-                primeGroup(groupKeys(now: startNs))
+                primeGroup(await groupKeys(now: startNs))
             }
             return nil
         }
     }
 
-    private func tick() {
-        guard completion != nil else { return }
+    /// The result when this observation ends the wait.
+    private func tick() async -> WaitResult? {
         let now = Proc.nowNs()
-        let obs = readObservation?(now) ?? observe(now: now)
+        let obs: Observed
+        if let readObservation { obs = await readObservation(now) } else { obs = await observe(now: now) }
         // An observation finished after the deadline doesn't count: the wait already ran out.
-        if Proc.nowNs() > deadlineNs { timedOut(); return }
+        if Proc.nowNs() > deadlineNs { return timedOut() }
         last = obs.observation
         if obs.satisfied && obs.observation.valid { consecutive += 1 } else { consecutive = 0 }
         let needed: Int
@@ -276,26 +246,21 @@ public final class Waiter: @unchecked Sendable {
         case .processExit, .processStarted, .diskFree, .portListening: needed = 1
         default: needed = Self.requiredConsecutive
         }
-        if consecutive >= needed {
-            finish("met")
-        } else if let gone = obs.ended {
-            finish("unavailable", reason: gone)
-        }
+        if consecutive >= needed { return finish("met") }
+        return obs.ended.map { finish("unavailable", reason: $0) }
     }
 
-    private func timedOut() {
-        guard completion != nil else { return }
+    private func timedOut() -> WaitResult {
         if case .cpuIdle(let scope, _) = condition, !everMatched {
             if case .system = scope {} else {
-                finish("unavailable", reason: invalidReason ?? "no matching process was found during the wait")
-                return
+                return finish("unavailable", reason: invalidReason ?? "no matching process was found during the wait")
             }
         }
+        if case .diskFree = condition { return finish("timed_out", reason: invalidReason) }
         if case .portListening = condition {
-            finish("timed_out", reason: processResult?.note ?? PortLookup.visibilityNote)
-            return
+            return finish("timed_out", reason: processResult?.note ?? PortLookup.visibilityNote)
         }
-        finish("timed_out", reason: last?.valid == false ? invalidReason : nil)
+        return finish("timed_out", reason: last?.valid == false ? invalidReason : nil)
     }
 
     struct Observed {
@@ -305,10 +270,18 @@ public final class Waiter: @unchecked Sendable {
         var ended: String?
     }
 
-    private func observe(now: UInt64) -> Observed {
+    private func observe(now: UInt64) async -> Observed {
         switch condition {
         case .diskFree(let path, let threshold):
-            guard let disk = readDisk(path) else {
+            let left = deadlineNs > now ? Double(deadlineNs - now) / 1e9 : 0
+            let key = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+            // All waits on a volume that does not answer share one thread with the volume list.
+            guard let answer = await VolumeList.registry(key).value(key, within: left, patient: true, { [readDisk] in .some(readDisk(path)) }) else {
+                // The wait has run out of time, or it was cancelled.
+                invalidReason = "Volume did not answer"
+                return Observed(observation: .init(at: Date(), valid: false), satisfied: false)
+            }
+            guard let disk = answer else {
                 return Observed(observation: .init(at: Date(), valid: false), satisfied: false, ended: "Volume could not be read")
             }
             observedMount = disk.mountPath
@@ -375,13 +348,13 @@ public final class Waiter: @unchecked Sendable {
                 let pct = Proc.round1(busy / total * 100)
                 return Observed(observation: .init(at: Date(), cpuPercent: pct, valid: true), satisfied: pct < below)
             case .track(let id):
-                guard let keys = tracks?.memberKeys(id) else {
+                guard let keys = await tracks?.memberKeys(id) else {
                     return Observed(observation: .init(at: Date(), valid: false), satisfied: false,
                                     ended: "track \(id) is no longer running")
                 }
                 return groupObservation(keys: keys, now: now, below: below, ended: nil)
             case .selector:
-                let keys = groupKeys(now: now)
+                let keys = await groupKeys(now: now)
                 var ended: String?
                 if let k = pidKey, !Proc.isAlive(k) { ended = "pid \(k.pid) exited during the wait (use process_exit to wait for an exit)" }
                 return groupObservation(keys: keys, now: now, below: below, ended: ended)
@@ -396,11 +369,11 @@ public final class Waiter: @unchecked Sendable {
                         satisfied: (pct ?? .infinity) < below)
     }
 
-    private func groupKeys(now: UInt64) -> [Proc.Key] {
+    private func groupKeys(now: UInt64) async -> [Proc.Key] {
         guard case .cpuIdle(let scope, _) = condition else { return [] }
         switch scope {
         case .system: return []
-        case .track(let id): return tracks?.memberKeys(id) ?? []
+        case .track(let id): return await tracks?.memberKeys(id) ?? []
         case .selector(let selector):
             if case .pid = selector { return pidKey.map { [$0] } ?? [] }
             if lastSelectorScanNs.map({ now &- $0 >= ProcessTrack.discoveryInterval }) ?? true {
@@ -460,10 +433,7 @@ public final class Waiter: @unchecked Sendable {
         return sum
     }
 
-    private func finish(_ state: String, reason: String? = nil) {
-        guard let completion else { return }
-        stopTimers()
-        self.completion = nil
+    private func finish(_ state: String, reason: String? = nil) -> WaitResult {
         let elapsed = Double(Proc.nowNs() &- startNs) / 1e9
         var below: Double?
         if case .cpuIdle(_, let b) = condition { below = b }
@@ -491,7 +461,7 @@ public final class Waiter: @unchecked Sendable {
                                      intervalSeconds: Self.exitPollSeconds, exitedAt: Date()) {
             durations.record(run)
         }
-        completion(result)
+        return result
     }
 
     private func culprits(scope: WaitCondition.Scope, elapsed: Double) -> [WaitResult.Culprit] {

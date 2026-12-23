@@ -41,12 +41,13 @@ public struct FindResult: Codable, Sendable {
     public var baselinesOmitted: Int?
 
     /// Looks up the Baseline of each row's job (reading only the Duration Store) and indexes them.
-    mutating func attachBaselines(_ store: DurationStore, reader: CommandReader = .live) {
+    mutating func attachBaselines(_ store: DurationStore, reader: CommandReader = .live) async {
         for i in processes.indices {
             guard let start = processes[i].startToken.flatMap(UInt64.init) else { continue }
             var command = ObservedCommand()
             command.observe(Proc.Key(pid: processes[i].pid, start: start), reader: reader)
-            processes[i].baseline = command.identity.flatMap { store.lookup(path: $0.path, subcommand: $0.subcommand) }
+            guard let id = command.identity else { continue }
+            processes[i].baseline = await store.lookup(path: id.path, subcommand: id.subcommand)
         }
         baselines = []
         indexBaselines()

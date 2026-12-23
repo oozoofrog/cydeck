@@ -371,7 +371,7 @@ import Swiftal
             if mode == .lowLoad { panel?.lowPower = source.lowLoadStage?.lowPower ?? false }
             if compact, flight == nil { showHUD() }
             // The panel draws the sample after this sink returns. Read its pace for the caption after that.
-            DispatchQueue.main.async { [weak self] in self?.syncBar() }
+            Task { @MainActor [weak self] in self?.syncBar() }
         }
         mount()
     }

@@ -2,17 +2,17 @@ import Foundation
 
 /// Model Context Protocol server over stdio (newline-delimited JSON-RPC 2.0, no batches).
 ///
-/// The main thread only reads stdin. Tool calls run one at a time on `work`; `wait_for` runs on its own
-/// timer so `ping` and `notifications/cancelled` are answered while it waits. Every request can be
-/// cancelled: a cancelled request gets no response. Every write to stdout goes through the serial `out`
-/// queue, so messages never interleave. Memory stays bounded: requests are admitted only up to fixed
-/// limits, input lines are capped, and the reader stops reading while too much output is waiting to be
-/// written (a client that doesn't read stdout gets backpressure, not an ever-growing queue).
+/// `run` only reads stdin. Tool calls run one at a time on `work`; each `wait_for` has a task of its own, so
+/// `ping` and `notifications/cancelled` are answered while it waits. Every request can be cancelled: a
+/// cancelled request gets no response. Every write to stdout goes through `output` in order, so messages
+/// never interleave. Memory stays bounded: requests are admitted only up to fixed limits, input lines are
+/// capped, and the reader stops reading while too much output is waiting to be written (a client that
+/// doesn't read stdout gets backpressure, not an ever-growing queue).
 public final class MCPServer: @unchecked Sendable {
     static let supportedVersions = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]
     /// Every tool response (the whole JSON-RPC line) stays within this many bytes.
     public static let maxResponseBytes = 4096
-    /// Requests waiting for or running on the work queue, and pending `wait_for` calls, per session.
+    /// Requests waiting for or running on the work lane, and pending `wait_for` calls, per session.
     static let maxQueuedCalls = 32
     static let maxPendingWaits = 8
     /// Longest accepted request id (string ids), in UTF-8 bytes.
@@ -24,6 +24,7 @@ public final class MCPServer: @unchecked Sendable {
     /// Returned by the stdin reader for a line over `maxLineBytes`.
     static let oversizedLine = "\u{0}cydeck-oversized-line"
 
+    // From `sampler` to `connectedAt`: used only by jobs on `work`.
     private let history: HistoryStore
     private let activity: ActivityStore
     private let tracks: TrackManager
@@ -37,96 +38,169 @@ public final class MCPServer: @unchecked Sendable {
     private var clientName: String?
     private let connectedAt = Date()
 
-    private let work = DispatchQueue(label: "cydeck.mcp.work", qos: .userInitiated, autoreleaseFrequency: .workItem)
-    private let out = DispatchQueue(label: "cydeck.mcp.out", autoreleaseFrequency: .workItem)
+    private let work = TaskLane(priority: .userInitiated)
+    private let requests = Requests()
+    private let output: Output
 
-    /// A request that has not been answered yet; `cancelled` suppresses its response.
-    private final class Pending {
-        let isWait: Bool
-        var cancelled = false
-        var waiter: Waiter?
-        /// Cancels a subprocess the call runs (get_environment's toolchain probe).
-        var token: CancelToken?
-        init(isWait: Bool) { self.isWait = isWait }
+    /// The requests that have not been answered yet.
+    private actor Requests {
+        struct Ticket: Sendable { let key: String; let number: Int }
+        enum Admission { case admitted(Ticket), duplicate, full }
+
+        private struct Entry {
+            let number: Int
+            let isWait: Bool
+            /// Suppresses the response.
+            var cancelled = false
+            /// Ends a wait, or the subprocess a call runs (get_environment's toolchain probe).
+            var stop: (@Sendable () -> Void)?
+        }
+        private var pending: [String: Entry] = [:]
+        private var queuedCalls = 0
+        private var next = 0
+        private var closing: Task<Void, Never>?
+
+        func admit(_ key: String, isWait: Bool) -> Admission {
+            guard pending[key] == nil else { return .duplicate }
+            let waits = pending.values.filter(\.isWait).count
+            guard isWait ? waits < MCPServer.maxPendingWaits : queuedCalls < MCPServer.maxQueuedCalls else { return .full }
+            next += 1
+            pending[key] = Entry(number: next, isWait: isWait)
+            if !isWait { queuedCalls += 1 }
+            return .admitted(Ticket(key: key, number: next))
+        }
+
+        private func isPending(_ ticket: Ticket) -> Bool { pending[ticket.key]?.number == ticket.number }
+
+        func isCancelled(_ ticket: Ticket) -> Bool { !isPending(ticket) || pending[ticket.key]!.cancelled }
+
+        /// Ends the request. False when its response must not be sent.
+        func finish(_ ticket: Ticket) -> Bool {
+            guard isPending(ticket), let entry = pending.removeValue(forKey: ticket.key) else { return false }
+            if !entry.isWait { queuedCalls -= 1 }
+            return !entry.cancelled
+        }
+
+        /// Runs `body` in a task that a cancellation of the request also cancels. Starting and registering are one step, so
+        /// a shutdown in between can't miss the task.
+        func start<T: Sendable>(_ ticket: Ticket, _ body: @escaping @Sendable () async -> T) -> Task<T, Never> {
+            let task = Task { await body() }
+            if isCancelled(ticket) { task.cancel() } else { pending[ticket.key]!.stop = { task.cancel() } }
+            return task
+        }
+
+        /// `notifications/cancelled`: the request's response is suppressed; a pending wait stops at once.
+        func cancel(_ key: String) {
+            guard let entry = pending[key] else { return }
+            if entry.isWait { pending[key] = nil } else { pending[key]!.cancelled = true }
+            entry.stop?()
+        }
+
+        /// Drops the waits that are actually waiting; a wait rejected for bad arguments is answered like any queued
+        /// call. Queued calls still answer, but a slow toolchain probe doesn't hold up the exit.
+        func stopForShutdown() {
+            for (key, entry) in pending {
+                guard let stop = entry.stop else { continue }
+                if entry.isWait { pending[key] = nil }
+                stop()
+            }
+        }
+
+        /// Runs `body` for the first caller; every caller returns when it has ended.
+        func close(_ body: @escaping @Sendable () async -> Void) async {
+            let task = closing ?? Task { await body() }
+            closing = task
+            await task.value
+        }
     }
-    private let pendingLock = NSLock()
-    private var pending: [String: Pending] = [:]
-    private var queuedCalls = 0
-    private let shutdownLock = NSLock()
-    private var didShutdown = false
 
-    private let write: (Data) -> Void
-    private let outputLock = NSCondition()
-    private var pendingOutputBytes = 0
+    /// Writes messages one at a time, in order.
+    private actor Output {
+        private let write: @Sendable (Data) async -> Void
+        private let lane = TaskLane(priority: .userInitiated)
+        private var pendingBytes = 0
+        private var reader: CheckedContinuation<Void, Never>?
+
+        init(_ write: @escaping @Sendable (Data) async -> Void) { self.write = write }
+
+        func send(_ data: Data) {
+            pendingBytes += data.count
+            lane.add { [write] in
+                await write(data)
+                await self.wrote(data.count)
+            }
+        }
+
+        private func wrote(_ count: Int) {
+            pendingBytes -= count
+            guard pendingBytes <= MCPServer.maxPendingOutputBytes else { return }
+            reader?.resume()
+            reader = nil
+        }
+
+        /// Backpressure: the reader waits while the client is not reading what was already written.
+        func room() async {
+            if pendingBytes > MCPServer.maxPendingOutputBytes { await withCheckedContinuation { reader = $0 } }
+        }
+
+        func flush() async { await lane.run {} }
+    }
 
     /// `write` receives one complete message (with its trailing newline) at a time, in order.
     public init(history: HistoryStore, activity: ActivityStore, tracks: TrackManager, name: String?,
-                write: @escaping (Data) -> Void = { FileHandle.standardOutput.write($0) }) {
+                write: @escaping @Sendable (Data) async -> Void = { await Descriptor.write($0, to: STDOUT_FILENO) }) {
         self.history = history
         self.activity = activity
         self.tracks = tracks
         self.fixedName = name.map { Self.cleanName($0) }
         self.agentName = self.fixedName ?? "agent"
-        self.write = write
+        output = Output(write)
     }
 
     /// Where this server's tracks save their summaries.
     public var tracksHome: URL { tracks.home }
 
     /// Serves until `readLine` returns nil (stdin closed).
-    public func run(readLine: (() -> String?)? = nil) {
+    public func run(readLine: (() async -> String?)? = nil) async {
         let reader = StdinLineReader(maxLine: Self.maxLineBytes)
-        let next = readLine ?? { reader.next() }
+        let next = readLine ?? { await reader.next() }
         while true {
-            waitForOutputRoom()
-            guard let line = next() else { break }
+            await output.room()
+            guard let line = await next() else { break }
             if line == Self.oversizedLine {
-                send(errorResponse(id: NSNull(), code: -32600, message: "Invalid Request: message longer than \(Self.maxLineBytes) bytes"))
+                await send(errorResponse(id: NSNull(), code: -32600, message: "Invalid Request: message longer than \(Self.maxLineBytes) bytes"))
                 continue
             }
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty { continue }
             guard let data = trimmed.data(using: .utf8),
                   let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
-                send(errorResponse(id: NSNull(), code: -32700, message: "Parse error"))
+                await send(errorResponse(id: NSNull(), code: -32700, message: "Parse error"))
                 continue
             }
             if object is [Any] {
-                send(errorResponse(id: NSNull(), code: -32600, message: "Invalid Request: JSON-RPC batches are not supported; send one message per line"))
+                await send(errorResponse(id: NSNull(), code: -32600, message: "Invalid Request: JSON-RPC batches are not supported; send one message per line"))
             } else if let request = object as? [String: Any] {
-                dispatch(request)
+                await dispatch(request)
             } else {
-                send(errorResponse(id: NSNull(), code: -32600, message: "Invalid Request: a message must be a JSON object"))
+                await send(errorResponse(id: NSNull(), code: -32600, message: "Invalid Request: a message must be a JSON object"))
             }
         }
-        shutdown()
+        await shutdown()
     }
 
     /// Ends the session: drops pending waits without answering, lets queued calls finish, saves and
     /// stops tracks (reaping their captures), removes the presence record. Safe to call more than once
-    /// and from a signal handler's queue.
-    public func shutdown() {
-        shutdownLock.lock(); defer { shutdownLock.unlock() }
-        guard !didShutdown else { return }
-        didShutdown = true
-        pendingLock.lock()
-        // Waits are dropped unanswered; calls already queued still run and answer.
-        let waiters = pending.values.compactMap(\.waiter)
-        let tokens = pending.values.compactMap(\.token)
-        // Only waits that are actually waiting; a wait rejected for bad arguments is answered like any queued call.
-        for (key, entry) in pending where entry.waiter != nil {
-            entry.cancelled = true
-            pending[key] = nil
+    /// and from a signal handler; every call returns when the session has ended.
+    public func shutdown() async {
+        await requests.close { [self] in
+            await requests.stopForShutdown()
+            await work.run {}
+            await tracks.stopAll(reason: "session_ended")
+            await tracks.durations.drain()
+            await work.run { [self] in activity.removePresence(name: agentName, pid: pid) }
+            await output.flush()
         }
-        pendingLock.unlock()
-        waiters.forEach { $0.cancel() }
-        // Queued calls still answer, but a slow toolchain probe doesn't hold up the exit.
-        tokens.forEach { $0.cancel() }
-        work.sync {}
-        tracks.stopAll(reason: "session_ended")
-        tracks.durations.drain()
-        activity.removePresence(name: agentName, pid: pid)
-        out.sync {}
     }
 
     // MARK: Dispatch
@@ -148,96 +222,64 @@ public final class MCPServer: @unchecked Sendable {
         return "s:\(id as! String)"
     }
 
-    private func dispatch(_ request: [String: Any]) {
+    private func dispatch(_ request: [String: Any]) async {
         let rawID = request["id"]
         let echoID: Any = rawID.flatMap { Self.validID($0) ? $0 : nil } ?? NSNull()
-        func invalid(_ why: String) { send(errorResponse(id: echoID, code: -32600, message: "Invalid Request: \(why)")) }
+        func invalid(_ why: String) async { await send(errorResponse(id: echoID, code: -32600, message: "Invalid Request: \(why)")) }
 
-        guard request["jsonrpc"] as? String == "2.0" else { return invalid("jsonrpc must be \"2.0\"") }
+        guard request["jsonrpc"] as? String == "2.0" else { return await invalid("jsonrpc must be \"2.0\"") }
         let hasResult = request["result"] != nil, hasError = request["error"] != nil
         guard let methodValue = request["method"] else {
             // A response (to a request we never sent): exactly one of result/error and a valid id; ignored.
-            guard hasResult || hasError else { return invalid("method is required") }
-            guard hasResult != hasError else { return invalid("a response has either result or error, not both") }
+            guard hasResult || hasError else { return await invalid("method is required") }
+            guard hasResult != hasError else { return await invalid("a response has either result or error, not both") }
             guard let id = rawID, Self.validID(id) || (hasError && id is NSNull) else {
-                return invalid("id must be a string (at most \(Self.maxIDBytes) bytes) or an integer")
+                return await invalid("id must be a string (at most \(Self.maxIDBytes) bytes) or an integer")
             }
             return
         }
-        guard !hasResult && !hasError else { return invalid("a request or notification can't carry result or error") }
-        guard let method = methodValue as? String else { return invalid("method must be a string") }
+        guard !hasResult && !hasError else { return await invalid("a request or notification can't carry result or error") }
+        guard let method = methodValue as? String else { return await invalid("method must be a string") }
         if let params = request["params"], !(params is [String: Any]) {
-            return invalid("params must be an object")
+            return await invalid("params must be an object")
         }
         let params = request["params"] as? [String: Any] ?? [:]
 
         guard let id = rawID else {
             // Notification: never answered. A cancellation names a request by a valid id of the same type.
-            if method == "notifications/cancelled", let key = Self.requestKey(params["requestId"]) { cancel(key) }
+            if method == "notifications/cancelled", let key = Self.requestKey(params["requestId"]) { await requests.cancel(key) }
             return
         }
         guard let key = Self.requestKey(id) else {
-            return invalid("id must be a string (at most \(Self.maxIDBytes) bytes) or an integer")
+            return await invalid("id must be a string (at most \(Self.maxIDBytes) bytes) or an integer")
         }
 
         if method == "ping" {
-            send(result(id: id, [:]))
+            await send(result(id: id, [:]))
             return
         }
         // Every request counts against the limits before its arguments are looked at.
         let isWait = method == "tools/call" && params["name"] as? String == "wait_for"
-        let entry = Pending(isWait: isWait)
-        pendingLock.lock()
-        if pending[key] != nil {
-            pendingLock.unlock()
-            send(errorResponse(id: id, code: -32600, message: "Invalid Request: id \(id) is already in use by a pending request"))
-            return
-        }
-        let waits = pending.values.filter(\.isWait).count
-        if isWait ? waits >= Self.maxPendingWaits : queuedCalls >= Self.maxQueuedCalls {
-            pendingLock.unlock()
-            send(errorResponse(id: id, code: -32000, message: isWait
+        let ticket: Requests.Ticket
+        switch await requests.admit(key, isWait: isWait) {
+        case .admitted(let admitted): ticket = admitted
+        case .duplicate:
+            return await send(errorResponse(id: id, code: -32600, message: "Invalid Request: id \(id) is already in use by a pending request"))
+        case .full:
+            return await send(errorResponse(id: id, code: -32000, message: isWait
                 ? "too many pending wait_for calls (\(Self.maxPendingWaits)); cancel one or wait for it to finish"
                 : "too many requests in progress (\(Self.maxQueuedCalls)); retry later"))
-            return
         }
-        pending[key] = entry
-        if !isWait { queuedCalls += 1 }
-        pendingLock.unlock()
 
-        if isWait {
-            startWait(id: id, key: key, entry: entry, params: params)
-            return
-        }
-        work.async { [self] in
-            let response: [String: Any]? = isCancelled(entry) ? nil : handle(method: method, id: id, params: params, entry: entry)
-            pendingLock.lock()
-            pending[key] = nil
-            queuedCalls -= 1
-            let drop = entry.cancelled
-            pendingLock.unlock()
-            if let response, !drop { send(response, toolCall: method == "tools/call") }
+        if isWait { return await startWait(id: id, ticket: ticket, params: params) }
+        work.add { [self] in
+            let cancelled = await requests.isCancelled(ticket)
+            let response: [String: Any]? = cancelled ? nil : await handle(method: method, id: id, params: params, ticket: ticket)
+            if await requests.finish(ticket), let response { await send(response, toolCall: method == "tools/call") }
         }
     }
 
-    private func isCancelled(_ entry: Pending) -> Bool {
-        pendingLock.lock(); defer { pendingLock.unlock() }
-        return entry.cancelled
-    }
-
-    /// `notifications/cancelled`: the request's response is suppressed; a pending wait stops at once.
-    private func cancel(_ key: String) {
-        pendingLock.lock()
-        let entry = pending[key]
-        entry?.cancelled = true
-        if entry?.isWait == true { pending[key] = nil }
-        let waiter = entry?.waiter, token = entry?.token
-        pendingLock.unlock()
-        waiter?.cancel()
-        token?.cancel()
-    }
-
-    private func handle(method: String, id: Any, params: [String: Any], entry: Pending) -> [String: Any] {
+    private func handle(method: String, id: Any, params: [String: Any], ticket: Requests.Ticket) async -> [String: Any] {
         switch method {
         case "initialize":
             return result(id: id, initialize(params))
@@ -253,7 +295,7 @@ public final class MCPServer: @unchecked Sendable {
             if let a = params["arguments"], !(a is [String: Any]) {
                 return errorResponse(id: id, code: -32602, message: "Invalid params: arguments must be an object")
             }
-            return callTool(name: name, args: params["arguments"] as? [String: Any] ?? [:], id: id, entry: entry)
+            return await callTool(name: name, args: params["arguments"] as? [String: Any] ?? [:], id: id, ticket: ticket)
         case "resources/list":
             return result(id: id, ["resources": []])
         case "prompts/list":
@@ -514,7 +556,7 @@ public final class MCPServer: @unchecked Sendable {
 
     static let toolNames = Set(tools.compactMap { $0["name"] as? String })
 
-    private func callTool(name: String, args: [String: Any], id: Any, entry: Pending) -> [String: Any] {
+    private func callTool(name: String, args: [String: Any], id: Any, ticket: Requests.Ticket) async -> [String: Any] {
         touchPresence()
         do {
             switch name {
@@ -527,7 +569,7 @@ public final class MCPServer: @unchecked Sendable {
                 guard let metric = OriginMetric.treeSort(sort), ["text", "json"].contains(format) else { throw ToolError("Invalid tree sort or format") }
                 let limit = try Args.int(args, "limit", default: 5, in: 1...15)
                 record(name)
-                var report = ProcessTreeReport(ProcessTree.measure(store: activity), metric: metric, limit: limit)
+                var report = ProcessTreeReport(await ProcessTree.measure(store: activity), metric: metric, limit: limit)
                 repeat {
                     let body: [String: Any]
                     if format == "text" {
@@ -541,11 +583,11 @@ public final class MCPServer: @unchecked Sendable {
             case "get_simulator_usage":
                 guard args.isEmpty else { throw ToolError("get_simulator_usage takes no arguments") }
                 record(name)
-                return try simulatorResponse(SimulatorUsage.measure(store: activity), id: id)
+                return try simulatorResponse(await SimulatorUsage.measure(store: activity), id: id)
             case "get_developer_storage":
                 guard args.isEmpty else { throw ToolError("get_developer_storage takes no arguments") }
                 record(name)
-                return try storageResponse(DeveloperStorage.collect(home: history.directory), id: id)
+                return try storageResponse(await DeveloperStorage.collect(home: history.directory), id: id)
             case "get_orphan_processes":
                 guard args.isEmpty else { throw ToolError("get_orphan_processes takes no arguments") }
                 record(name)
@@ -564,7 +606,7 @@ public final class MCPServer: @unchecked Sendable {
                 let limit = try Args.int(args, "limit", default: 10, in: 1...15)
                 let (origin, metric, filter) = try Args.originOptions(args, attribute: attribute)
                 record(name)
-                var report = AgentSessions.collect(store: activity, caller: agentName, calls: calls, attribute: attribute, limit: limit,
+                var report = await AgentSessions.collect(store: activity, caller: agentName, calls: calls, attribute: attribute, limit: limit,
                                                    origin: origin, sort: metric, filter: filter)
                 let line = "Agent sessions and recent calls."
                 try report.fit { try fits(toolResult(text: line, json: $0), id: id) }
@@ -572,7 +614,7 @@ public final class MCPServer: @unchecked Sendable {
 
             case "get_system_stats":
                 record(name)
-                var snapshot = sampler.measure(interval: 0.5, includeProcesses: true)
+                var snapshot = await sampler.measure(interval: 0.5, includeProcesses: true)
                 snapshot.topProcesses = sampler.topProcesses(sortedBy: .cpu, limit: 5, from: snapshot.topProcesses ?? [])
                 return try snapshotResponse(snapshot, since: Args.optionalString(args, "since"), id: id)
 
@@ -580,7 +622,7 @@ public final class MCPServer: @unchecked Sendable {
                 let sort = try ProcessSort(rawValue: Args.string(args, "sort") ?? "cpu").orThrow("sort must be cpu or memory")
                 let limit = try Args.int(args, "limit", default: 10, in: 1...50)
                 record(name, "\(sort.rawValue) \(limit)")
-                let snapshot = sampler.measure(interval: 1.0, includeProcesses: true)
+                let snapshot = await sampler.measure(interval: 1.0, includeProcesses: true)
                 let top = sampler.topProcesses(sortedBy: sort, limit: limit, from: snapshot.topProcesses ?? [])
                 return try topResponse(top, sort: sort, id: id)
 
@@ -620,28 +662,22 @@ public final class MCPServer: @unchecked Sendable {
                 let purpose = Args.string(args, "purpose") ?? "slowdown"
                 guard ["slowdown", "heavy_work"].contains(purpose) else { throw ToolError("purpose must be slowdown or heavy_work") }
                 record(name, purpose)
-                let d = Diagnosis.run(purpose: purpose, sampler: sampler)
+                let d = await Diagnosis.run(purpose: purpose, sampler: sampler)
                 return result(id: id, try leanResult(d.summaryLine, d))
 
             case "find_processes":
-                let r = try Args.find(args, directory: directory, durations: tracks.durations)
+                let r = try await Args.find(args, directory: directory, durations: tracks.durations)
                 record(name, "by " + r.selector + (args["argsContain"] is String ? " with args filter" : ""))
                 return try findResponse(r, id: id)
 
             case "track_processes":
-                return try trackTool(args, id: id)
+                return try await trackTool(args, id: id)
 
             case "get_environment":
                 let toolchain = try Args.bool(args, "includeToolchain", default: true)
                 record(name)
                 // The toolchain probe runs xcrun (up to 15 s): a cancellation stops it.
-                let token = CancelToken()
-                pendingLock.lock()
-                entry.token = token
-                let cancelled = entry.cancelled
-                pendingLock.unlock()
-                if cancelled { token.cancel() }
-                let env = EnvironmentProbe.collect(includeToolchain: toolchain, cancel: token)
+                let env = await requests.start(ticket) { await EnvironmentProbe.collect(includeToolchain: toolchain) }.value
                 return result(id: id, try leanResult(env.summaryLine, env))
 
             default:
@@ -747,7 +783,7 @@ public final class MCPServer: @unchecked Sendable {
         return result(id: id, try leanResult(r.summaryLine, r))
     }
 
-    private func trackTool(_ args: [String: Any], id: Any) throws -> [String: Any] {
+    private func trackTool(_ args: [String: Any], id: Any) async throws -> [String: Any] {
         guard args["port"] == nil else { throw ToolError("track_processes does not accept port") }
         let name = "track_processes"
         guard let action = Args.string(args, "action") else { throw ToolError("action is required: start, status, stop or list") }
@@ -763,12 +799,12 @@ public final class MCPServer: @unchecked Sendable {
                 spikeCpuPercent: try Args.double(args, "spikeCpuPercent", default: 150, in: TrackOptions.spikeRange),
                 sampleOnSpike: try Args.bool(args, "sampleOnSpike", default: false))
             record(name, "start by \(selector.kind)" + Self.argsNote(selector))
-            return try trackResponse(try tracks.start(options), id: id)
+            return try trackResponse(try await tracks.start(options), id: id)
         case "status", "stop":
             guard let trackID = Args.string(args, "trackId") else { throw ToolError("trackId is required for \(action)") }
             record(name, action)
-            if action == "stop" { return try trackResponse(try tracks.stop(trackID), id: id) }
-            guard let r = tracks.status(trackID) else { throw TrackError.notFound(trackID) }
+            if action == "stop" { return try trackResponse(try await tracks.stop(trackID), id: id) }
+            guard let r = await tracks.status(trackID) else { throw TrackError.notFound(trackID) }
             func body(_ fields: [String: Any]) throws -> [String: Any] {
                 let data = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys, .withoutEscapingSlashes])
                 let summary = (fields["unchanged"] as? [String]).map { "Unchanged: " + $0.joined(separator: ", ") } ?? r.summaryLine
@@ -780,7 +816,7 @@ public final class MCPServer: @unchecked Sendable {
             return result(id: id, try body(fields))
         case "list":
             record(name, "list")
-            let rows = tracks.list()
+            let rows = await tracks.list()
             let line = rows.isEmpty ? "No tracks." : "\(rows.count) track(s): " + rows.prefix(4).map { "\($0.trackId) \($0.state)" }.joined(separator: ", ")
             return result(id: id, try leanResult(line, TrackList(tracks: rows)))
         default:
@@ -805,17 +841,13 @@ public final class MCPServer: @unchecked Sendable {
 
     // MARK: wait_for
 
-    private func startWait(id: Any, key: String, entry: Pending, params: [String: Any]) {
-        func finish(_ response: [String: Any]) {
-            pendingLock.lock()
-            let live = pending[key] === entry && !entry.cancelled
-            if pending[key] === entry { pending[key] = nil }
-            pendingLock.unlock()
-            if live { send(response, toolCall: true) } // cancelled: no response
+    private func startWait(id: Any, ticket: Requests.Ticket, params: [String: Any]) async {
+        // A cancelled wait gets no response.
+        @Sendable func finish(_ response: [String: Any]) async {
+            if await requests.finish(ticket) { await send(response, toolCall: true) }
         }
         if let a = params["arguments"], !(a is [String: Any]) {
-            finish(errorResponse(id: id, code: -32602, message: "Invalid params: arguments must be an object"))
-            return
+            return await finish(errorResponse(id: id, code: -32602, message: "Invalid params: arguments must be an object"))
         }
         let args = params["arguments"] as? [String: Any] ?? [:]
         let condition: WaitCondition
@@ -825,31 +857,24 @@ public final class MCPServer: @unchecked Sendable {
             timeout = try Args.waitTimeout(args, condition: condition)
         } catch {
             let message = "\(error)"
-            work.async { [self] in finish(result(id: id, errorToolResult(message))) }
+            work.add { [self] in await finish(result(id: id, errorToolResult(message))) }
             return
         }
-        let waiter = Waiter(condition: condition, timeout: timeout, tracks: tracks, durations: tracks.durations)
-        pendingLock.lock()
-        entry.waiter = waiter
-        let cancelledAlready = entry.cancelled
-        pendingLock.unlock()
-        if cancelledAlready { return }
-        work.async { [self] in
+        work.add { [self] in
             touchPresence()
             var note = ""
             if case .cpuIdle(.selector(let selector), _) = condition { note = Self.argsNote(selector) }
             record("wait_for", condition.name + note)
         }
-        waiter.start { [weak self] r in
-            guard let self else { return }
-            var r = r
+        _ = await requests.start(ticket) { [self] in
+            let waiter = Waiter(condition: condition, timeout: timeout, tracks: tracks, durations: tracks.durations)
+            guard var r = try? await waiter.run() else { return }
             while let count = r.processes?.count, count > 0,
-                  (try? self.fittedSize(id: id, r.summaryLine, r)) ?? Int.max > Self.maxResponseBytes {
+                  (try? fittedSize(id: id, r.summaryLine, r)) ?? Int.max > Self.maxResponseBytes {
                 r.processes?.removeLast()
                 r.processesOmitted = (r.processesOmitted ?? 0) + 1
             }
-            let response = (try? self.leanResult(r.summaryLine, r)) ?? self.errorToolResult("could not encode the result")
-            finish(self.result(id: id, response))
+            await finish(result(id: id, (try? leanResult(r.summaryLine, r)) ?? errorToolResult("could not encode the result")))
         }
     }
 
@@ -913,25 +938,8 @@ public final class MCPServer: @unchecked Sendable {
 
     /// Queues one message. Error messages, and every `tools/call` response, are cut to fit
     /// `maxResponseBytes` as a whole line.
-    private func send(_ object: [String: Any], toolCall: Bool = false) {
-        let data = Self.line(object, toolCall: toolCall)
-        outputLock.lock()
-        pendingOutputBytes += data.count
-        outputLock.unlock()
-        out.async { [self] in
-            write(data)
-            outputLock.lock()
-            pendingOutputBytes -= data.count
-            outputLock.broadcast()
-            outputLock.unlock()
-        }
-    }
-
-    /// Backpressure: the reader waits while the client is not reading what was already written.
-    private func waitForOutputRoom() {
-        outputLock.lock()
-        while pendingOutputBytes > Self.maxPendingOutputBytes { outputLock.wait() }
-        outputLock.unlock()
+    private func send(_ object: [String: Any], toolCall: Bool = false) async {
+        await output.send(Self.line(object, toolCall: toolCall))
     }
 
     static func encodeLine(_ object: Any) -> Data {
@@ -1074,7 +1082,7 @@ package enum Args {
     }
 
     package static func find(_ args: [String: Any], directory: ProcessDirectory = ProcessDirectory(),
-                             durations: DurationStore? = nil) throws -> FindResult {
+                             durations: DurationStore? = nil) async throws -> FindResult {
         let limit = try int(args, "limit", default: 8, in: 1...ProcessFinder.maxLimit)
         let includeBaseline = try bool(args, "includeBaseline", default: false)
         var result: FindResult
@@ -1085,7 +1093,7 @@ package enum Args {
             guard args["probeFree"] == nil else { throw ToolError("probeFree requires port") }
             result = ProcessFinder.find(try selector(args), limit: limit, directory: directory)
         }
-        if includeBaseline { result.attachBaselines(durations ?? .forHome(CydeckPaths.home)) }
+        if includeBaseline { await result.attachBaselines(durations ?? .current) }
         return result
     }
 
@@ -1266,7 +1274,7 @@ final class StdinLineReader {
 
     init(fd: Int32 = 0, maxLine: Int) { self.fd = fd; self.maxLine = maxLine }
 
-    func next() -> String? {
+    func next() async -> String? {
         var chunk = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
             if let nl = buffer[start...].firstIndex(of: 0x0A) {
@@ -1287,6 +1295,7 @@ final class StdinLineReader {
                 if discarding { return MCPServer.oversizedLine }
                 return buffer.count > start ? String(decoding: buffer[start...], as: UTF8.self) : nil
             }
+            guard await Descriptor.readable(fd) else { eof = true; continue }
             let n = chunk.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
             if n > 0 { buffer.append(contentsOf: chunk[0..<n]) }
             else if n == 0 || errno != EINTR { eof = true }

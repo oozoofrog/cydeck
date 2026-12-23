@@ -103,8 +103,8 @@ public struct Diagnosis: Codable, Sendable {
     }
 
     /// Measures for about a second and diagnoses.
-    public static func run(purpose: String, sampler: SystemSampler = SystemSampler()) -> Diagnosis {
-        let snapshot = sampler.measure(interval: 1.0, includeProcesses: true)
+    public static func run(purpose: String, sampler: SystemSampler = SystemSampler()) async -> Diagnosis {
+        let snapshot = await sampler.measure(interval: 1.0, includeProcesses: true)
         let top = sampler.processCPUIsFresh
             ? sampler.topProcesses(sortedBy: .cpu, limit: 3, from: snapshot.topProcesses ?? []) : []
         return make(purpose: purpose, snapshot: snapshot, top: top)
@@ -148,18 +148,25 @@ public struct EnvironmentReport: Codable, Sendable {
 }
 
 public enum EnvironmentProbe {
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var system: EnvironmentReport?
-    nonisolated(unsafe) private static var toolchainCache: (key: String, at: Date, value: EnvironmentReport.Toolchain)?
+    private static let system = readSystem()
     public static let toolchainTTL: TimeInterval = 300
 
-    public static func collect(includeToolchain: Bool, environment: [String: String] = ProcessInfo.processInfo.environment,
-                               cancel: CancelToken? = nil) -> EnvironmentReport {
-        lock.lock()
-        var report = system ?? readSystem()
-        system = report
-        lock.unlock()
-        if includeToolchain { report.toolchain = toolchain(environment: environment, cancel: cancel) }
+    private actor ToolchainCache {
+        private var entry: (key: String, at: Date, value: EnvironmentReport.Toolchain)?
+
+        func value(_ key: String) -> EnvironmentReport.Toolchain? {
+            entry.flatMap { $0.key == key && Date().timeIntervalSince($0.at) < toolchainTTL ? $0.value : nil }
+        }
+
+        func store(_ value: EnvironmentReport.Toolchain, _ key: String) { entry = (key, Date(), value) }
+    }
+    private static let toolchains = ToolchainCache()
+
+    /// Cancelling the calling task stops the toolchain probe.
+    public static func collect(includeToolchain: Bool,
+                               environment: [String: String] = ProcessInfo.processInfo.environment) async -> EnvironmentReport {
+        var report = system
+        if includeToolchain { report.toolchain = await toolchain(environment: environment) }
         return report
     }
 
@@ -183,21 +190,16 @@ public enum EnvironmentProbe {
     }
 
     /// A cancelled probe stops its subprocesses and is not cached.
-    static func toolchain(environment env: [String: String], cancel: CancelToken? = nil) -> EnvironmentReport.Toolchain {
+    static func toolchain(environment env: [String: String]) async -> EnvironmentReport.Toolchain {
         let key = "\(env["DEVELOPER_DIR"] ?? "")|\(env["TOOLCHAINS"] ?? "")"
-        lock.lock()
-        if let c = toolchainCache, c.key == key, Date().timeIntervalSince(c.at) < toolchainTTL {
-            lock.unlock()
-            return c.value
-        }
-        lock.unlock()
+        if let cached = await toolchains.value(key) { return cached }
 
         var errors: [String] = []
         var t = EnvironmentReport.Toolchain(checkedAt: Date())
         t.toolchains = env["TOOLCHAINS"].flatMap { $0.isEmpty ? nil : $0 }
         if let dir = env["DEVELOPER_DIR"], !dir.isEmpty {
             t.developerDir = dir; t.developerDirSource = "DEVELOPER_DIR"
-        } else if let r = try? Subprocess.run("/usr/bin/xcode-select", ["-p"], environment: env, timeout: 5, cancel: cancel), r.succeeded {
+        } else if let r = try? await Subprocess.run("/usr/bin/xcode-select", ["-p"], environment: env, timeout: 5), r.succeeded {
             t.developerDir = r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
             t.developerDirSource = "xcode-select"
         } else {
@@ -213,7 +215,7 @@ public enum EnvironmentProbe {
         let clt = "/Library/Developer/CommandLineTools"
         if FileManager.default.fileExists(atPath: clt) { t.commandLineToolsPath = clt }
         do {
-            let r = try Subprocess.run("/usr/bin/xcrun", ["swift", "--version"], environment: env, timeout: 15, cancel: cancel)
+            let r = try await Subprocess.run("/usr/bin/xcrun", ["swift", "--version"], environment: env, timeout: 15)
             let text = r.stdout + "\n" + r.stderr
             if r.succeeded, let line = text.split(separator: "\n").first(where: { $0.contains("Swift version") }) {
                 t.swiftVersion = parseSwiftVersion(String(line))
@@ -224,10 +226,7 @@ public enum EnvironmentProbe {
             errors.append("\(error)")
         }
         t.errors = errors.isEmpty ? nil : errors
-        if cancel?.isCancelled == true { return t }
-        lock.lock()
-        toolchainCache = (key, Date(), t)
-        lock.unlock()
+        if !Task.isCancelled { await toolchains.store(t, key) }
         return t
     }
 

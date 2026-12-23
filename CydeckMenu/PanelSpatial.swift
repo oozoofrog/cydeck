@@ -194,20 +194,24 @@ struct AnatomyStageGeometry: Equatable, Sendable {
     enum Glide: CaseIterable, Sendable { case direct, horizontalFirst, verticalFirst }
 
     init(layout: MacAnatomyLayout, width: Float) {
-        self.layout = layout
-        stage = CydeckStageLayout.resolve(stage: .panelInternal, width: CGFloat(width))
-        let key = "\(layout.factor.rawValue)@\(width)"
-        if let cached = Self.glideCache.withLock({ $0[key] }) {
-            glides = cached
-        } else {
-            let plan = planGlides()
-            Self.glideCache.withLock { $0[key] = plan }
-            glides = plan
-        }
+        self.init(unplanned: layout, width: width)
+        glides = Self.plans[Plan(factor: layout.factor, width: width)] ?? planGlides()
     }
 
-    /// Plans keyed by form factor and stage width (a handful of entries per process).
-    private static let glideCache = OSAllocatedUnfairLock<[String: [MetricID: Glide]]>(initialState: [:])
+    private init(unplanned layout: MacAnatomyLayout, width: Float) {
+        self.layout = layout
+        stage = CydeckStageLayout.resolve(stage: .panelInternal, width: CGFloat(width))
+    }
+
+    private struct Plan: Hashable { let factor: MacFormFactor; let width: Float }
+
+    /// Every form factor at the panel width. Another width (a preview or a test) is planned on each use.
+    private static let plans: [Plan: [MetricID: Glide]] = {
+        let width = Float(S.panelWidth - 2 * S.panelInset)
+        return Dictionary(uniqueKeysWithValues: MacFormFactor.allCases.map { factor in
+            (Plan(factor: factor, width: width), Self(unplanned: MacAnatomyLayout(factor), width: width).planGlides())
+        })
+    }()
 
     var size: Size2D { Size2D(width: stage.contentWidth, height: stage.stageHeight) }
     var schematic: Rect2D { stage.schematicRect }

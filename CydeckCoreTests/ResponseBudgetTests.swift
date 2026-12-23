@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import CydeckCore
 
-@Test func historyBudgetRetainsWholeWindowAndMatchingText() throws {
+@Test func historyBudgetRetainsWholeWindowAndMatchingText() async throws {
     let dir = TestTemp.dir()
     let now = Date()
     var point = HistoryPoint(snapshot: SystemSampler().sample())
@@ -21,10 +21,10 @@ import Testing
     try history.write(to: dir.appendingPathComponent("history.jsonl"))
     let harness = MCPHarness(home: dir)
     defer { harness.close() }
-    harness.initialize()
+    await harness.initialize()
     for count in [10, 60] {
         harness.call(count, "get_stats_history", ["minutes": 60, "maxPoints": count])
-        let result = try #require(harness.response(count)?["result"] as? [String: Any])
+        let result = try #require(await harness.response(count)?["result"] as? [String: Any])
         let body = try #require(result["structuredContent"] as? [String: Any])
         let text = try #require((result["content"] as? [[String: Any]])?.first?["text"] as? String)
         let data = try #require(text.split(separator: "\n").last.map { Data($0.utf8) })
@@ -44,11 +44,11 @@ import Testing
         #expect(dates.count == points.count && (gaps.max() ?? 0) - (gaps.min() ?? 0) <= 2)
         #expect(points.allSatisfy { $0["memoryUsedBytes"] == nil })
         if count == 10 { #expect(summary["pointsOmitted"] == nil) }
-        #expect((harness.line(count)?.utf8.count ?? Int.max) <= 9216)
+        #expect((await harness.line(count)?.utf8.count ?? Int.max) <= 9216)
     }
 }
 
-@Test func worstCaseToolPayloadsRetainTheirFactsAndRankOrder() throws {
+@Test func worstCaseToolPayloadsRetainTheirFactsAndRankOrder() async throws {
     typealias Object = [String: Any]
     let h = MCPHarness()
     defer { h.close() }
@@ -108,7 +108,7 @@ import Testing
     let outcome = try simple(wait.summaryLine, wait)
     #expect((outcome["culprits"] as? [Object])?.count == 3 && outcome["state"] as? String == "timed_out")
     let path = "/" + String(repeating: "p", count: 1023)
-    var env = EnvironmentProbe.collect(includeToolchain: false)
+    var env = await EnvironmentProbe.collect(includeToolchain: false)
     env.toolchain = .init(developerDir: path, developerDirSource: "DEVELOPER_DIR",
                           errors: ["unavailable toolchain"], checkedAt: Date())
     let environment = try simple(env.summaryLine, env)

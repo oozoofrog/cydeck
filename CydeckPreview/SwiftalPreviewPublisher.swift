@@ -1,5 +1,5 @@
 import AppKit
-import os
+import CydeckCore
 import SwiftalPreview
 
 /// A preview process opts in for its own lifetime. Discovery advertises only
@@ -44,29 +44,17 @@ enum SwiftalPreviewPublisher {
         }
     }
 
-    private final class FileTracker: @unchecked Sendable {
-        private let lock = OSAllocatedUnfairLock(initialState: Set<URL>())
+    @MainActor
+    private final class FileTracker {
+        private var urls = Set<URL>()
 
-        func add(_ urls: [URL]) {
-            lock.withLock { state in
-                for url in urls { state.insert(url) }
-            }
-        }
+        func add(_ added: [URL]) { urls.formUnion(added) }
 
-        func remove(_ urls: [URL]) {
-            lock.withLock { state in
-                for url in urls { state.remove(url) }
-            }
-        }
+        func remove(_ removed: [URL]) { urls.subtract(removed) }
 
         func cleanupAll() {
-            let urls = lock.withLock { state -> [URL] in
-                let copy = Array(state)
-                state.removeAll()
-                return copy
-            }
-            let files = FileManager.default
-            for url in urls { try? files.removeItem(at: url) }
+            for url in urls { try? FileManager.default.removeItem(at: url) }
+            urls.removeAll()
         }
     }
 
@@ -107,7 +95,7 @@ enum SwiftalPreviewPublisher {
         let tracker = FileTracker()
         let termination = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
-        ) { _ in tracker.cleanupAll() }
+        ) { _ in MainActor.assumeIsolated { tracker.cleanupAll() } }
 
         var slots: [String: OfferSlot] = [:]
         var activeSession: ActiveSession?
@@ -138,12 +126,13 @@ enum SwiftalPreviewPublisher {
 
         let fd = open(directory.path, O_EVTONLY)
         guard fd >= 0 else { throw CocoaError(.fileReadUnknown) }
-        let watcher = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
+        defer { close(fd) }
         let (events, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        watcher.setCancelHandler { close(fd) }
-        watcher.setEventHandler { continuation.yield(()) }
-        watcher.resume()
-        defer { watcher.cancel(); continuation.finish() }
+        let watcher = KernelEvents { _ in continuation.yield(()) }
+        guard let watcher, watcher.add(EVFILT_VNODE, UInt(fd), flags: UInt32(NOTE_WRITE)) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        defer { withExtendedLifetime(watcher) {}; continuation.finish() }
 
         for descriptor in targets {
             try publishOffer(for: descriptor)

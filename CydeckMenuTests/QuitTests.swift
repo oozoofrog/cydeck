@@ -1,4 +1,5 @@
 import AppKit
+import CydeckCore
 import Swiftal
 import Testing
 
@@ -57,6 +58,47 @@ struct QuitTests {
             let quit = try #require(children.first { $0.accessibilityIdentifier() == PanelFocus.quit.id })
             #expect(quit.accessibilityPerformPress())
         }
+    }
+
+    /// The buttons of a confirmation dialog end its nested run loop from a main-actor job. A second click opens no second dialog.
+    @Test func aConfirmationLetsItsButtonsRun() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".cursor"), withIntermediateDirectories: true)
+        try Data(#"{"mcpServers":{"cydeck":{"command":"/usr/bin/true","args":["other"]}}}"#.utf8)
+            .write(to: home.appendingPathComponent(".cursor/mcp.json"))
+        let environment = RegistrationEnvironment(home: home, variables: [:], cliSearchPaths: [], appSearchPaths: [])
+        let fixture = try ThemeHostFixture(.cydeck, registration: .init(AgentRegistrar(binaryPath: "/fixtures/cydeck", environment: environment)))
+        defer { fixture.tearDown() }
+        try await waitUntil { fixture.model.screen.sample != nil }
+        var opened = 0, jobRanInside = false, done = false
+        let panel = PanelHost(id: "confirm", model: fixture.model, theme: Theme(options: .init(reduceMotion: true)), confirm: { _, _ in
+            opened += 1
+            var jobRan = false
+            Task { jobRan = true }
+            let limit = Date(timeIntervalSinceNow: 3)
+            while !jobRan, Date() < limit { RunLoop.main.run(mode: .modalPanel, before: limit) }
+            jobRanInside = jobRan
+            done = true
+        })
+        panel.open(on: nil)
+        defer { panel.close() }
+        panel.attachExposedContent()
+        panel.selectStratum(.agents)
+        let host = try #require(panel.swiftalHostView)
+        let id = PanelFocus.action(.cursor, L10n.text("agent.replace")).id
+        var button: NSAccessibilityElement?
+        try await waitUntil(seconds: 10) {
+            await host.engine.waitUntilIdle()
+            button = (host.metalView.accessibilityChildren() as? [NSAccessibilityElement])?.first { $0.accessibilityIdentifier() == id }
+            return button != nil
+        }
+        #expect(button?.accessibilityPerformPress() == true)
+        #expect(button?.accessibilityPerformPress() == true)
+        try await waitUntil(seconds: 10) { done }
+        #expect(jobRanInside)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(opened == 1)
     }
 
     @Test func theEndOfAnUpdateLetsTheReplyRun() async throws {

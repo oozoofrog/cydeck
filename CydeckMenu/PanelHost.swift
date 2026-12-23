@@ -285,6 +285,8 @@ final class PanelHost {
     private let traceClose: (String) -> Void
     private var updates: AnyCancellable?
     private var exposure: Exposure?
+    /// A confirmation dialog of this host is on its way or on screen.
+    private var dialogPending = false
     /// Per-stratum scroll memory, so a `Z1` offset never leaks onto `Z0` or `Z2` (also across host re-creation).
     private var scrollOffsets: [PanelStratum: Float] = [:]
     var appearance: PanelAppearance { viewModel.appearance }
@@ -916,6 +918,21 @@ final class PanelHost {
                 action(self)
             }
         }
+        // The dialog waits in a nested run loop, and that run loop starts no main-actor job while another one is on the
+        // stack: from `run` alone, the buttons of the dialog would never end it.
+        let runDialog: @Sendable (@escaping @MainActor @Sendable (PanelHost) -> Void) -> Void = { action in
+            run { host in
+                guard !host.dialogPending else { return }
+                host.dialogPending = true
+                RunLoop.main.perform(inModes: [.common]) {
+                    MainActor.assumeIsolated {
+                        defer { host.dialogPending = false }
+                        guard host.exposure === token, token.isCurrent, !host.updateOwnsInput else { return }
+                        action(host)
+                    }
+                }
+            }
+        }
         let onClose: (@Sendable () -> Void)?
         if standalone {
             onClose = { run { $0.dismissPanel() } }
@@ -933,7 +950,7 @@ final class PanelHost {
                 $0.selectImplant(slot)
             } },
             perform: { action, target in run { $0.viewModel.send(.perform(action, target)) } },
-            confirm: { target in run { $0.confirm($0, target) } },
+            confirm: { target in runDialog { $0.confirm($0, target) } },
             refreshRegistrations: { run { $0.viewModel.send(.refreshRegistrations) } },
             setMenuBarOptions: { options in run { $0.viewModel.send(.menuBar(options)) } },
             setOverlayOptions: { options in run { $0.viewModel.send(.overlay(options)) } },
@@ -956,7 +973,7 @@ final class PanelHost {
             onQuit: { run { host in
                 if let embedded = host.embedded { embedded.unavailable() } else { NSApp.terminateFromRunLoop() }
             } },
-            onTerminateOrphan: { row in run { $0.terminate($0, row) } },
+            onTerminateOrphan: { row in runDialog { $0.terminate($0, row) } },
             onToggleSettings: { run { $0.toggleSettings() } },
             onSetLaunchAtLogin: { enabled in run { $0.viewModel.send(.launchAtLogin(enabled)) } },
             onSelectStratum: { stratum in run { $0.railSelect(stratum) } },

@@ -11,7 +11,7 @@ struct ThemeHostFixture {
     let directory: URL
     let model: AppModel
 
-    init(_ appearance: PanelAppearance, hud: Bool = false) throws {
+    init(_ appearance: PanelAppearance, hud: Bool = false, registration: AppModel.RegistrationOperations? = nil) throws {
         _ = NSApplication.shared
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -20,7 +20,7 @@ struct ThemeHostFixture {
         defaults.set(appearance.rawValue, forKey: "panelAppearance")
         OverlayHUDOptions(isEnabled: hud, style: .xray).save(to: defaults)
         let sample = try #require(try PanelFixtures.screen().sample)
-        model = AppModel(directory: directory, defaults: defaults,
+        model = AppModel(directory: directory, registration: registration, defaults: defaults,
                          lanes: .init(fast: { sample }, processes: { _ in .init() }))
     }
 

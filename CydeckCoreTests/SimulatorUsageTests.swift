@@ -247,43 +247,23 @@ private func json(_ value: some Encodable) throws -> Object {
     #expect(await launches.all() == ["/usr/bin/true"], "the hook sees a launch")
 }
 
-private func cydeckBinary() throws -> String {
-    try locateCydeckBinary().path
-}
-
 /// Runs the built CLI with `DEVELOPER_DIR` set to an empty folder, so no Xcode is selected (SIM-013).
-private func runCLI(_ arguments: [String], stdin: String? = nil) throws -> (status: Int32, out: String, err: String) {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: try cydeckBinary())
-    process.arguments = arguments
-    var environment = ProcessInfo.processInfo.environment
-    environment["DEVELOPER_DIR"] = TestTemp.dir().path
-    environment["CYDECK_HOME"] = TestTemp.dir().path
-    process.environment = environment
-    let input = Pipe(), output = Pipe(), errors = Pipe()
-    process.standardInput = input
-    process.standardOutput = output
-    process.standardError = errors
-    try process.run()
-    if let stdin { input.fileHandleForWriting.write(Data(stdin.utf8)) }
-    try input.fileHandleForWriting.close()
-    let out = output.fileHandleForReading.readDataToEndOfFile(), err = errors.fileHandleForReading.readDataToEndOfFile()
-    process.waitForExit()
-    return (process.terminationStatus, String(decoding: out, as: UTF8.self), String(decoding: err, as: UTF8.self))
+private func runCLI(_ arguments: [String], stdin: String = "") async throws -> (status: Int32, out: String, err: String) {
+    try await runCydeck(arguments, environment: ["DEVELOPER_DIR": TestTemp.dir().path, "CYDECK_HOME": TestTemp.dir().path], stdin: stdin)
 }
 
-@Test func simsCommandPrintsTheToolObjectWithoutXcode() throws {
+@Test func simsCommandPrintsTheToolObjectWithoutXcode() async throws {
     let optional: Set<String> = ["startToken", "cpuPercent", "memoryBytes", "topOmitted"]
     func shape(_ body: Object) -> (top: Set<String>, row: Set<String>?) {
         (Set(body.keys), (body["devices"] as? [Object])?.first.map { Set($0.keys).subtracting(optional) })
     }
-    let cli = try runCLI(["sims", "--json"])
+    let cli = try await runCLI(["sims", "--json"])
     #expect(cli.status == 0, "\(cli.err)")
     let printed = try #require(try JSONSerialization.jsonObject(with: Data(cli.out.utf8)) as? Object)
 
     let initialize = #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"sims-test","version":"1"}}}"#
     let call = #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_simulator_usage","arguments":{}}}"#
-    let stdio = try runCLI(["mcp"], stdin: [initialize, #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#, call, ""].joined(separator: "\n"))
+    let stdio = try await runCLI(["mcp"], stdin: [initialize, #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#, call, ""].joined(separator: "\n"))
     let reply = try #require(stdio.out.split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? Object }
         .first { $0["id"] as? Int == 2 })
     let result = try #require(reply["result"] as? Object)
@@ -292,12 +272,12 @@ private func runCLI(_ arguments: [String], stdin: String? = nil) throws -> (stat
     #expect(shape(printed).top == shape(structured).top, "SIM-040")
     if let a = shape(printed).row, let b = shape(structured).row { #expect(a == b, "SIM-040 row fields") }
 
-    let text = try runCLI(["sims"])
+    let text = try await runCLI(["sims"])
     #expect(text.status == 0)
     let first = String(text.out.split(separator: "\n").first ?? "")
     #expect(first == "No booted simulator devices." || first.hasSuffix(" booted simulator device.") || first.hasSuffix(" booted simulator devices."))
     for bad in [["sims", "--bogus"], ["sims", "extra"], ["sims", "--sort", "cpu"]] {
-        let r = try runCLI(bad)
+        let r = try await runCLI(bad)
         #expect(r.status == 1 && r.out.isEmpty && r.err.hasPrefix("cydeck: "), "\(bad)")
     }
 }

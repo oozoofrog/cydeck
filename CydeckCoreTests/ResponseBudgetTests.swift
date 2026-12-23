@@ -3,6 +3,7 @@ import Testing
 @testable import CydeckCore
 
 @Test func historyBudgetRetainsWholeWindowAndMatchingText() async throws {
+    try await waitForFreeThreads()
     let dir = TestTemp.dir()
     let now = Date()
     var point = HistoryPoint(snapshot: SystemSampler().sample())

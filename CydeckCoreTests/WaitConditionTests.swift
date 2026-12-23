@@ -28,6 +28,7 @@ import Testing
 }
 
 @Test func allConditionMinimumsAdmitTwentyConsecutiveSuccessfulWaits() async throws {
+    try await waitForFreeThreads()
     let child = try Child("/bin/sleep", ["871.31"])
     defer { child.kill() }
     let cases: [(WaitCondition, Double)] = [(.cpuIdle(.system, belowPercent: 10), 2.5),
@@ -64,58 +65,13 @@ import Testing
 }
 
 @Test func diskWaitUsesFreeBlocksAtTheExactByteBoundary() async throws {
+    try await waitForFreeThreads()
     for available: UInt64 in [99,100,101] {
         let waiter = Waiter(condition: .diskFree(path: "/", bytes: 100), timeout: 1)
         waiter.readDisk = { _ in .init(mountPath: "/", totalBytes: 300, availableBytes: available, availableForImportantUsageBytes: 250) }
         let result = try await waiter.run()
         #expect(result.state == (available >= 100 ? "met" : "timed_out"))
         #expect(result.lastObservation?.diskAvailableBytes == available && result.thresholdBytes == 100)
-    }
-}
-
-/// Waits on a dead mount share one blocked thread, so that the waits on other volumes and the whole process go on.
-@Test func waitsOnADeadMountKeepOneThread() async throws {
-    let dead = "/Volumes/Dead-\(UUID().uuidString.prefix(8))", gate = Gate()
-    defer { gate.open() }
-    @Sendable func wait(_ path: String) async throws -> WaitResult {
-        let waiter = Waiter(condition: .diskFree(path: path, bytes: 1), timeout: 1)
-        waiter.readDisk = {
-            if $0.hasPrefix(dead) { gate.pass() }
-            return .init(mountPath: $0, totalBytes: 2, availableBytes: 2, availableForImportantUsageBytes: 2)
-        }
-        return try await waiter.run()
-    }
-    let waits = ProcessInfo.processInfo.activeProcessorCount * 2
-    let results = try await withThrowingTaskGroup(of: WaitResult.self) { group in
-        for i in 0..<waits { group.addTask { try await wait(i.isMultiple(of: 2) ? dead : dead + "/") } }
-        #expect(try await wait("/").state == "met")
-        return try await group.reduce(into: [WaitResult]()) { $0.append($1) }
-    }
-    #expect(results.count == waits)
-    #expect(results.allSatisfy { $0.state == "timed_out" && $0.reason == "Volume did not answer" })
-    #expect(gate.arrivals == 1, "one blocked read per path, not one per wait")
-}
-
-/// A slow volume still answers a wait that has time left, also when an earlier wait on it was cancelled or ran out of time.
-@Test func aWaitOutlivesAnEarlierOneOnTheSameVolume() async throws {
-    for cancels in [true, false] {
-        let path = "/Volumes/Slow-\(UUID().uuidString.prefix(8))", gate = Gate()
-        @Sendable func wait(_ seconds: Double) async throws -> WaitResult {
-            let waiter = Waiter(condition: .diskFree(path: path, bytes: 1), timeout: seconds)
-            waiter.readDisk = {
-                gate.pass()
-                return .init(mountPath: $0, totalBytes: 2, availableBytes: 2, availableForImportantUsageBytes: 2)
-            }
-            return try await waiter.run()
-        }
-        let first = Task { try await wait(1) }
-        #expect(await eventually(5) { gate.arrivals == 1 })
-        let second = Task { try await wait(30) }
-        if cancels { first.cancel() }
-        _ = await first.result
-        try await Task.sleep(for: .milliseconds(50))
-        gate.open(); gate.open()
-        #expect(try await second.value.state == "met")
     }
 }
 

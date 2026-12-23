@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+@testable import CydeckCore
 
 /// Where this test process keeps its temporary folders: `$TMPDIR` when it is on an external volume,
 /// else /Volumes/InternalFast/tmp when that exists (test files stay off the small internal disk), else the
@@ -103,4 +104,25 @@ extension Process {
     /// `waitUntilExit` can keep waiting for a process that has ended when it runs on another thread than the launch, as in
     /// an async test. `isRunning` is right in that case too.
     func waitForExit() { while isRunning { usleep(2_000) } }
+}
+
+/// Synchronous tests occupy every Swift Concurrency thread when a run starts. Call this before a time measurement: it
+/// returns when a sleeping task woke on time ten times in a row.
+func waitForFreeThreads() async throws {
+    var onTime = 0
+    while onTime < 10 {
+        let start = ContinuousClock.now
+        try await Task.sleep(for: .milliseconds(10), tolerance: .zero)
+        onTime = ContinuousClock.now - start < .milliseconds(30) ? onTime + 1 : 0
+    }
+}
+
+/// Runs the built CLI to its end without holding a thread.
+func runCydeck(_ arguments: [String], environment changes: [String: String], stdin: String = "") async throws -> (status: Int32, out: String, err: String) {
+    let input = TestTemp.dir().appendingPathComponent("stdin")
+    try Data(stdin.utf8).write(to: input)
+    let environment = ProcessInfo.processInfo.environment.merging(changes) { $1 }.merging(["CYDECK_TEST_STDIN": input.path]) { $1 }
+    let r = try await Subprocess.run("/bin/sh", ["-c", #"exec "$0" "$@" < "$CYDECK_TEST_STDIN""#, try locateCydeckBinary().path] + arguments,
+                                     environment: environment, timeout: 60)
+    return (r.status, r.stdout, r.stderr)
 }

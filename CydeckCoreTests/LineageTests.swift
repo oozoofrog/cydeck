@@ -491,7 +491,7 @@ private let rowKeys: Set<String> = ["pid", "startToken", "name", "memoryBytes", 
     let body = try #require((await h.response(1)?["result"] as? Object)?["structuredContent"] as? Object)
     h.close()
     #expect((body["processes"] as? [Object])?.first?["pid"] as? Int32 == child.pid)
-    let cli = try runCLI(["orphans", "--json"], home: home), text = try runCLI(["orphans"], home: home)
+    let cli = try await runCLI(["orphans", "--json"], home: home), text = try await runCLI(["orphans"], home: home)
     #expect(cli.status == 0 && text.status == 0, "ORP-029")
     #expect(try snapshot() == before, "ORP-040: report paths leave the store unchanged")
     #expect(Proc.usage(child.pid).map { String($0.start) } == token, "ORP-027: the candidate still runs")
@@ -539,14 +539,14 @@ private let rowKeys: Set<String> = ["pid", "startToken", "name", "memoryBytes", 
 
 @Test func orphansCommandPrintsTheToolObject() async throws {
     let home = TestTemp.dir()
-    let empty = try runCLI(["orphans", "--json"], home: home)
+    let empty = try await runCLI(["orphans", "--json"], home: home)
     #expect(empty.status == 0, "ORP-029: \(empty.err)")
     let printed = try #require(try JSONSerialization.jsonObject(with: Data(empty.out.utf8)) as? Object)
     #expect(Set(printed.keys) == reportKeys, "ORP-028")
-    let text = try runCLI(["orphans"], home: home)
+    let text = try await runCLI(["orphans"], home: home)
     #expect(text.status == 0 && text.out.hasPrefix("No lineage recorded yet."))
     for bad in [["orphans", "--bogus"], ["orphans", "--kill"], ["orphans", "extra"]] {
-        let r = try runCLI(bad, home: home)
+        let r = try await runCLI(bad, home: home)
         #expect(r.status == 1 && r.out.isEmpty && r.err.hasPrefix("cydeck: "), "\(bad)")
     }
     let child = try Child("/bin/sleep", ["60"])
@@ -555,11 +555,11 @@ private let rowKeys: Set<String> = ["pid", "startToken", "name", "memoryBytes", 
     let agent = LineageIdentity(pid: getpid(), startToken: "1")
     try write(home, [session(agent, at: Date()), descendant(child.pid, String(Proc.usage(child.pid)!.start), agent: agent, name: "sleep", at: Date()),
                      CoverageRecord(interval: "a", event: "start", at: Date())])
-    let one = try runCLI(["orphans", "--json"], home: home)
+    let one = try await runCLI(["orphans", "--json"], home: home)
     #expect(one.status == 0)
     let row = try #require(((try JSONSerialization.jsonObject(with: Data(one.out.utf8)) as? Object)?["processes"] as? [Object])?.first)
     #expect(Set(row.keys) == rowKeys && row["pid"] as? Int32 == child.pid && row["endedAt"] is NSNull && row["endedAfter"] is String)
-    let lines = try runCLI(["orphans"], home: home).out.split(separator: "\n")
+    let lines = try await runCLI(["orphans"], home: home).out.split(separator: "\n")
     let since = ISO8601DateFormatter().string(from: try #require(OrphanReport.collect(home: home).coverageSince))
     #expect(lines.first.map(String.init) == "1 orphan candidate since \(since).", "\(lines)")
     #expect(lines.contains { $0.hasPrefix("\(child.pid) ") && $0.hasSuffix("sleep") })
@@ -617,23 +617,6 @@ private let rowKeys: Set<String> = ["pid", "startToken", "name", "memoryBytes", 
     #expect(Proc.usage(grandchild!).map { String($0.start) } == childToken, "ORP-034: the child still runs")
 }
 
-private func cydeckBinary() throws -> String {
-    try locateCydeckBinary().path
-}
-
-private func runCLI(_ arguments: [String], home: URL) throws -> (status: Int32, out: String, err: String) {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: try cydeckBinary())
-    process.arguments = arguments
-    var environment = ProcessInfo.processInfo.environment
-    environment["CYDECK_HOME"] = home.path
-    process.environment = environment
-    let output = Pipe(), errors = Pipe()
-    process.standardInput = FileHandle.nullDevice
-    process.standardOutput = output
-    process.standardError = errors
-    try process.run()
-    let out = output.fileHandleForReading.readDataToEndOfFile(), err = errors.fileHandleForReading.readDataToEndOfFile()
-    process.waitForExit()
-    return (process.terminationStatus, String(decoding: out, as: UTF8.self), String(decoding: err, as: UTF8.self))
+private func runCLI(_ arguments: [String], home: URL) async throws -> (status: Int32, out: String, err: String) {
+    try await runCydeck(arguments, environment: ["CYDECK_HOME": home.path])
 }

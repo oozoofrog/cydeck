@@ -179,11 +179,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             _ = option(metric.tag, value: metric, selected: options.metrics.contains(metric))
         }
         menu.addItem(.separator())
+        let theme = deck.panel.appearance
         let overlay = model.overlayOptions
-        let hud = menu.addItem(withTitle: L10n.text("settings.hud"), action: #selector(toggleOverlay), keyEquivalent: "")
-        hud.target = self
-        hud.state = overlay.isEnabled ? .on : .off
-        if overlay.isEnabled {
+        if theme.allowsHUD {
+            let hud = menu.addItem(withTitle: L10n.text("settings.hud"), action: #selector(toggleOverlay), keyEquivalent: "")
+            hud.target = self
+            hud.state = overlay.isEnabled ? .on : .off
+        }
+        if theme.allowsHUD && overlay.isEnabled {
             let styles = NSMenu()
             for style in OverlayStyle.allCases {
                 let item = styles.addItem(withTitle: style.label, action: #selector(selectMenuOption(_:)), keyEquivalent: "")
@@ -201,7 +204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             }
             menu.addItem(withTitle: L10n.text("settings.corner"), action: nil, keyEquivalent: "").submenu = positions
         }
-        menu.addItem(.separator())
+        if theme.allowsHUD { menu.addItem(.separator()) }
         let soundItem = menu.addItem(withTitle: L10n.text("settings.sound"), action: #selector(toggleSoundEffects), keyEquivalent: "")
         soundItem.target = self
         soundItem.state = model.soundEnabled ? .on : .off
@@ -213,9 +216,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         zoneItem.state = model.debugZoneLabelsEnabled ? .on : .off
         menu.addItem(.separator())
         menu.addItem(withTitle: L10n.text("menu.open"), action: #selector(openDeckFromMenu), keyEquivalent: "").target = self
+        if theme == .dem {
+            menu.addItem(withTitle: L10n.text("settings.title"), action: #selector(openSettings), keyEquivalent: ",").target = self
+        }
         let automatic = menu.addItem(withTitle: L10n.text("update.autoCheck"), action: #selector(toggleUpdateChecks), keyEquivalent: "")
         automatic.target = self
         automatic.state = updates.automaticChecks ? .on : .off
+        // DEM draws no update of its own, so the status menu reports it and offers the install.
+        if !theme.usesAltUpdates, let notice = updates.notice {
+            menu.addItem(Self.updateItem(notice, target: self, action: #selector(installUpdate(_:))))
+        }
         menu.addItem(withTitle: L10n.text("update.check"), action: #selector(checkForUpdates), keyEquivalent: "").target = self
         menu.addItem(withTitle: L10n.text("action.starLabel"), action: #selector(openGitHubRepository), keyEquivalent: "").target = self
         menu.addItem(withTitle: L10n.text("action.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
@@ -229,8 +239,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if updates.automaticChecks { Task { await updates.check() } }
     }
 
+    static func updateItem(_ notice: UpdateNotice, target: AnyObject?, action: Selector) -> NSMenuItem {
+        let title = notice.canInstall ? L10n.text("update.installAction") : notice.phase.title
+        let detail = notice.canInstall ? notice.versionLine : notice.detail
+        let item = NSMenuItem(title: "\(title)  \(detail)", action: notice.canInstall ? action : nil, keyEquivalent: "")
+        item.target = target
+        item.representedObject = notice
+        item.isEnabled = notice.canInstall
+        return item
+    }
+
+    /// `act` accepts the notice only while it is still the current offer.
+    @objc private func installUpdate(_ sender: NSMenuItem) {
+        guard let notice = sender.representedObject as? UpdateNotice else { return }
+        updates.act(notice)
+    }
+
     @objc private func checkForUpdates() {
-        deck.presentUpdate()
+        if deck.panel.appearance.usesAltUpdates { deck.presentUpdate() }
         Task { await updates.check(manual: true) }
     }
 
@@ -291,6 +317,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     @objc private func openDeckFromMenu() { openDeck() }
 
+    @objc private func openSettings() {
+        if !deck.panel.isSettingsSheetOpen { deck.panel.toggleSettings() }
+        openDeck()
+    }
+
     private func confirmReplace(from host: PanelHost, target: AgentTarget) {
         guard let consent = ReplacementConsent(target: target, row: model.screen.registrations[target]) else { return }
         present(consent, from: host)
@@ -305,7 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private func present(_ consent: some Consent, from host: PanelHost) {
         guard !updates.updateOwnsInput, dialog == nil, host.isExposed, !host.isClosingCRT else { return }
         let modal = ConfirmationDialog(consent.dialog, theme: Theme(options: host.effectiveDisplayOptions),
-                                       appearance: host.appearance, screen: host.window?.screen)
+                                       screen: host.window?.screen)
         let presentation = host.presentation
         dialog = modal
         deck.setModalSuspended(true)
@@ -316,7 +347,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if confirmed { consent.confirm(model) }
         let focus = consent.focus
         DispatchQueue.main.async { [weak host] in
-            guard let host, host.softwareUpdate?.ownsInput != true else { return }
+            guard let host, !host.updateOwnsInput else { return }
             host.restoreFocus(focus, presentation: presentation)
         }
     }

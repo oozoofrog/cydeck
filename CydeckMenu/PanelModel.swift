@@ -6,10 +6,6 @@ import Foundation
 @MainActor protocol PanelModel: AnyObject {
     var screen: ScreenSnapshot { get }
     var screenUpdates: PassthroughSubject<ScreenSnapshot, Never> { get }
-    var historyPoints: [HistoryPoint] { get }
-    var observedScans: [HistoryScan] { get }
-    var recordedCalls: [ActivityStore.Call] { get }
-    var historyThrough: Date { get }
     @discardableResult func setExposed(_ id: String, exposed: Bool) -> Bool
     func refresh()
     func perform(_ action: AppModel.Action, _ target: AgentTarget)
@@ -23,14 +19,10 @@ import Foundation
     func setSoundEnabled(_ enabled: Bool)
     func openLoginItemsSettings()
     func setLaunchAtLogin(_ enabled: Bool)
-    func requestMemoryReliefNotification()
-    func cancelMemoryReliefNotification()
 }
 
 extension PanelModel {
     func setDebugZoneLabelsEnabled(_ enabled: Bool) {}
 }
 
-extension AppModel: PanelModel {
-    var historyThrough: Date { Date() }
-}
+extension AppModel: PanelModel {}

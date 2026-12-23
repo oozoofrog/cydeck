@@ -442,32 +442,34 @@ enum PanelFixtures {
         // Exercise the model and shaders shipped in the app without touching the updater.
         let start: Double = 250
         let ready = UpdateNotice(phase: .ready, release: nil, verifiedAt: start)
-        for appearance in PanelAppearance.allCases {
-            var sample = try screen()
-            sample.panelAppearance = appearance
-            let charts = SwiftalPanelChartStreams(sample)
-            func capture<Root: SwiftalView>(_ root: Root, _ viewport: Size2D, _ label: String) throws {
-                let frame = try SwiftalSnapshot.render(root: root, viewport: viewport, scale: 2,
-                    clearColor: .clear, streams: [charts.cpu, charts.gpu], animationClock: start + 24)
-                let hasAlt = frame.scene.meshes3D.contains { $0.id == UpdateRelief.meshID && !$0.mesh.isEmpty }
-                guard hasAlt == appearance.usesAltUpdates,
-                      frame.scene.accessibilityNodes.contains(where: { $0.identifier == "update.install" }),
-                      appearance.usesAltUpdates || frame.scene.particleAttraction == nil else {
-                    throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: UpdateModel.url?.path ?? "Alt.glb"])
-                }
-                try write(frame.image, "update_\(appearance.rawValue)_\(label).png")
+        var sample = try screen()
+        let charts = SwiftalPanelChartStreams(sample)
+        func capture<Root: SwiftalView>(_ root: Root, _ viewport: Size2D, _ label: String) throws {
+            let frame = try SwiftalSnapshot.render(root: root, viewport: viewport, scale: 2,
+                clearColor: .clear, streams: [charts.cpu, charts.gpu], animationClock: start + 24)
+            guard frame.scene.meshes3D.contains(where: { $0.id == UpdateRelief.meshID && !$0.mesh.isEmpty }),
+                  frame.scene.accessibilityNodes.contains(where: { $0.identifier == "update.install" }) else {
+                throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: UpdateModel.url?.path ?? "Alt.glb"])
             }
-            for width: Float in [320, 380] {
-                let panel = SwiftalPanelState(data: PanelData(sample), size: CGSize(width: CGFloat(width), height: 760),
-                                              standalone: true, softwareUpdate: ready)
-                try capture(panelView(panel, streams: charts), Size2D(width: width, height: 760), "panel\(Int(width))")
-            }
-            for style in OverlayStyle.allCases {
-                sample.overlayOptions.style = style
-                let presentation = OverlayPresentation(screen: sample, agentActiveRecently: true, options: .init(), panelWidth: 320)
-                let hud = SwiftalOverlayState(presentation: presentation, theme: Theme(), update: ready)
-                try capture(SwiftalOverlayHUDView(state: hud), hud.viewport, style.rawValue)
-            }
+            try write(frame.image, "update_cydeck_\(label).png")
+        }
+        for width: Float in [320, 380] {
+            let panel = SwiftalPanelState(data: PanelData(sample), size: CGSize(width: CGFloat(width), height: 760),
+                                          standalone: true, softwareUpdate: ready)
+            try capture(panelView(panel, streams: charts), Size2D(width: width, height: 760), "panel\(Int(width))")
+        }
+        for style in OverlayStyle.allCases {
+            sample.overlayOptions.style = style
+            let presentation = OverlayPresentation(screen: sample, agentActiveRecently: true, options: .init())
+            let hud = SwiftalOverlayState(presentation: presentation, theme: Theme(), update: ready)
+            try capture(SwiftalOverlayHUDView(state: hud), hud.viewport, style.rawValue)
+        }
+        // Deus Ex: the B1 + B2 board, and the CFG sheet it opens.
+        sample.panelAppearance = .dem
+        for (settings, height, label) in [(false, HistoryBoard.panelHeight, "board"), (true, S.panelHeight, "cfg")] {
+            let state = SwiftalPanelState(data: PanelData(sample), size: CGSize(width: S.panelWidth, height: height),
+                                          showSettingsSheet: settings)
+            try write(try renderPanel(state), "dem_\(label).png")
         }
     }
 

@@ -34,17 +34,11 @@ struct UpdatePose: Equatable, Sendable, Codable {
     static func hud(_ presentation: OverlayPresentation, bounds: Rect2D, options: DisplayOptions,
                     scale: Float = 1) -> Self {
         if options.gutterEffects && !options.still {
-            if presentation.historyBoard != nil { return assembly(in: bounds) }
             var pose = compact(xray: presentation.style == .xray, bounds: bounds, scale: scale)
             pose.focus.x = bounds.midX
             return pose
         }
-        guard let board = presentation.historyBoard else {
-            return compact(xray: presentation.style == .xray, bounds: bounds, scale: scale)
-        }
-        let layout = MacAnatomyLayout(presentation.formFactor, historyBoard: board)
-        let geo = AnatomyStageGeometry(layout: layout, width: bounds.width)
-        return device(geo, blend: 0).moved(x: bounds.x, y: bounds.y)
+        return compact(xray: presentation.style == .xray, bounds: bounds, scale: scale)
     }
 
     static func device(_ geo: AnatomyStageGeometry, blend: Float) -> Self {
@@ -52,7 +46,7 @@ struct UpdatePose: Equatable, Sendable, Codable {
         let y = geo.pivot.y - SwiftalSharedComponents.lerp(24, 3, recess)
         return Self(focus: Point2D(x: geo.schematic.midX, y: y),
                     spread: min(geo.size.width * 0.82, 220 + 42 * recess),
-                    side: ((geo.layout.onBoard ? 150 : geo.schematic.width) - 12) * UpdateEcho.package.width / 150)
+                    side: (geo.schematic.width - 12) * UpdateEcho.package.width / 150)
     }
 
     func moved(x: Float, y: Float) -> Self {
@@ -83,11 +77,9 @@ extension SwiftalPanelState {
         if holdsUpdate {
             target = .assembly(in: Rect2D(width: Float(size.width), height: Float(size.height)))
         } else if hasAnatomy {
-            let width = isHistoryScreen ? historyWidth : contentWidth
-            let top = isHistoryScreen ? HistorySheet.stageTop : MorphTargets.stageTop
-            let geo = AnatomyStageGeometry(layout: anatomyLayout, width: width)
-            target = UpdatePose.device(geo, blend: isHistoryScreen ? 0 : implantBlend)
-                .moved(x: Float(S.panelInset) + contentWidth - width, y: top - scroll)
+            let geo = AnatomyStageGeometry(layout: anatomyLayout, width: contentWidth)
+            target = UpdatePose.device(geo, blend: implantBlend)
+                .moved(x: Float(S.panelInset), y: MorphTargets.stageTop - scroll)
         } else {
             let w = Float(size.width), h = Float(size.height)
             target = UpdatePose(focus: Point2D(x: w / 2, y: h / 2), spread: min(w * 0.92, h * 0.6),

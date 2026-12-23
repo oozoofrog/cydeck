@@ -151,7 +151,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
     private var generation: UInt64 = 0
     private var gesture: HUDPointerGesture?
     private var updatePress: (notice: UpdateNotice, start: CGPoint)?
-    private var updateOwnsInput: Bool { panel.softwareUpdate?.ownsInput == true }
+    private var updateOwnsInput: Bool { panel.updateOwnsInput }
     private var expandedFrame: CGRect?
     private var flight: Flight?
     private var link: CADisplayLink?
@@ -216,9 +216,9 @@ final class DeckHost: NSObject, NSWindowDelegate {
     var isMotionRunning: Bool { mode == .compact && (hostingView?.isAnimating ?? false) }
     var currentFanRotors: [GPURotor] { panel.currentFanRotors }
     private var allowsMotion: Bool { !theme.options.reduceMotion && !lowPower && !inactive && !asleep }
-    private var allowsCompactCRT: Bool {
-        panel.appearance == .cydeck && presentation?.appearance == .cydeck && !lowPower
-    }
+    private var allowsCompactCRT: Bool { panel.appearance.allowsHUD && presentation != nil && !lowPower }
+    /// The HUD option as this theme honors it. DEM ignores the saved option without changing it.
+    private var wantsHUD: Bool { model.overlayOptions.isEnabled && panel.appearance.allowsHUD }
     private var isCompactVisible: Bool {
         enabled && mode == .compact && !asleep && !inactive && window.isVisible && window.occlusionState.contains(.visible)
     }
@@ -249,7 +249,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
             // Let launch restoration choose its surface before revealing a saved update.
             if self.mode == .hidden {
                 Task { @MainActor [weak self] in
-                    guard let self, self.updateOwnsInput || self.panel.softwareUpdate?.signalPhase != nil else { return }
+                    guard let self, self.updateOwnsInput || self.panel.altUpdate?.signalPhase != nil else { return }
                     self.presentUpdate()
                 }
             }
@@ -268,17 +268,18 @@ final class DeckHost: NSObject, NSWindowDelegate {
                   self.panel.swiftalHostView != nil else { return }
             self.refreshCompact(reposition: false)
         }
+        self.panel.onContentSizeChange = { [weak self] in self?.fitPanelWindow() }
         self.window.pointerHandler = { [weak self] event in self?.handlePointer(event) ?? false }
         var lastAppearance = self.panel.appearance
         model.statusUpdates.sink { [weak self] in
             guard let self else { return }
             if self.panel.appearance != lastAppearance {
-                let previous = lastAppearance
                 lastAppearance = self.panel.appearance
                 self.pendingLaunch = false
                 self.cancelHUDTransition()
                 if self.mode == .compact || lastAppearance == .dem { self.hostingView?.setScreenEffect(.off) }
-                self.panel.updateAppearanceChanged(from: previous)
+                self.themeChanged()
+                self.panel.updateAppearanceChanged()
             }
             self.sync()
         }.store(in: &observers)
@@ -321,10 +322,6 @@ final class DeckHost: NSObject, NSWindowDelegate {
 
     func enableContinuity(_ storage: UpdateStorage?) {
         journal = storage.map(MotionJournal.init)
-        panel.beforeReplacement = { [weak self] in
-            self?.checkpoint()
-            self?.flushMotion()
-        }
         if storage == nil { panel.onMotionChange = nil }
         else { panel.onMotionChange = { [weak self] in self?.checkpoint() } }
     }
@@ -345,7 +342,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         restoringMotion = true
         defer { restoringMotion = false; checkpoint() }
         let time = GPUMotionClock.now()
-        enabled = model.overlayOptions.isEnabled
+        enabled = wantsHUD
         // A saved power-off can keep a disabled HUD alive solely to finish its beam.
         let skipClose = !enabled && panel.appearance == .dem && saved.crt?.kind == .powerOff
         let target = skipClose ? .hidden : saved.destination(at: time, hud: enabled, motion: allowsMotion)
@@ -407,30 +404,20 @@ final class DeckHost: NSObject, NSWindowDelegate {
     /// Prime the receiving surface before ordering the window in. Suppress the
     /// normal HUD launch and power-on since the burst owns this transition.
     func restoreUpdate(_ request: UpdateHandoff) -> Point2D? {
-        guard mode == .hidden, !suspended else { return nil }
-        let dem = request.isHistory && panel.appearance == .dem
-        let animate = !lowPower && (dem || (panel.appearance.usesAltUpdates && !theme.options.reduceMotion && theme.options.gutterEffects))
+        guard mode == .hidden, !suspended, panel.appearance.usesAltUpdates else { return nil }
+        let animate = !lowPower && !theme.options.reduceMotion && theme.options.gutterEffects
         if request.isHUD {
-            guard model.overlayOptions.isEnabled else { return nil }
-            if dem, let saved = journal?.load() {
-                panel.restoreMotion(saved.panel, at: GPUMotionClock.now(), expanded: false)
-            }
+            guard wantsHUD else { return nil }
             enabled = true
             let next = makePresentation()
             let size = next.estimatedSize()
-            let focus = dem ? HistoryPlacement.focus(in: Size2D(width: Float(size.width), height: Float(size.height)), compact: true, board: next.historyBoard)
-                : makeState(next, width: size.width).updatePose.focus
+            let focus = makeState(next, width: size.width).updatePose.focus
             if animate {
                 panel.softwareUpdate = UpdateNotice(phase: .complete, release: nil,
                     transit: .arriving(origin: focus, release: .greatestFiniteMagnitude))
             }
             showCompact(launch: false)
             guard mode == .compact else { panel.softwareUpdate = nil; return nil }
-            if dem {
-                // AppKit rounds the restored HUD frame to screen coordinates.
-                let actual = window.frame.size
-                return HistoryPlacement.focus(in: Size2D(width: Float(actual.width), height: Float(actual.height)), compact: true, board: next.historyBoard)
-            }
             return animate ? focus : nil
         }
         guard animate,
@@ -438,7 +425,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         if let saved = journal?.load() {
             panel.restoreMotion(saved.panel, at: GPUMotionClock.now(), expanded: true)
         }
-        enabled = model.overlayOptions.isEnabled
+        enabled = wantsHUD
         panel.resize(on: screen)
         let placement = request.placement(size: panel.size, in: screen.visibleFrame)
         panel.softwareUpdate = UpdateNotice(phase: .complete, release: nil,
@@ -477,7 +464,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
     /// or anchor the existing main panel under the menu bar item.
     func presentUpdate() {
         guard !suspended, !asleep, !inactive, mode == .hidden else { return }
-        enabled = model.overlayOptions.isEnabled
+        enabled = wantsHUD
         if enabled && model.overlayOptions.surfaceLock != .panel {
             showCompact(launch: false)
         } else {
@@ -532,9 +519,9 @@ final class DeckHost: NSObject, NSWindowDelegate {
     // Reconcile visibility before checking occlusion. An ordered-out panel is always occluded.
     private func sync(restoring: Bool = false, reposition: Bool = false) {
         let options = model.overlayOptions
-        let toggled = enabled != options.isEnabled
+        let toggled = enabled != wantsHUD
         let lockChanged = lastSurfaceLock != options.surfaceLock
-        enabled = options.isEnabled
+        enabled = wantsHUD
         lastSurfaceLock = options.surfaceLock
         if options.surfaceLock != .auto { cancelHoverExpand() }
         if options.surfaceLock == .panel || !enabled { cancelAutoCollapse() }
@@ -563,7 +550,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
             }
             if toggled || !allowsMotion { cancelHUDTransition() }
             // Re-enabled during its power-off: the HUD powers back on in place.
-            if toggled { pendingLaunch = panel.appearance == .cydeck }
+            if toggled { pendingLaunch = true }
             refreshCompact(reposition: reposition)
             if options.surfaceLock == .panel && (restoring || lockChanged) {
                 expand()
@@ -589,8 +576,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         var options = theme.options
         options.lowPower = lowPower
         options.load = allowsMotion ? .active : .stasis
-        return OverlayPresentation(screen: screen, agentActiveRecently: model.agentActiveRecently, options: options,
-                                   metric: panel.selectedMetric, panelWidth: panel.size.width, inheritedBoard: panel.inheritedBoard)
+        return OverlayPresentation(screen: screen, agentActiveRecently: model.agentActiveRecently, options: options)
     }
 
     /// Low-Load Visual Language: the HUD is locked only when motion is not allowed. Otherwise its works run
@@ -611,11 +597,9 @@ final class DeckHost: NSObject, NSWindowDelegate {
 
     private func makeState(_ next: OverlayPresentation, width: CGFloat) -> SwiftalOverlayState {
         evaluateLoad(next)
-        let fans = next.historyBoard?.fanCount ?? (next.style == .xray ? MacAnatomyLayout(next.formFactor).fans.count : 0)
-        let waiting = next.historyBoard != nil && model.screen.sample == nil && panel.inheritedBoard != nil
-        let bank = waiting ? panel.currentFanRotors
-            : panel.hudFanRotors(fanCount: fans, readings: next.cutaway, allowMotion: allowsMotion,
-                                 blades: SwiftalMacSchematic.bladeCount(onBoard: next.historyBoard != nil))
+        let fans = next.style == .xray ? MacAnatomyLayout(next.formFactor).fans.count : 0
+        let bank = panel.hudFanRotors(fanCount: fans, readings: next.cutaway, allowMotion: allowsMotion,
+                                      blades: SwiftalMacSchematic.bladeCount)
         let rotors: [GPURotor] = (fans > 0 && !theme.options.reduceMotion) ? bank : []
         return SwiftalOverlayState(presentation: next, theme: loadedTheme, availableWidth: width, fanRotors: rotors,
                                    sparkPhaseOverride: allowsMotion ? nil : next.sparkPhase,
@@ -649,7 +633,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
             setWindowFrame(frame)
             presentation = next
             placement = model.overlayOptions
-            panel.setDeck(compactLayer(next, width: next.historyBoard != nil ? window.frame.width : frame.width))
+            panel.setDeck(compactLayer(next, width: frame.width))
         }
         configureCompactSurface(host, next)
         panel.syncWindowShadow()
@@ -701,7 +685,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
             stopCompactMotion()
             return
         }
-        let cyber = next.appearance == .cydeck && allowsCompactCRT
+        let cyber = allowsCompactCRT
         if !cyber { cancelHUDTransition() }
         if cyber && pendingLaunch && allowsMotion {
             playLaunch(on: host)
@@ -801,9 +785,9 @@ final class DeckHost: NSObject, NSWindowDelegate {
     }
 
     private func configureCompactSurface(_ host: SwiftalHostView, _ next: OverlayPresentation) {
-        let opaque = next.historyBoard == nil && !theme.options.gutterEffects && !next.isLowPower
+        let opaque = !theme.options.gutterEffects && !next.isLowPower
         host.updateClearColor(opaque ? Ink.ground.rgba : .clear)
-        host.layer?.cornerRadius = next.isLowPower ? 0 : (next.historyBoard == nil ? next.style.cornerRadius : 0)
+        host.layer?.cornerRadius = next.isLowPower ? 0 : next.style.cornerRadius
         syncDrawableGravity(on: host, corner: model.overlayOptions.corner)
         window.setAccessibilityLabel(L10n.text("hud.label"))
     }
@@ -827,8 +811,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
     /// on every flight frame (`hudRadius → panelRadius`), with zero AppKit glass sibling views.
     private func syncHostCornerRadius(for layer: SwiftalDeckLayer) {
         let g = SwiftalMorphState.geometry(layer.expansion)
-        let hudRadius: Float = layer.hud?.presentation.historyBoard == nil
-            ? Float((layer.hud?.presentation.style ?? model.overlayOptions.style).cornerRadius) : 0
+        let hudRadius = Float((layer.hud?.presentation.style ?? model.overlayOptions.style).cornerRadius)
         let panelRadius = Float(CydeckDeckPanel.cornerRadius)
         panel.swiftalHostView?.layer?.cornerRadius = CGFloat(SwiftalSharedComponents.lerp(hudRadius, panelRadius, g))
     }
@@ -878,7 +861,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
     }
 
     private func handlePointer(_ event: NSEvent) -> Bool {
-        if let notice = panel.softwareUpdate, updateOwnsInput || (mode == .compact && notice.phase.action != nil),
+        if let notice = panel.altUpdate, updateOwnsInput || (mode == .compact && notice.phase.action != nil),
            handleUpdatePointer(event, notice: notice) { return true }
         guard mode == .compact else { return false }
         guard !suspended else { return true }
@@ -976,7 +959,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         hudFocus.update(pointer: nil, on: host, options: theme.options,
                         panelHeight: Float(restHudFrame.height), compactHUD: true, animatedExit: false)
         // Keep the host corner radius aligned with the pure-Swiftal `.glassPanel` bezel from frame 0.
-        host.layer?.cornerRadius = hud.historyBoard == nil ? hud.style.cornerRadius : 0
+        host.layer?.cornerRadius = hud.style.cornerRadius
         host.engine.withBatchedUpdates {
             // Reconcile panel state and extract morph targets BEFORE resizing the window so the background
             // MetalFrameDriver cannot race during a multi-ms layout while `drawableSize` is already 760×1520.
@@ -989,8 +972,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
                 if var snapshot = panel.appliedData?.screen {
                     snapshot.revision = 0
                     syncedHUD = OverlayPresentation(screen: snapshot, agentActiveRecently: model.agentActiveRecently,
-                                                    options: theme.options,
-                                                    metric: panel.selectedMetric, panelWidth: panel.size.width, inheritedBoard: panel.inheritedBoard)
+                                                    options: theme.options)
                 } else {
                     syncedHUD = hud
                 }
@@ -998,8 +980,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
                 flightLayer = SwiftalDeckLayer(expansion: 0, hud: makeState(syncedHUD, width: restHudFrame.width),
                                                hudRectInPanel: rect, corner: corner,
                                                startScale: 1, targets: targets,
-                                               isCollapsing: false,
-                                               transformVariant: .active)
+                                               isCollapsing: false)
             } else {
                 flightLayer = nil
             }
@@ -1028,10 +1009,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         syncHostCornerRadius(for: panel.deck)
         CATransaction.commit()
         let gen = generation
-        let duration = hud.historyBoard != nil
-            ? HistoryTransformerVariant.active.expandDuration
-            : Motion.deckExpand
-        startFlight(from: 0, to: 1, duration: duration, bloomScale: flightBloomScale, corner: corner) { [weak self] in
+        startFlight(from: 0, to: 1, duration: Motion.deckExpand, bloomScale: flightBloomScale, corner: corner) { [weak self] in
             guard let self, self.generation == gen else { return }
             self.settleExpanded()
         }
@@ -1081,11 +1059,6 @@ final class DeckHost: NSObject, NSWindowDelegate {
         mode = .collapsing
         stopOutsideClickMonitor()
         reconcileHoverMonitor()
-        if panel.appearance == .dem {
-            if panel.isSettingsSheetOpen { panel.toggleSettings() }
-            flyToHUD()
-            return
-        }
         panel.returnToSystemStratum { [weak self] in
             guard let self, self.generation == gen, self.mode == .collapsing else { return }
             self.flyToHUD()
@@ -1128,8 +1101,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         window.hasShadow = false
         let collapseLayer = SwiftalDeckLayer(expansion: 1, hud: makeState(next, width: target.width),
                                              hudRectInPanel: rect, corner: corner, targets: targets,
-                                             isCollapsing: true,
-                                             transformVariant: .active)
+                                             isCollapsing: true)
         syncHostCornerRadius(for: collapseLayer)
         host.engine.withBatchedUpdates {
             panel.setDeck(collapseLayer)
@@ -1137,10 +1109,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         _ = host.engine.buildSceneSync()
         CATransaction.commit()
         let gen = generation
-        let duration = next.historyBoard != nil
-            ? HistoryTransformerVariant.active.collapseDuration
-            : Motion.deckCollapse
-        startFlight(from: 1, to: 0, duration: duration) { [weak self] in
+        startFlight(from: 1, to: 0, duration: Motion.deckCollapse) { [weak self] in
             guard let self, self.generation == gen else { return }
             self.landCompact(target, next)
         }
@@ -1153,7 +1122,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
             finishHide()
             return
         }
-        let changed = departure.appearance != panel.appearance || departure.isLowPower != lowPower
+        let changed = departure.isLowPower != lowPower
         let next = changed ? makePresentation() : departure
         let frame = changed ? compactFrame(for: next.estimatedSize()) ?? target : target
         CATransaction.begin()
@@ -1168,7 +1137,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
             setExpansion(0)
             presentation = next
             placement = model.overlayOptions
-            panel.setDeck(compactLayer(next, width: next.historyBoard != nil ? window.frame.width : frame.width))
+            panel.setDeck(compactLayer(next, width: frame.width))
         }
         _ = host.engine.buildSceneSync()
         if let metalLayer = host.metalView.layer as? CAMetalLayer {
@@ -1288,9 +1257,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         guard let flight else { return }
         let raw = min(1, max(0, (time - flight.start) / flight.duration))
         var layer = panel.deck
-        // Deus Ex runs its own 4-beat mechanical cadence inside `HistoryTransformerPose`;
-        // keep timeline linear so Beats 1–3 are not compressed by cubic ease-out.
-        let eased = layer.hud?.presentation.historyBoard != nil ? raw : (1 - pow(1 - raw, 3))
+        let eased = 1 - pow(1 - raw, 3)
         let value = flight.from + (flight.to - flight.from) * Float(eased)
         setExpansion(value)
         layer.expansion = value
@@ -1407,6 +1374,42 @@ final class DeckHost: NSObject, NSWindowDelegate {
         setWindowFrame(CGRect(x: frame.minX, y: frame.maxY - panel.size.height,
                               width: panel.size.width, height: panel.size.height))
         panel.reconcile()
+    }
+
+    /// The theme decides whether a HUD may exist, before `sync()` compares the HUD option.
+    private func themeChanged() {
+        enabled = wantsHUD
+        if !enabled && flight != nil { completeFlight() }
+        guard mode == .expanded else { return }
+        if panel.appearance == .dem && origin == .hud {
+            // There is no HUD left to collapse into, so the panel closes like one opened from the menu bar.
+            origin = .menuBar
+            expandedFrame = nil
+            startOutsideClickMonitor()
+        }
+        fitPanelWindow()
+    }
+
+    /// DEM's board and its CFG sheet differ in height. The top-left corner stays, unless the sheet would
+    /// leave the display.
+    private func fitPanelWindow() {
+        guard mode == .expanded, let screen = window.screen ?? NSScreen.main else { return }
+        let host = panel.swiftalHostView
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        syncDrawableGravity(on: host, corner: .topLeft)
+        panel.resize(on: screen)
+        let old = window.frame, size = panel.size, visible = screen.visibleFrame
+        guard old.size != size else { return }
+        let y = max(visible.minY, min(old.maxY - size.height, visible.maxY - size.height))
+        setWindowFrame(CGRect(x: old.minX, y: y, width: size.width, height: size.height))
+        if let host {
+            _ = host.engine.buildSceneSync()
+            if let layer = host.metalView.layer as? CAMetalLayer { host.metalView.renderer.render(to: layer) }
+        }
+        window.invalidateShadow()
+        checkpoint()
     }
 
     private func startOutsideClickMonitor() {

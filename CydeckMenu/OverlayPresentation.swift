@@ -10,7 +10,6 @@ struct CutawayReadings: Equatable {
         let fraction: Double
     }
 
-    let instruments: HistoryInstruments
     let components: [MetricID: MetricDisplay]
     var faults: [MetricID: ComponentFault]
     let hasBattery: Bool
@@ -34,7 +33,6 @@ struct CutawayReadings: Equatable {
     init(_ screen: ScreenSnapshot, strain: SystemStrain, options: DisplayOptions,
          metrics: [MetricID: MetricDisplay]? = nil) {
         let sample = screen.sample
-        instruments = screen.panelAppearance == .dem ? HistoryInstruments(screen) : HistoryInstruments()
         let sensors = sample?.sensors
         var readings = metrics ?? sample.map(PanelData.readings) ?? [:]
         hasBattery = sample?.battery != nil
@@ -193,10 +191,6 @@ struct FanRotorBank: Equatable, Sendable, Codable {
 struct OverlayPresentation: Equatable {
     // Swiftal builds its scene on a separate queue, outside the caller's task-local scope.
     let style: OverlayStyle
-    let appearance: PanelAppearance
-    let historyBoard: HistoryBoard?
-    let historyMetric: MetricID
-    let boardWidth: Float
     let formFactor: MacFormFactor
     let cutaway: CutawayReadings
     var pCorePercent: Double? { cutaway.pCorePercent }
@@ -239,14 +233,8 @@ struct OverlayPresentation: Equatable {
     var worstFault: ComponentFault { strain.faults.values.max() ?? .none }
     var showsAgentBadge: Bool { agentCount > 0 || agentActive }
 
-    init(screen: ScreenSnapshot, agentActiveRecently: Bool, options: DisplayOptions,
-         metric: MetricID = .cpu, panelWidth: CGFloat = S.panelWidth, inheritedBoard: HistoryBoard? = nil) {
-        appearance = screen.panelAppearance
+    init(screen: ScreenSnapshot, agentActiveRecently: Bool, options: DisplayOptions) {
         isLowPower = options.lowPower
-        let board = screen.sample == nil ? inheritedBoard : nil
-        historyBoard = appearance == .dem ? board ?? HistoryBoard(screen.sample) : nil
-        historyMetric = metric
-        boardWidth = HistorySheet.boardWidth(Float(panelWidth - 2 * S.panelInset))
         let strain = SystemStrain(screen.sample)
         self.strain = strain
         ice = screen.iceShield
@@ -290,9 +278,6 @@ struct OverlayPresentation: Equatable {
     func estimatedSize() -> CGSize {
         if isLowPower {
             return CGSize(width: 248, height: 32)
-        }
-        if historyBoard != nil {
-            return CGSize(width: CGFloat(boardWidth), height: CGFloat(HistorySheet.stageHeight))
         }
         if style == .xray {
             // Reserve 118 points for the chassis, gauge and outer insets.

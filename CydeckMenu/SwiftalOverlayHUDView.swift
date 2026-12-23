@@ -21,9 +21,6 @@ struct SwiftalOverlayState: Equatable, Sendable {
     var sparkPhaseOverride: Double? = nil
     var update: UpdateNotice?
     var language = L10n.language
-    // Recenter the board above the status row without moving the HUD window.
-    var historyLift: Float { presentation.historyBoard != nil && update != nil ? UpdateStatus.height / 2 : 0 }
-    var altUpdate: UpdateNotice? { presentation.appearance.usesAltUpdates ? update : nil }
 
     var updatePose: UpdatePose {
         .hud(presentation, bounds: Rect2D(width: viewport.width, height: viewport.height), options: theme.options)
@@ -44,18 +41,16 @@ struct SwiftalOverlayHUDView: SwiftalView {
     static let accessibilityID = "cydeck.overlay"
 
     let state: SwiftalOverlayState
-    let historyLift: Float
     let numericStreams: CydeckNumericStreams?
     let onOpenPanel: @Sendable () -> Void
 
     let onUpdate: @Sendable (UpdateNotice) -> Void
 
-    init(state: SwiftalOverlayState, historyLift: Float? = nil,
+    init(state: SwiftalOverlayState,
          numericStreams: CydeckNumericStreams? = nil,
          onOpenPanel: @escaping @Sendable () -> Void = {},
          onUpdate: @escaping @Sendable (UpdateNotice) -> Void = { _ in }) {
         self.state = state
-        self.historyLift = historyLift ?? state.historyLift
         self.numericStreams = numericStreams
         self.onOpenPanel = onOpenPanel
         self.onUpdate = onUpdate
@@ -71,7 +66,7 @@ struct SwiftalOverlayHUDView: SwiftalView {
     private var badgeWidth: CGFloat { p.showsAgentBadge ? p.badgeWidth - (xray ? 10 : 0) : 0 }
 
     private var status: UpdateNotice? {
-        state.update.flatMap { !p.appearance.usesAltUpdates || $0.showsStatus(options) ? $0 : nil }
+        state.update.flatMap { $0.showsStatus(options) ? $0 : nil }
     }
 
     var body: some SwiftalView {
@@ -86,31 +81,23 @@ struct SwiftalOverlayHUDView: SwiftalView {
                                                          onOpenPanel: onOpenPanel, onUpdate: onUpdate))
         }
         let size = state.viewport
-        if let board = p.historyBoard, let notice = state.update, notice.ownsInput {
-            let layout = MacAnatomyLayout(p.formFactor, historyBoard: board)
-            let scene = SwiftalMacSchematic(layout: layout, readings: p.cutaway, selection: p.historyMetric,
-                                           options: options, phase: nil, fanRotors: state.fanRotors)
-            return AnySwiftalView(HistoryExchange(notice: notice, size: size, compact: true, schematic: scene,
-                                                  language: state.language, install: { onUpdate(notice) }))
-        }
         return AnySwiftalView(ZStack(alignment: .topLeading) {
-            surface.inert(state.altUpdate?.ownsInput == true)
+            standardHUD.inert(state.update?.ownsInput == true)
             if let status {
-                let history = p.historyBoard != nil
-                let start: Float = history ? 10 : (xray ? 108 : 56)
-                let top: Float = history ? size.height - 28 : (xray ? Float(footerY) : size.height / 2) - UpdateStatus.height / 2
+                let start: Float = xray ? 108 : 56
+                let top = (xray ? Float(footerY) : size.height / 2) - UpdateStatus.height / 2
                 let slot = Size2D(width: size.width - start - 8, height: UpdateStatus.height)
                 Viewport3D(id: "update.hudStatus", camera: UpdateArtwork.foregroundCamera(slot), depthBuffer: .off) {
                     Surface3D(id: "update.readout") {
-                        UpdateStatus(notice: status, width: slot.width, history: history, perform: { onUpdate(status) })
-                            .inert(state.altUpdate?.ownsInput == true)
+                        UpdateStatus(notice: status, width: slot.width, perform: { onUpdate(status) })
+                            .inert(state.update?.ownsInput == true)
                     }
                 }
                 .frame(width: slot.width, height: slot.height)
                 .padding(EdgeInsets(top: top, leading: start))
                 .zIndex(2)
             }
-            if let notice = state.altUpdate, notice.ownsInput {
+            if let notice = state.update, notice.ownsInput {
                 ZStack(alignment: .topLeading) {
                     Canvas(size: size) { frame, out in
                         if case .arriving(let origin, let release) = notice.transit {
@@ -136,39 +123,15 @@ struct SwiftalOverlayHUDView: SwiftalView {
         }.frame(width: size.width, height: size.height).clipped())
     }
 
-    private var surface: AnySwiftalView {
-        if let board = p.historyBoard {
-            return AnySwiftalView(historyDevice(board))
-        }
-        return AnySwiftalView(standardHUD)
-    }
-
-    private func historyDevice(_ board: HistoryBoard) -> some SwiftalView {
-        let layout = MacAnatomyLayout(p.formFactor, historyBoard: board)
-        let geo = AnatomyStageGeometry(layout: layout, width: state.viewport.width)
-        let scene = SwiftalMacSchematic(layout: layout, readings: p.cutaway, selection: p.historyMetric,
-                                       options: options, phase: state.sparkPhaseOverride ?? SparkGeometry.restingPhase,
-                                       fanRotors: state.fanRotors, proceduralSparks: state.proceduralSparks,
-                                       strainTier: p.strain.tier, strainScore: p.strain.score, ice: p.ice,
-                                       spatial: AnatomyChoreography(0))
-        let readings = MetricID.allCases.compactMap { id in
-            p.cutaway.components[id].map { id.rawValue.uppercased() + " " + $0.reading }
-        }
-        let label = ([p.strain.accessibilityLabel] + readings).joined(separator: ", ")
-        return HistoryDeviceSurface(scene: scene, geometry: geo, lift: historyLift)
-            .onTap(onOpenPanel)
-            .accessibility(identifier: Self.accessibilityID, label: label, help: L10n.text("hud.help"), role: .button)
-    }
-
     private var standardHUD: some SwiftalView {
         let telemetry = xray ? p.telemetry : ""
         let available = right - 90 - badgeWidth
         let pillWidth = telemetry.isEmpty ? 0 : min(available, CGFloat(telemetry.count * 6 + 12))
         let footerRight = xray ? (90 + right + pillWidth + badgeWidth) / 2 : right
         let summary = ([L10n.text("hud.label")] + p.cells.map(\.spoken)).joined(separator: ", ")
-            + (state.altUpdate?.signalPhase.map { ", " + $0.title } ?? "")
+            + (state.update?.signalPhase.map { ", " + $0.title } ?? "")
         let size = state.viewport
-        let besideGauge = state.altUpdate?.artworkPhase != nil && state.altUpdate?.holdsScreen(options) != true
+        let besideGauge = state.update?.artworkPhase != nil && state.update?.holdsScreen(options) != true
         let x = HUDElementGeometry.gaugeX(xray: xray, hasUpdate: besideGauge)
         let y: CGFloat = xray ? 26 : 24
         let start = x + (xray || besideGauge ? 16 : 22)

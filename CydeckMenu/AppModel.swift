@@ -10,8 +10,6 @@ struct CPUPoint: Equatable, Sendable {
 
 struct ScreenSnapshot {
     var revision: UInt64 = 0
-    // A settings publish or a history read must not advance the Geneva wheel.
-    var sampleSequence: UInt64 = 0
     var sample: Snapshot?
     var hardware = MacHardware.current()
     var gpuHistory: [CPUPoint] = []
@@ -26,7 +24,6 @@ struct ScreenSnapshot {
     var recordingError: String?
     var quietEvent: TimeInterval?
     var warningGeneration: UInt64 = 0
-    var memoryRelief = MemoryReliefState.idle
     var registrations: [AgentTarget: AppModel.AgentRow] = [:]
     var menuBarOptions = MenuBarOptions()
     var overlayOptions = OverlayHUDOptions()
@@ -36,8 +33,6 @@ struct ScreenSnapshot {
     var debugZoneLabelsEnabled = false
     var iceShield = ICEShieldLevel.standard
     var launchAtLogin = LaunchAtLoginState()
-
-    var canRequestMemoryReliefNotification: Bool { memoryRelief.canRequest(for: sample) }
 
     func sessionCount(_ target: AgentTarget) -> Int {
         agents.filter { AppModel.target(of: $0) == target }.count
@@ -60,20 +55,11 @@ final class AppModel {
     nonisolated static let visibleCallLimit = 6
 
     private(set) var screen = ScreenSnapshot()
-    // Raw readings stay outside ScreenSnapshot so status/HUD updates never copy the history.
-    private(set) var historyPoints: [HistoryPoint] = []
-    private(set) var observedScans: [HistoryScan] = []
-    private(set) var recordedCalls: [ActivityStore.Call] = []
     private let defaults: UserDefaults
-    private let memoryRelief: MemoryRelief
     var menuBarOptions: MenuBarOptions { screen.menuBarOptions }
     var overlayOptions: OverlayHUDOptions { screen.overlayOptions }
     var crtEffectEnabled: Bool { screen.crtEffectEnabled }
     var debugZoneLabelsEnabled: Bool { screen.debugZoneLabelsEnabled }
-
-    func requestMemoryReliefNotification() { memoryRelief.request(for: screen.sample) }
-
-    func cancelMemoryReliefNotification() { memoryRelief.cancel() }
 
     func setPanelAppearance(_ appearance: PanelAppearance) {
         guard screen.panelAppearance != appearance else { return }
@@ -297,7 +283,6 @@ final class AppModel {
             processRescan = false
             exposureChanged?(false)
             orphanPoll.reset()
-            observedScans.removeAll()
             if !screen.topProcesses.isEmpty || screen.tree != nil || screen.orphans != nil || screen.externalDevices != nil {
                 screen.tree = nil
                 screen.orphans = nil
@@ -339,7 +324,6 @@ final class AppModel {
          launchAtLogin: LaunchAtLoginOperations = .live, defaults: UserDefaults = .standard,
          lanes: SamplingLanes? = nil, activityLease: ActivityLease = .live) {
         self.defaults = defaults
-        memoryRelief = MemoryRelief(notifications: .live)
         self.activityLease = activityLease
         let orphanPoll = OrphanPoll()
         self.orphanPoll = orphanPoll
@@ -357,21 +341,13 @@ final class AppModel {
         self.launchAtLogin = launchAtLogin
         activity = ActivityStore(directory: directory)
         self.processGate = processGate
-        memoryRelief.onChange = { [weak self] state in
-            guard let self else { return }
-            self.screen.memoryRelief = state
-            self.publishScreen()
-        }
         if let registration { self.registration = registration }
         refreshLaunchAtLogin()
         storeQueue.async { [weak self, history] in
-            let stored = history.points(since: Date().addingTimeInterval(-3600))
             let cutoff = Date().addingTimeInterval(-Self.refreshInterval * Double(Self.sparklineLength))
-            let recent = stored.filter { $0.t >= cutoff }
+            let recent = history.points(since: cutoff)
             DispatchQueue.main.async {
                 guard let self else { return }
-                // This read is queued before the first refresh. Keep samples delivered while reading.
-                self.historyPoints.insert(contentsOf: stored, at: 0)
                 if self.screen.cpuHistory.isEmpty {
                     self.screen.cpuHistory = recent.compactMap(\.cpuPercent).suffix(Self.sparklineLength).map { self.point($0) }
                 }
@@ -441,11 +417,10 @@ final class AppModel {
         let qos: DispatchQoS = (processGate.ticket() != nil || overlayVisible) ? .userInitiated : .utility
         samplerQueue.async(qos: qos, flags: .enforceQoS) { [weak self, lanes] in
             let snapshot = lanes.fast()
-            let measuredAt = ContinuousClock.now
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.fastInFlight = false
-                self.apply(snapshot: snapshot, measuredAt: measuredAt)
+                self.apply(snapshot: snapshot)
                 if self.fastPending {
                     self.fastPending = false
                     self.refreshTelemetry()
@@ -482,11 +457,6 @@ final class AppModel {
         processInFlight = false
         scanPolicy.finished(duration: duration)
         if result.fresh, processGate.allows(request.generation) {
-            if let tree = result.tree, !result.top.isEmpty {
-                observedScans.append(HistoryScan(tree: tree, top: result.top))
-                let cutoff = tree.observedAt.addingTimeInterval(-900)
-                observedScans.removeAll { $0.at < cutoff || $0.at > tree.observedAt }
-            }
             screen.tree = result.tree
             if let orphans = result.orphans { screen.orphans = orphans }
             if !result.top.isEmpty { screen.topProcesses = result.top }
@@ -509,12 +479,10 @@ final class AppModel {
         storeQueue.async { [weak self, activity, activityPoll] in
             let due = activityPoll.due(token: activity.changeToken(), recheck: Self.agentRecheckInterval)
             let agents = due ? activity.connectedAgents() : nil
-            let records = due ? Array(activity.recentCalls(limit: ActivityStore.logCapacity).reversed()) : []
-            let calls = Array(records.prefix(Self.visibleCallLimit))
+            let calls = due ? Array(activity.recentCalls(limit: Self.visibleCallLimit).reversed()) : []
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.activityInFlight = false
-                if due { self.recordedCalls = records }
                 guard let agents, self.screen.agents != agents || self.screen.recentCalls != calls else { return }
                 let sessionsChanged = self.screen.agents != agents
                 self.screen.agents = agents
@@ -545,7 +513,7 @@ final class AppModel {
         }
     }
 
-    private func apply(snapshot: Snapshot, measuredAt: ContinuousClock.Instant) {
+    private func apply(snapshot: Snapshot) {
         guard snapshot.sampleIntervalSeconds > 0 else { return }
         let previousWarnings = activeWarnings
         let currentWarnings = PanelWarning.active(in: snapshot)
@@ -555,11 +523,6 @@ final class AppModel {
             if processGate.ticket() != nil { CyberSoundPlayer.shared.play(.warning) }
         }
         if previousWarnings.isEmpty, !currentWarnings.isEmpty { screen.warningGeneration += 1 }
-        let historyPoint = HistoryPoint(snapshot: snapshot)
-        if let last = historyPoints.last, last.t > historyPoint.t { historyPoints.removeAll() }
-        historyPoints.append(historyPoint)
-        if historyPoints.count > 3700 { historyPoints.removeFirst(historyPoints.count - 3600) }
-        screen.sampleSequence &+= 1
         screen.sample = snapshot
         if snapshot.isAvailable("cpu") {
             screen.cpuHistory.append(point(snapshot.cpu.usagePercent))
@@ -572,8 +535,7 @@ final class AppModel {
         PanelTrace.event("Sample published")
         publishScreen()
         statusUpdates.send()
-        recordHistory(historyPoint)
-        memoryRelief.observe(snapshot, at: measuredAt)
+        recordHistory(HistoryPoint(snapshot: snapshot))
     }
 
     /// History writes: one batch on the store queue at a time; points that arrive meanwhile wait in a backlog

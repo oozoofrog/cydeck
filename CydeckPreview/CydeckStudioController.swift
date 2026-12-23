@@ -17,10 +17,7 @@ import Swiftal
         case checking
         case downloading
         case offline
-        case verifyingDigest
-        case verifyingSignature
-        case verifyingBundle
-        case verifyingGatekeeper
+        case verifying
         case ready
         case installing
         case complete
@@ -31,7 +28,6 @@ import Swiftal
     private(set) var mode = StudioSamples.Mode.lowLoad
     private(set) var activeTarget: DeusExPreviewTarget = .panel
     private(set) var compact = false
-    private(set) var selectedVariant = HistoryTransformerVariant(shellStyle: .hingedFlap)
     private(set) var speedScale: Double = 1.0
     private(set) var downloadPercent: Int = 45
     private(set) var numericJumpIndex: Int = 0
@@ -67,7 +63,6 @@ import Swiftal
     private let play = NSButton()
 
     // Row 2 controls (transition & update/numeric tools)
-    private let variantControl = NSSegmentedControl(labels: ["S2", "S1"], trackingMode: .selectOne, target: nil, action: nil)
     private let speedControl = NSSegmentedControl(labels: ["1×", "0.4×"], trackingMode: .selectOne, target: nil, action: nil)
     private let scrubSlider = NSSlider(value: 100, minValue: 0, maxValue: 100, target: nil, action: nil)
     private let scrubLabel = NSTextField(labelWithString: "100%")
@@ -91,9 +86,8 @@ import Swiftal
         text("시연 중 변경한 설정은 앱에 저장되지 않습니다.", "Changes apply only to this preview.")
     }
 
-    static func flightExpansion(raw: Double, isHistory: Bool, collapsing: Bool) -> Float {
-        let clamped = min(1, max(0, raw))
-        let eased = isHistory ? clamped : (1 - pow(1 - clamped, 3))
+    static func flightExpansion(raw: Double, collapsing: Bool) -> Float {
+        let eased = 1 - pow(1 - min(1, max(0, raw)), 3)
         return Float(collapsing ? (1 - eased) : eased)
     }
 
@@ -104,10 +98,7 @@ import Swiftal
         case .checking: text("확인중", "Checking")
         case .downloading: text("다운로드", "Downloading")
         case .offline: text("오프라인 제동", "Offline brake")
-        case .verifyingDigest: text("검증 1 · SHA-256", "Verify 1 · SHA-256")
-        case .verifyingSignature: text("검증 2 · DMG", "Verify 2 · DMG")
-        case .verifyingBundle: text("검증 3 · Cydeck.app", "Verify 3 · Cydeck.app")
-        case .verifyingGatekeeper: text("검증 4 · Gatekeeper", "Verify 4 · Gatekeeper")
+        case .verifying: text("검증", "Verifying")
         case .ready: text("설치 대기", "Ready to install")
         case .installing: text("설치 실장", "Installing")
         case .complete: text("완료 복귀", "Complete")
@@ -143,14 +134,6 @@ import Swiftal
         play.setAccessibilityIdentifier("studio.tour")
 
         // Row 2: transition controls
-        variantControl.setLabel(text("S2 경첩", "S2 Hinge"), forSegment: 0)
-        variantControl.setLabel(text("S1 셔터", "S1 Shutter"), forSegment: 1)
-        variantControl.selectedSegment = selectedVariant.shellStyle == .hingedFlap ? 0 : 1
-        variantControl.target = self
-        variantControl.action = #selector(variantChanged)
-        variantControl.setAccessibilityLabel(text("전환 방식", "Transition style"))
-        variantControl.setAccessibilityIdentifier("studio.variant")
-
         speedControl.selectedSegment = 0
         speedControl.target = self
         speedControl.action = #selector(speedChanged)
@@ -207,7 +190,7 @@ import Swiftal
 
         let allControls: [NSControl] = [
             targetMenu, sizes, play,
-            variantControl, speedControl, scrubSlider,
+            speedControl, scrubSlider,
             updateMenu, downloadSlider, offlineToggle, numericDeltaButton
         ]
         for control in allControls {
@@ -217,7 +200,7 @@ import Swiftal
 
         for (stack, items) in [
             (row1, [targetMenu, sizes, play] as [NSView]),
-            (row2Transition, [variantControl, speedControl, scrubSlider, scrubLabel] as [NSView]),
+            (row2Transition, [speedControl, scrubSlider, scrubLabel] as [NSView]),
             (row2Update, [updateMenu, downloadSlider, downloadLabel, offlineToggle, numericDeltaButton] as [NSView])
         ] {
             stack.orientation = .horizontal
@@ -261,7 +244,6 @@ import Swiftal
         }
         play.title = tour == nil ? text("전체 시연", "Play tour") : text("중지", "Stop")
         syncBar()
-        variantControl.selectedSegment = selectedVariant.shellStyle == .hingedFlap ? 0 : 1
         speedControl.selectedSegment = speedScale < 0.9 ? 1 : 0
         if let idx = UpdateScenario.allCases.firstIndex(of: selectedScenario) {
             updateMenu.selectItem(at: idx)
@@ -269,6 +251,9 @@ import Swiftal
         downloadSlider.doubleValue = Double(downloadPercent)
         downloadLabel.stringValue = "\(downloadPercent)%"
         offlineToggle.state = panel?.softwareUpdate?.phase == .offline ? .on : .off
+        for control in [speedControl, scrubSlider, updateMenu, downloadSlider, offlineToggle] as [NSControl] {
+            control.isEnabled = hasHUD
+        }
         view.needsLayout = true
     }
 
@@ -324,11 +309,21 @@ import Swiftal
             )
         }
 
+        updateViewport()
+    }
+
+    /// DEM has neither a HUD nor update art, so the fold and update controls act on CYDECK alone.
+    private var hasHUD: Bool { source.screen.panelAppearance.allowsHUD }
+
+    private func updateViewport() {
+        let bounds = view.bounds
         let availableHeight = bounds.height - Self.topClearance - Self.bottomClearance
         let selection = sizes.selectedSegment
         let width = Self.panelWidths.indices.contains(selection) ? Self.panelWidths[selection] : S.panelWidth
+        let boardOnly = !hasHUD && panel?.isSettingsSheetOpen != true
+        let height = min(S.panelHeight, max(300, availableHeight - Self.barHeight))
         let next = CGSize(width: min(width, max(320, bounds.width - 12)),
-                          height: min(S.panelHeight, max(300, availableHeight - Self.barHeight)))
+                          height: boardOnly ? HistoryBoard.panelHeight : height)
         if next != viewport {
             viewport = next
             scrubTargets = nil
@@ -390,6 +385,7 @@ import Swiftal
                               terminate: { [weak self] _, _ in self?.blocked() })
         panel.managesWindowSize = false
         self.panel = panel
+        panel.onContentSizeChange = { [weak self] in self?.updateViewport() }
         panel.onOpenPanel = { [weak self] in self?.setCompact(false) }
         panel.onCompactUpdate = { [weak self] in self?.showHUD() }
         panel.onUpdate = { [weak self] notice in self?.simulateInstall(notice) }
@@ -466,8 +462,9 @@ import Swiftal
                   selected: StudioSamples.Mode.allCases.firstIndex(of: mode)),
             .init(choices: StudioLowLoad.Hold.allCases.map(lowLoadTitle),
                   selected: mode == .lowLoad ? source.lowLoadHold.rawValue : nil),
-            .init(choices: [PanelAppearance.dem.title, PanelAppearance.cydeck.title, compact ? text("펼치기", "Expand") : text("접기", "Fold")],
-                  selected: source.screen.panelAppearance == .dem ? 0 : 1)
+            .init(choices: [PanelAppearance.dem.title, PanelAppearance.cydeck.title]
+                    + (hasHUD ? [compact ? text("펼치기", "Expand") : text("접기", "Fold")] : []),
+                  selected: hasHUD ? 1 : 0)
         ])
     }
 
@@ -526,16 +523,20 @@ import Swiftal
     }
 
     func setAppearance(_ next: PanelAppearance) {
-        let previous = source.screen.panelAppearance
-        guard previous != next else { updateBar(); return }
+        guard source.screen.panelAppearance != next else { updateBar(); return }
+        if !next.allowsHUD {
+            exitScrubIfNeeded()
+            if compact { setCompact(false, animated: false) }
+        }
         source.setPanelAppearance(next)
-        panel?.updateAppearanceChanged(from: previous)
+        panel?.updateAppearanceChanged()
         scrubTargets = nil
+        updateViewport()
         if compact { showHUD() } else { syncSurfaceForUpdate() }
         updateBar()
     }
 
-    /// Routes the preview host directly to a registered Deus Ex Machina detail panel (or default `panel`).
+    /// Routes the preview host directly to a registered Deus Ex Machina screen (or default `panel`).
     public func applyPreviewTarget(_ target: DeusExPreviewTarget) {
         stopTour()
         exitScrubIfNeeded()
@@ -544,54 +545,14 @@ import Swiftal
         view.window?.title = target.targetName
         if !running { resume() }
 
-        let desiredBattery = target.needsBatterySample
-        let batteryChanged = source.includeBattery != desiredBattery
-        source.setIncludeBattery(desiredBattery)
-
-        if target == .panel {
-            if batteryChanged, mode != .live {
-                source.stop()
-                source.start(mode)
-            }
-            if compact { setCompact(false, animated: false) }
-            if let panel {
-                if panel.isSettingsSheetOpen { panel.toggleSettings() }
-                if panel.memoryPanel != .closed { panel.memoryAction(.close) }
-                panel.selectStratum(.system, animated: false)
-            }
-            updateBar()
-            return
+        if compact { setCompact(false, animated: false) }
+        if target != .panel {
+            switchSource(.recorded)
+            setAppearance(.dem)
         }
-
-        let desiredMode: StudioSamples.Mode = target.usesPressureFixture ? .pressure : .recorded
-        if mode != desiredMode || batteryChanged {
-            mode = desiredMode
-            panel?.lowPower = false
-            source.stop()
-            source.start(desiredMode)
-        }
-        setAppearance(.dem)
-        setCompact(target.isCompactHUD, animated: false)
-
-        if let panel, !target.isCompactHUD {
-            if panel.isSettingsSheetOpen != target.opensSettings {
-                panel.toggleSettings()
-            }
-            if !target.opensSettings {
-                if target.opensMemoryPress {
-                    panel.selectStratum(.system, animated: false)
-                    panel.selectMetric(.memory)
-                    if panel.memoryPanel == .closed { panel.memoryAction(.open) }
-                } else {
-                    if panel.memoryPanel != .closed { panel.memoryAction(.close) }
-                    panel.selectStratum(target.stratum, animated: false)
-                    if let metric = target.metric {
-                        panel.selectMetric(metric)
-                    }
-                }
-            }
-            _ = panel.swiftalHostView?.engine.buildSceneSync()
-        } else if let panel, target.isCompactHUD {
+        if let panel {
+            if panel.isSettingsSheetOpen != target.opensSettings { panel.toggleSettings() }
+            if target == .panel { panel.selectStratum(.system, animated: false) }
             _ = panel.swiftalHostView?.engine.buildSceneSync()
         }
         updateBar()
@@ -605,20 +566,6 @@ import Swiftal
 
     @objc private func sizeChanged() {
         view.needsLayout = true
-    }
-
-    @objc private func variantChanged() {
-        setTransformVariant(variantControl.selectedSegment == 0 ? .hingedFlap : .splitShutter)
-    }
-
-    func setTransformVariant(_ style: HistoryTransformerVariant.ShellOpenStyle) {
-        selectedVariant = HistoryTransformerVariant(shellStyle: style)
-        if let panel, flight != nil || isScrubbingTransition {
-            var layer = panel.deck
-            layer.transformVariant = selectedVariant
-            panel.setDeck(layer)
-        }
-        updateBar()
     }
 
     @objc private func speedChanged() {
@@ -651,7 +598,7 @@ import Swiftal
         flight?.invalidate()
         flight = nil
         if !running { resume() }
-        guard let panel else { return }
+        guard let panel, hasHUD else { return }
         if compact || !panel.isExposed {
             compact = false
             placeDeck()
@@ -676,15 +623,13 @@ import Swiftal
             hudRectInPanel: rect,
             corner: source.screen.overlayOptions.corner,
             targets: targets,
-            isCollapsing: collapsing,
-            transformVariant: selectedVariant
+            isCollapsing: collapsing
         ))
         scrubSlider.doubleValue = Double(clamped) * 100
         scrubLabel.stringValue = "\(Int((clamped * 100).rounded()))%"
-        let styleLabel = selectedVariant.shellStyle == .hingedFlap ? "S2" : "S1"
         let dirLabel = collapsing ? text("접기", "collapse") : text("펼치기", "expand")
-        caption.stringValue = text("전환 스크럽 \(styleLabel) · \(dirLabel) · \(Int((clamped * 100).rounded()))%",
-                                   "Scrub \(styleLabel) · \(dirLabel) · \(Int((clamped * 100).rounded()))%")
+        caption.stringValue = text("전환 스크럽 · \(dirLabel) · \(Int((clamped * 100).rounded()))%",
+                                   "Scrub · \(dirLabel) · \(Int((clamped * 100).rounded()))%")
         updateBar()
     }
 
@@ -706,7 +651,7 @@ import Swiftal
     private func overlay(_ panel: PanelHost) -> SwiftalOverlayState {
         func presentation(_ options: DisplayOptions) -> OverlayPresentation {
             OverlayPresentation(screen: source.screen, agentActiveRecently: !source.screen.recentCalls.isEmpty,
-                                options: options, metric: panel.selectedMetric, panelWidth: viewport.width)
+                                options: options)
         }
         // Low-Load Visual Language: the HUD follows the strain like DeckHost, one pace step for each sample.
         var options = theme.options
@@ -719,15 +664,15 @@ import Swiftal
         }
         options.pace = hudPace.level ?? LoadPace.nominal
         let p = presentation(options)
-        let count = p.historyBoard?.fanCount ?? (p.style == .xray ? MacAnatomyLayout(p.formFactor).fans.count : 0)
+        let count = p.style == .xray ? MacAnatomyLayout(p.formFactor).fans.count : 0
         let bank = panel.hudFanRotors(fanCount: count, readings: p.cutaway, allowMotion: options.loops,
-                                      blades: SwiftalMacSchematic.bladeCount(onBoard: p.historyBoard != nil))
+                                      blades: SwiftalMacSchematic.bladeCount)
         return SwiftalOverlayState(presentation: p, theme: Theme(options: options), fanRotors: bank,
                                    sparkPhaseOverride: (theme.options.reduceMotion || panel.lowPower) ? p.sparkPhase : nil,
                                    update: panel.softwareUpdate)
     }
 
-    /// Says what the load is doing and how fast the works turn for it.
+    /// Says what the load is doing and how fast the B1 steam moves for it.
     private func barCaption(_ panel: PanelHost) -> String {
         guard let sample = source.screen.sample else { return sourceTitle(mode) }
         let stage = mode == .lowLoad ? source.lowLoadStage : nil
@@ -746,12 +691,12 @@ import Swiftal
         if let rpm = sample.sensors?.fans.first?.rpm { parts.append(text("팬 \(Int(rpm.rounded())) RPM", "fan \(Int(rpm.rounded())) RPM")) }
         if source.screen.panelAppearance == .dem, panel.loadTier == .active, !theme.options.reduceMotion {
             func percent(_ level: Int) -> Int { Int((LoadPace.rate(level: level) * 100).rounded()) }
-            let level = compact ? (hudPace.level ?? LoadPace.nominal) : panel.paceLevel
+            let level = panel.paceLevel
             let strain = OverlayPresentation(screen: source.screen, agentActiveRecently: false, options: theme.options).strain
             let target = LoadPace.target(score: strain.score)
-            // While the works are still changing speed, show where they are heading.
+            // While the steam is still changing speed, show where they are heading.
             let speed = level == target ? "\(percent(level))%" : "\(percent(level))% → \(percent(target))%"
-            parts.append(text("기어 \(speed)", "gears \(speed)"))
+            parts.append(text("증기 \(speed)", "steam \(speed)"))
         }
         return parts.joined(separator: " · ")
     }
@@ -770,12 +715,12 @@ import Swiftal
         guard let panel else { return }
         let hud = overlay(panel)
         panel.setDeck(SwiftalDeckLayer(expansion: 0, hud: hud, corner: source.screen.overlayOptions.corner,
-                                       isCollapsing: false, transformVariant: selectedVariant))
+                                       isCollapsing: false))
         placeDeck()
         guard let host = panel.attachCompactSurface() else { return }
         let p = hud.presentation
-        host.layer?.cornerRadius = (!p.isLowPower && p.historyBoard == nil && panel.softwareUpdate == nil) ? p.style.cornerRadius : 0
-        host.setScreenEffect(!p.isLowPower && p.historyBoard == nil && source.screen.crtEffectEnabled
+        host.layer?.cornerRadius = (!p.isLowPower && panel.softwareUpdate == nil) ? p.style.cornerRadius : 0
+        host.setScreenEffect(!p.isLowPower && source.screen.crtEffectEnabled
             ? .overlay(options: theme.options, launching: false, overdrive: p.strain.tier == .cyberpsychosis,
                        strain: p.strain, tearRect: p.style == .xray ? DeckHost.schematicTearRect(viewport: p.estimatedSize()) : .zero,
                        ice: source.screen.iceShield) : .off)
@@ -785,7 +730,7 @@ import Swiftal
     }
 
     func setCompact(_ value: Bool, animated: Bool = true) {
-        guard let panel, flight == nil, compact != value || isScrubbingTransition else { return }
+        guard let panel, flight == nil, hasHUD || !value, compact != value || isScrubbingTransition else { return }
         isScrubbingTransition = false
         scrubTargets = nil
         if panel.isSettingsSheetOpen { panel.toggleSettings() }
@@ -804,19 +749,14 @@ import Swiftal
             return
         }
         let hud = overlay(panel)
-        let isHistory = hud.presentation.historyBoard != nil
-        let baseDuration = isHistory
-            ? (value ? selectedVariant.collapseDuration : selectedVariant.expandDuration)
-            : (value ? Motion.deckCollapse : Motion.deckExpand)
-        flightDuration = baseDuration / max(0.1, speedScale)
+        flightDuration = (value ? Motion.deckCollapse : Motion.deckExpand) / max(0.1, speedScale)
         let size = hud.viewport
         let rect = Rect2D(x: (Float(viewport.width) - size.width) / 2,
                           y: (Float(viewport.height) - size.height) / 2, width: size.width, height: size.height)
         panel.setDeck(SwiftalDeckLayer(expansion: value ? 1 : 0, hud: hud, hudRectInPanel: rect,
                                        corner: source.screen.overlayOptions.corner,
                                        targets: panel.extractMorphTargets(),
-                                       isCollapsing: value,
-                                       transformVariant: selectedVariant))
+                                       isCollapsing: value))
         flightStart = GPUMotionClock.now()
         let link = window.displayLink(target: self, selector: #selector(stepFlight(_:)))
         flight = link
@@ -828,14 +768,9 @@ import Swiftal
         let raw = (GPUMotionClock.now() - flightStart) / max(0.001, flightDuration)
         guard raw < 1 else { finishFlight(); return }
         var layer = panel.deck
-        let expansion = Self.flightExpansion(
-            raw: raw,
-            isHistory: layer.hud?.presentation.historyBoard != nil,
-            collapsing: compact
-        )
+        let expansion = Self.flightExpansion(raw: raw, collapsing: compact)
         layer.expansion = expansion
         layer.isCollapsing = compact
-        layer.transformVariant = selectedVariant
         panel.setDeck(layer)
         lastScrubExpansion = expansion
         scrubSlider.doubleValue = Double(expansion) * 100
@@ -871,7 +806,6 @@ import Swiftal
     }
 
     private func makeUpdateNotice(phase: UpdatePhase,
-                                  inspection: UpdateInstaller.Check? = nil,
                                   percent: Int? = nil,
                                   transit: UpdateTransit? = nil) -> UpdateNotice {
         let release = StudioSamples.previewRelease
@@ -909,8 +843,6 @@ import Swiftal
 
         let verifiedAt: Double? = (phase == .ready || transit != nil) ? (now - UpdateEcho.assemblyDuration) : nil
         let noticeSignalAt: Double? = (phase.isPreparing || phase == .ready || transit != nil) ? signalAt : nil
-        let lastTransfer: Int? = phase == .offline ? effectivePercent : nil
-        let effectiveInspection: UpdateInstaller.Check? = phase == .verifying ? (inspection ?? .digest) : nil
 
         return UpdateNotice(
             phase: phase,
@@ -922,9 +854,7 @@ import Swiftal
             signalAt: noticeSignalAt,
             motion: motion,
             assembling: false,
-            lastTransfer: lastTransfer,
-            receivedBytes: receivedBytes,
-            inspection: effectiveInspection
+            receivedBytes: receivedBytes
         )
     }
 
@@ -970,14 +900,8 @@ import Swiftal
             applyUpdateNotice(makeUpdateNotice(phase: .downloading(downloadPercent)))
         case .offline:
             applyUpdateNotice(makeUpdateNotice(phase: .offline, percent: downloadPercent))
-        case .verifyingDigest:
-            applyUpdateNotice(makeUpdateNotice(phase: .verifying, inspection: .digest))
-        case .verifyingSignature:
-            applyUpdateNotice(makeUpdateNotice(phase: .verifying, inspection: .signature))
-        case .verifyingBundle:
-            applyUpdateNotice(makeUpdateNotice(phase: .verifying, inspection: .bundle))
-        case .verifyingGatekeeper:
-            applyUpdateNotice(makeUpdateNotice(phase: .verifying, inspection: .gatekeeper))
+        case .verifying:
+            applyUpdateNotice(makeUpdateNotice(phase: .verifying))
         case .ready:
             applyUpdateNotice(makeUpdateNotice(phase: .ready))
         case .installing:
@@ -1076,11 +1000,9 @@ import Swiftal
                     guard !Task.isCancelled else { return }
                 }
 
-                for check in UpdateInstaller.Check.allCases {
-                    self.applyUpdateNotice(self.makeUpdateNotice(phase: .verifying, inspection: check))
-                    try await Task.sleep(for: .milliseconds(850))
-                    guard !Task.isCancelled else { return }
-                }
+                self.applyUpdateNotice(self.makeUpdateNotice(phase: .verifying))
+                try await Task.sleep(for: .milliseconds(1700))
+                guard !Task.isCancelled else { return }
 
                 self.applyUpdateNotice(self.makeUpdateNotice(phase: .ready))
                 try await Task.sleep(for: .milliseconds(1600))
@@ -1105,7 +1027,7 @@ import Swiftal
         }
     }
 
-    // MARK: - Synthetic Numeric Change Δ (Deus Ex Numeric Change v1.0)
+    // MARK: - Synthetic Numeric Change Δ
 
     @objc private func triggerNumericJump() {
         stopTour()
@@ -1117,7 +1039,6 @@ import Swiftal
             selectedScenario = .off
             applyUpdateNotice(nil)
         }
-        panel?.historyAction(.live)
         let index = numericJumpIndex
         let jump = Self.numericJumps[index % Self.numericJumps.count]
         numericJumpIndex = (index + 1) % Self.numericJumps.count
@@ -1147,7 +1068,6 @@ import Swiftal
             selectedScenario = .off
             applyUpdateNotice(nil)
         }
-        panel?.historyAction(.live)
         let jump = Self.numericJumps[index % Self.numericJumps.count]
         numericJumpIndex = (index + 1) % Self.numericJumps.count
         source.applySyntheticMetrics(cpu: Double(jump.from), gpu: Double(jump.from))
@@ -1160,8 +1080,8 @@ import Swiftal
     // MARK: - Guided Tour
 
     enum Step: CaseIterable {
-        case overview, history, processes, agents, memory, hud, pressure, settings, classic, implants,
-             processList, trace, activity, backToSettings, restore, live
+        case overview, pressure, settings, classic, implants, processList, trace, activity, hud,
+             backToSettings, restore, live
     }
 
     @objc func toggleTour() {
@@ -1194,40 +1114,18 @@ import Swiftal
         switch step {
         case .overview:
             use(.recorded)
-            if source.screen.panelAppearance != .dem {
-                settings(true)
-                panel?.chooseAppearance(.dem)
-                settings(false)
-            }
-            label("부품 위에서 사용량과 온도를 확인합니다.", "Read utilization and temperatures on the components.")
-        case .history:
-            panel?.selectMetric(.gpu)
-            panel?.historyAction(.step(-3))
-            label("GPU 사용량과 같은 시점의 기록을 살펴봅니다.", "Inspect GPU usage alongside events from the same moment.")
-        case .processes:
-            panel?.selectStratum(.processes)
-            label("선택한 시점의 프로세스를 확인합니다.", "Inspect processes at the selected time.")
-        case .agents:
-            panel?.selectStratum(.agents)
-            label("같은 시간대의 에이전트 활동입니다.", "Review agent activity in the same interval.")
-        case .memory:
-            panel?.historyAction(.live)
-            panel?.selectStratum(.system, animated: false)
-            panel?.memoryAction(.open)
-            label("메모리 압력과 대응 방법을 확인합니다.", "Inspect memory pressure and possible actions.")
-        case .hud:
-            panel?.memoryAction(.close)
-            setCompact(true)
-            label("접으면 기기만 남습니다.", "Fold the panel down to the device.")
+            setAppearance(.dem)
+            label("로터와 코어에서 냉각과 P·E 코어 부하를 확인합니다.", "Read cooling and P/E core load on the rotors and cores.")
         case .pressure:
             use(.pressure)
-            label("고부하 예시에서 부품별 변화를 살펴봅니다.", "Compare the components under simulated load.")
+            label("고부하 예시에서 로터와 코어의 변화를 살펴봅니다.", "Watch the rotors and cores under simulated load.")
         case .settings:
             settings(true)
             label("설정에서 테마를 바꿀 수 있습니다.", "Change the theme in Settings.")
         case .classic:
             panel?.chooseAppearance(.cydeck)
             settings(false)
+            updateViewport()
             label("CYDECK 테마에서 같은 데이터를 봅니다.", "View the same data in the CYDECK theme.")
         case .implants:
             panel?.setAnatomyMode(.implants)
@@ -1241,7 +1139,12 @@ import Swiftal
         case .activity:
             panel?.selectStratum(.agents)
             label("에이전트 호출 내역입니다.", "Review agent calls.")
+        case .hud:
+            settings(false)
+            setCompact(true)
+            label("접으면 HUD만 남습니다.", "Fold the panel down to the HUD.")
         case .backToSettings:
+            setCompact(false, animated: false)
             settings(true)
             label("CYDECK 테마의 설정입니다.", "Explore Settings in the CYDECK theme.")
         case .restore:

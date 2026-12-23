@@ -40,7 +40,6 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
     let phase: Double?
     var fanRotors: [GPURotor] = []
     var proceduralSparks = false
-    var omitFanBlades: Bool = false
     var implantBlend: Float = 0
     var selectedImplant: ImplantSlotID? = nil
     var externalDevices: ExternalDeviceReport? = nil
@@ -87,9 +86,7 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         let board = layout.board(in: size).applying(placement)
         chassis(&out, board: board, transform: transform, miniatureFillAlpha: miniatureFillAlpha, scale: scale)
         for (index, unit) in layout.fans.enumerated() {
-            let rawFrame = unit.applying(transform)
-            let frame = layout.onBoard ? rawFrame.insetBy(dx: 2, dy: 2) : rawFrame
-            fanAssembly(&out, frame, index: index, scale: scale)
+            fan(&out, unit.applying(transform), index: index, scale: scale)
         }
         let dieAlpha = spatial?.dieAlpha ?? 1 - implantBlend
         if dieAlpha > 0.01 {
@@ -100,7 +97,7 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         if max(matrixAlpha, portAlpha) > 0.01 && !miniature {
             implantMatrix(&out, transform: transform, scale: scale, alpha: matrixAlpha, portAlpha: portAlpha)
         }
-        if !layout.onBoard && leaderAlpha > 0.01 && (spatial == nil || implantBlend <= 0) {
+        if leaderAlpha > 0.01 && (spatial == nil || implantBlend <= 0) {
             leaders(&out, size: size, placement: placement, alpha: leaderAlpha)
         }
         if let phase, !readings.faults.isEmpty, ice != .seal || options.increaseContrast,
@@ -241,10 +238,6 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
 
     private func chassis(_ out: inout PrimitiveEmitter, board: CGRect, transform: CGAffineTransform,
                          miniatureFillAlpha: Float, scale: Float) {
-        if let board = layout.historyBoard {
-            clusterMeters(&out, board: board, transform: transform)
-            return
-        }
         let miniature = miniatureFillAlpha > 0.5
         let edge = (options.increaseContrast ? Ink.text : Ink.blue).rgba
         let radius: Float = [.macMini, .macStudio].contains(layout.factor) ? Float(board.width * 0.15) : 4 * scale
@@ -337,210 +330,9 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         }
     }
 
-    func clusterMeters(_ out: inout PrimitiveEmitter, board: HistoryBoard, transform: CGAffineTransform, only: Int? = nil, traces: Bool = true) {
-        guard let package = layout.components[.cpu]?.first else { return }
-        let cpu = package.applying(transform)
-        let meters = [("P", readings.pCorePercent), ("E", readings.eCorePercent)]
-        for (index, pair) in zip(board.clusters, meters).enumerated() where only == nil || only == index {
-            let (unit, meter) = pair
-            guard let value = meter.1 else { continue }
-            let r = unit.applying(transform).insetBy(dx: 1, dy: 2)
-            if traces {
-                let a = Point2D(x: Float(r.midX), y: Float(r.maxY))
-                let b = Point2D(x: a.x, y: a.y + min(10, Float(cpu.minY - r.maxY) * 0.5))
-                let c = Point2D(x: Float(index == 0 ? cpu.minX + 6 : cpu.maxX - 6), y: Float(cpu.minY))
-                let metal = index == 0 ? HistoryFoundry.brass : HistoryFoundry.verdigrisBright
-                for (p, q) in [(a, b), (b, c)] {
-                    HistoryChassis.rod(&out, p, q, gauge: 3)
-                    out.line(from: p, to: q, color: metal, width: 1, glow: 0)
-                }
-                for p in [b, c] { HistoryFoundry.rivet(&out, at: p, radius: 2, cap: metal) }
-            }
-            // Heavy Industrial riveted cast-iron housing + horizontal glass mercury sight-tube.
-            HistoryFoundry.rivetedPlate(
-                &out, Rect2D(r.insetBy(dx: -1, dy: -1)), cut: 2.5,
-                fill: HistoryFoundry.sootCharcoal, bevel: HistoryFoundry.castIron,
-                rim: HistoryFoundry.brass, doubleHairline: false, rivets: r.width >= 38
-            )
-            let label = meter.0 + (r.width < 42 ? "" : " ") + Format.percent(value)
-            let fraction = Float(min(1, max(0, value / 100)))
-            let fluid = fraction >= 0.80 ? HistoryFoundry.rustBright
-                : fraction >= 0.55 ? HistoryFoundry.amber : HistoryFoundry.verdigrisBright
-            boardLabel(&out, label, CGRect(x: r.minX + 2, y: r.minY + 1, width: max(8, r.width - 4), height: max(8, r.height - 9)),
-                       size: r.width < 42 ? 9.5 : 11, color: HistoryFoundry.ivory)
-            let tube = Rect2D(x: Float(r.minX) + 3, y: Float(r.maxY) - 7.5, width: max(8, Float(r.width) - 6), height: 6.0)
-            HistoryFoundry.mercuryTube(&out, rect: tube, fraction: fraction, fluidColor: fluid,
-                                       vertical: false, contrast: options.increaseContrast)
-        }
-    }
-
-    /// Canonical Bourdon dial center & radius shared by static dial ticks (`SwiftalMacSchematic`)
-    /// and GPU-driven damped needle layers (`HistoryParts` + `HistoryDrive`).
-    static func bourdonDialGeometry(in r: CGRect, id: MetricID) -> (center: Point2D, radius: Float)? {
-        if id == .cpu {
-            let dial = HistoryCPUEngine.boardDial(Rect2D(r))
-            return (dial.center, dial.radius * 0.61)
-        }
-        guard id == .gpu || id == .battery else { return nil }
-        let radius = min(Float(r.height) * 0.39, min(Float(r.width) * 0.17, 13.5))
-        guard radius >= 9 else { return nil }
-        let center = Point2D(x: Float(r.minX) + radius + 4.0, y: Float(r.midY))
-        return (center, radius)
-    }
-
-    /// Fit the complete reading cleanly inside its cast-iron window using tabular numerals.
-    private func boardLabel(_ out: inout PrimitiveEmitter, _ text: String, _ frame: CGRect,
-                            size: Float, color: ColorRGBA, alignment: TextAlignment = .center,
-                            serif: Bool = false) {
-        var font = serif
-            ? HistoryFoundry.displayFont(size, weight: .bold)
-            : HistoryFoundry.instrumentFont(size, weight: .bold)
-        let width = Float(frame.width) - 1
-        let measured = CoreTextMeasurer.shared.measure(text, font: font).width
-        if measured > width {
-            font.size = max(8, floor(size * width / measured * 2) / 2)
-            while font.size > 8 && CoreTextMeasurer.shared.measure(text, font: font).width > width {
-                font.size -= 0.5
-            }
-        }
-        out.emit(TextRun(text: text, frame: Rect2D(frame), font: font, color: color, alignment: alignment, lineLimit: 1))
-    }
-
-    /// Heavy Industrial instrument faces shared by the expanded panel, moving board, and HUD.
-    /// - CPU / GPU / BAT: Bourdon pressure dial + GPU needle + engraved tabular readout.
-    /// - MEM: Vertical glass mercury/coolant sight-tube + engraved tabular readout.
-    /// - SSD: Cast-iron boiler plate with recessed mechanical Unit Shutter (`GB` / `TB`).
-    /// - NET: Dual conduit flow meters (`↓` steam-blue, `↑` gaslamp amber) with independent rates.
-    private func dieReading(_ out: inout PrimitiveEmitter, _ r: CGRect, _ id: MetricID, _ metric: MetricDisplay,
-                            _ ink: ColorRGBA, _ fault: ComponentFault, drawNeedle: Bool = true) {
-        let tag: String
-        let temperature: Double?
-        switch id {
-        case .cpu: (tag, temperature) = ("CPU", readings.cpuTempCelsius)
-        case .gpu: (tag, temperature) = ("GPU", readings.gpuTempCelsius)
-        case .memory: (tag, temperature) = ("MEM", nil)
-        case .disk: (tag, temperature) = ("SSD", readings.ssdTempCelsius)
-        case .network: (tag, temperature) = ("NET", nil)
-        case .battery: (tag, temperature) = (readings.hasBattery ? "BAT" : "PWR", nil)
-        }
-        let title = tag + (fault == .none ? "" : "!")
-        let value = metric.available ? (metric.compactReading ?? metric.reading) : "—"
-        let temp = temperature.map { String(format: "%.0f°C", $0) }
-        let level = Float(min(1, max(0, metric.fraction ?? 0)))
-        let hot = fault != .none || level >= 0.78
-        let accent = options.increaseContrast ? HistoryFoundry.ivory
-            : (hot ? HistoryFoundry.rustBright : ink)
-        let detail = HistoryFoundry.parchment
-
-        func line(_ text: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ size: Float,
-                  _ color: ColorRGBA, _ alignment: TextAlignment = .center, serif: Bool = false) {
-            boardLabel(&out, text, CGRect(x: x, y: y, width: w, height: h),
-                       size: size, color: color, alignment: alignment, serif: serif)
-        }
-
-        if id == .cpu {
-            HistoryCPUEngine.chronometer(&out, Rect2D(r), title: title, value: value, temp: temp, level: level,
-                                         hot: hot, needle: drawNeedle, clusters: layout.historyBoard?.hasClusters == true)
-            return
-        }
-        if id == .network, metric.available {
-            // Preserve both measured rates with independently scaled byte units + steam/amber flow bars.
-            let rates = metric.reading.split(separator: "\n")
-            if rates.count == 2 {
-                let tagWidth: CGFloat = r.width < 96 ? 23 : 26
-                let x = r.minX + tagWidth + 5
-                line(title, r.minX + 3, r.midY - 9, tagWidth, 12, 10, HistoryFoundry.steamBright, serif: true)
-                // Twin micro flow indicators (steam-blue download, gaslamp amber upload).
-                let barW = max(8, Float(tagWidth) - 4)
-                let inFrac = Float(min(1, max(0.08, readings.instruments.inlet ?? 0)))
-                let outFrac = Float(min(1, max(0.08, readings.instruments.outlet ?? 0)))
-                out.roundedRect(Rect2D(x: Float(r.minX) + 4, y: Float(r.midY) + 4, width: barW, height: 2.5),
-                                fill: HistoryFoundry.castIron)
-                out.roundedRect(Rect2D(x: Float(r.minX) + 4, y: Float(r.midY) + 4, width: barW * inFrac, height: 2.5),
-                                fill: HistoryFoundry.steamBright)
-                out.roundedRect(Rect2D(x: Float(r.minX) + 4, y: Float(r.midY) + 8, width: barW, height: 2.5),
-                                fill: HistoryFoundry.castIron)
-                out.roundedRect(Rect2D(x: Float(r.minX) + 4, y: Float(r.midY) + 8, width: barW * outFrac, height: 2.5),
-                                fill: HistoryFoundry.amber)
-                out.line(from: Point2D(x: Float(x), y: Float(r.midY)),
-                         to: Point2D(x: Float(r.maxX) - 3, y: Float(r.midY)),
-                         color: HistoryFoundry.brass.opacity(0.42), width: 0.7, glow: 0)
-                for (i, rate) in rates.enumerated() {
-                    let compact = rate.replacingOccurrences(of: " ", with: "")
-                    let rowColor = i == 0 ? HistoryFoundry.steamBright : HistoryFoundry.ivory
-                    line(compact, x, r.midY + (i == 0 ? -14 : 1), r.maxX - x - 5, 13, 10.5, rowColor, .trailing)
-                }
-                return
-            }
-        }
-
-        if id == .disk, metric.available, r.width < 62, r.height >= 60,
-           let space = value.lastIndex(of: " ") {
-            // Separate recessed mechanical Unit Shutter (`GB` / `TB`) keeps the digit baseline fixed.
-            let top = r.midY - (temp == nil ? 22 : 28)
-            let tubeW: CGFloat = 6
-            let x = r.minX + 3, w = r.width - tubeW - 6
-            line(title, x, top, w, 13, 10, accent, serif: true)
-            line(String(value[..<space]), x, top + 13, w, 17, 13.5, HistoryFoundry.ivory)
-            let shutterRect = Rect2D(x: Float(x) + 3, y: Float(top + 31), width: max(12, Float(w) - 6), height: 12)
-            HistoryFoundry.unitShutter(&out, shutterRect, accent: HistoryFoundry.brass)
-            line(String(value[value.index(after: space)...]), x, top + 31, w, 12, 9.5, detail)
-            if let temp { line(temp, x, top + 44, w, 12, 9.5, HistoryFoundry.amberWarm) }
-            let tube = Rect2D(x: Float(r.maxX - tubeW - 2), y: Float(r.minY) + 7,
-                              width: Float(tubeW), height: max(14, Float(r.height) - 14))
-            HistoryFoundry.mercuryTube(&out, rect: tube, fraction: level,
-                                       fluidColor: hot ? HistoryFoundry.rustBright : HistoryFoundry.brassBright,
-                                       vertical: true, contrast: options.increaseContrast)
-        } else if id == .memory || id == .disk {
-            let tubeW: CGFloat = 7
-            let tube = Rect2D(x: Float(r.minX) + 3, y: Float(r.minY) + 7,
-                              width: Float(tubeW), height: max(14, Float(r.height) - 14))
-            let fluid = fault == .critical ? HistoryFoundry.rustBright
-                : (fault == .warning || level >= 0.72) ? HistoryFoundry.amber : HistoryFoundry.verdigrisBright
-            HistoryFoundry.mercuryTube(&out, rect: tube, fraction: level, fluidColor: fluid,
-                                       vertical: true, contrast: options.increaseContrast)
-            let x = r.minX + tubeW + 5
-            let w = max(12, r.maxX - x - 5)
-            let mid = r.midY
-            let shift: CGFloat = temp == nil ? 0 : 6
-            line(title, x, mid - 16 - shift, w, 13, 10, accent, serif: true)
-            line(value, x, mid - 2 - shift, w, 18, id == .disk ? 11.5 : 14, HistoryFoundry.ivory)
-            if let temp { line(temp, x, mid + 11, w, 12, 9.5, HistoryFoundry.amberWarm) }
-        } else if let dial = Self.bourdonDialGeometry(in: r, id: id) {
-            // Heavy Industrial Bourdon pressure gauge on the left + engraved tag/temp/reading on the right.
-            let dialAccent: ColorRGBA = id == .battery ? HistoryFoundry.verdigrisBright
-                : (id == .gpu ? HistoryFoundry.steamBright : HistoryFoundry.verdigrisBright)
-            HistoryFoundry.bourdonDial(
-                &out, center: dial.center, radius: dial.radius,
-                fraction: metric.available ? level : 0,
-                dangerFrom: id == .battery ? 0.92 : 0.78,
-                accent: dialAccent,
-                contrast: options.increaseContrast,
-                drawNeedle: drawNeedle
-            )
-            let left = CGFloat(dial.center.x + dial.radius) + 3
-            let rightW = max(16, r.maxX - left - 5)
-            if let temp {
-                let tagW = min(24, rightW * 0.44)
-                line(title, left, r.minY + 4, tagW, 13, 10, accent, .leading, serif: true)
-                line(temp, left + tagW, r.minY + 4, max(12, rightW - tagW), 13, 9.5, HistoryFoundry.amberWarm, .trailing)
-                line(value, left, r.midY, rightW, max(13, r.height * 0.44), 14.5, HistoryFoundry.ivory, .trailing)
-            } else {
-                line(title, left, r.minY + 4, rightW, 13, 10, accent, .leading, serif: true)
-                line(value, left, r.midY, rightW, max(13, r.height * 0.44), 14.5, HistoryFoundry.ivory, .trailing)
-            }
-        } else {
-            let w = min(id == .network ? 26 : 35, r.width * 0.39)
-            line(title, r.minX + 4, r.midY - (temp == nil ? 7 : 12), w, 14, 10.5, accent, serif: true)
-            if let temp { line(temp, r.minX + 4, r.midY, w, 12, 9.5, HistoryFoundry.amberWarm) }
-            line(value, r.minX + 5 + w, r.midY - 10, r.width - 10 - w, 20, id == .network ? 11.5 : 15,
-                 HistoryFoundry.ivory, .trailing)
-        }
-    }
-
     func packages(_ out: inout PrimitiveEmitter, transform: CGAffineTransform, miniature: Bool,
-                  scale: Float, alpha: Float = 1, only: MetricID? = nil, drawNeedles: Bool = true) {
-        for id in MetricID.allCases where only == nil || only == id {
+                  scale: Float, alpha: Float = 1) {
+        for id in MetricID.allCases {
             guard let bank = layout.components[id], let metric = readings.components[id] else { continue }
             let fault = readings.faults[id] ?? .none
             let ink = id.ink(metric, fault)
@@ -551,26 +343,6 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
                 let busy = active || (miniature && level > 0) || (id == .disk && readings.diskThroughputActive)
                 let outline = options.increaseContrast && metric.available && fault != .critical ? Ink.text : ink
                 let thick = active || options.increaseContrast || fault == .critical
-                if layout.onBoard {
-                    let frameRect = Rect2D(rect)
-                    let hot = fault != .none || level >= 0.80
-                    HistoryFoundry.rivetedPlate(
-                        &out, frameRect, cut: 3,
-                        fill: active ? RGB(hex: 0x361E16).rgba : HistoryFoundry.sootCharcoal,
-                        bevel: HistoryFoundry.castIron,
-                        rim: active ? HistoryFoundry.amber : (hot ? HistoryFoundry.rustRed : HistoryFoundry.brass),
-                        doubleHairline: false,
-                        rivets: frameRect.width >= 42 && frameRect.height >= 28,
-                        rivetInset: 2.6,
-                        rivetRadius: 1.15
-                    )
-                    if active {
-                        out.roundedRect(Rect2D(rect.midX - 10, rect.minY - 0.5, 20, 2.5), fill: HistoryFoundry.amber)
-                    }
-                    let labelInk = active ? HistoryFoundry.amber : HistoryFoundry.verdigrisBright
-                    dieReading(&out, rect, id, metric, labelInk, fault, drawNeedle: drawNeedles)
-                    continue
-                }
                 let dashed = !miniature && !metric.available
                 let dieHeat = readings.componentHeat(id)
                 let recessed = spatial != nil && implantBlend >= 0.5
@@ -824,12 +596,12 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         return Ink.muted.rgb.toward(heatRGB, by: 0.35 + speed * 0.65)
     }
 
-    static func bladeCount(onBoard: Bool) -> Int { onBoard ? 9 : 19 }
+    static let bladeCount = 19
 
     /// Low-Load passive tachometer of a fan locked under stasis: an arc from 12 o'clock proportional to the
     /// measured speed, or a dotted standby ring at `0 RPM`. The blades never turn at a reduced frame rate.
     private func tachometer(_ out: inout PrimitiveEmitter, box: CGRect, r: CGFloat, index: Int, scale: Float) {
-        guard options.load != .active, !layout.onBoard else { return }
+        guard options.load != .active else { return }
         let reading = readings.fanReading(at: index)
         let fraction = reading.map { $0.rpm > 0 ? max(0.04, $0.fraction) : 0 } ?? 0
         let ink = options.increaseContrast ? Ink.text.rgba : Ink.cyan.rgba
@@ -851,36 +623,6 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         }
     }
 
-    func fanAssembly(_ out: inout PrimitiveEmitter, _ frame: CGRect, index: Int, scale: Float) {
-        fan(&out, frame, index: index, scale: scale)
-        guard layout.onBoard, readings.fans.indices.contains(index) else { return }
-        let diameter = min(frame.width, frame.height)
-        let number: CGRect, unit: CGRect
-        if diameter >= 37 {
-            let d = min(36, max(30, diameter * 0.62))
-            let hub = CGRect(x: frame.midX - d / 2, y: frame.midY - d / 2, width: d, height: d)
-            out.circle(Rect2D(hub.insetBy(dx: -1, dy: -1)), fill: HistoryFoundry.rivetShadow)
-            out.circle(Rect2D(hub), fill: HistoryFoundry.sootCharcoal)
-            out.circle(Rect2D(hub), fill: HistoryFoundry.brass, ringWidth: 1.3)
-            out.circle(Rect2D(hub.insetBy(dx: 2.5, dy: 2.5)), fill: HistoryFoundry.copper.opacity(0.65), ringWidth: 0.7)
-            number = CGRect(x: hub.minX + 1, y: hub.midY - 10, width: d - 2, height: 11)
-            unit = CGRect(x: hub.minX + 2, y: hub.midY + 1, width: d - 4, height: 10)
-        } else if frame.width >= 22 {
-            // A narrow fan bank has spare height above and below each rotor.
-            number = CGRect(x: frame.minX - 2, y: frame.minY - 1, width: frame.width + 4, height: 12)
-            unit = CGRect(x: frame.minX - 2, y: frame.maxY - 9, width: frame.width + 4, height: 10)
-        } else {
-            // Alternate whole labels between the two rails so their columns cannot collide.
-            let w = min(32, 2 * (frame.width + 4))
-            let y = index.isMultiple(of: 2) ? frame.minY - 1 : frame.maxY - 19
-            number = CGRect(x: frame.midX - w / 2, y: y, width: w, height: 10)
-            unit = number.offsetBy(dx: 0, dy: 10)
-        }
-        boardLabel(&out, String(readings.fans[index].rpm), number,
-                   size: diameter < 22 ? 9 : diameter < 52 ? 10 : 11, color: HistoryFoundry.ivory)
-        boardLabel(&out, "RPM", unit, size: 8, color: HistoryFoundry.parchment)
-    }
-
     private func fan(_ out: inout PrimitiveEmitter, _ box: CGRect, index: Int, scale: Float) {
         let speed = readings.fanReading(at: index)?.fraction ?? (readings.fanFraction ?? 0)
         let heat = readings.thermalHeat
@@ -899,13 +641,12 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         } else {
             out.circle(ring(1), fill: color, ringWidth: (1 + Float(speed) * 1.5) * scale)
         }
-        if options.load == .active || layout.onBoard {
+        if options.load == .active {
             out.circle(ring(0.82), fill: color.opacity(0.6), ringWidth: scale)
         }
         tachometer(&out, box: box, r: r, index: index, scale: scale)
         let hubColor = options.increaseContrast ? Ink.cyan.rgba : Ink.cyan.rgb.toward(heatRGB, by: heat * 0.85).rgba
         out.circle(ring(0.22), fill: hubColor, ringWidth: scale)
-        guard !omitFanBlades else { return }
         let rotor: GPURotor? = index < fanRotors.count ? fanRotors[index] : fanRotors.first
         if let rotor {
             let center = Point2D(x: Float(box.midX), y: Float(box.midY))
@@ -919,18 +660,14 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
 
     private func drawBlades(_ out: inout PrimitiveEmitter, box: CGRect, r: CGFloat,
                             color: ColorRGBA, spin: CGFloat, scale: Float) {
-        let count = Self.bladeCount(onBoard: layout.onBoard)
+        let count = Self.bladeCount
         for i in 0..<count {
             let angle = CGFloat(i) * 2 * .pi / CGFloat(count) + spin
             func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
                 CGPoint(x: box.midX + r * (x * cos(angle) - y * sin(angle)),
                         y: box.midY + r * (x * sin(angle) + y * cos(angle)))
             }
-            if layout.onBoard {
-                out.trace([point(0.38, 0), point(0.66, 0.08), point(0.77, 0.32)], color, Float(r * 0.15))
-            } else {
-                out.trace([point(0.28, 0), point(0.595, 0.105), point(0.74, 0.42)], color, 1.3 * scale)
-            }
+            out.trace([point(0.28, 0), point(0.595, 0.105), point(0.74, 0.42)], color, 1.3 * scale)
         }
     }
 

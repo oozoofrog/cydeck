@@ -220,16 +220,13 @@ import Testing
         let archivePairs: [(String, ColorRGBA)] = [
             ("parchment", HistoryFoundry.parchment),
             ("ivory", HistoryFoundry.ivory),
-            ("agedInk", HistoryFoundry.agedInk),
         ]
         let machineryPairs: [(String, ColorRGBA)] = [
             ("brass", HistoryFoundry.brass),
             ("brassBright", HistoryFoundry.brassBright),
             ("brassDark", HistoryFoundry.brassDark),
             ("copper", HistoryFoundry.copper),
-            ("copperDark", HistoryFoundry.copperDark),
             ("verdigris", HistoryFoundry.verdigris),
-            ("verdigrisMid", HistoryFoundry.verdigrisMid),
             ("verdigrisBright", HistoryFoundry.verdigrisBright),
         ]
         let energyPairs: [(String, ColorRGBA)] = [
@@ -237,11 +234,9 @@ import Testing
             ("amberWarm", HistoryFoundry.amberWarm),
             ("rustRed", HistoryFoundry.rustRed),
             ("rustBright", HistoryFoundry.rustBright),
-            ("steamBlue", HistoryFoundry.steamBlue),
-            ("steamBright", HistoryFoundry.steamBright),
         ]
 
-        #expect(foundry.count == 4 && archive.count == 3 && machinery.count == 8 && energy.count == 6)
+        #expect(foundry.count == 4 && archive.count == 2 && machinery.count == 6 && energy.count == 4)
         for (k, c) in foundryPairs { try expectColor(c, hex: try string(foundry, k), "foundry.\(k)") }
         for (k, c) in archivePairs { try expectColor(c, hex: try string(archive, k), "archive.\(k)") }
         for (k, c) in machineryPairs { try expectColor(c, hex: try string(machinery, k), "machinery.\(k)") }
@@ -255,7 +250,6 @@ import Testing
         }
 
         let sheetPairs: [(String, ColorRGBA)] = [
-            ("paper", HistorySheet.paper),
             ("ink", HistorySheet.ink),
             ("detail", HistorySheet.detail),
             ("rule", HistorySheet.rule),
@@ -266,46 +260,44 @@ import Testing
         for (key, color) in sheetPairs {
             try expectColor(color, hex: try resolve(try string(aliases, key)), "sheetAliases.\(key)")
         }
+
+        let board = try dict(deus, "board")
+        #expect(board.count == 4)
+        expectFloat(try double(board, "widthPt"), matches: Double(HistoryBoard.size.width), "board.widthPt")
+        expectFloat(try double(board, "heightPt"), matches: Double(HistoryBoard.size.height), "board.heightPt")
+        expectFloat(try double(board, "panelHeightPt"), matches: Double(HistoryBoard.panelHeight), "board.panelHeightPt")
+        expectFloat(try double(board, "bladeCount"), matches: Double(HistoryBoard.bladeCount), "board.bladeCount")
     }
 
     // MARK: - Low Power Palettes
 
-    @Test func lowPowerPalettesMatchDefaultOptions() throws {
+    @Test func lowPowerPaletteMatchesDefaultOptions() throws {
         let tokens = try loadTokens()
         let lowPower = try dict(dict(tokens, "themes"), "lowPower")
 
-        let cases: [(String, LowPowerPalette)] = [
-            ("cydeck", LowPowerPalette(.cydeck)),
-            ("deusExMachina", LowPowerPalette(.dem)),
-        ]
-        for (key, p) in cases {
-            let entry = try dict(lowPower, key)
-            if let frameFill = p.frameFill {
-                try expectColor(frameFill, hex: try string(entry, "frameFill"), "\(key).frameFill")
-            } else {
-                #expect(entry["frameFill"] is NSNull, "\(key).frameFill must be null")
-            }
-            try expectColor(p.plateFill, hex: try string(entry, "plateFill"), "\(key).plateFill")
-            try expectColor(p.plateInsetFill, hex: try string(entry, "plateInsetFill"), "\(key).plateInsetFill")
-            try expectColor(p.border, hex: try string(entry, "border"), "\(key).border")
-            try expectColor(p.activeBorder, hex: try string(entry, "activeBorder"), "\(key).activeBorder")
-            try expectColor(p.accent, hex: try string(entry, "accent"), "\(key).accent")
-            try expectColor(p.secondaryAccent, hex: try string(entry, "secondaryAccent"), "\(key).secondaryAccent")
-            try expectColor(p.text, hex: try string(entry, "text"), "\(key).text")
-            try expectColor(p.muted, hex: try string(entry, "muted"), "\(key).muted")
-            try expectColor(p.ok, hex: try string(entry, "ok"), "\(key).ok")
-            try expectColor(p.warning, hex: try string(entry, "warning"), "\(key).warning")
-            try expectColor(p.critical, hex: try string(entry, "critical"), "\(key).critical")
-            try expectColor(p.buttonFill, hex: try string(entry, "buttonFill"), "\(key).buttonFill")
-            try expectColor(p.selectedFill, hex: try string(entry, "selectedFill"), "\(key).selectedFill")
-            try expectColor(p.selectedText, hex: try string(entry, "selectedText"), "\(key).selectedText")
-            expectFloat(try double(entry, "cut"), matches: Double(p.cut), "\(key).cut")
-        }
+        let p = LowPowerPalette(), key = "cydeck"
+        let entry = try dict(lowPower, key)
+        try expectColor(p.frameFill, hex: try string(entry, "frameFill"), "\(key).frameFill")
+        try expectColor(p.plateFill, hex: try string(entry, "plateFill"), "\(key).plateFill")
+        try expectColor(p.plateInsetFill, hex: try string(entry, "plateInsetFill"), "\(key).plateInsetFill")
+        try expectColor(p.border, hex: try string(entry, "border"), "\(key).border")
+        try expectColor(p.activeBorder, hex: try string(entry, "activeBorder"), "\(key).activeBorder")
+        try expectColor(p.accent, hex: try string(entry, "accent"), "\(key).accent")
+        try expectColor(p.secondaryAccent, hex: try string(entry, "secondaryAccent"), "\(key).secondaryAccent")
+        try expectColor(p.text, hex: try string(entry, "text"), "\(key).text")
+        try expectColor(p.muted, hex: try string(entry, "muted"), "\(key).muted")
+        try expectColor(p.ok, hex: try string(entry, "ok"), "\(key).ok")
+        try expectColor(p.warning, hex: try string(entry, "warning"), "\(key).warning")
+        try expectColor(p.critical, hex: try string(entry, "critical"), "\(key).critical")
+        try expectColor(p.buttonFill, hex: try string(entry, "buttonFill"), "\(key).buttonFill")
+        try expectColor(p.selectedFill, hex: try string(entry, "selectedFill"), "\(key).selectedFill")
+        try expectColor(p.selectedText, hex: try string(entry, "selectedText"), "\(key).selectedText")
+        expectFloat(try double(entry, "cut"), matches: Double(p.cut), "\(key).cut")
     }
 
     // MARK: - Spatial & Depth Constants
 
-    @Test func spatialAndHistoryDepthConstantsMatchSource() throws {
+    @Test func spatialConstantsMatchSource() throws {
         let tokens = try loadTokens()
         let spatial = try dict(tokens, "spatial")
 
@@ -330,37 +322,14 @@ import Testing
         let coreScale = try dict(spatial, "coreScale")
         expectFloat(try double(coreScale, "internal"), matches: Double(PanelSpatial.coreScale.internal), "coreScale.internal")
         expectFloat(try double(coreScale, "implants"), matches: Double(PanelSpatial.coreScale.implants), "coreScale.implants")
-
-        let depth = try dict(spatial, "historyDepthZ")
-        let depthPairs: [(String, Float, Float)] = [
-            ("abyss", HistoryDepthZ.abyss, HistoryDepthLayerID.abyssZ),
-            ("roseWheel", HistoryDepthZ.roseWheel, HistoryDepthLayerID.roseWheelZ),
-            ("vault", HistoryDepthZ.vault, HistoryDepthLayerID.vaultZ),
-            ("flywheel", HistoryDepthZ.flywheel, HistoryDepthLayerID.flywheelZ),
-            ("gallery", HistoryDepthZ.gallery, HistoryDepthLayerID.galleryZ),
-            ("alcoves", HistoryDepthZ.alcoves, HistoryDepthLayerID.alcovesZ),
-            ("shutter", HistoryDepthZ.shutter, HistoryDepthLayerID.shutterZ),
-        ]
-        #expect(depth.count == depthPairs.count)
-        for (key, z, layerZ) in depthPairs {
-            #expect(z == layerZ, "HistoryDepthZ.\(key) (\(z)) != HistoryDepthLayerID.\(key)Z (\(layerZ))")
-            expectFloat(try double(depth, key), matches: Double(z), "historyDepthZ.\(key)")
-        }
-
-        let iris = try dict(spatial, "historyIrisZ")
-        expectFloat(try double(iris, "trunnion"), matches: Double(HistoryIrisZ.trunnion), "historyIrisZ.trunnion")
-        expectFloat(try double(iris, "nearMargin"), matches: Double(HistoryIrisZ.nearMargin), "historyIrisZ.nearMargin")
-        expectFloat(try double(iris, "depthSpan"), matches: Double(HistoryIrisZ.depthSpan), "historyIrisZ.depthSpan")
     }
 
     // MARK: - Motion & Transitions
 
-    @Test func motionAndDeusExTimingsMatchSource() throws {
+    @Test func motionTimingsMatchSource() throws {
         let tokens = try loadTokens()
         let motion = try dict(tokens, "motion")
         let transitions = try dict(motion, "transitions")
-        let deus = try dict(motion, "deusExMachina")
-        let shutter = try dict(deus, "historyIrisShutter")
         let vfx = try dict(motion, "cyberpsychosisVFX")
 
         expectFloat(try double(motion, "morphExpandSeconds"), matches: Theme.Motion.deckExpand, "morphExpandSeconds")
@@ -396,26 +365,6 @@ import Testing
         for (key, value) in transitionPairs {
             expectFloat(try double(transitions, key), matches: value, "transitions.\(key)")
         }
-
-        expectFloat(try double(deus, "historyTransformExpandSeconds"),
-                    matches: HistoryTransformerVariant.active.expandDuration, "historyTransformExpandSeconds")
-        expectFloat(try double(deus, "historyTransformCollapseSeconds"),
-                    matches: HistoryTransformerVariant.active.collapseDuration, "historyTransformCollapseSeconds")
-
-        #expect(Int(try double(shutter, "bladeCount")) == HistoryIrisShutter.bladeCount)
-        expectFloat(try double(shutter, "closingSeconds"), matches: Double(HistoryIrisShutter.closingDuration), "shutter.closingSeconds")
-        expectFloat(try double(shutter, "lockSeconds"), matches: Double(HistoryIrisShutter.lockDuration), "shutter.lockSeconds")
-        expectFloat(try double(shutter, "openingSeconds"), matches: Double(HistoryIrisShutter.openingDuration), "shutter.openingSeconds")
-        expectFloat(try double(shutter, "lockEndSeconds"),
-                    matches: Double(HistoryIrisShutter.closingDuration + HistoryIrisShutter.lockDuration),
-                    "shutter.lockEndSeconds")
-        expectFloat(try double(shutter, "totalSeconds"),
-                    matches: Double(HistoryIrisShutter.closingDuration + HistoryIrisShutter.lockDuration + HistoryIrisShutter.openingDuration),
-                    "shutter.totalSeconds")
-        expectFloat(try double(shutter, "staggerShareClosing"),
-                    matches: Double(HistoryIrisShutter.staggerShare.closing), "shutter.staggerShareClosing", tolerance: 1e-5)
-        expectFloat(try double(shutter, "staggerShareOpening"),
-                    matches: Double(HistoryIrisShutter.staggerShare.opening), "shutter.staggerShareOpening", tolerance: 1e-5)
 
         expectFloat(try double(vfx, "impactCooldownSeconds"), matches: Theme.Motion.impactCooldown, "vfx.impactCooldownSeconds")
         expectFloat(try double(vfx, "empShockwaveSeconds"), matches: Theme.Motion.empShockwave, "vfx.empShockwaveSeconds")

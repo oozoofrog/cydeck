@@ -37,7 +37,7 @@ struct LocalizationTests {
 
     @Test func bundledTranslationsMatch() throws {
         let en = try table("en")
-        #expect(en.count == 423)
+        #expect(en.count == 366)
         #expect(en["update.cubeHint"] != nil)
         en.values.forEach(expectEnglish)
         let repoRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

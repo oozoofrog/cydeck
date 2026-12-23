@@ -57,7 +57,7 @@ final class ConfirmationDialog: NSObject, NSWindowDelegate {
     private var hostView: SwiftalHostView?
     private var active = false
 
-    init(_ content: DialogContent, theme: Theme, appearance: PanelAppearance, screen: NSScreen?) {
+    init(_ content: DialogContent, theme: Theme, screen: NSScreen?) {
         self.content = content
         self.themeSignal = Signal(theme)
         let size = S.fit(CGSize(width: S.dialogWidth, height: S.dialogHeight), on: screen)
@@ -69,7 +69,7 @@ final class ConfirmationDialog: NSObject, NSWindowDelegate {
         panel.isReleasedWhenClosed = false
         panel.title = "Cydeck"
         panel.setAccessibilityLabel(content.title)
-        let ground = SwiftalDialogView.ground(appearance)
+        let ground = Ink.ground.rgba
         panel.backgroundColor = NSColor(srgbRed: CGFloat(ground.r), green: CGFloat(ground.g), blue: CGFloat(ground.b), alpha: 1)
 
         let signal = themeSignal
@@ -83,7 +83,7 @@ final class ConfirmationDialog: NSObject, NSWindowDelegate {
         }
         if let context = try? SwiftalMetalContext.shared(),
            let host = try? SwiftalHostView(clearColor: ground, context: context, content: {
-               SwiftalDialogView(content: content, theme: signal.value, appearance: appearance, size: size,
+               SwiftalDialogView(content: content, theme: signal.value, size: size,
                                  cancelLabel: cancelLabel, cancel: cancel, confirm: confirm)
            }) {
             host.frame = CGRect(origin: .zero, size: size)
@@ -152,25 +152,16 @@ final class ConfirmationDialog: NSObject, NSWindowDelegate {
     }
 }
 
-/// Dialog content for both panel themes. `.cydeck` is a neon glass card; `.dem` is a cast Foundry plate.
+/// Dialog content: a neon glass card. Only CYDECK rows ask for consent.
 struct SwiftalDialogView: SwiftalView {
     let content: DialogContent
     let theme: Theme
-    let appearance: PanelAppearance
     let size: CGSize
     let cancelLabel: String
     let cancel: @Sendable () -> Void
     let confirm: @Sendable () -> Void
 
-    static func ground(_ appearance: PanelAppearance) -> ColorRGBA {
-        appearance == .dem ? HistoryFoundry.sootCharcoal : Ink.ground.rgba
-    }
-
     var body: some SwiftalView {
-        appearance == .dem ? AnySwiftalView(foundry) : AnySwiftalView(neon)
-    }
-
-    private var neon: some SwiftalView {
         let w = Float(size.width), h = Float(size.height)
         let inset = Float(S.dialogInset)
         let inner = max(120, w - 2 * inset)
@@ -250,91 +241,6 @@ struct SwiftalDialogView: SwiftalView {
         .frame(width: width, height: Float(S.buttonHeight))
         .background(Ink.surface.rgba)
         .chamfer(5, border: ink.rgba, borderWidth: boundary)
-        .focusable(id: id, action: action)
-        .cursor(.pointingHand)
-        .accessibility(identifier: id, label: title, role: .button))
-    }
-
-    // MARK: Deus Ex
-
-    private var foundry: some SwiftalView {
-        let w = Float(size.width), h = Float(size.height)
-        let inset = Float(S.dialogInset)
-        let inner = max(120, w - 2 * inset)
-        let contrast = theme.options.increaseContrast
-        let boundary = Float(theme.boundary)
-        let rim = contrast ? HistoryFoundry.brassBright : HistoryFoundry.brass
-        return ZStack(alignment: .topLeading) {
-            Canvas { frame, out in
-                let shell = frame.expanded(-2)
-                HistoryFoundry.rivetedPlate(&out, shell, cut: 6, fill: HistoryFoundry.sootCharcoal,
-                                            bevel: HistoryFoundry.castIron, rim: rim)
-                if contrast {
-                    out.chamferRect(shell, cut: 6, fill: .clear, border: rim, borderWidth: boundary)
-                }
-            }
-            .frame(width: w, height: h)
-            VStack(alignment: .leading, spacing: Float(S.sectionGap)) {
-                Canvas { frame, out in
-                    out.line(from: Point2D(x: frame.x, y: frame.midY), to: Point2D(x: frame.maxX, y: frame.midY),
-                             color: rim, width: 1.6, glow: 0)
-                    for x in [frame.x + 3, frame.maxX - 3] {
-                        HistoryFoundry.rivet(&out, at: Point2D(x: x, y: frame.midY), radius: 1.8, cap: HistoryFoundry.copper)
-                    }
-                }
-                .frame(width: inner, height: Float(S.hazardHeight))
-                Text(content.title)
-                    .font(HistoryFoundry.displayFont(16))
-                    .foregroundColor(HistoryFoundry.ivory)
-                    .frame(width: inner, alignment: .leading)
-                    .accessibility(identifier: "dialog.title", label: content.title, role: .header)
-                Text(content.message)
-                    .font(HistoryFoundry.labelFont(12, weight: .medium))
-                    .foregroundColor(HistoryFoundry.ivory)
-                    .frame(width: inner, alignment: .leading)
-                // Plain text: a PID or fingerprint is an identity, never a split-flap reading.
-                Swiftal.ScrollView(.vertical, id: "dialog.details") {
-                    VStack(alignment: .leading, spacing: Float(S.rowGap)) {
-                        for item in content.details {
-                            Text(item.label + item.value)
-                                .font(HistoryFoundry.instrumentFont(11, weight: .medium))
-                                .foregroundColor(HistoryFoundry.verdigrisBright)
-                                .frame(width: inner - 16, alignment: .leading)
-                        }
-                    }
-                    .padding(8)
-                }
-                .frame(width: inner, height: max(48, h - 236))
-                .background(HistoryFoundry.rivetShadow)
-                .border(rim, width: boundary)
-                Text(content.note)
-                    .font(HistoryFoundry.labelFont(11, weight: .medium))
-                    .foregroundColor(contrast ? HistoryFoundry.ivory : HistoryFoundry.parchment)
-                    .frame(width: inner, alignment: .leading)
-                HStack(spacing: Float(S.md)) {
-                    Spacer()
-                    castButton("dialog.cancel", cancelLabel, width: 92, fill: HistoryFoundry.castIron,
-                               rim: HistoryFoundry.brass, action: cancel)
-                    castButton("dialog.confirm", content.destructiveLabel, width: 120, fill: HistoryFoundry.rustRed,
-                               rim: HistoryFoundry.rustBright, action: confirm)
-                }
-                .frame(width: inner, height: Float(S.buttonHeight))
-            }
-            .padding(inset)
-            .frame(width: w, height: h, alignment: .topLeading)
-        }
-        .frame(width: w, height: h)
-    }
-
-    private func castButton(_ id: String, _ title: String, width: Float, fill: ColorRGBA, rim: ColorRGBA,
-                            action: @escaping @Sendable () -> Void) -> AnySwiftalView {
-        AnySwiftalView(Canvas { frame, out in
-            out.sheetText(title, Rect2D(x: frame.x + 4, y: frame.y + 5, width: width - 8, height: 18),
-                          HistoryFoundry.labelFont(11, weight: .semibold), HistoryFoundry.ivory, alignment: .center)
-        }
-        .frame(width: width, height: Float(S.buttonHeight))
-        .background(fill)
-        .chamfer(4, border: rim, borderWidth: Float(theme.boundary))
         .focusable(id: id, action: action)
         .cursor(.pointingHand)
         .accessibility(identifier: id, label: title, role: .button))

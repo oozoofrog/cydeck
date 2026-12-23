@@ -75,7 +75,7 @@ final class CydeckNumericStreams: Sendable {
 
     /// Pushes live Compact HUD + Low-Power HUD numeric readings into the GPU streams.
     func update(hud presentation: OverlayPresentation, options: DisplayOptions = DisplayOptions()) {
-        let palette = LowPowerPalette(presentation.appearance, options: options)
+        let palette = LowPowerPalette(options: options)
         let cpuText = presentation.cutaway.components[.cpu].map { $0.compactReading ?? $0.reading } ?? "—"
         let memText = presentation.cutaway.components[.memory].map { $0.compactReading ?? $0.reading } ?? "—"
         lowPowerLoad.set(String(presentation.strain.score), color: palette.text)
@@ -92,7 +92,7 @@ final class CydeckNumericStreams: Sendable {
 
     /// Pushes live Low-Power Main Panel numeric readings into the GPU streams.
     func update(panel state: SwiftalPanelState) {
-        let palette = LowPowerPalette(state.data.screen.panelAppearance, options: state.theme.options)
+        let palette = LowPowerPalette(options: state.theme.options)
         let strain = state.data.strain
         let faultColor = strain.tier >= .cyberpsychosis ? palette.critical
             : strain.tier >= .elevated ? palette.warning : palette.ok
@@ -100,8 +100,7 @@ final class CydeckNumericStreams: Sendable {
         let telemetry = OverlayPresentation(
             screen: state.data.screen,
             agentActiveRecently: false,
-            options: state.theme.options,
-            panelWidth: state.size.width
+            options: state.theme.options
         ).telemetry
         panelTelemetry.set(telemetry, color: palette.muted)
 
@@ -138,7 +137,6 @@ final class CydeckNumericStreams: Sendable {
               old.corner == next.corner,
               old.startScale == next.startScale,
               old.isCollapsing == next.isCollapsing,
-              old.transformVariant == next.transformVariant,
               let a = old.hud, let b = next.hud else { return false }
         guard a.language == b.language,
               a.availableWidth == b.availableWidth,
@@ -153,8 +151,7 @@ final class CydeckNumericStreams: Sendable {
               a.fanRotors == b.fanRotors else { return false }
 
         let pa = a.presentation, pb = b.presentation
-        guard pa.appearance == pb.appearance,
-              pa.style == pb.style,
+        guard pa.style == pb.style,
               pa.isLowPower == pb.isLowPower,
               pa.formFactor == pb.formFactor else { return false }
 
@@ -175,7 +172,6 @@ final class CydeckNumericStreams: Sendable {
         }
 
         // Standard Compact HUD (Minimal & X-Ray) fast path.
-        guard pa.historyBoard == nil && pb.historyBoard == nil else { return false }
         // X-Ray cutaway draws dynamic component fills/sparks, so keep layout fresh when cutaway readings change.
         if pb.style == .xray {
             guard pa.cutaway == pb.cutaway,
@@ -219,7 +215,6 @@ final class CydeckNumericStreams: Sendable {
               old.gitHubStarState == next.gitHubStarState,
               old.stratum == .system, next.stratum == .system,
               !old.showSettingsSheet, !next.showSettingsSheet,
-              old.memoryPanel == .closed, next.memoryPanel == .closed,
               old.size == next.size,
               old.language == next.language,
               old.standalone == next.standalone,
@@ -228,11 +223,10 @@ final class CydeckNumericStreams: Sendable {
               old.softwareUpdate == next.softwareUpdate,
               old.selectedMetric == next.selectedMetric,
               old.canGoBack == next.canGoBack,
-              old.data.screen.panelAppearance == next.data.screen.panelAppearance,
-              old.data.screen.debugZoneLabelsEnabled == next.data.screen.debugZoneLabelsEnabled,
+              // DEM draws its readings in the layout, not through a stream.
+              old.data.screen.panelAppearance == .cydeck, next.data.screen.panelAppearance == .cydeck,
               old.data.screen.hardware == next.data.screen.hardware,
               old.data.screen.overlayOptions == next.data.screen.overlayOptions,
-              old.data.screen.liveMemoryPressure == next.data.screen.liveMemoryPressure,
               (old.data.screen.sample != nil) == (next.data.screen.sample != nil) else { return false }
 
         // Rail badges on tab bar.
@@ -259,9 +253,9 @@ final class CydeckNumericStreams: Sendable {
                   == quantize(Double(next.data.strain.score) / 100, width: summaryBarW) else { return false }
 
         let oldTel = OverlayPresentation(screen: old.data.screen, agentActiveRecently: false,
-                                         options: old.theme.options, panelWidth: old.size.width).telemetry
+                                         options: old.theme.options).telemetry
         let nextTel = OverlayPresentation(screen: next.data.screen, agentActiveRecently: false,
-                                          options: next.theme.options, panelWidth: next.size.width).telemetry
+                                          options: next.theme.options).telemetry
         guard oldTel.isEmpty == nextTel.isEmpty,
               oldTel == nextTel || (supportsStream(oldTel, maxSlots: 28) && supportsStream(nextTel, maxSlots: 28)) else {
             return false

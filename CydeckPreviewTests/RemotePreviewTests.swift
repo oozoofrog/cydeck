@@ -114,6 +114,16 @@ struct RemotePreviewTests {
         try await wait { studio.source.lowLoadStage?.phase == .fanStopped }
         try tap("embedded.choice.2.1")
         try await wait { studio.panel?.appearance == .cydeck }
+        // CYDECK is taller than the DEM board. Taps follow the shape of the last frame, so wait for a new one.
+        window.contentView?.layoutSubtreeIfNeeded()
+        viewer.setContentSize(host.bounds.size)
+        try await wait {
+            guard let contents = remote.layer?.contents.map({ $0 as CFTypeRef }) else { return false }
+            let size = CFGetTypeID(contents) == IOSurfaceGetTypeID()
+                ? CGSize(width: IOSurfaceGetWidth(contents as! IOSurfaceRef), height: IOSurfaceGetHeight(contents as! IOSurfaceRef))
+                : CGSize(width: (contents as! CGImage).width, height: (contents as! CGImage).height)
+            return abs(size.height / size.width - host.bounds.height / host.bounds.width) < 0.02
+        }
         try tap("embedded.choice.0.1")
         try await wait { studio.mode == .recorded }
         #expect(studio.panel?.swiftalHostView === host)
@@ -128,7 +138,7 @@ struct RemotePreviewTests {
         #expect(try files.contentsOfDirectory(atPath: directory.path).isEmpty)
     }
 
-    @Test func multiTargetCatalogPublishesAllTwelveAndRoutesClaimedPanel() async throws {
+    @Test func multiTargetCatalogPublishesEveryTargetAndRoutesTheClaimedOne() async throws {
         _ = NSApplication.shared
         let studio = CydeckStudioController()
         let window = TestWindow(contentViewController: studio)
@@ -143,25 +153,10 @@ struct RemotePreviewTests {
         for target in DeusExPreviewTarget.allCases {
             studio.applyPreviewTarget(target)
             #expect(studio.activeTarget == target)
-            #expect(studio.compact == target.isCompactHUD)
-            if target != .panel {
-                #expect(studio.panel?.appearance == .dem)
-            }
-            if !target.isCompactHUD, let panel = studio.panel {
-                #expect(panel.isSettingsSheetOpen == target.opensSettings)
-                if !target.opensSettings {
-                    #expect((panel.memoryPanel != .closed) == target.opensMemoryPress)
-                    if !target.opensMemoryPress {
-                        #expect(panel.stratum == target.stratum)
-                        if let metric = target.metric {
-                            #expect(panel.selectedMetric == metric)
-                        }
-                    }
-                }
-            }
-            if target.needsBatterySample {
-                #expect(studio.source.screen.sample?.battery != nil)
-            }
+            #expect(!studio.compact)
+            let panel = try #require(studio.panel)
+            #expect(panel.isSettingsSheetOpen == target.opensSettings)
+            if target != .panel { #expect(panel.appearance == .dem) }
         }
         studio.applyPreviewTarget(.panel)
 
@@ -202,21 +197,20 @@ struct RemotePreviewTests {
             #expect(try files.attributesOfItem(atPath: item.url.path)[.posixPermissions] as? Int == 0o600)
         }
 
-        // Claim `deus-gpu` and confirm it switches CydeckStudioController and delivers frames.
-        let gpuOffer = try #require(allOffers.first { $0.targetId == DeusExPreviewTarget.deusGPU.targetID })
-        let gpuBase = gpuOffer.url.deletingPathExtension()
-        let gpuReq = gpuBase.appendingPathExtension("request")
-        let gpuReply = gpuBase.appendingPathExtension("reply")
-        try files.moveItem(at: gpuOffer.url, to: gpuReq)
-        try await wait { files.fileExists(atPath: gpuReply.path) }
-        #expect(studio.activeTarget == .deusGPU)
-        #expect(studio.panel?.selectedMetric == .gpu)
-        #expect(studio.panel?.appearance == .dem)
+        // Claim `deus-board` and confirm it switches CydeckStudioController and delivers frames.
+        let boardOffer = try #require(allOffers.first { $0.targetId == DeusExPreviewTarget.deusBoard.targetID })
+        let boardBase = boardOffer.url.deletingPathExtension()
+        let boardReq = boardBase.appendingPathExtension("request")
+        let boardReply = boardBase.appendingPathExtension("reply")
+        try files.moveItem(at: boardOffer.url, to: boardReq)
+        try await wait { files.fileExists(atPath: boardReply.path) }
+        #expect(studio.activeTarget == .deusBoard)
+        #expect(studio.panel?.appearance == .dem && studio.panel?.isSettingsSheetOpen == false)
 
         struct Invitation: Decodable { let port: UInt16; let key: String }
-        let gpuInvite = try JSONDecoder().decode(Invitation.self, from: Data(contentsOf: gpuReply))
-        try files.removeItem(at: gpuReply)
-        try files.removeItem(at: gpuReq)
+        let boardInvite = try JSONDecoder().decode(Invitation.self, from: Data(contentsOf: boardReply))
+        try files.removeItem(at: boardReply)
+        try files.removeItem(at: boardReq)
 
         let host = try #require(studio.panel?.swiftalHostView)
         let client1 = PreviewLiveSession(transport: .tcpVideo)
@@ -224,7 +218,7 @@ struct RemotePreviewTests {
         viewer.isReleasedWhenClosed = false
         defer { viewer.close() }
         let conn1 = Task {
-            try await client1.connect(host: "127.0.0.1", port: gpuInvite.port, key: gpuInvite.key) {
+            try await client1.connect(host: "127.0.0.1", port: boardInvite.port, key: boardInvite.key) {
                 viewer.contentViewController = $0
                 viewer.setContentSize(host.bounds.size)
             }
@@ -232,21 +226,20 @@ struct RemotePreviewTests {
         defer { client1.stop(); conn1.cancel() }
         try await wait { viewer.contentViewController?.view.layer?.contents != nil }
 
-        // Switch directly to `deus-battery` while `deus-gpu` is connected.
-        let batOffer = try #require(offers().first { $0.targetId == DeusExPreviewTarget.deusBattery.targetID })
-        let batBase = batOffer.url.deletingPathExtension()
-        let batReq = batBase.appendingPathExtension("request")
-        let batReply = batBase.appendingPathExtension("reply")
-        try files.moveItem(at: batOffer.url, to: batReq)
-        try await wait { files.fileExists(atPath: batReply.path) }
-        #expect(studio.activeTarget == .deusBattery)
-        #expect(studio.panel?.selectedMetric == .battery)
-        #expect(studio.source.screen.sample?.battery != nil)
-        // Previous target (`deus-gpu`) re-publishes automatically.
-        try await wait { offers().contains { $0.targetId == DeusExPreviewTarget.deusGPU.targetID } }
+        // Switch directly to `deus-settings` while `deus-board` is connected.
+        let cfgOffer = try #require(offers().first { $0.targetId == DeusExPreviewTarget.deusSettings.targetID })
+        let cfgBase = cfgOffer.url.deletingPathExtension()
+        let cfgReq = cfgBase.appendingPathExtension("request")
+        let cfgReply = cfgBase.appendingPathExtension("reply")
+        try files.moveItem(at: cfgOffer.url, to: cfgReq)
+        try await wait { files.fileExists(atPath: cfgReply.path) }
+        #expect(studio.activeTarget == .deusSettings)
+        #expect(studio.panel?.appearance == .dem && studio.panel?.isSettingsSheetOpen == true)
+        // Previous target (`deus-board`) re-publishes automatically.
+        try await wait { offers().contains { $0.targetId == DeusExPreviewTarget.deusBoard.targetID } }
 
-        try? files.removeItem(at: batReply)
-        try? files.removeItem(at: batReq)
+        try? files.removeItem(at: cfgReply)
+        try? files.removeItem(at: cfgReq)
         client1.stop()
         _ = await conn1.result
 

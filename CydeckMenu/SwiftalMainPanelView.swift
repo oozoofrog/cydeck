@@ -3,7 +3,7 @@ import CydeckCore
 import Swiftal
 
 /// Causal Z-strata of the Main Panel. Depth is drill-down: the machine (`Z0 SYS`), the processes loading it
-/// (`Z1 PROC`), and the agents that spawned them (`Z2 AGT`). Both themes use the same three sections.
+/// (`Z1 PROC`), and the agents that spawned them (`Z2 AGT`). DEM has no strata.
 /// Only the active stratum receives focus, accessibility or wheel events.
 enum PanelStratum: String, CaseIterable, Sendable, Codable {
     case system, processes, agents
@@ -57,9 +57,6 @@ struct PanelCrumb: Equatable, Sendable {
     var selectedMetric: MetricID
     var process: SwiftalProcessPanelState
     var focusID: String?
-    var inspection: HistoryInspection? = nil
-    var memoryDetails = false
-    var historyPage: Int?
 }
 
 extension PanelWarning {
@@ -180,8 +177,6 @@ struct SwiftalPanelState: Equatable, Sendable {
     var resultEpochs: [AgentTarget: Double] = [:]
     var fanRotors: [GPURotor] = []
     var stratum: PanelStratum = .system
-    var history: HistoryDisplay?
-    var memoryPanel: MemoryPanel = .closed
     /// `CFG` utility sheet (`⌘,`). While open it is the only mounted body, so Tab and VoiceOver stay inside it.
     var showSettingsSheet = false
     /// A causal drill-down breadcrumb exists (`‹` / `⌘[` steps back).
@@ -195,22 +190,13 @@ struct SwiftalPanelState: Equatable, Sendable {
     var bezelless = false
     var hideSharedElements = false
     var softwareUpdate: UpdateNotice?
-    var inheritedBoard: HistoryBoard?
-    var historyBoard: HistoryBoard? {
-        guard isHistoryScreen else { return nil }
-        if data.screen.sample == nil, let inheritedBoard { return inheritedBoard }
-        return HistoryBoard(data.screen.sample)
-    }
     var gitHubStarState: GitHubStarState = .idle
     var transitions = SwiftalPanelTransitions.settled
     // Swiftal resolves bodies on its own queue, outside the caller's task-local scope.
     var language = L10n.language
 
-    var anatomyLayout: MacAnatomyLayout {
-        let board = stratum == .system ? historyBoard : nil
-        return MacAnatomyLayout(data.screen.hardware.formFactor, historyBoard: board)
-    }
-    var hasAnatomy: Bool { !cutawayHidden && data.screen.sample != nil }
+    var anatomyLayout: MacAnatomyLayout { MacAnatomyLayout(data.screen.hardware.formFactor) }
+    var hasAnatomy: Bool { !isHistoryScreen && !cutawayHidden && data.screen.sample != nil }
     var altUpdate: UpdateNotice? { data.screen.panelAppearance.usesAltUpdates ? softwareUpdate : nil }
     var holdsUpdate: Bool { animated && altUpdate?.holdsScreen(theme.options) == true }
 
@@ -220,8 +206,8 @@ struct SwiftalPanelState: Equatable, Sendable {
     /// Unbounded loops and fan rotation: only in the active Low-Load tier.
     var animated: Bool { theme.options.loops && pinnedPhase == nil }
     /// The hardware cutaway is off screen (`Z1 PROC`, `Z2 AGT` or the `CFG` sheet): the load moves onto the
-    /// rail readout pulse and the `z = -36` grid heat.
-    var cutawayHidden: Bool { stratum != .system || showSettingsSheet }
+    /// rail readout pulse and the `z = -36` grid heat. DEM has no strata, so only its `CFG` sheet hides `B1`.
+    var cutawayHidden: Bool { showSettingsSheet || (stratum != .system && !isHistoryScreen) }
     /// Multi-device cascade × ICE Shield × accessibility.
     var overloadVFX: OverloadVFX { OverloadVFX(data.strain, ice: data.screen.iceShield, options: theme.options) }
     /// Static `z = -36` grid heat `0...1`: only while the cutaway is hidden (on `Z0` the dies carry the heat).
@@ -250,15 +236,11 @@ struct SwiftalPanelState: Equatable, Sendable {
             && lhs.selectedMetric == rhs.selectedMetric && lhs.anatomyMode == rhs.anatomyMode
             && lhs.selectedImplant == rhs.selectedImplant && lhs.implantBlend == rhs.implantBlend
             && lhs.fanRotors == rhs.fanRotors
-            && lhs.memoryPanel == rhs.memoryPanel && a.screen.memoryRelief == b.screen.memoryRelief
-            && a.screen.liveMemoryPressure == b.screen.liveMemoryPressure
-            && (!lhs.isHistoryScreen || (a.screen.sample?.timestamp == b.screen.sample?.timestamp
-                && a.screen.sampleSequence == b.screen.sampleSequence))
-            && lhs.history == rhs.history && lhs.stratum == rhs.stratum && lhs.showSettingsSheet == rhs.showSettingsSheet
+            && lhs.stratum == rhs.stratum && lhs.showSettingsSheet == rhs.showSettingsSheet
             && lhs.canGoBack == rhs.canGoBack && lhs.processState == rhs.processState
             && lhs.focusedID == rhs.focusedID && lhs.bootEpoch == rhs.bootEpoch && lhs.pinnedPhase == rhs.pinnedPhase
             && lhs.standalone == rhs.standalone && lhs.bezelless == rhs.bezelless
-            && lhs.softwareUpdate == rhs.softwareUpdate && lhs.inheritedBoard == rhs.inheritedBoard
+            && lhs.softwareUpdate == rhs.softwareUpdate
             && lhs.hideSharedElements == rhs.hideSharedElements && lhs.gitHubStarState == rhs.gitHubStarState
             && lhs.transitions == rhs.transitions && lhs.language == rhs.language && a.screen.hardware == b.screen.hardware
             && a.screen.launchAtLogin == b.screen.launchAtLogin && a.warnings == b.warnings
@@ -306,8 +288,6 @@ struct SwiftalPanelActions: Sendable {
     /// Z-depth rail (`⌘1`–`⌘3`). The `Z0 SYS` segment also selects the most severe faulted slot (`L4`).
     var onSelectStratum: @Sendable (PanelStratum) -> Void = { _ in }
     /// `‹` / `⌘[`: one step back along the causal breadcrumb.
-    var onHistory: @Sendable (HistoryAction) -> Void = { _ in }
-    var onMemory: @Sendable (MemoryAction) -> Void = { _ in }
     var onBack: @Sendable () -> Void = {}
     /// `L1` and the SCAN glance: drill into `Z1/TRACE` at a pid (`metric` re-sorts the tree first).
     var onTraceProcess: @Sendable (Int32, String?, OriginMetric?) -> Void = { _, _, _ in }
@@ -387,45 +367,34 @@ struct SwiftalMainPanelView: SwiftalView {
     }
 
     private var panel: AnySwiftalView {
+        // Low Power and Reduce Motion stop the board in place, so DEM needs no separate flat panel.
+        if state.isHistoryScreen { return historyScreen }
         if state.theme.options.lowPower {
             return AnySwiftalView(SwiftalLowPowerPanelView(state: state, actions: actions,
                                                            numericStreams: numericStreams))
         }
         let size = Size2D(width: Float(state.size.width), height: Float(state.size.height))
-        if state.isHistoryScreen, !state.hideSharedElements, let notice = state.softwareUpdate, notice.ownsInput {
-            let screen = state.data.screen
-            let board = state.historyBoard
-            let layout = MacAnatomyLayout(screen.hardware.formFactor, historyBoard: board)
-            let scene = SwiftalMacSchematic(layout: layout, readings: state.readings, selection: state.selectedMetric,
-                                           options: state.theme.options, phase: nil, fanRotors: state.fanRotors)
-            return AnySwiftalView(HistoryExchange(notice: notice, size: size, compact: false, schematic: scene,
-                                                  language: state.language, install: { actions.onUpdate(notice) }))
-        }
         // One perspective window over the whole panel: the grid recedes to `z = -36`, the focal UI stays on
         // `z = 0` (pixel-locked under hover parallax), the Mac cutaway lives in the anatomy stage's own viewport.
         // Type-erased layers keep the generic view type shallow enough for worker-thread stacks to demangle.
         return AnySwiftalView(Viewport3D(id: PanelSpatial.viewportID, camera: PanelSpatial.panelCamera(size), depthBuffer: .off) {
             ZStack(alignment: .topLeading) {
-                if state.isHistoryScreen {
-                    historyScreen
-                } else {
+                Canvas { frame, out in
+                    // During a HUD ↔ Panel morph the morph layer owns the one bezel (fill, rim, brackets).
+                    guard !state.hideSharedElements else { return }
+                    SwiftalBezelFrame.drawFill(&out, bezel(frame))
+                }
+                .frame(width: size.width, height: size.height)
+                Surface3D(id: PanelSpatial.gridLayer, transform: PanelSpatial.gridTransform(size)) {
                     Canvas { frame, out in
-                        // During a HUD ↔ Panel morph the morph layer owns the one bezel (fill, rim, brackets).
                         guard !state.hideSharedElements else { return }
-                        SwiftalBezelFrame.drawFill(&out, bezel(frame))
+                        Self.drawGrid(&out, frame: frame, theme: state.theme, animated: state.animated,
+                                      pinnedPhase: state.pinnedPhase, rounded: state.hasRoundedFrame, alpha: 1,
+                                      heat: state.gridHeat)
                     }
                     .frame(width: size.width, height: size.height)
-                    Surface3D(id: PanelSpatial.gridLayer, transform: PanelSpatial.gridTransform(size)) {
-                        Canvas { frame, out in
-                            guard !state.hideSharedElements else { return }
-                            Self.drawGrid(&out, frame: frame, theme: state.theme, animated: state.animated,
-                                          pinnedPhase: state.pinnedPhase, rounded: state.hasRoundedFrame, alpha: 1,
-                                          heat: state.gridHeat)
-                        }
-                        .frame(width: size.width, height: size.height)
-                    }
-                    content.inert(state.altUpdate?.ownsInput == true)
                 }
+                content.inert(state.altUpdate?.ownsInput == true)
                 if state.holdsUpdate, case .arriving(let origin, let release) = state.altUpdate?.transit {
                     Canvas(size: size) { frame, out in
                         let point = Point2D(x: frame.x + origin.x, y: frame.y + origin.y)
@@ -452,7 +421,7 @@ struct SwiftalMainPanelView: SwiftalView {
                                  assembling: notice.assembling, versionLine: notice.versionLine, status: notice)
                         .zIndex(3)
                 }
-                if state.hasRoundedFrame && !state.isHistoryScreen {
+                if state.hasRoundedFrame {
                     // Above the header / footer bands (z-index 1), so the rim and its brackets stay whole.
                     Canvas { frame, out in
                         guard !state.hideSharedElements else { return }

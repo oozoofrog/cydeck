@@ -16,16 +16,13 @@ enum HistoryFoundry {
     /// Archive — aged parchment and ivory dial surfaces / primary text on iron.
     static let parchment = RGB(hex: 0xE8D5B5).rgba
     static let ivory = RGB(hex: 0xEFE6D5).rgba
-    static let agedInk = RGB(hex: 0xD2BE9B).rgba
 
     /// Machinery — brushed brass, hammered copper, and oxidized verdigris complement.
     static let brass = RGB(hex: 0xB08D57).rgba
     static let brassBright = RGB(hex: 0xD4AF37).rgba
     static let brassDark = RGB(hex: 0x6E532B).rgba
     static let copper = RGB(hex: 0xB87333).rgba
-    static let copperDark = RGB(hex: 0x6E3E19).rgba
     static let verdigris = RGB(hex: 0x3B7A57).rgba
-    static let verdigrisMid = RGB(hex: 0x4A7C59).rgba
     static let verdigrisBright = RGB(hex: 0x76C49A).rgba
 
     /// Energy & Alert — gaslamp amber, rust-red overheat, and steam/aether blue.
@@ -33,7 +30,6 @@ enum HistoryFoundry {
     static let amberWarm = RGB(hex: 0xE59A1A).rgba
     static let rustRed = RGB(hex: 0xA8321C).rgba
     static let rustBright = RGB(hex: 0xF2795A).rgba
-    static let steamBlue = RGB(hex: 0x3B82A1).rgba
     static let steamBright = RGB(hex: 0x7BC3E0).rgba
 
     // MARK: - Typography
@@ -126,6 +122,27 @@ enum HistoryFoundry {
         out.line(from: Point2D(x: frame.x + 1.5, y: frame.maxY - 0.5),
                  to: Point2D(x: frame.maxX - 1.5, y: frame.maxY - 0.5),
                  color: rivetShadow.opacity(0.85), width: 0.8, glow: 0)
+    }
+
+    static func rod(_ out: inout PrimitiveEmitter, _ a: Point2D, _ b: Point2D, gauge: Float) {
+        for (color, width) in [(walnut, gauge), (brass, gauge * 0.69), (ivory, gauge * 0.27)] {
+            out.line(from: a, to: b, color: color, width: width, glow: 0)
+        }
+    }
+
+    /// Twelve-tooth bevel dial with one index dot.
+    static func dial(_ out: inout PrimitiveEmitter, center: Point2D, radius r: Float) {
+        for i in 0..<12 {
+            let t = Float(i) * .pi / 6
+            out.line(from: Point2D(x: center.x + cos(t) * r * 0.65, y: center.y + sin(t) * r * 0.65),
+                     to: Point2D(x: center.x + cos(t) * r, y: center.y + sin(t) * r),
+                     color: walnut, width: 0.26 * r, glow: 0)
+        }
+        func disk(_ k: Float) -> Rect2D { Rect2D(x: center.x - r * k, y: center.y - r * k, width: r * k * 2, height: r * k * 2) }
+        for (k, color) in [(Float(0.83), sootCharcoal), (0.706, brass), (0.564, ivory), (0.457, walnut), (0.32, rustRed)] {
+            out.circle(disk(k), fill: color)
+        }
+        out.circle(Rect2D(x: center.x + r * 0.58 - 0.9, y: center.y - 0.9, width: 1.8, height: 1.8), fill: sootCharcoal)
     }
 
     /// Fixed-width mechanical knife switch for binary settings toggles.
@@ -251,6 +268,8 @@ enum HistoryFoundry {
         out.line(from: tail, to: tip, color: hot ? amber : brassBright, width: max(1.3, r * 0.075), glow: 0)
         rivet(&out, at: c, radius: max(2.2, r * 0.14), cap: hot ? rustBright : copper)
     }
+
+    // MARK: - Glass Mercury / Coolant Sight-Tube Level Meter
 
     // MARK: - Glass Mercury / Coolant Sight-Tube Level Meter
 

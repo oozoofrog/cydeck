@@ -1,4 +1,3 @@
-import os
 import AppKit
 import Combine
 import CydeckCore
@@ -95,7 +94,6 @@ final class PanelHost {
     let standalone: Bool
     let bezelless: Bool
     private(set) var swiftalHostView: SwiftalHostView?
-    private let historyDrive = OSAllocatedUnfairLock(initialState: HistoryDrive())
     private let id: String
     private let processes: SwiftalProcessController
     private var streams: SwiftalPanelChartStreams?
@@ -106,8 +104,6 @@ final class PanelHost {
     /// Read by the one live surface. Replaced on retire so a retired engine never observes another write.
     private var deckSignal = Signal(SwiftalDeckLayer())
     private(set) var deck = SwiftalDeckLayer()
-    var beforeReplacement: (() -> Void)?
-    private(set) var inheritedBoard: HistoryBoard?
     var onMotionChange: (@MainActor () -> Void)?
     private(set) var activeCRT: CRTTransition?
     private var settingsOffset: Float = 0
@@ -117,7 +113,6 @@ final class PanelHost {
         PanelMotion(stratum: viewModel.stratum, settings: viewModel.showSettingsSheet, metric: viewModel.metric,
                     anatomy: viewModel.anatomyMode, implant: viewModel.selectedImplant, tab: processes.state.peek().tab,
                     scroll: scrollOffsets, settingsScroll: settingsOffset,
-                    board: deck.hud?.presentation.historyBoard ?? root?.peek()?.state.historyBoard,
                     rotors: rotors, cameraReturns: cameraReturns,
                     boot: bootEpoch, results: resultEpochs, tier: tierScrambleEpoch, impact: impactLimiter,
                     blend: implantBlend, channels: timeline, values: transitions,
@@ -134,7 +129,6 @@ final class PanelHost {
         scrollOffsets = saved.scroll
         settingsOffset = saved.settingsScroll
         rotors = saved.rotors
-        inheritedBoard = saved.board
         impactLimiter = allowsCRT ? saved.impact : CRTImpactLimiter()
         implantBlend = viewModel.anatomyMode == .implants ? 1 : 0
         guard expanded, !theme.options.reduceMotion else { return }
@@ -193,7 +187,10 @@ final class PanelHost {
     var onUpdatePresentationChange: (@MainActor () -> Void)?
     var onCompactUpdate: (@MainActor () -> Void)?
     var onUpdateAppearanceChange: (@MainActor () -> Void)?
+    /// The update as this theme draws it. DEM draws none and offers the install in the status menu.
     var altUpdate: UpdateNotice? { appearance.usesAltUpdates ? softwareUpdate : nil }
+    var updateOwnsInput: Bool { altUpdate?.ownsInput == true }
+    private var publishedUpdateInput = false
     var softwareUpdate: UpdateNotice? {
         didSet {
             guard oldValue != softwareUpdate else { return }
@@ -201,7 +198,7 @@ final class PanelHost {
         }
     }
 
-    func updateAppearanceChanged(from previous: PanelAppearance) {
+    func updateAppearanceChanged() {
         guard let softwareUpdate else { return }
         refreshUpdate(from: softwareUpdate)
         onUpdateAppearanceChange?()
@@ -209,16 +206,18 @@ final class PanelHost {
 
     private func refreshUpdate(from previousNotice: UpdateNotice?) {
         if previousNotice?.phase == .ready { focusInstallTarget(false, animated: false) }
-        if (previousNotice?.ownsInput == true) != (softwareUpdate?.ownsInput == true) {
-            if softwareUpdate?.ownsInput == true { clearPointerEffects() }
+        // Ownership also changes with the theme, while the notice stays the same.
+        if publishedUpdateInput != updateOwnsInput {
+            publishedUpdateInput = updateOwnsInput
+            if updateOwnsInput { clearPointerEffects() }
             if bezelless && standalone && embedded == nil {
-                swiftalHostView?.allowsWindowDrag = softwareUpdate?.ownsInput != true
+                swiftalHostView?.allowsWindowDrag = !updateOwnsInput
             }
             onUpdatePresentationChange?()
         }
         syncWindowShadow()
         if deck.isCompact { onCompactUpdate?() } else { render() }
-        if softwareUpdate?.canInstall == true { refreshInstallHover() }
+        if altUpdate?.canInstall == true { refreshInstallHover() }
     }
 
     /// Compact HUD press (VoiceOver / keyboard on the `cydeck.overlay` button): the deck expands.
@@ -289,8 +288,6 @@ final class PanelHost {
     /// Per-stratum scroll memory, so a `Z1` offset never leaks onto `Z0` or `Z2` (also across host re-creation).
     private var scrollOffsets: [PanelStratum: Float] = [:]
     var appearance: PanelAppearance { viewModel.appearance }
-    var inspection: HistoryInspection? { viewModel.inspection }
-    var memoryPanel: MemoryPanel { viewModel.memoryPanel }
     /// Runs once the running stratum rise settles (the HUD collapse waits on the Z0 return).
     private var stratumCompletion: (@MainActor () -> Void)?
     private var layoutFocusTask: Task<Void, Never>?
@@ -478,7 +475,7 @@ final class PanelHost {
         if next.isFlying != flying || next.isCompact != compact {
             if next.isFlying { clearPointerEffects() }
             render()
-            if !next.isFlying && softwareUpdate?.canInstall == true { refreshInstallHover() }
+            if !next.isFlying && altUpdate?.canInstall == true { refreshInstallHover() }
         } else if next.isFlying {
             updateEffect()
         }
@@ -567,8 +564,13 @@ final class PanelHost {
     }
 
     func resize(on screen: NSScreen?) {
-        resize(to: S.fit(CGSize(width: S.panelWidth, height: S.panelHeight), on: screen))
+        // DEM shows the board alone. Its CFG sheet needs the full panel.
+        let boardOnly = appearance == .dem && !viewModel.showSettingsSheet
+        resize(to: S.fit(CGSize(width: S.panelWidth, height: boardOnly ? HistoryBoard.panelHeight : S.panelHeight), on: screen))
     }
+
+    /// The deck owns the window, so it applies the new content size and calls `resize(on:)` back.
+    var onContentSizeChange: (@MainActor () -> Void)?
 
     /// Panel size for a display (`resize(on:)`) or an explicit short display.
     func resize(to new: CGSize) {
@@ -593,7 +595,7 @@ final class PanelHost {
             clearPointerEffects()
         }
         render()
-        if softwareUpdate?.canInstall == true { refreshInstallHover() }
+        if altUpdate?.canInstall == true { refreshInstallHover() }
         PanelTrace.event("Display options applied", id)
     }
 
@@ -732,8 +734,6 @@ final class PanelHost {
         resultEpochs.removeAll()
         impactLimiter = CRTImpactLimiter()
 
-        cancelHold()
-        irisFlights.removeAll()
         layoutFocusTask?.cancel()
         focusRequest = nil
         appliedFocusRequest = nil
@@ -757,8 +757,7 @@ final class PanelHost {
         state.standalone = standalone
         state.bezelless = bezelless
         state.hideSharedElements = hidesShared
-        state.softwareUpdate = softwareUpdate
-        state.inheritedBoard = inheritedBoard
+        state.softwareUpdate = altUpdate
         state.gitHubStarState = gitHubStarState
         state.focusedID = swiftalHostView?.focusedID
         state.transitions = transitions
@@ -779,13 +778,11 @@ final class PanelHost {
         guard let data = appliedData, let streams, let exposure else { return }
         var state = makeState(data)
         applyLoad(to: &state)
-        if holdsScreen(for: state) { return }
         let before = rotors
-        let fans = appearance == .dem ? state.readings.fans.count : state.anatomyLayout.fans.count
-        if !state.isHistoryScreen || data.screen.sample != nil || inheritedBoard == nil {
-            rotors.update(fanCount: fans, readings: state.readings, allowMotion: state.animated,
-                          blades: SwiftalMacSchematic.bladeCount(onBoard: state.anatomyLayout.onBoard))
-        }
+        let dem = state.isHistoryScreen
+        rotors.update(fanCount: dem ? state.readings.fans.count : state.anatomyLayout.fans.count,
+                      readings: state.readings, allowMotion: state.animated,
+                      blades: dem ? HistoryBoard.bladeCount : SwiftalMacSchematic.bladeCount)
         state.fanRotors = rotors.rotors
         if rotors != before { onMotionChange?() }
         numericStreams.update(panel: state)
@@ -845,16 +842,14 @@ final class PanelHost {
         }
         host.frame = controller.view.bounds
         host.autoresizingMask = [.width, .height]
-        let drive = historyDrive
-        drive.withLock { $0 = HistoryDrive() }
+        let needles = HistoryNeedleDrive()
         host.engine.onScenePublished = { [weak engine = host.engine] scene in
             guard let engine else { return }
-            let changes = drive.withLock { $0.advance(scene, at: GPUMotionClock.now()) }
-            for change in changes { engine.playSpatialTransition(change) }
+            for change in needles.advance(scene, at: GPUMotionClock.now()) { engine.playSpatialTransition(change) }
         }
         host.allowsKeyboardFocus = true
         if bezelless {
-            host.allowsWindowDrag = standalone && embedded == nil && softwareUpdate?.ownsInput != true
+            host.allowsWindowDrag = standalone && embedded == nil && !updateOwnsInput
             host.acceptsFirstMouseClick = true
             host.wantsLayer = true
             host.layer?.cornerRadius = CydeckDeckPanel.cornerRadius
@@ -889,7 +884,7 @@ final class PanelHost {
         swiftalHostView = host
         installParallaxTracking(on: host)
         root = panel
-        if softwareUpdate?.canInstall == true { refreshInstallHover() }
+        if altUpdate?.canInstall == true { refreshInstallHover() }
         if bezelless { window?.invalidateShadow() }
         return host
     }
@@ -917,13 +912,9 @@ final class PanelHost {
     private func actions(for token: Exposure) -> SwiftalPanelActions {
         let run: @Sendable (@escaping @MainActor @Sendable (PanelHost) -> Void) -> Void = { [weak self] action in
             Task { @MainActor [weak self] in
-                guard let self, self.exposure === token, token.isCurrent, self.softwareUpdate?.ownsInput != true else { return }
+                guard let self, self.exposure === token, token.isCurrent, !self.updateOwnsInput else { return }
                 action(self)
             }
-        }
-        /// Controls of one screen act on that screen. A closing shutter covers them, so a second press is dropped.
-        let press: @Sendable (@escaping @MainActor @Sendable (PanelHost) -> Void) -> Void = { action in
-            run { if $0.heldScreen == nil { action($0) } }
         }
         let onClose: (@Sendable () -> Void)?
         if standalone {
@@ -966,15 +957,13 @@ final class PanelHost {
                 if let embedded = host.embedded { embedded.unavailable() } else { NSApp.terminate(nil) }
             } },
             onTerminateOrphan: { row in run { $0.terminate($0, row) } },
-            onToggleSettings: { press { $0.toggleSettings() } },
+            onToggleSettings: { run { $0.toggleSettings() } },
             onSetLaunchAtLogin: { enabled in run { $0.viewModel.send(.launchAtLogin(enabled)) } },
             onSelectStratum: { stratum in run { $0.railSelect(stratum) } },
-            onHistory: { action in press { $0.historyAction(action) } },
-            onMemory: { action in press { $0.memoryAction(action) } },
-            onBack: { press { $0.goBack() } },
-            onTraceProcess: { pid, token, metric in press { $0.traceProcess(pid, token: token, metric: metric) } },
-            onJumpToAgent: { target in press { $0.jumpToAgent(target) } },
-            onTraceAgent: { target in press { $0.traceAgent(target) } })
+            onBack: { run { $0.goBack() } },
+            onTraceProcess: { pid, token, metric in run { $0.traceProcess(pid, token: token, metric: metric) } },
+            onJumpToAgent: { target in run { $0.jumpToAgent(target) } },
+            onTraceAgent: { target in run { $0.traceAgent(target) } })
     }
 
     func setAnatomyMode(_ mode: AnatomyMode, animated: Bool = true) {
@@ -1002,9 +991,6 @@ final class PanelHost {
             transitions.previousImplant = nil
             animate(.selectionPulse, from: 0, to: 1)
             startInspectorMorph(from: fromInk)
-            triggerHistoryImpulse(.metricSelect(metric))
-        } else {
-            triggerHistoryImpulse(.buttonPress(detentSign: 1))
         }
         render()
     }
@@ -1039,24 +1025,11 @@ final class PanelHost {
 
     // MARK: - Shared transition driver
 
-    /// `.dem` drives its needles, flaps, drums and louver shutter on the GPU via `HistoryDrive`; only the
-    /// process-review sub-panel (`SwiftalProcessModuleView.memoryReview`) consumes 2D tab / disclosure channels.
-    private func usesTransitionChannel(_ channel: PanelTransitionChannel) -> Bool {
-        if appearance == .cydeck { return true }
-        switch channel {
-        case .processTab, .traceReveal, .orphanReveal:
-            return viewModel.reviewingMemoryProcess
-        case .implantBlend, .selectionPulse, .inspector, .telemetry,
-             .settingsReveal, .starBlend, .tierScramble, .overload, .stratum:
-            return false
-        }
-    }
-
     /// Starts (or retargets) one channel. Snaps instantly under Reduce Motion, while hidden, or when not animated.
     private func animate(_ channel: PanelTransitionChannel, from: Float, to: Float, animated: Bool = true,
                          duration: Double? = nil) {
         defer { onMotionChange?() }
-        if !animated || theme.options.reduceMotion || lowPower || !isExposed || !usesTransitionChannel(channel) {
+        if !animated || theme.options.reduceMotion || lowPower || !isExposed || appearance == .dem {
             timeline.cancel(channel)
             write(channel, to)
             finish(channel)
@@ -1168,7 +1141,6 @@ final class PanelHost {
             if let done = stratumCompletion {
                 // Publish the settled stratum before the waiter reads the live scene (HUD morph targets).
                 stratumCompletion = nil
-                releaseScreen()
                 render()
                 done()
             }
@@ -1219,13 +1191,6 @@ final class PanelHost {
         let shown = Self.orphanCardShown(next.screen)
         if shown && !orphanCardShown { animate(.orphanReveal, from: 0, to: 1) }
         orphanCardShown = shown
-        if let surge = Self.detectValueSurge(from: previous, to: next) {
-            let now = GPUMotionClock.now()
-            if now - lastValueSurgeAt >= Self.valueSurgeCooldown {
-                lastValueSurgeAt = now
-                triggerHistoryImpulse(.valueSurge(metric: surge.metric, delta: surge.delta))
-            }
-        }
         // Direction 3: escalation edges → rate-limited impact flash, EMP shockwave and tag decode.
         let worst = Self.worstFault(next.strain)
         let current = (fault: worst, tier: next.strain.tier)
@@ -1358,15 +1323,6 @@ final class PanelHost {
                 host.setSpatialTransform(target, forLayer: id)
             }
         }
-        if appearance == .dem {
-            let id = "dem.update.focus"
-            guard var cap = host.engine.spatialTransform(forLayer: id) else { return }
-            cap.scale = .one
-            cap.depthBrightness = focused ? 1.18 : 1
-            cap.translation.z = focused && motion ? 4 : 0
-            set(id, cap)
-            return
-        }
         set("update.cube", Transform3D(scale: SIMD3(size, size, 1)))
         set("update.glow", Transform3D(opacity: focused ? 1 : 0, interactive: false))
     }
@@ -1381,7 +1337,7 @@ final class PanelHost {
             guard let host else { return }
             await host.engine.waitUntilIdle()
             guard let self, self.pointerRevision == revision, self.swiftalHostView === host,
-                  self.softwareUpdate?.canInstall == true,
+                  self.altUpdate?.canInstall == true,
                   let window = host.window, window.isVisible,
                   NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber
             else { return }
@@ -1393,7 +1349,7 @@ final class PanelHost {
     /// Pointer in scene coordinates, or nil when it leaves the panel.
     func pointerMoved(_ point: CGPoint?) {
         pointerRevision &+= 1
-        if softwareUpdate?.canInstall == true {
+        if altUpdate?.canInstall == true {
             let inside = point.map { p in
                 let box = swiftalHostView?.engine.latestScene?.accessibilityNodes.first { $0.identifier == "update.install" }?.frame
                 return box?.contains(Point2D(x: Float(p.x), y: Float(p.y))) == true
@@ -1401,7 +1357,7 @@ final class PanelHost {
             focusInstallTarget(inside, animated: true)
             return
         }
-        if softwareUpdate?.ownsInput == true && point != nil { return }
+        if updateOwnsInput && point != nil { return }
         // The compact HUD routes its own bloom-adjusted pointer through hudFocus.
         guard !deck.isCompact else { return }
         let active = isExposed && !hidesShared && deck.expansion >= 1
@@ -1413,7 +1369,7 @@ final class PanelHost {
         } else if point == nil {
             proximityFocus.resetState()
         }
-        guard let point, active, softwareUpdate?.ownsInput != true, !theme.options.reduceMotion else {
+        guard let point, active, !updateOwnsInput, !theme.options.reduceMotion else {
             applyParallax(.zero, animated: point == nil && !theme.options.reduceMotion)
             return
         }
@@ -1513,206 +1469,7 @@ final class PanelHost {
         }
     }
 
-    // MARK: - Deus Ex Mechanical Coupling Bus
-
-    /// Louver shutter flights of the last screen transition. A second transition before they land continues
-    /// from their pose.
-    private(set) var irisFlights: [SpatialTransition] = []
-    private var lastValueSurgeAt: Double = -.infinity
-    /// Live readings arrive once a second. The cooldown only stops a burst of snapshots from stacking ticks.
-    private static let valueSurgeCooldown: Double = 0.35
-
-    private func triggerHistoryImpulse(_ event: HistoryMechanicalImpulse) {
-        guard appearance == .dem, !lowPower, !theme.options.reduceMotion,
-              let host = swiftalHostView else { return }
-        let scene = host.engine.latestScene
-        let now = GPUMotionClock.now()
-        let cycling = irisFlights.contains { $0.timeline.startTime + Double($0.timeline.duration) > now }
-        let continuing = cycling ? irisFlights : []
-        var flights = historyDrive.withLock {
-            $0.impulse(event, in: scene, reduced: false, at: now, continuing: continuing)
-        }
-        if event.isScreenTransition {
-            irisFlights = holdScreen(behind: flights.filter { HistoryIrisShutter.owns($0.id) })
-            flights.removeAll { HistoryIrisShutter.owns($0.id) }
-            flights += irisFlights
-        } else if cycling {
-            // A rack tick would cut the stroke of a cycle still in the air.
-            flights.removeAll { HistoryIrisShutter.owns($0.id) }
-        }
-        for flight in flights {
-            host.engine.playSpatialTransition(flight)
-        }
-    }
-
-    /// A screen change waiting for the louver shutter. The model has already moved on. The published panel
-    /// keeps the old screen until `lockAt`, when all 12 slats are shut. The slats open once the new screen is
-    /// laid out, `reopenAt` at the earliest, so a slow layout lengthens the lock and never shows the exchange.
-    private struct HeldScreen {
-        let lockAt: Double
-        let reopenAt: Double
-        /// Control of the new screen to focus once it is mounted.
-        var focusID: String?
-    }
-
-    private var heldScreen: HeldScreen?
-    /// Waits for the lock, then for the layout of the new screen.
-    private var holdTask: Task<Void, Never>?
-    /// The slats open by themselves this long after `reopenAt` if the layout never reports back.
-    private static let layoutGrace: Double = 1
-    var isHoldingScreen: Bool { heldScreen != nil }
-
-    /// Starts the hold, or moves it to the lock of a retargeted cycle, and returns the flights to play. The HUD
-    /// collapse (`stratumCompletion`) reads the live scene when it lands, so it never waits for the shutter.
-    private func holdScreen(behind cycle: [SpatialTransition]) -> [SpatialTransition] {
-        cancelHold()
-        guard let reopenAt = HistoryIrisShutter.openingTime(of: cycle), isExposed, root?.peek() != nil,
-              stratumCompletion == nil else { return cycle }
-        let lockAt = reopenAt - Double(HistoryIrisShutter.lockDuration)
-        heldScreen = HeldScreen(lockAt: lockAt, reopenAt: reopenAt)
-        let wait = Duration.seconds(max(0, lockAt - GPUMotionClock.now()))
-        holdTask = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: wait, tolerance: .zero) } catch { return }
-            guard let self, !Task.isCancelled else { return }
-            self.releaseScreen()
-            self.render()
-        }
-        return HistoryIrisShutter.reopening(cycle, at: reopenAt + Self.layoutGrace)
-    }
-
-    /// True while `next` has to wait for the lock. A new size, a deck flight, another theme or locked motion
-    /// shows at once: the shutter does not cover those changes.
-    private func holdsScreen(for next: SwiftalPanelState) -> Bool {
-        guard let held = heldScreen else { return false }
-        if GPUMotionClock.now() < held.lockAt, let shown = root?.peek()?.state,
-           shown.size == next.size, shown.hideSharedElements == next.hideSharedElements,
-           shown.isHistoryScreen == next.isHistoryScreen, shown.theme.options.still == next.theme.options.still {
-            return true
-        }
-        releaseScreen()
-        return false
-    }
-
-    /// Ends the hold. The caller publishes the new screen right after it, and the slats open over its layout.
-    private func releaseScreen() {
-        guard let held = heldScreen else { return }
-        cancelHold()
-        if let focusID = held.focusID { focusAfterLayout(focusID) }
-        guard let host = swiftalHostView else { return }
-        holdTask = Task { @MainActor [weak self] in
-            await host.engine.waitUntilIdle()
-            guard let self, !Task.isCancelled, self.swiftalHostView === host else { return }
-            self.irisFlights = HistoryIrisShutter.reopening(self.irisFlights,
-                                                            at: max(held.reopenAt, GPUMotionClock.now()))
-            for flight in self.irisFlights where !flight.id.hasPrefix(HistoryIrisShutter.camPrefix) {
-                host.engine.playSpatialTransition(flight)
-            }
-        }
-    }
-
-    private func cancelHold() {
-        holdTask?.cancel()
-        holdTask = nil
-        heldScreen = nil
-    }
-
-    func triggerButtonDetent(_ sign: Float = 1) {
-        triggerHistoryImpulse(.buttonPress(detentSign: sign))
-    }
-
-    /// Smallest change between two snapshots that ticks the coupled machinery.
-    private enum ValueSurge {
-        static let cpuPoints = 1.5
-        static let gpuPoints = 2.0
-        static let memoryPoints = 0.8
-        static let networkBytesPerSecond = 262_144.0
-    }
-
-    private static func detectValueSurge(from previous: PanelData, to next: PanelData) -> (metric: MetricID, delta: Double)? {
-        guard let old = previous.screen.sample, let cur = next.screen.sample else { return nil }
-        var best: (metric: MetricID, delta: Double, score: Double)?
-        func consider(_ metric: MetricID, delta: Double, threshold: Double) {
-            let score = abs(delta) / threshold
-            guard score >= 1 else { return }
-            if best == nil || score > best!.score { best = (metric, delta, score) }
-        }
-        if old.isAvailable("cpu"), cur.isAvailable("cpu") {
-            consider(.cpu, delta: cur.cpu.usagePercent - old.cpu.usagePercent, threshold: ValueSurge.cpuPoints)
-        }
-        if old.isAvailable("gpu"), cur.isAvailable("gpu"), let og = old.gpu, let cg = cur.gpu {
-            consider(.gpu, delta: cg.usagePercent - og.usagePercent, threshold: ValueSurge.gpuPoints)
-        }
-        if old.isAvailable("memory"), cur.isAvailable("memory") {
-            consider(.memory, delta: cur.memory.usedPercent - old.memory.usedPercent, threshold: ValueSurge.memoryPoints)
-        }
-        if old.isAvailable("network"), cur.isAvailable("network") {
-            let oldNet = old.network.receivedBytesPerSecond + old.network.sentBytesPerSecond
-            let curNet = cur.network.receivedBytesPerSecond + cur.network.sentBytesPerSecond
-            // `256 KB/s` reads as `1.5 %p`: the stroke grows with the change and saturates at `2 MB/s`.
-            let unit = ValueSurge.networkBytesPerSecond / ValueSurge.cpuPoints
-            consider(.network, delta: max(-25, min(25, (curNet - oldNet) / unit)), threshold: ValueSurge.cpuPoints)
-        }
-        if old.isAvailable("memoryPressure"), cur.isAvailable("memoryPressure"),
-           old.memory.pressure != cur.memory.pressure {
-            let rank = ["normal": 0, "warning": 1, "critical": 2]
-            let diff = (rank[cur.memory.pressure] ?? 0) - (rank[old.memory.pressure] ?? 0)
-            consider(.memory, delta: Double(diff == 0 ? 1 : diff) * 18, threshold: 10)
-        }
-        let oldAgents = previous.agentRows.values.reduce(0) { $0 + $1.sessions }
-        let curAgents = next.agentRows.values.reduce(0) { $0 + $1.sessions }
-        if curAgents != oldAgents {
-            consider(.cpu, delta: Double(curAgents - oldAgents) * 12, threshold: 10)
-        }
-        return best.map { ($0.metric, $0.delta) }
-    }
-
     // MARK: - Causal Z-strata navigation
-
-    func memoryAction(_ action: MemoryAction) {
-        guard softwareUpdate?.ownsInput != true,
-              let effect = viewModel.memoryAction(action) else { return }
-        switch action {
-        case .open: triggerHistoryImpulse(.memoryToggle(opening: true))
-        case .close: triggerHistoryImpulse(.memoryToggle(opening: false))
-        default: triggerHistoryImpulse(.buttonPress(detentSign: 1))
-        }
-        switch effect {
-        case .focus(let id):
-            render()
-            focusAfterLayout(id)
-        case .trace(let pid, let token):
-            traceProcess(pid, token: token, metric: .memory)
-        case .orphans:
-            pushCrumb(leavingHistory: true)
-            processes.update { $0.tab = .orphan }
-            scrollOffsets[.processes] = 0
-            switchStratum(to: .processes)
-            focusAfterLayout("orphan.record")
-        case .copyWait:
-            if let embedded { embedded.unavailable(); return }
-            let clipboard = NSPasteboard.general
-            clipboard.clearContents()
-            viewModel.didCopyWait(clipboard.setString(MemoryWait.prefix(), forType: .string))
-            render()
-        }
-    }
-
-    func historyAction(_ action: HistoryAction) {
-        let previousIndex = viewModel.inspection?.index ?? 0
-        guard softwareUpdate?.ownsInput != true, viewModel.historyAction(action) else { return }
-        switch action {
-        case .step(let delta):
-            triggerHistoryImpulse(.timelineStep(deltaBins: delta, pinned: true))
-        case .pin(let index):
-            triggerHistoryImpulse(.timelineStep(deltaBins: index - previousIndex, pinned: true))
-        case .live:
-            triggerHistoryImpulse(.timelineStep(deltaBins: 1, pinned: false))
-        case .span, .page:
-            triggerHistoryImpulse(.buttonPress(detentSign: 1))
-        }
-        if case .live = action, let host = swiftalHostView { Self.setScroll(host, stratum.scrollRegion, 0) }
-        render()
-    }
 
     private func clearUpdatePose() {
         transitions.updateFrom = nil
@@ -1747,24 +1504,14 @@ final class PanelHost {
             restoreScroll(viewModel.stratum)
         }
         playSound(.toggle)
-        triggerHistoryImpulse(.settingsToggle(opening: opening))
+        if appearance == .dem { onContentSizeChange?() }
         render()
     }
 
     /// `Esc` closes the CFG sheet first, then the panel.
     func handleEscape() {
-        guard softwareUpdate?.ownsInput != true else { return }
-        if viewModel.showSettingsSheet {
-            toggleSettings()
-        } else if memoryPanel != .closed {
-            memoryAction(.close)
-        } else if viewModel.reviewingMemoryProcess {
-            triggerHistoryImpulse(.buttonPress(detentSign: -1))
-            goBack()
-        } else {
-            triggerHistoryImpulse(.buttonPress(detentSign: -1))
-            dismissPanel()
-        }
+        guard !updateOwnsInput else { return }
+        if viewModel.showSettingsSheet { toggleSettings() } else { dismissPanel() }
     }
 
     private func dismissPanel() {
@@ -1777,14 +1524,9 @@ final class PanelHost {
         if let screen = viewModel.chooseAppearance(next) { apply(screen) }
     }
 
-    /// Manual section selection starts a new causal chain and keeps the current time cursor.
+    /// Manual section selection starts a new causal chain.
     func selectStratum(_ next: PanelStratum, animated: Bool = true) {
-        let leavingReview = viewModel.reviewingMemoryProcess
         viewModel.clearCrumbs()
-        if appearance == .dem {
-            if next != stratum { scrollOffsets[next] = 0 }
-            if leavingReview && next == stratum { render() }
-        }
         switchStratum(to: next, animated: animated)
     }
 
@@ -1797,10 +1539,8 @@ final class PanelHost {
             toggleSettings()
             return
         }
-        if memoryPanel != .closed { memoryAction(.close); return }
         guard let crumb = viewModel.popCrumb() else {
-            if appearance == .dem && stratum != .system { switchStratum(to: .system) }
-            else if let parent = viewModel.stratum.parent { switchStratum(to: parent) }
+            if let parent = viewModel.stratum.parent { switchStratum(to: parent) }
             return
         }
         switch crumb.stratum {
@@ -1819,14 +1559,12 @@ final class PanelHost {
             break
         }
         switchStratum(to: crumb.stratum)
-        viewModel.restorePage(crumb.historyPage)
-        if crumb.historyPage != nil { render() }
         if let focus = crumb.focusID { focusAfterLayout(focus) }
     }
 
     /// `L1` (inspector culprit) and the SCAN glance: `Z0 → Z1/TRACE` revealing `pid`.
     func traceProcess(_ pid: Int32, token: String?, metric: OriginMetric?) {
-        pushCrumb(leavingHistory: true)
+        pushCrumb()
         let tree = appliedData?.screen.tree
         var next = processes.state.peek()
         if let metric { next.metric = metric }
@@ -1861,7 +1599,7 @@ final class PanelHost {
     /// Rail click. `Z0 SYS` with active hardware warnings or faults is the `L4` causal jump: it lands on `Z0` with
     /// the most severe faulted slot selected (INTERNAL, so the slot and its inspector cause line are visible).
     func railSelect(_ stratum: PanelStratum) {
-        guard appearance == .cydeck, stratum == .system, let slot = appliedData?.mostSevereAlertSlot else {
+        guard stratum == .system, let slot = appliedData?.mostSevereAlertSlot else {
             selectStratum(stratum)
             return
         }
@@ -1879,22 +1617,13 @@ final class PanelHost {
         focusAfterLayout(PanelFocus.metric(slot).id)
     }
 
-    /// HUD → Panel: keep the recorded interval in DEM. CYDECK lands on `Z0` at its top with the CFG sheet closed, before morph targets are extracted,
+    /// HUD → Panel: lands on `Z0` at its top with the CFG sheet closed, before morph targets are extracted,
     /// so every shared element starts on its live `Z0` node.
     func prepareForHUDExpand() {
-        releaseScreen()
         stratumCompletion = nil
         timeline.cancel(.stratum)
         timeline.cancel(.settingsReveal)
         viewModel.prepareForHUDExpand()
-        if appearance == .dem {
-            transitions.stratumReveal = 1
-            transitions.stratumFrom = nil
-            transitions.settingsReveal = 1
-            clearUpdatePose()
-            render()
-            return
-        }
         transitions.stratumReveal = 1
         transitions.stratumFrom = nil
         clearUpdatePose()
@@ -1952,19 +1681,13 @@ final class PanelHost {
         viewModel.enter(next)
         transitions.stratumFrom = next == from ? nil : Float(from.index)
         playSound(.select)
-        if sheet && next == from {
-            triggerHistoryImpulse(.settingsToggle(opening: false))
-        } else {
-            triggerHistoryImpulse(.stratumSwitch(from: from, to: next))
-        }
         restoreScroll(next)
         animate(.stratum, from: 0, to: 1, animated: animated, duration: duration)
         render()
     }
 
-    private func pushCrumb(leavingHistory: Bool = false) {
-        viewModel.pushCrumb(process: processes.state.peek(), focusID: swiftalHostView?.focusedID,
-                            leavingHistory: leavingHistory)
+    private func pushCrumb() {
+        viewModel.pushCrumb(process: processes.state.peek(), focusID: swiftalHostView?.focusedID)
     }
 
     /// Saves the active stratum's offset (never the CFG sheet's).
@@ -1984,10 +1707,6 @@ final class PanelHost {
 
     /// Focuses (and, through Swiftal, scrolls into view) a control of the newly mounted stratum.
     private func focusAfterLayout(_ id: String) {
-        if heldScreen != nil {
-            heldScreen?.focusID = id
-            return
-        }
         guard let host = swiftalHostView else { return }
         layoutFocusTask?.cancel()
         layoutFocusTask = Task { @MainActor [weak self] in
@@ -2014,9 +1733,11 @@ final class PanelHost {
     /// Window-level panel shortcuts. Never bare digits, never vertical scroll.
     func handleShortcut(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, isExposed, !hidesShared, deck.expansion >= 1,
-              softwareUpdate?.ownsInput != true else { return false }
+              !updateOwnsInput else { return false }
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        if event.keyCode == 48, flags == .control || flags == [.control, .shift] {
+        // DEM has no strata to walk.
+        let strata = appearance == .cydeck
+        if strata, event.keyCode == 48, flags == .control || flags == [.control, .shift] {
             cycleStratum(flags.contains(.shift) ? -1 : 1)
             return true
         }
@@ -2030,11 +1751,11 @@ final class PanelHost {
         }
         guard flags == .command, let key = event.charactersIgnoringModifiers else { return false }
         switch key {
-        case "1": selectStratum(.system)
-        case "2": selectStratum(.processes)
-        case "3": selectStratum(.agents)
         case ",": toggleSettings()
-        case "[": goBack()
+        case "1" where strata: selectStratum(.system)
+        case "2" where strata: selectStratum(.processes)
+        case "3" where strata: selectStratum(.agents)
+        case "[" where strata: goBack()
         default: return false
         }
         return true
@@ -2075,7 +1796,6 @@ final class PanelHost {
         let wasExposed = exposure != nil
         if wasExposed { viewModel.setExposed(id, exposed: false) }
         if closing {
-            viewModel.close(retireSurface: retireSurface)
             traceClose(id)
             shown = false
             focusRequest = nil
@@ -2083,7 +1803,6 @@ final class PanelHost {
         }
         updateState()
         guard closing || wasExposed else { return }
-        cancelHold()
         layoutFocusTask?.cancel()
         cancelTransition()
         settleTransitions()

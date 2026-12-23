@@ -6,7 +6,7 @@ import CydeckCore
 @MainActor
 final class StudioSamples {
     enum Mode: String, CaseIterable, Sendable { case live, recorded, pressure, lowLoad }
-    typealias Receive = @MainActor (ScreenSnapshot, [HistoryPoint], [HistoryScan], [ActivityStore.Call]) -> Void
+    typealias Receive = @MainActor (ScreenSnapshot, [HistoryPoint]) -> Void
 
     static let previewRelease = UpdateRelease(
         version: "1.16.0",
@@ -59,29 +59,29 @@ final class StudioSamples {
         lowLoadFrame = frame
         lowLoadStage = stage
         lowLoadStep += 1
-        receive(frame.screen, frame.points, frame.scans, frame.calls)
+        receive(frame.screen, frame.points)
         return true
     }
 
-    func start(_ mode: Mode, includeBattery: Bool = false, receive: @escaping Receive) {
+    func start(_ mode: Mode, receive: @escaping Receive) {
         stop()
         if mode == .lowLoad {
             do {
-                lowLoadFrame = try StudioFrame.example(pressure: false, includeBattery: includeBattery)
+                lowLoadFrame = try StudioFrame.example(pressure: false)
                 lowLoadReceive = receive
                 lowLoadStep = 0
                 runLowLoad()
             } catch {
-                receive(ScreenSnapshot(recordingError: error.localizedDescription), [], [], [])
+                receive(ScreenSnapshot(recordingError: error.localizedDescription), [])
             }
             return
         }
         if mode != .live {
             do {
-                let frame = try StudioFrame.example(pressure: mode == .pressure, includeBattery: includeBattery)
-                receive(frame.screen, frame.points, frame.scans, frame.calls)
+                let frame = try StudioFrame.example(pressure: mode == .pressure)
+                receive(frame.screen, frame.points)
             } catch {
-                receive(ScreenSnapshot(recordingError: error.localizedDescription), [], [], [])
+                receive(ScreenSnapshot(recordingError: error.localizedDescription), [])
             }
             return
         }
@@ -92,7 +92,7 @@ final class StudioSamples {
                 let frame = source.next()
                 await MainActor.run {
                     guard !Task.isCancelled else { return }
-                    receive(frame.screen, frame.points, frame.scans, frame.calls)
+                    receive(frame.screen, frame.points)
                 }
                 do { try await Task.sleep(for: .seconds(AppModel.refreshInterval)) }
                 catch { return }
@@ -140,7 +140,6 @@ enum StudioLowLoad {
 private struct StudioFrame {
     var screen = ScreenSnapshot()
     var points: [HistoryPoint] = []
-    var scans: [HistoryScan] = []
     var calls: [ActivityStore.Call] = []
 
     /// One scripted sample: the fixture machine with this stage's load and fan speed.
@@ -178,15 +177,12 @@ private struct StudioFrame {
     }
 
     /// Synthetic scenarios deliberately share the fixture process identities and one fixed clock.
-    static func example(pressure: Bool, includeBattery: Bool = false) throws -> Self {
+    static func example(pressure: Bool) throws -> Self {
         var screen = try PanelFixtures.processScreen()
         let machine = try pressure ? PanelFixtures.cyberpsychosisScreen() : PanelFixtures.screen()
         guard var sample = machine.sample, let tree = screen.tree else { return .init(screen: screen) }
         let sampleTimestamp = sample.timestamp
-        sample.battery = includeBattery
-            ? Snapshot.Battery(percent: pressure ? 19 : 82, isCharging: false,
-                               powerSource: "Battery Power", minutesRemaining: pressure ? 42 : 215)
-            : nil
+        sample.battery = nil
         sample.disk?.readAt = sampleTimestamp
         for index in screen.topProcesses.indices {
             let pid = screen.topProcesses[index].pid
@@ -202,7 +198,6 @@ private struct StudioFrame {
         }
         var frame = StudioFrame(screen: screen)
         let latest = HistoryPoint(snapshot: sample)
-        let leaders = HistoryScan(tree: tree, top: screen.topProcesses).rows
         let tools = ["get_system_stats", "diagnose_system", "get_top_processes", "find_processes"]
         for i in (0..<720).reversed() {
             let age = Double(i * 5)
@@ -223,17 +218,8 @@ private struct StudioFrame {
                 let diskStep = ceil(age / 30)
                 point.diskAvailableBytes = latest.diskAvailableBytes.map { $0 + UInt64(diskStep) * 1_048_576 }
                 point.diskReadAt = now.addingTimeInterval(-diskStep * 30)
-                if includeBattery {
-                    point.batteryPercent = min(100, (sample.battery?.percent ?? 82) + Int(age / 240))
-                }
             }
             frame.points.append(point)
-            let rows = leaders.compactMap { row -> HistoryScan.Entry? in
-                if let node = tree.nodes[row.pid], node.started > time { return nil }
-                let factor = i == 0 ? 1 : peak ? 1.8 : 0.45 + load
-                return .init(name: row.name, pid: row.pid, cpu: row.cpu * factor, agent: row.agent)
-            }
-            frame.scans.append(HistoryScan(at: time, rows: rows))
             if i % 4 == 0 || i < 5 {
                 frame.calls.append(.init(date: time, agent: i % 8 == 0 ? "codex" : "claude-code",
                                          tool: tools[(i / 4 + i) % tools.count]))
@@ -284,13 +270,11 @@ private struct StudioLiveSource {
                 let tree = ProcessTree(entries: entries, processes: rows, sessions: frame.screen.agents, at: now)
                 frame.screen.topProcesses = top
                 frame.screen.tree = tree
-                if !top.isEmpty { frame.scans.append(.init(tree: tree, top: top)) }
             }
             policy.finished(duration: ProcessInfo.processInfo.systemUptime - start)
         }
         sample.topProcesses = nil
         frame.screen.sample = sample
-        frame.scans.removeAll { $0.at < cutoff || $0.at > now }
         frame.points.removeAll { $0.t < cutoff || $0.t > now }
         frame.points.append(.init(snapshot: sample))
         if frame.screen.revision.isMultiple(of: 2) && !Task.isCancelled {

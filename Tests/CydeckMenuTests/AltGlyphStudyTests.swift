@@ -48,7 +48,7 @@ struct AltGlyphStudyTests {
         let root = SwiftalMainPanelView(state: state, streams: SwiftalPanelChartStreams(screen))
         let shot = try SwiftalSnapshot.render(root: root, viewport: .init(width: 320, height: 760),
                                               scale: 4, clearColor: Ink.ground.rgba)
-        let board = try #require(shot.image.cropping(to: CGRect(x: 286, y: 240, width: 960, height: 1200)))
+        let board = try #require(shot.image.cropping(to: CGRect(x: 160, y: 920, width: 960, height: 1200)))
         let data = try #require(NSBitmapImageRep(cgImage: board).representation(using: .png, properties: [:]))
         try data.write(to: directory.appendingPathComponent("dem.png"))
     }

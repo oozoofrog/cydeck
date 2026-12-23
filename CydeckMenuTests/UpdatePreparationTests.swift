@@ -32,7 +32,7 @@ struct UpdatePreparationTests {
                 try await duringLookup?()
                 return offer
             }
-            operations.prepare = { [unowned self] release, report, inspect, received in
+            operations.prepare = { [unowned self] release, report, received in
                 stages += 1
                 lastProgress = report
                 #expect(subject.notice?.phase == .available)
@@ -48,7 +48,6 @@ struct UpdatePreparationTests {
                 #expect(subject.notice?.phase == .downloading(55))
                 await report(.offline)
                 #expect(subject.notice?.phase == .offline)
-                #expect(subject.notice?.lastTransfer == 55)
                 if release.bytes == 100 { #expect(subject.notice?.receivedBytes == 55) }
                 await report(.downloading(0))
                 #expect(subject.notice?.phase == .downloading(0))
@@ -57,13 +56,6 @@ struct UpdatePreparationTests {
                 #expect(subject.notice?.phase == .verifying)
                 if let duringCheck = subject.notice {
                     #expect(subject.act(duringCheck) == nil)
-                }
-                for check in UpdateInstaller.Check.allCases {
-                    await inspect(check)
-                    if UserDefaults(suiteName: suite)?.string(forKey: "panelAppearance") == PanelAppearance.dem.rawValue {
-                        #expect(subject.notice?.inspection == check)
-                        #expect(subject.notice?.canInstall == false)
-                    }
                 }
                 if failPreparation { throw UpdateFailure.invalid }
                 let folder = root.appendingPathComponent(UUID().uuidString)

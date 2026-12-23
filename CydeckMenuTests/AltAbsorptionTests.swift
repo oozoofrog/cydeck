@@ -550,10 +550,8 @@ struct AltAbsorptionTests {
         #expect(differences(189..<207) == 0)
     }
 
-    @Test(arguments: PanelAppearance.allCases)
-    func realPanelAndHUDHoldOnlyTheCyberpunkForeground(_ appearance: PanelAppearance) throws {
+    @Test func realPanelAndHUDHoldOnlyTheUpdateForeground() throws {
         var screen = try PanelFixtures.screen()
-        screen.panelAppearance = appearance
         let renderer = try MetalBackgroundRenderer()
         let notice = UpdateNotice(phase: .ready, release: nil, verifiedAt: start)
         let streams = SwiftalPanelChartStreams(screen)
@@ -564,19 +562,6 @@ struct AltAbsorptionTests {
         let panel = SwiftalEngine(root: root, viewport: size, scale: 2, clearColor: .clear)
         func check(_ host: SwiftalEngine, _ label: String) throws {
             let scene = host.buildSceneSync()
-            if appearance == .dem {
-                #expect(scene.particleAttraction == nil)
-                #expect(!scene.meshes3D.contains { $0.id == UpdateRelief.meshID })
-                #expect(!scene.spatialLayers.contains { $0.id == "update.cube" })
-                let button = try #require(scene.accessibilityNodes.first { $0.identifier == "update.install" })
-                let frame = try renderer.renderOffscreen(scene: scene, streams: [streams.cpu, streams.gpu],
-                                                          animationClock: start + 24)
-                let bytes = try pixels(frame)
-                let offset = 2 * Int(button.frame.midY) * frame.bytesPerRow + 2 * Int(button.frame.x + 8) * 4
-                try #require(offset >= 0 && offset + 3 < bytes.count)
-                #expect(bytes[offset + 3] > 240)
-                return
-            }
             let flow = try #require(scene.particleAttraction)
             #expect(flow.foregroundMeshID == UpdateRelief.meshID)
             #expect(flow.pulseStart == start && flow.strength == 1)
@@ -608,7 +593,7 @@ struct AltAbsorptionTests {
                     let frame = try renderer.renderOffscreen(scene: control, streams: [streams.cpu, streams.gpu],
                                                              animationClock: start + 24)
                     let data = try #require(NSBitmapImageRep(cgImage: frame).representation(using: .png, properties: [:]))
-                    try data.write(to: URL(fileURLWithPath: path).appendingPathComponent("\(appearance.rawValue)-panel-control.png"))
+                    try data.write(to: URL(fileURLWithPath: path).appendingPathComponent("cydeck-panel-control.png"))
                 }
                 let moments: [(String, Double)] = [
                     ("initial", 0), ("infall", 2), ("orbit", 4), ("collapse", 5.6),
@@ -618,7 +603,7 @@ struct AltAbsorptionTests {
                 for (suffix, time) in moments {
                     let frame = try time == 0 ? first : time == 24 ? last : shot(time)
                     let data = try #require(NSBitmapImageRep(cgImage: frame).representation(using: .png, properties: [:]))
-                    let file = "\(appearance.rawValue)-\(label)-\(suffix).png"
+                    let file = "cydeck-\(label)-\(suffix).png"
                     try data.write(to: URL(fileURLWithPath: path).appendingPathComponent(file))
                 }
             }
@@ -626,7 +611,7 @@ struct AltAbsorptionTests {
         try check(panel, "panel")
         // Capture a continuous hold using the live view, without simulating
         // a click, installer, or burst. Downsample only when encoding video.
-        if appearance == .cydeck, let path = ProcessInfo.processInfo.environment["ALT_AFTERGLOW_VIDEO"] {
+        if let path = ProcessInfo.processInfo.environment["ALT_AFTERGLOW_VIDEO"] {
             let scene = panel.buildSceneSync()
             let url = URL(fileURLWithPath: path)
             try Data().write(to: url)
@@ -642,7 +627,7 @@ struct AltAbsorptionTests {
                 }
             }
         }
-        try exerciseTransition(appearance: appearance, name: appearance.rawValue, renderer: renderer, streams: streams) { update, tap in
+        try exerciseTransition(name: "cydeck", renderer: renderer, streams: streams) { update, tap in
             var next = state
             next.softwareUpdate = update
             let view = SwiftalMainPanelView(state: next, actions: .init(onUpdate: tap), streams: streams)
@@ -653,13 +638,13 @@ struct AltAbsorptionTests {
         for style in OverlayStyle.allCases {
             screen.overlayOptions.style = style
             let presentation = OverlayPresentation(screen: screen, agentActiveRecently: true,
-                                                   options: .init(), panelWidth: 320)
+                                                   options: .init())
             #expect(presentation.worstFault == .critical)
             let hud = SwiftalOverlayState(presentation: presentation, theme: Theme(), update: notice)
             try check(SwiftalEngine(root: SwiftalOverlayHUDView(state: hud), viewport: hud.viewport,
                                     scale: 2, clearColor: .clear), style.rawValue)
             if style == .strip {
-                try exerciseTransition(appearance: appearance, name: appearance.rawValue + "-hud", renderer: renderer, streams: streams) { update, tap in
+                try exerciseTransition(name: "cydeck-hud", renderer: renderer, streams: streams) { update, tap in
                     var next = hud
                     next.update = update
                     return SwiftalEngine(root: SwiftalOverlayHUDView(state: next, onUpdate: tap),
@@ -670,26 +655,13 @@ struct AltAbsorptionTests {
     }
 
     // Exercise the real view roots, routing only the installer callback to a spy.
-    private func exerciseTransition(appearance: PanelAppearance, name: String, renderer: MetalBackgroundRenderer, streams: SwiftalPanelChartStreams,
+    private func exerciseTransition(name: String, renderer: MetalBackgroundRenderer, streams: SwiftalPanelChartStreams,
                                     make: (UpdateNotice, @escaping @Sendable (UpdateNotice) -> Void) -> SwiftalEngine) throws {
         let ready = UpdateNotice(phase: .ready, release: nil, verifiedAt: start)
         var forming = ready
         forming.assembling = true
         let taps = Signal<[UpdateNotice]>([])
         let onTap: @Sendable (UpdateNotice) -> Void = { taps.value.append($0) }
-        if appearance == .dem {
-            // Stale transit metadata must not reintroduce Alt after a theme change.
-            let leaving = UpdateNotice(phase: .installing, release: nil, transit: .departing(commit: start, release: nil))
-            let landing = UpdateNotice(phase: .complete, release: nil, transit: .arriving(origin: .init(x: 80, y: 40), release: start))
-            for notice in [forming, leaving, landing] {
-                let scene = make(notice, onTap).buildSceneSync()
-                #expect(scene.particleAttraction == nil)
-                #expect(!scene.meshes3D.contains { $0.id == UpdateRelief.meshID })
-                #expect(!scene.spatialLayers.contains { $0.id == "update.cube" })
-                #expect(!scene.accessibilityNodes.contains { $0.identifier == "update.install" })
-            }
-            return
-        }
         let early = make(forming, onTap)
         let initial = early.buildSceneSync()
         let flow = try #require(initial.particleAttraction)

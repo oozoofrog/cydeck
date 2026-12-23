@@ -1,0 +1,167 @@
+import AppKit
+import Swiftal
+import Testing
+
+@testable import CydeckCore
+@testable import CydeckMenu
+
+/// `B2`: the six die tiles of the DEM board.
+@MainActor
+struct HistoryDieTilesTests {
+    private func screen(_ edit: (inout ScreenSnapshot) -> Void = { _ in }) throws -> ScreenSnapshot {
+        var screen = try PanelFixtures.screen(formFactor: .macBookPro)
+        screen.panelAppearance = .dem
+        edit(&screen)
+        return screen
+    }
+
+    private func tiles(_ screen: ScreenSnapshot, options: DisplayOptions = .init()) -> HistoryDieTiles {
+        let state = SwiftalPanelState(data: PanelData(screen), size: .init(width: 360, height: HistoryBoard.panelHeight))
+        return HistoryDieTiles(board: HistoryBoard(screen.sample), readings: state.readings, sample: screen.sample, options: options)
+    }
+
+    private func scene(_ screen: ScreenSnapshot, options: DisplayOptions = .init()) -> RenderScene {
+        let size = CGSize(width: 360, height: HistoryBoard.panelHeight)
+        let state = SwiftalPanelState(data: PanelData(screen), theme: Theme(options: options), size: size, pinnedPhase: 0)
+        return SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
+                             viewport: .init(width: 360, height: Float(size.height)), scale: 2, clearColor: .clear).buildSceneSync()
+    }
+
+    private func labels(_ tiles: HistoryDieTiles, _ id: MetricID) throws -> [TextRun] {
+        var out = PrimitiveEmitter(bounds: Rect2D(try #require(tiles.board.packages[id])))
+        tiles.face(&out, id)
+        return out.textRuns
+    }
+
+    // MARK: - Readings
+
+    @Test(arguments: [true, false])
+    func everyReadingFitsItsTile(networkAvailable: Bool) throws {
+        let tiles = tiles(try screen {
+            $0.sample?.network.receivedBytesPerSecond = 99.5 * 1_048_576
+            $0.sample?.network.sentBytesPerSecond = 11.5 * 1024
+            $0.sample?.disk?.availableBytes = 99 * 1_073_741_824
+            $0.sample?.sensors?.cpuTempCelsius = 101
+            $0.sample?.battery = nil
+            $0.sample?.sensors?.systemWatts = 125
+            $0.sample?.unavailable = networkAvailable ? [] : ["network"]
+        })
+        for id in MetricID.allCases {
+            let runs = try labels(tiles, id), texts = runs.map(\.text)
+            switch id {
+            case .cpu: #expect(texts == ["CPU", "101°C", "23%"])
+            case .network: #expect(texts == ["NET"] + (networkAvailable ? ["↓99.5MB/s", "↑11.5KB/s"] : ["—"]))
+            case .disk: #expect(texts.contains("99.0") && texts.contains("GB"))
+            case .battery: #expect(texts == ["PWR", "125W"])
+            default: #expect(texts.count >= 2)
+            }
+            let tile = Rect2D(try #require(tiles.board.packages[id]))
+            for run in runs {
+                #expect(CoreTextMeasurer.shared.measure(run.text, font: run.font).width <= run.frame.width + 0.1, "\(run.text)")
+                #expect(run.frame.x >= tile.x && run.frame.maxX <= tile.maxX, "\(run.text)")
+                #expect(run.frame.y >= tile.y && run.frame.maxY <= tile.maxY, "\(run.text)")
+            }
+        }
+    }
+
+    @Test func missingReadingsStayMissing() throws {
+        var missing = try screen { $0.sample?.unavailable = ["cpu", "gpu", "memory", "memoryPressure", "disk", "network"] }
+        missing.sample?.sensors = nil
+        missing.sample?.battery = nil
+        let state = SwiftalPanelState(data: PanelData(missing), size: .init(width: 360, height: HistoryBoard.panelHeight))
+        let tiles = tiles(missing)
+        #expect(tiles.pressure == nil && tiles.inlet == nil && tiles.outlet == nil)
+        for id in [MetricID.cpu, .gpu, .memory, .disk, .network] {
+            #expect(try labels(tiles, id).contains { $0.text == "—" }, "\(id)")
+            #expect(tiles.spokenReading(id, state.data).hasSuffix(L10n.text("metric.unavailable")), "\(id)")
+        }
+    }
+
+    @Test func tilesNeitherOverlapNorLeaveTheBoard() throws {
+        let fan = try #require(try screen().sample?.sensors?.fans.first)
+        for count in [0, 1, 2, 5, 10] {
+            for clusters in [true, false] {
+                let board = HistoryBoard(try screen {
+                    $0.sample?.sensors?.fans = Array(repeating: fan, count: count)
+                    if !clusters { $0.sample?.cpu.pCorePercent = nil }
+                }.sample)
+                let bounds = CGRect(x: 0, y: 0, width: CGFloat(HistoryBoard.size.width), height: CGFloat(HistoryBoard.size.height))
+                #expect(board.packages.count == MetricID.allCases.count)
+                let parts = board.rotors + board.clusters + Array(board.packages.values)
+                for (index, part) in parts.enumerated() {
+                    #expect(bounds.contains(part), "\(count) fans")
+                    for other in parts.prefix(index) {
+                        let common = part.intersection(other)
+                        #expect(common.isNull || common.width < 0.01 || common.height < 0.01, "\(count) fans \(part) \(other)")
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Needles
+
+    @Test func needlesSweepSettleAndTrembleOnTheGPU() throws {
+        func board(cpu: Double, options: DisplayOptions = .init()) throws -> RenderScene {
+            scene(try screen { $0.sample?.cpu.usagePercent = cpu }, options: options)
+        }
+        let drive = HistoryNeedleDrive()
+        let cpu = HistoryNeedleDrive.prefix + "cpu", hot = cpu + HistoryNeedleDrive.hot
+        // The first scene snaps. An unchanged reading moves nothing.
+        #expect(drive.advance(try board(cpu: 25), at: 0).allSatisfy { $0.timeline.duration == 0 })
+        #expect(drive.advance(try board(cpu: 25), at: 0.5).allSatisfy { !$0.id.hasPrefix(cpu) })
+
+        // The gauge enters its danger zone and continues from the old angle in its hot layer.
+        let sweep = drive.advance(try board(cpu: 85), at: 1)
+        let needle = try #require(sweep.first { $0.id == hot })
+        let settle = try #require(sweep.first { $0.id == hot + HistoryNeedleDrive.settle })
+        #expect(abs(needle.from.rotationEuler.z + .pi / 4) < 0.001 && needle.to.rotationEuler.z > 1)
+        #expect(settle.from.rotationEuler.z > 0.01 && settle.to.rotationEuler.z == 0)
+        #expect(!needle.timeline.repeats && !settle.timeline.repeats)
+
+        let tremble = try #require(drive.advance(try board(cpu: 85), at: 2).first { $0.id == hot + HistoryNeedleDrive.settle })
+        #expect(tremble.timeline.repeats && tremble.from.rotationEuler.z == -tremble.to.rotationEuler.z)
+        #expect(drive.advance(try board(cpu: 85), at: 3).allSatisfy { !$0.id.hasPrefix(cpu) })
+    }
+
+    @Test(arguments: [DisplayOptions(reduceMotion: true), DisplayOptions(load: .stasis, lowPower: true)])
+    func stillBoardPrintsItsNeedles(_ options: DisplayOptions) throws {
+        let live = scene(try screen()), still = scene(try screen(), options: options)
+        #expect(live.spatialLayers.contains { $0.id.hasPrefix(HistoryNeedleDrive.prefix) })
+        #expect(!still.spatialLayers.contains { $0.id.hasPrefix(HistoryNeedleDrive.prefix) })
+        #expect(!still.primitives.contains { $0.motion.isAnimated })
+        #expect(HistoryNeedleDrive().advance(still, at: 0).isEmpty)
+        #expect(still.textRuns.map(\.text) == live.textRuns.map(\.text))
+    }
+
+    // MARK: - Review renders
+
+    /// Writes the board under the loads, Macs and options that change its layout.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CYDECK_HISTORY_SNAPSHOTS"] != nil))
+    func renderBoardSnapshots() throws {
+        let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["CYDECK_HISTORY_SNAPSHOTS"]))
+        func write(_ name: String, _ screen: ScreenSnapshot, width: CGFloat, _ language: L10n.Language = .ko,
+                   options: DisplayOptions = .init(), zones: Bool = false) throws {
+            var screen = screen
+            screen.panelAppearance = .dem
+            screen.debugZoneLabelsEnabled = zones
+            let state = SwiftalPanelState(data: PanelData(screen), theme: Theme(options: options),
+                                          size: .init(width: width, height: HistoryBoard.panelHeight), language: language)
+            let image = try PanelFixtures.renderPanel(state, animationClock: 0.4)
+            let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+            try png.write(to: directory.appendingPathComponent("dem-board-\(name).png"), options: .atomic)
+        }
+        try write("overload-320", try PanelFixtures.cyberpsychosisScreen(), width: 320)
+        try write("zones-380-ko", try PanelFixtures.screen(formFactor: .macBookPro), width: 380, zones: true)
+        try write("low-power-360", try PanelFixtures.screen(formFactor: .macBookPro), width: 360,
+                  options: .init(load: .stasis, lowPower: true))
+        try write("contrast-320-en", try PanelFixtures.screen(formFactor: .macStudio), width: 320, .en,
+                  options: .init(increaseContrast: true), zones: true)
+        var air = try PanelFixtures.screen(formFactor: .macBookAir)
+        try write("no-fan-360", air, width: 360)
+        air.sample?.unavailable = ["cpu", "gpu", "memory", "memoryPressure", "disk", "network"]
+        air.sample?.sensors = nil
+        air.sample?.battery = nil
+        try write("missing-360", air, width: 360)
+    }
+}

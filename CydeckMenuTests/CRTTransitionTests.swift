@@ -101,55 +101,12 @@ struct CRTTransitionTests {
         #expect(panel.crt.phase == .on && panel.activeCRT == nil && panel.motionSnapshot().boot == nil)
         await host.engine.waitUntilIdle()
         let point = Point2D(x: 12, y: 12)
-        let hud = OverlayPresentation(screen: fixture.model.screen, agentActiveRecently: false, options: .init())
-        let state = SwiftalOverlayState(presentation: hud, theme: Theme())
-        let targets = panel.extractMorphTargets()
-        let rect = Rect2D(width: state.viewport.width, height: state.viewport.height)
-        for collapsing in [false, true] {
-            panel.setDeck(.init(expansion: 0.5, hud: state, hudRectInPanel: rect,
-                                targets: targets, isCollapsing: collapsing))
-            #expect(panel.deck.isFlying && !host.animationSuspended)
-            #expect(host.metalView.renderer.scenePoint(fromDisplay: point) == point)
-        }
+        #expect(host.metalView.renderer.scenePoint(fromDisplay: point) == point)
         var calls = 0
         panel.requestClose { calls += 1 }
         #expect(calls == 1 && panel.crt.phase == .off && panel.activeCRT == nil)
         panel.close()
         #expect(calls == 1 && panel.swiftalHostView == nil)
-    }
-
-    @MainActor @Test func demCompactHUDNeverLaunchesOrPowersOffWithCRT() throws {
-        let fixture = try ThemeHostFixture(.dem, hud: true)
-        defer { fixture.tearDown() }
-        let deck = DeckHost(model: fixture.model, theme: Theme(), window: ExposedCRTPanel())
-        defer { deck.hide() }
-        deck.restore()
-        let host = try #require(deck.hostingView)
-        #expect(deck.mode == .compact && deck.window.isVisible && deck.transition == nil)
-        fixture.model.setOverlayOptions(.init())
-        #expect(deck.mode == .hidden && deck.transition == nil && deck.hostingView == nil)
-        #expect(!deck.window.isVisible)
-        deck.panel.lowPower = false
-        fixture.model.setPanelAppearance(.cydeck)
-        fixture.model.setOverlayOptions(.init(isEnabled: true, style: .xray))
-        let reopened = try #require(deck.hostingView)
-        #expect(reopened !== host)
-        #expect(deck.transition == .powerOn)
-        fixture.model.setPanelAppearance(.dem)
-        #expect(deck.transition == nil && deck.presentation?.appearance == .dem)
-        #expect(deck.panel.deck.hud?.presentation.appearance == .dem)
-
-        // The landing must discard the CYDECK presentation captured at takeoff.
-        fixture.model.setPanelAppearance(.cydeck)
-        deck.expand()
-        deck.completeFlight()
-        deck.collapse(manual: true)
-        try #require(deck.isFlightRunning)
-        fixture.model.setPanelAppearance(.dem)
-        deck.completeFlight()
-        #expect(deck.mode == .compact && deck.hostingView === reopened)
-        #expect(deck.presentation?.appearance == .dem && deck.panel.deck.hud?.presentation.appearance == .dem)
-        #expect(deck.transition == nil)
     }
 
     @MainActor @Test func switchingAppearanceCancelsActiveCRTAndInvalidatesCallbacks() async throws {
@@ -222,7 +179,7 @@ struct CRTTransitionTests {
         journal.save(motion)
         try #require(journal.load()?.activeCRT(at: GPUMotionClock.now())?.kind == .powerOn)
         deck.restore()
-        #expect(deck.mode == .compact && deck.hostingView != nil && deck.transition == nil)
+        #expect(deck.mode == .hidden && deck.hostingView == nil && deck.transition == nil)
         deck.flushMotion()
     }
 

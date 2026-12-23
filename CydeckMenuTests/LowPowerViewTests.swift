@@ -10,7 +10,7 @@ import Testing
 struct LowPowerViewTests {
     private let offer = UpdateRelease(version: "1.10.0", bytes: 13_100_000, digest: "sha256:" + String(repeating: "b", count: 64))
 
-    private func screen(_ appearance: PanelAppearance, richProcesses: Bool = false) throws -> ScreenSnapshot {
+    private func screen(_ appearance: PanelAppearance = .cydeck, richProcesses: Bool = false) throws -> ScreenSnapshot {
         var snapshot = richProcesses ? try PanelFixtures.processScreen() : try PanelFixtures.screen()
         snapshot.panelAppearance = appearance
         snapshot.overlayOptions.isEnabled = true
@@ -34,9 +34,8 @@ struct LowPowerViewTests {
         #expect(!scene.primitives.contains { $0.glowRadius > 0 }, "\(label): unexpected glow primitive", sourceLocation: sourceLocation)
     }
 
-    @Test(arguments: PanelAppearance.allCases)
-    func lowPowerViewsUseZero3DZeroEffectsAndFewerPrimitives(_ appearance: PanelAppearance) throws {
-        let snapshot = try screen(appearance, richProcesses: true)
+    @Test func lowPowerViewsUseZero3DZeroEffectsAndFewerPrimitives() throws {
+        let snapshot = try screen(richProcesses: true)
         let streams = SwiftalPanelChartStreams(snapshot)
         let lowOpts = lowPowerOptions()
         let activeOpts = DisplayOptions()
@@ -49,11 +48,11 @@ struct LowPowerViewTests {
             let activeState = SwiftalPanelState(data: PanelData(snapshot), theme: Theme(options: activeOpts), size: size, language: .ko)
             let lowScene = SwiftalEngine(root: SwiftalMainPanelView(state: lowState, streams: streams), viewport: vp).buildSceneSync()
             let activeScene = SwiftalEngine(root: SwiftalMainPanelView(state: activeState, streams: streams), viewport: vp).buildSceneSync()
-            assertPureFlat2D(lowScene, label: "\(appearance) panel \(Int(width))pt")
+            assertPureFlat2D(lowScene, label: "panel \(Int(width))pt")
             #expect(lowScene.primitives.count < activeScene.primitives.count,
-                    "\(appearance) panel \(Int(width))pt: low=\(lowScene.primitives.count) active=\(activeScene.primitives.count)")
+                    "panel \(Int(width))pt: low=\(lowScene.primitives.count) active=\(activeScene.primitives.count)")
             if width == 360 {
-                print("LOWPOWER_STATS panel \(appearance): active=\(activeScene.primitives.count)prims/\(activeScene.meshes3D.count)meshes/\(activeScene.spatialLayers.count)layers -> low=\(lowScene.primitives.count)prims/0meshes/0layers")
+                print("LOWPOWER_STATS panel: active=\(activeScene.primitives.count)prims/\(activeScene.meshes3D.count)meshes/\(activeScene.spatialLayers.count)layers -> low=\(lowScene.primitives.count)prims/0meshes/0layers")
             }
         }
 
@@ -63,20 +62,19 @@ struct LowPowerViewTests {
         #expect(lowPres.estimatedSize() == CGSize(width: 248, height: 32))
         let lowHUD = SwiftalOverlayState(presentation: lowPres, theme: Theme(options: lowOpts), language: .ko)
         let lowHUDScene = SwiftalEngine(root: SwiftalOverlayHUDView(state: lowHUD), viewport: lowHUD.viewport).buildSceneSync()
-        assertPureFlat2D(lowHUDScene, label: "\(appearance) hud")
+        assertPureFlat2D(lowHUDScene, label: "hud")
 
         let activePres = OverlayPresentation(screen: snapshot, agentActiveRecently: true, options: activeOpts)
         let activeHUD = SwiftalOverlayState(presentation: activePres, theme: Theme(options: activeOpts), language: .ko)
         let activeHUDScene = SwiftalEngine(root: SwiftalOverlayHUDView(state: activeHUD), viewport: activeHUD.viewport).buildSceneSync()
         #expect(lowHUD.viewport.height < activeHUD.viewport.height)
         #expect(lowHUDScene.primitives.count < activeHUDScene.primitives.count,
-                "\(appearance) hud: low=\(lowHUDScene.primitives.count) active=\(activeHUDScene.primitives.count)")
-        print("LOWPOWER_STATS hud \(appearance): active=\(activeHUDScene.primitives.count)prims/\(activeHUD.viewport.width)x\(activeHUD.viewport.height) -> low=\(lowHUDScene.primitives.count)prims/\(lowHUD.viewport.width)x\(lowHUD.viewport.height)")
+                "hud: low=\(lowHUDScene.primitives.count) active=\(activeHUDScene.primitives.count)")
+        print("LOWPOWER_STATS hud: active=\(activeHUDScene.primitives.count)prims/\(activeHUD.viewport.width)x\(activeHUD.viewport.height) -> low=\(lowHUDScene.primitives.count)prims/\(lowHUD.viewport.width)x\(lowHUD.viewport.height)")
     }
 
-    @Test(arguments: PanelAppearance.allCases)
-    func lowPowerMainPanelSupportsAllThreeTabsSettingsAndUpdates(_ appearance: PanelAppearance) throws {
-        let snapshot = try screen(appearance, richProcesses: true)
+    @Test func lowPowerMainPanelSupportsAllThreeTabsSettingsAndUpdates() throws {
+        let snapshot = try screen(richProcesses: true)
         let streams = SwiftalPanelChartStreams(snapshot)
         let theme = Theme(options: lowPowerOptions())
 
@@ -87,7 +85,7 @@ struct LowPowerViewTests {
                 for stratum in PanelStratum.allCases {
                     let state = SwiftalPanelState(data: PanelData(snapshot), theme: theme, size: size, stratum: stratum, language: lang)
                     let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: streams), viewport: vp).buildSceneSync()
-                    assertPureFlat2D(scene, label: "\(appearance) \(stratum) \(lang) \(Int(width))pt")
+                    assertPureFlat2D(scene, label: "\(stratum) \(lang) \(Int(width))pt")
                     for tab in PanelStratum.allCases {
                         #expect(scene.accessibilityNodes.contains { $0.identifier == tab.focusID })
                     }
@@ -98,7 +96,7 @@ struct LowPowerViewTests {
                 // Settings sheet
                 let cfg = SwiftalPanelState(data: PanelData(snapshot), theme: theme, size: size, showSettingsSheet: true, language: lang)
                 let cfgScene = SwiftalEngine(root: SwiftalMainPanelView(state: cfg, streams: streams), viewport: vp).buildSceneSync()
-                assertPureFlat2D(cfgScene, label: "\(appearance) cfg \(lang) \(Int(width))pt")
+                assertPureFlat2D(cfgScene, label: "cfg \(lang) \(Int(width))pt")
                 #expect(cfgScene.accessibilityNodes.contains { $0.identifier == "cydeck.theme.cydeck" })
                 #expect(cfgScene.accessibilityNodes.contains { $0.identifier == "cydeck.theme.dem" })
                 #expect(cfgScene.accessibilityNodes.contains { $0.identifier == "cydeck.overlayHUD" })
@@ -108,13 +106,13 @@ struct LowPowerViewTests {
                 let downloading = UpdateNotice(phase: .downloading(45), release: offer, signalAt: 1)
                 let dlState = SwiftalPanelState(data: PanelData(snapshot), theme: theme, size: size, softwareUpdate: downloading, language: lang)
                 let dlScene = SwiftalEngine(root: SwiftalMainPanelView(state: dlState, streams: streams), viewport: vp).buildSceneSync()
-                assertPureFlat2D(dlScene, label: "\(appearance) dl \(lang) \(Int(width))pt")
+                assertPureFlat2D(dlScene, label: "dl \(lang) \(Int(width))pt")
                 #expect(dlScene.accessibilityNodes.contains { $0.identifier == "update.status" && $0.frame.height == UpdateStatus.height })
 
                 let ready = UpdateNotice(phase: .ready, release: offer, verifiedAt: 2, signalAt: 1)
                 let rdState = SwiftalPanelState(data: PanelData(snapshot), theme: theme, size: size, softwareUpdate: ready, language: lang)
                 let rdScene = SwiftalEngine(root: SwiftalMainPanelView(state: rdState, streams: streams), viewport: vp).buildSceneSync()
-                assertPureFlat2D(rdScene, label: "\(appearance) ready \(lang) \(Int(width))pt")
+                assertPureFlat2D(rdScene, label: "ready \(lang) \(Int(width))pt")
                 #expect(rdScene.accessibilityNodes.contains { $0.identifier == "update.install" })
             }
         }
@@ -124,26 +122,25 @@ struct LowPowerViewTests {
         let dlHUD = SwiftalOverlayState(presentation: hudPres, theme: theme,
                                         update: UpdateNotice(phase: .downloading(45), release: offer, signalAt: 1), language: .ko)
         let dlHUDScene = SwiftalEngine(root: SwiftalOverlayHUDView(state: dlHUD), viewport: dlHUD.viewport).buildSceneSync()
-        assertPureFlat2D(dlHUDScene, label: "\(appearance) hud dl")
+        assertPureFlat2D(dlHUDScene, label: "hud dl")
         #expect(dlHUDScene.accessibilityNodes.contains { $0.identifier == "update.status" })
 
         let rdHUD = SwiftalOverlayState(presentation: hudPres, theme: theme,
                                         update: UpdateNotice(phase: .ready, release: offer, verifiedAt: 2, signalAt: 1), language: .ko)
         let rdHUDScene = SwiftalEngine(root: SwiftalOverlayHUDView(state: rdHUD), viewport: rdHUD.viewport).buildSceneSync()
-        assertPureFlat2D(rdHUDScene, label: "\(appearance) hud ready")
+        assertPureFlat2D(rdHUDScene, label: "hud ready")
         #expect(rdHUDScene.accessibilityNodes.contains { $0.identifier == "update.install" })
     }
 
     @Test func reduceMotionAloneKeepsFullStaticLayoutWhileLowPowerUsesDedicatedViews() throws {
-        let snapshot = try screen(.dem)
+        let snapshot = try screen()
         var reduceOnly = DisplayOptions()
         reduceOnly.reduceMotion = true
         let reducePres = OverlayPresentation(screen: snapshot, agentActiveRecently: false, options: reduceOnly)
         #expect(!reducePres.isLowPower)
-        #expect(reducePres.estimatedSize().height == CGFloat(HistorySheet.stageHeight))
+        #expect(reducePres.estimatedSize().height > 32)
         let reduceState = SwiftalOverlayState(presentation: reducePres, theme: Theme(options: reduceOnly), language: .ko)
         let reduceScene = SwiftalEngine(root: SwiftalOverlayHUDView(state: reduceState), viewport: reduceState.viewport).buildSceneSync()
-        #expect(reduceScene.spatialLayers.contains { $0.id == "dem.train.still" })
 
         let lowOpts = lowPowerOptions()
         let lowPres = OverlayPresentation(screen: snapshot, agentActiveRecently: false, options: lowOpts)
@@ -151,15 +148,16 @@ struct LowPowerViewTests {
         #expect(lowPres.estimatedSize() == CGSize(width: 248, height: 32))
         let lowState = SwiftalOverlayState(presentation: lowPres, theme: Theme(options: lowOpts), language: .ko)
         let lowScene = SwiftalEngine(root: SwiftalOverlayHUDView(state: lowState), viewport: lowState.viewport).buildSceneSync()
-        assertPureFlat2D(lowScene, label: "dem low-power vs reduceMotion")
+        assertPureFlat2D(lowScene, label: "low-power vs reduceMotion")
+        #expect(reduceScene.primitives.count > lowScene.primitives.count)
     }
 
     @Test(arguments: PanelAppearance.allCases)
     func panelHostLowPowerUsesOnDemandAndDisablesCRT(_ appearance: PanelAppearance) async throws {
         _ = NSApplication.shared
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let panel = PanelHost(id: "lp-host", model: AppModel(directory: dir), theme: Theme(), confirm: { _, _ in })
+        let fixture = try ThemeHostFixture(appearance)
+        defer { fixture.tearDown() }
+        let panel = PanelHost(id: "lp-host", model: fixture.model, theme: Theme(), confirm: { _, _ in })
         let source = CurrentValueSubject<ScreenSnapshot, Never>(try screen(appearance))
         panel.open(on: nil)
         panel.crt.snapOpen()
@@ -175,7 +173,13 @@ struct LowPowerViewTests {
         #expect(host.animationSuspended)
         #expect(host.frameRatePolicy == .onDemand)
         await host.engine.waitUntilIdle()
-        assertPureFlat2D(try #require(host.engine.latestScene), label: "\(appearance) host lowPower")
+        let scene = try #require(host.engine.latestScene)
+        if appearance == .dem {
+            // DEM keeps its board, at rest.
+            let ids = scene.accessibilityNodes.compactMap(\.identifier)
+            #expect(ids == DeusExBoardTests.identifiers, "\(ids)")
+            #expect(!scene.primitives.contains { $0.motion.isAnimated })
+        } else { assertPureFlat2D(scene, label: "host lowPower") }
 
         panel.lowPower = false
         #expect(panel.loadTier == .active)
@@ -184,8 +188,8 @@ struct LowPowerViewTests {
     }
 
     @Test func lowPowerPaletteHonorsIncreaseContrastAndReduceTransparency() throws {
-        // Default options keep canonical tokens unchanged for both themes.
-        let defaultCydeck = LowPowerPalette(.cydeck)
+        // Default options keep canonical tokens unchanged.
+        let defaultCydeck = LowPowerPalette()
         #expect(!defaultCydeck.highContrast && !defaultCydeck.opaqueBackdrop)
         #expect(defaultCydeck.frameFill == Ink.ground.rgba)
         #expect(defaultCydeck.border == Ink.muted.rgba)
@@ -198,35 +202,18 @@ struct LowPowerViewTests {
         #expect(defaultCydeck.focusRing == Ink.focus.rgba)
         #expect(defaultCydeck.focusKnockout == Ink.ground.rgba)
 
-        let defaultDem = LowPowerPalette(.dem)
-        #expect(!defaultDem.highContrast && !defaultDem.opaqueBackdrop)
-        #expect(defaultDem.frameFill == nil)
-        #expect(defaultDem.border == HistoryFoundry.brass)
-        #expect(defaultDem.muted == HistoryFoundry.parchment)
-        #expect(defaultDem.buttonFill == HistoryFoundry.castIron)
-        #expect(defaultDem.borderWidth == 1.0)
-        #expect(defaultDem.activeBorderWidth == 1.4)
-        #expect(defaultDem.badgeBorderWidth == 0.8)
-        #expect(defaultDem.focusRing == HistoryFoundry.ivory)
-        #expect(defaultDem.focusKnockout == HistoryFoundry.rivetShadow)
-
-        // Reduce Transparency without Increase Contrast: opaque backdrop on Deus Ex, standard border widths.
+        // Reduce Transparency without Increase Contrast: opaque backdrop, standard border widths.
         var rtOpts = lowPowerOptions()
         rtOpts.reduceTransparency = true
-        let rtDem = LowPowerPalette(.dem, options: rtOpts)
-        #expect(!rtDem.highContrast && rtDem.opaqueBackdrop)
-        #expect(rtDem.frameFill == HistoryFoundry.rivetShadow)
-        #expect(rtDem.border == HistoryFoundry.brass)
-        #expect(rtDem.borderWidth == 1.0)
-        let rtCydeck = LowPowerPalette(.cydeck, options: rtOpts)
+        let rtCydeck = LowPowerPalette(options: rtOpts)
         #expect(!rtCydeck.highContrast && rtCydeck.opaqueBackdrop)
         #expect(rtCydeck.frameFill == Ink.ground.rgba)
         #expect(rtCydeck.borderWidth == 1.0)
 
-        // Increase Contrast: elevated contrast tokens & >= 2pt plate strokes for both themes.
+        // Increase Contrast: elevated contrast tokens & >= 2pt plate strokes.
         var hcOpts = lowPowerOptions()
         hcOpts.increaseContrast = true
-        let hcCydeck = LowPowerPalette(.cydeck, options: hcOpts)
+        let hcCydeck = LowPowerPalette(options: hcOpts)
         #expect(hcCydeck.highContrast && hcCydeck.opaqueBackdrop)
         #expect(hcCydeck.muted == Ink.text.rgba)
         #expect(hcCydeck.border == Ink.focus.rgba)
@@ -236,64 +223,38 @@ struct LowPowerViewTests {
         #expect(hcCydeck.activeBorderWidth == 2.2)
         #expect(hcCydeck.badgeBorderWidth == 1.6)
 
-        let hcDem = LowPowerPalette(.dem, options: hcOpts)
-        #expect(hcDem.highContrast && hcDem.opaqueBackdrop)
-        #expect(hcDem.frameFill == HistoryFoundry.rivetShadow)
-        #expect(hcDem.muted == HistoryFoundry.ivory)
-        #expect(hcDem.border == HistoryFoundry.brassBright)
-        #expect(hcDem.buttonFill == HistoryFoundry.sootCharcoal)
-        #expect(hcDem.borderWidth == 2.0)
-        #expect(hcDem.activeBorderWidth == 2.2)
-        #expect(hcDem.badgeBorderWidth == 1.6)
-
-        // Scene verification: opaque frame on .dem under RT/HC, thick HC strokes, opaque .dem sectionHeader.
+        // Scene verification: thick HC strokes.
         let size = CGSize(width: 360, height: S.panelHeight)
         let vp = Size2D(width: Float(size.width), height: Float(size.height))
-        let fullFrame = Rect2D(x: 0, y: 0, width: vp.width, height: vp.height)
-        for appearance in PanelAppearance.allCases {
-            let snap = try screen(appearance, richProcesses: true)
-            let streams = SwiftalPanelChartStreams(snap)
-            let baseState = SwiftalPanelState(data: PanelData(snap), theme: Theme(options: lowPowerOptions()), size: size, language: .ko)
-            let rtState = SwiftalPanelState(data: PanelData(snap), theme: Theme(options: rtOpts), size: size, language: .ko)
-            let hcState = SwiftalPanelState(data: PanelData(snap), theme: Theme(options: hcOpts), size: size, language: .ko)
+        let snap = try screen(richProcesses: true)
+        let streams = SwiftalPanelChartStreams(snap)
+        let rtState = SwiftalPanelState(data: PanelData(snap), theme: Theme(options: rtOpts), size: size, language: .ko)
+        let hcState = SwiftalPanelState(data: PanelData(snap), theme: Theme(options: hcOpts), size: size, language: .ko)
 
-            let baseScene = SwiftalEngine(root: SwiftalMainPanelView(state: baseState, streams: streams), viewport: vp).buildSceneSync()
-            let rtScene = SwiftalEngine(root: SwiftalMainPanelView(state: rtState, streams: streams), viewport: vp).buildSceneSync()
-            let hcScene = SwiftalEngine(root: SwiftalMainPanelView(state: hcState, streams: streams), viewport: vp).buildSceneSync()
-            assertPureFlat2D(rtScene, label: "\(appearance) rt panel")
-            assertPureFlat2D(hcScene, label: "\(appearance) hc panel")
+        let rtScene = SwiftalEngine(root: SwiftalMainPanelView(state: rtState, streams: streams), viewport: vp).buildSceneSync()
+        let hcScene = SwiftalEngine(root: SwiftalMainPanelView(state: hcState, streams: streams), viewport: vp).buildSceneSync()
+        assertPureFlat2D(rtScene, label: "rt panel")
+        assertPureFlat2D(hcScene, label: "hc panel")
 
-            if appearance == .dem {
-                #expect(!baseScene.primitives.contains { $0.frame == fullFrame && $0.fill == HistoryFoundry.rivetShadow })
-                #expect(rtScene.primitives.contains { $0.frame == fullFrame && $0.fill == HistoryFoundry.rivetShadow })
-                #expect(hcScene.primitives.contains { $0.frame == fullFrame && $0.fill == HistoryFoundry.rivetShadow })
-                // Opaque sectionHeader border on .dem (no 0.75 opacity regression).
-                let borderedChamfers = baseScene.primitives.filter { $0.kind == .chamferRect && $0.borderWidth > 0 }
-                #expect(!borderedChamfers.isEmpty)
-                #expect(borderedChamfers.allSatisfy { $0.borderColor.a == 1.0 })
-            }
+        let hcBorders = hcScene.primitives.filter { $0.kind == .chamferRect && $0.borderWidth > 0 }
+        #expect(!hcBorders.isEmpty)
+        // Every structural HC chamfer border uses badgeBorderWidth (1.6), borderWidth (2.0), or activeBorderWidth (2.2)
+        // except the intentional 1.2pt inner knockout border on selected .cydeck buttons.
+        #expect(hcBorders.allSatisfy { $0.borderWidth >= 1.6 || abs($0.borderWidth - 1.2) < 0.01 })
+        #expect(hcBorders.contains { $0.borderWidth == 2.0 })
+        #expect(hcBorders.contains { $0.borderWidth == 2.2 })
 
-            let hcBorders = hcScene.primitives.filter { $0.kind == .chamferRect && $0.borderWidth > 0 }
-            #expect(!hcBorders.isEmpty)
-            // Every structural HC chamfer border uses badgeBorderWidth (1.6), borderWidth (2.0), or activeBorderWidth (2.2)
-            // except the intentional 1.2pt inner knockout border on selected .cydeck buttons.
-            #expect(hcBorders.allSatisfy { $0.borderWidth >= 1.6 || abs($0.borderWidth - 1.2) < 0.01 })
-            #expect(hcBorders.contains { $0.borderWidth == 2.0 })
-            #expect(hcBorders.contains { $0.borderWidth == 2.2 })
-
-            // Low-Power HUD under HC uses 2.0pt chrome and 1.6pt badge borders.
-            let hudPres = OverlayPresentation(screen: snap, agentActiveRecently: false, options: hcOpts)
-            let hudState = SwiftalOverlayState(presentation: hudPres, theme: Theme(options: hcOpts), language: .ko)
-            let hudScene = SwiftalEngine(root: SwiftalOverlayHUDView(state: hudState), viewport: hudState.viewport).buildSceneSync()
-            assertPureFlat2D(hudScene, label: "\(appearance) hc hud")
-            #expect(hudScene.primitives.contains { $0.kind == .chamferRect && $0.borderWidth == 2.0 })
-            #expect(hudScene.primitives.contains { $0.kind == .chamferRect && $0.borderWidth == 1.6 })
-        }
+        // Low-Power HUD under HC uses 2.0pt chrome and 1.6pt badge borders.
+        let hudPres = OverlayPresentation(screen: snap, agentActiveRecently: false, options: hcOpts)
+        let hudState = SwiftalOverlayState(presentation: hudPres, theme: Theme(options: hcOpts), language: .ko)
+        let hudScene = SwiftalEngine(root: SwiftalOverlayHUDView(state: hudState), viewport: hudState.viewport).buildSceneSync()
+        assertPureFlat2D(hudScene, label: "hc hud")
+        #expect(hudScene.primitives.contains { $0.kind == .chamferRect && $0.borderWidth == 2.0 })
+        #expect(hudScene.primitives.contains { $0.kind == .chamferRect && $0.borderWidth == 1.6 })
     }
 
-    @Test(arguments: PanelAppearance.allCases)
-    func lowPowerFocusSignifiersRenderNonColorCueAndTwoPointStroke(_ appearance: PanelAppearance) throws {
-        let snap = try screen(appearance, richProcesses: true)
+    @Test func lowPowerFocusSignifiersRenderNonColorCueAndTwoPointStroke() throws {
+        let snap = try screen(richProcesses: true)
         let data = PanelData(snap)
         let firstPID = try #require(data.processRows.first?.pid)
         let streams = SwiftalPanelChartStreams(snap)
@@ -323,7 +284,7 @@ struct LowPowerViewTests {
         #expect(!cases.isEmpty)
 
         for (optLabel, opts, expectedRingWidth) in optionSets {
-            let palette = LowPowerPalette(appearance, options: opts)
+            let palette = LowPowerPalette(options: opts)
             let theme = Theme(options: opts)
             for item in cases {
                 let unfocused = SwiftalPanelState(
@@ -336,7 +297,7 @@ struct LowPowerViewTests {
                 )
                 let baseScene = SwiftalEngine(root: SwiftalMainPanelView(state: unfocused, streams: streams), viewport: vp).buildSceneSync()
                 let focusScene = SwiftalEngine(root: SwiftalMainPanelView(state: focused, streams: streams), viewport: vp).buildSceneSync()
-                assertPureFlat2D(focusScene, label: "\(appearance) \(optLabel) \(item.name)")
+                assertPureFlat2D(focusScene, label: "\(optLabel) \(item.name)")
 
                 // Agent card must be focusable in the scene's focus order.
                 if item.name == "agentCard" {
@@ -344,7 +305,7 @@ struct LowPowerViewTests {
                 }
 
                 // Selected .cydeck button keeps a 1.2pt Ink.ground inset border even when unfocused.
-                if appearance == .cydeck && item.name == "selectedButton" {
+                if item.name == "selectedButton" {
                     let doneNode = try #require(baseScene.accessibilityNodes.first { $0.identifier == "lowPower.settings.done" })
                     let hasInset = baseScene.primitives.contains { p in
                         p.kind == .chamferRect && p.borderColor == Ink.ground.rgba && abs(p.borderWidth - 1.2) < 0.01
@@ -357,8 +318,8 @@ struct LowPowerViewTests {
                 // Non-color cue: 4 corner L-brackets = 8 lineSegment primitives with glow == 0.
                 let baseLines = baseScene.primitives.filter { $0.kind == .lineSegment }.count
                 let focusLines = focusScene.primitives.filter { $0.kind == .lineSegment }
-                #expect(focusLines.count - baseLines == 8, "\(appearance) \(optLabel) \(item.name): expected 8 bracket lines")
-                let expectedBracketColor = appearance == .dem ? HistoryFoundry.amber : palette.focusRing
+                #expect(focusLines.count - baseLines == 8, "\(optLabel) \(item.name): expected 8 bracket lines")
+                let expectedBracketColor = palette.focusRing
                 #expect(focusLines.suffix(8).allSatisfy { $0.fill == expectedBracketColor && $0.glowRadius == 0 })
 
                 // Outer focus ring (>= 2.0pt) + inner knockout inset border (1.2pt).
@@ -368,15 +329,14 @@ struct LowPowerViewTests {
                 let hasKnockout = focusScene.primitives.contains { p in
                     p.kind == .chamferRect && p.borderColor == palette.focusKnockout && abs(p.borderWidth - 1.2) < 0.01 && p.glowRadius == 0
                 }
-                #expect(hasRing, "\(appearance) \(optLabel) \(item.name): missing \(expectedRingWidth)pt focusRing")
-                #expect(hasKnockout, "\(appearance) \(optLabel) \(item.name): missing 1.2pt focusKnockout")
+                #expect(hasRing, "\(optLabel) \(item.name): missing \(expectedRingWidth)pt focusRing")
+                #expect(hasKnockout, "\(optLabel) \(item.name): missing 1.2pt focusKnockout")
             }
         }
     }
 
-    @Test(arguments: PanelAppearance.allCases)
-    func lowPowerSettingsAndFooterParityFit320And380InENAndKO(_ appearance: PanelAppearance) throws {
-        var snap = try screen(appearance, richProcesses: true)
+    @Test func lowPowerSettingsAndFooterParityFit320And380InENAndKO() throws {
+        var snap = try screen(richProcesses: true)
         snap.overlayOptions.isEnabled = true
         snap.launchAtLogin = LaunchAtLoginState(
             status: .requiresApproval,
@@ -404,7 +364,7 @@ struct LowPowerViewTests {
                     )
                     let actions = SwiftalPanelActions(onClose: {})
                     let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, actions: actions, streams: streams), viewport: vp).buildSceneSync()
-                    assertPureFlat2D(scene, label: "\(appearance) sys \(lang) \(Int(width))pt \(starState)")
+                    assertPureFlat2D(scene, label: "sys \(lang) \(Int(width))pt \(starState)")
 
                     let backNode = try #require(scene.accessibilityNodes.first { $0.identifier == "panel.back" })
                     #expect(backNode.label == expectedBackLabel)
@@ -430,10 +390,10 @@ struct LowPowerViewTests {
                     #expect(!scene.textRuns.isEmpty)
                     for run in scene.textRuns {
                         #expect(run.frame.minX >= -0.5 && run.frame.maxX <= Float(width) + 0.5,
-                                "\(appearance) sys \(lang) \(Int(width))pt: run '\(run.text)' out of bounds \(run.frame)")
+                                "sys \(lang) \(Int(width))pt: run '\(run.text)' out of bounds \(run.frame)")
                         let measured = CoreTextMeasurer.shared.measure(run.text, font: run.font).width
                         #expect(measured <= run.frame.width + 1.0,
-                                "\(appearance) sys \(lang) \(Int(width))pt: run '\(run.text)' clipped (\(measured) > \(run.frame.width))")
+                                "sys \(lang) \(Int(width))pt: run '\(run.text)' clipped (\(measured) > \(run.frame.width))")
                     }
                 }
 
@@ -442,16 +402,11 @@ struct LowPowerViewTests {
                     data: data, theme: theme, size: size, showSettingsSheet: true, language: lang
                 )
                 let cfgScene = SwiftalEngine(root: SwiftalMainPanelView(state: cfgState, streams: streams), viewport: vp).buildSceneSync()
-                assertPureFlat2D(cfgScene, label: "\(appearance) cfg \(lang) \(Int(width))pt")
+                assertPureFlat2D(cfgScene, label: "cfg \(lang) \(Int(width))pt")
 
                 let ids = Set(cfgScene.accessibilityNodes.map(\.identifier))
-                if appearance == .cydeck {
-                    for style in OverlayStyle.allCases {
-                        #expect(ids.contains("cydeck.overlayStyle." + style.rawValue))
-                    }
-                } else {
-                    #expect(!ids.contains("cydeck.overlayStyle.strip"))
-                    #expect(!ids.contains("cydeck.overlayStyle.xray"))
+                for style in OverlayStyle.allCases {
+                    #expect(ids.contains("cydeck.overlayStyle." + style.rawValue))
                 }
                 for lock in DeckSurfaceLock.allCases {
                     #expect(ids.contains("cydeck.surfaceLock." + lock.rawValue))
@@ -468,22 +423,22 @@ struct LowPowerViewTests {
                 #expect(cornerNodes.count == OverlayCorner.allCases.count)
                 let distinctRows = Set(cornerNodes.map { Int($0.frame.minY.rounded()) })
                 if lang == .ko {
-                    #expect(distinctRows.count == 1, "\(appearance) KO \(Int(width))pt expected 4-col (1 row), got \(distinctRows)")
+                    #expect(distinctRows.count == 1, "KO \(Int(width))pt expected 4-col (1 row), got \(distinctRows)")
                 } else if width == 320 {
-                    #expect(distinctRows.count == 2, "\(appearance) EN 320pt expected 2-col (2 rows), got \(distinctRows)")
+                    #expect(distinctRows.count == 2, "EN 320pt expected 2-col (2 rows), got \(distinctRows)")
                 } else {
                     #expect(distinctRows.count == 1 || distinctRows.count == 2,
-                            "\(appearance) EN \(Int(width))pt expected 1 or 2 rows, got \(distinctRows)")
+                            "EN \(Int(width))pt expected 1 or 2 rows, got \(distinctRows)")
                 }
 
                 // Zero horizontal clipping across every textRun in Settings.
                 #expect(!cfgScene.textRuns.isEmpty)
                 for run in cfgScene.textRuns {
                     #expect(run.frame.minX >= -0.5 && run.frame.maxX <= Float(width) + 0.5,
-                            "\(appearance) cfg \(lang) \(Int(width))pt: run '\(run.text)' out of bounds \(run.frame)")
+                            "cfg \(lang) \(Int(width))pt: run '\(run.text)' out of bounds \(run.frame)")
                     let measured = CoreTextMeasurer.shared.measure(run.text, font: run.font).width
                     #expect(measured <= run.frame.width + 2.0,
-                            "\(appearance) cfg \(lang) \(Int(width))pt: run '\(run.text)' clipped (\(measured) > \(run.frame.width))")
+                            "cfg \(lang) \(Int(width))pt: run '\(run.text)' clipped (\(measured) > \(run.frame.width))")
                 }
             }
         }
@@ -499,29 +454,25 @@ struct LowPowerViewTests {
         var pacedOpts = baseOpts
         pacedOpts.pace = 2
 
-        // 1. Color sync for HUD and Panel numeric streams across themes & increaseContrast.
-        for appearance in PanelAppearance.allCases {
-            let snap = try screen(appearance, richProcesses: true)
-            let basePres = OverlayPresentation(screen: snap, agentActiveRecently: false, options: baseOpts)
-            let hcPres = OverlayPresentation(screen: snap, agentActiveRecently: false, options: hcOpts)
-            streams.update(hud: basePres, options: baseOpts)
-            #expect(streams.lowPowerLoad.colorOverride == LowPowerPalette(appearance, options: baseOpts).text)
-            streams.update(hud: hcPres, options: hcOpts)
-            #expect(streams.lowPowerLoad.colorOverride == LowPowerPalette(appearance, options: hcOpts).text)
+        // 1. Color sync for HUD and Panel numeric streams & increaseContrast.
+        let snap = try screen(richProcesses: true)
+        let basePres = OverlayPresentation(screen: snap, agentActiveRecently: false, options: baseOpts)
+        let hcPres = OverlayPresentation(screen: snap, agentActiveRecently: false, options: hcOpts)
+        streams.update(hud: basePres, options: baseOpts)
+        #expect(streams.lowPowerLoad.colorOverride == LowPowerPalette(options: baseOpts).text)
+        streams.update(hud: hcPres, options: hcOpts)
+        #expect(streams.lowPowerLoad.colorOverride == LowPowerPalette(options: hcOpts).text)
 
-            let size = CGSize(width: 360, height: S.panelHeight)
-            let basePanel = SwiftalPanelState(data: PanelData(snap), theme: Theme(options: baseOpts), size: size, language: .en)
-            let hcPanel = SwiftalPanelState(data: PanelData(snap), theme: Theme(options: hcOpts), size: size, language: .en)
-            streams.update(panel: basePanel)
-            #expect(streams.panelTelemetry.colorOverride == LowPowerPalette(appearance, options: baseOpts).muted)
-            streams.update(panel: hcPanel)
-            #expect(streams.panelTelemetry.colorOverride == LowPowerPalette(appearance, options: hcOpts).muted)
-            #expect(LowPowerPalette(appearance, options: baseOpts).muted != LowPowerPalette(appearance, options: hcOpts).muted)
-        }
+        let size = CGSize(width: 360, height: S.panelHeight)
+        let basePanel = SwiftalPanelState(data: PanelData(snap), theme: Theme(options: baseOpts), size: size, language: .en)
+        let hcPanel = SwiftalPanelState(data: PanelData(snap), theme: Theme(options: hcOpts), size: size, language: .en)
+        streams.update(panel: basePanel)
+        #expect(streams.panelTelemetry.colorOverride == LowPowerPalette(options: baseOpts).muted)
+        streams.update(panel: hcPanel)
+        #expect(streams.panelTelemetry.colorOverride == LowPowerPalette(options: hcOpts).muted)
+        #expect(LowPowerPalette(options: baseOpts).muted != LowPowerPalette(options: hcOpts).muted)
 
         // 2. Panel layout skip guards: pace is ignored; HC, RT, focusedID, and gitHubStarState MUST invalidate.
-        let snap = try screen(.cydeck, richProcesses: true)
-        let size = CGSize(width: 360, height: S.panelHeight)
         let p0 = SwiftalPanelState(data: PanelData(snap), theme: Theme(options: baseOpts), size: size, language: .en)
         let pPaced = SwiftalPanelState(data: PanelData(snap), theme: Theme(options: pacedOpts), size: size, language: .en)
         let pHC = SwiftalPanelState(data: PanelData(snap), theme: Theme(options: hcOpts), size: size, language: .en)
@@ -541,7 +492,7 @@ struct LowPowerViewTests {
 
         // 3. Compact Low-Power HUD layout skip guards: hold GPU at warning so worstFault & tier stay constant
         // while isolating individual CPU / MEM fault transitions and stream overflow.
-        var normalSnap = try screen(.dem)
+        var normalSnap = try screen()
         if var sample = normalSnap.sample {
             sample.cpu.usagePercent = 25
             sample.gpu?.usagePercent = 96
@@ -616,7 +567,7 @@ struct LowPowerViewTests {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let panel = PanelHost(id: "lp-focus", model: AppModel(directory: dir), theme: Theme(), confirm: { _, _ in })
-        let source = CurrentValueSubject<ScreenSnapshot, Never>(try screen(.cydeck))
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(try screen())
         panel.open(on: nil)
         panel.crt.snapOpen()
         panel.lowPower = true
@@ -641,7 +592,7 @@ struct LowPowerViewTests {
     @Test func increaseContrastDisabledSelectedButtonKeepsReadableContrast() throws {
         var opts = lowPowerOptions()
         opts.increaseContrast = true
-        var snap = try screen(.cydeck)
+        var snap = try screen()
         snap.launchAtLogin.status = .enabled
         snap.launchAtLogin.busy = true
         let state = SwiftalPanelState(data: PanelData(snap), theme: Theme(options: opts),
@@ -678,26 +629,10 @@ struct LowPowerViewTests {
         let outDir = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["CYDECK_LOW_POWER_SHOTS"]))
         try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
         let renderer = try MetalBackgroundRenderer()
-        let colorSpace = try #require(CGColorSpace(name: CGColorSpace.sRGB))
-        let tokyoURL = URL(fileURLWithPath: "/Volumes/InternalFast/build/cydeck/unit/clutter/tokyo.jpg")
-        let tokyo = (try? Data(contentsOf: tokyoURL)).flatMap { NSBitmapImageRep(data: $0)?.cgImage }
 
-        func save(_ scene: RenderScene, name: String, overPhoto: Bool) throws {
-            let fg = try renderer.renderOffscreen(scene: scene, animationClock: 0)
-            let finalImage: CGImage
-            if overPhoto, let tokyo {
-                let w = fg.width, h = fg.height
-                let ctx = try #require(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                                 space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-                let factor = max(CGFloat(w) / CGFloat(tokyo.width), CGFloat(h) / CGFloat(tokyo.height))
-                let pw = CGFloat(tokyo.width) * factor, ph = CGFloat(tokyo.height) * factor
-                ctx.draw(tokyo, in: CGRect(x: (CGFloat(w) - pw) * 0.5, y: (CGFloat(h) - ph) * 0.5, width: pw, height: ph))
-                ctx.draw(fg, in: CGRect(x: 0, y: 0, width: w, height: h))
-                finalImage = try #require(ctx.makeImage())
-            } else {
-                finalImage = fg
-            }
-            let data = try #require(NSBitmapImageRep(cgImage: finalImage).representation(using: .png, properties: [:]))
+        func save(_ scene: RenderScene, name: String) throws {
+            let image = try renderer.renderOffscreen(scene: scene, animationClock: 0)
+            let data = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
             try data.write(to: outDir.appendingPathComponent(name))
         }
 
@@ -705,27 +640,23 @@ struct LowPowerViewTests {
         let size = CGSize(width: S.panelWidth, height: S.panelHeight)
         let vp = Size2D(width: Float(size.width), height: Float(size.height))
         try L10n.withLocale("ko") {
-            for appearance in PanelAppearance.allCases {
-                let prefix = appearance == .dem ? "dem" : "cydeck"
-                let overPhoto = appearance == .dem
-                let snapshot = try screen(appearance, richProcesses: true)
-                let streams = SwiftalPanelChartStreams(snapshot)
-                for (suffix, stratum, settings) in [("sys", PanelStratum.system, false),
-                                                     ("proc", .processes, false),
-                                                     ("agt", .agents, false),
-                                                     ("cfg", .system, true)] {
-                    let state = SwiftalPanelState(data: PanelData(snapshot), theme: theme, size: size,
-                                                  stratum: stratum, showSettingsSheet: settings, language: .ko)
-                    let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: streams),
-                                              viewport: vp, scale: 2, clearColor: .clear).buildSceneSync()
-                    try save(scene, name: "\(prefix)-panel-\(suffix).png", overPhoto: overPhoto)
-                }
-                let pres = OverlayPresentation(screen: snapshot, agentActiveRecently: true, options: lowPowerOptions())
-                let hud = SwiftalOverlayState(presentation: pres, theme: theme, language: .ko)
-                let hudScene = SwiftalEngine(root: SwiftalOverlayHUDView(state: hud),
-                                             viewport: hud.viewport, scale: 2, clearColor: .clear).buildSceneSync()
-                try save(hudScene, name: "\(prefix)-hud.png", overPhoto: overPhoto)
+            let snapshot = try screen(richProcesses: true)
+            let streams = SwiftalPanelChartStreams(snapshot)
+            for (suffix, stratum, settings) in [("sys", PanelStratum.system, false),
+                                                 ("proc", .processes, false),
+                                                 ("agt", .agents, false),
+                                                 ("cfg", .system, true)] {
+                let state = SwiftalPanelState(data: PanelData(snapshot), theme: theme, size: size,
+                                              stratum: stratum, showSettingsSheet: settings, language: .ko)
+                let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: streams),
+                                          viewport: vp, scale: 2, clearColor: .clear).buildSceneSync()
+                try save(scene, name: "cydeck-panel-\(suffix).png")
             }
+            let pres = OverlayPresentation(screen: snapshot, agentActiveRecently: true, options: lowPowerOptions())
+            let hud = SwiftalOverlayState(presentation: pres, theme: theme, language: .ko)
+            let hudScene = SwiftalEngine(root: SwiftalOverlayHUDView(state: hud),
+                                         viewport: hud.viewport, scale: 2, clearColor: .clear).buildSceneSync()
+            try save(hudScene, name: "cydeck-hud.png")
         }
     }
 }

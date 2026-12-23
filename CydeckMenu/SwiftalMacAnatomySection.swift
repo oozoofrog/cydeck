@@ -10,7 +10,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
     private var data: PanelData { state.data }
     private var options: DisplayOptions { state.theme.options }
     private var detail: ColorRGBA { (options.increaseContrast ? Ink.text : Ink.muted).rgba }
-    private var width: Float { layout.onBoard ? state.historyWidth : state.contentWidth }
+    private var width: Float { state.contentWidth }
     private var inner: Float { width - Float(2 * S.cardInset) }
 
     var body: some SwiftalView {
@@ -18,8 +18,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
     }
 
     private var content: AnySwiftalView {
-        if layout.onBoard { return stageView }
-        return AnySwiftalView(VStack(spacing: Float(S.rowGap)) {
+        AnySwiftalView(VStack(spacing: Float(S.rowGap)) {
             modeBar
             VStack(spacing: Float(S.sectionGap)) {
                 stageView
@@ -171,7 +170,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
         let ink = implantsActive ? (implant.connected ? implant.slot.ink : .cyan).rgba : id.ink(metric, fault).rgba
         return Canvas { f, out in
             // Mid-morph the stage overlay draws the folding INTERNAL cards and expanding IMPLANTS cards.
-            guard !layout.onBoard, !state.hideSharedElements, state.implantBlend <= 0 || state.implantBlend >= 1 else { return }
+            guard !state.hideSharedElements, state.implantBlend <= 0 || state.implantBlend >= 1 else { return }
             SwiftalImplantCell.drawBlended(&out, frame: f, id: id, metric: metric, label: label,
                                            fault: fault, metricActive: metricActive,
                                            implant: implant, implantActive: implantActive,
@@ -222,17 +221,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
         }
         .frame(width: size.width, height: size.height)
         let coreContent = ZStack(alignment: .topLeading) {
-            if !layout.onBoard { core }
-            // DEM packages and their focus / pointer targets share one projected surface.
-            if layout.onBoard {
-                MetricID.allCases.compactMap { id -> AnySwiftalView? in
-                    guard let metric = data.display(id) else { return nil }
-                    let die = geo.die(id)
-                    return AnySwiftalView(slot(id, metric)
-                        .frame(width: die.width, height: die.height)
-                        .padding(EdgeInsets(top: die.y, leading: die.x)))
-                }
-            }
+            core
             if !state.hideSharedElements && state.implantBlend < 0.5 {
                 for id in MetricID.left + MetricID.right {
                     if let metric = data.display(id) {
@@ -247,11 +236,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
         // its exact zero-parallax projection; settled, it returns to its own parallax viewport.
         let rising = state.transitions.stratumReveal < 1
         return AnySwiftalView(ZStack(alignment: .topLeading) {
-            if layout.onBoard {
-                if !state.hideSharedElements {
-                    HistoryDeviceSurface(scene: scene, geometry: geo, targets: AnySwiftalView(coreContent))
-                }
-            } else if rising {
+            if rising {
                 Surface3D(id: PanelSpatial.coreLayer, transform: PanelSpatial.flatCore(geo, phases)) { coreContent }
                     .frame(width: size.width, height: size.height)
             } else {
@@ -260,18 +245,12 @@ struct SwiftalMacAnatomySection: SwiftalView {
                 }
                 .frame(width: size.width, height: size.height)
             }
-            if layout.onBoard {
-                Canvas { _, _ in }
-                    .frame(width: size.width, height: size.height)
-                    .accessibility(identifier: "history.core", label: L10n.text("anatomy.internal"), role: .staticText)
-            } else {
-                HStack(spacing: 0) {
-                    gauge.frame(width: stage.gaugeWidth, height: stage.stageHeight)
-                        .padding(EdgeInsets(trailing: Float(MacAnatomyLayout.gaugeGap)))
-                    column(MetricID.left, width: stage.slotColumnWidth)
-                    centerTargets(geo, phases).frame(width: stage.centerWidth, height: stage.stageHeight)
-                    column(MetricID.right, width: stage.slotColumnWidth)
-                }
+            HStack(spacing: 0) {
+                gauge.frame(width: stage.gaugeWidth, height: stage.stageHeight)
+                    .padding(EdgeInsets(trailing: Float(MacAnatomyLayout.gaugeGap)))
+                column(MetricID.left, width: stage.slotColumnWidth)
+                centerTargets(geo, phases).frame(width: stage.centerWidth, height: stage.stageHeight)
+                column(MetricID.right, width: stage.slotColumnWidth)
             }
             Canvas { frame, out in
                 guard !state.hideSharedElements else { return }
@@ -319,7 +298,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
         var cutaway = PrimitiveEmitter(bounds: Rect2D(x: 0, y: 0, width: geo.schematic.width, height: geo.schematic.height))
         scene.draw(&cutaway, size: geo.schematicSize)
         out.emitTranslated(cutaway, dx: geo.schematic.x, dy: geo.schematic.y)
-        guard !state.isHistoryScreen, phases.t > 0, phases.t < 0.52 else { return }
+        guard phases.t > 0, phases.t < 0.52 else { return }
         let readings = state.readings
         let ease = AnatomyChoreography.ease(phases.fold)
         if phases.t < AnatomyChoreography.foldEnd {
@@ -387,7 +366,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
     private func drawFocal(_ out: inout PrimitiveEmitter, geo: AnatomyStageGeometry, phases: AnatomyChoreography) {
         let t = phases.t
         let k = phases.coreScale
-        guard !layout.onBoard, t > 0 else { return }
+        guard t > 0 else { return }
         let report = data.screen.externalDevices
         if phases.rails > 0.01, t < 1 {
             let rail = Ink.muted.rgba.opacity(0.55 * phases.rails)

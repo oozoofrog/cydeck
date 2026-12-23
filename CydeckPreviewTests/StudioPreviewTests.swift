@@ -44,23 +44,19 @@ import Testing
                 #expect(panel.appearance == .dem)
                 #expect(panel.isExposed)
                 #expect(host.bounds.width == CGFloat(width))
-                #expect(scene.accessibilityNodes.contains { $0.identifier == "history.section.system" })
+                #expect(scene.accessibilityNodes.contains { $0.identifier == "history.b1" })
                 #expect(!scene.accessibilityNodes.contains { $0.identifier == "cydeck.theme.cydeck" })
-            case .history:
-                #expect(panel.selectedMetric == .gpu)
-                #expect(panel.inspection != nil)
-            case .processes, .processList: #expect(panel.stratum == .processes)
-            case .agents, .activity: #expect(panel.stratum == .agents)
-            case .memory: #expect(panel.memoryPanel == .details)
+            case .processList: #expect(panel.stratum == .processes)
+            case .activity: #expect(panel.stratum == .agents)
             case .hud:
                 #expect(panel.deck.isCompact)
-                #expect(panel.deck.hud?.presentation.historyBoard != nil)
+                #expect(panel.appearance == .cydeck)
                 #expect(!panel.isExposed)
                 studio.setCompact(false, animated: false)
                 #expect(panel.isExposed)
                 #expect(!panel.deck.isCompact)
             case .pressure:
-                #expect(studio.source.screen.liveMemoryPressure == .critical)
+                #expect(studio.source.screen.sample?.memory.pressure == "critical")
                 #expect(studio.mode == .pressure)
             case .settings, .backToSettings: #expect(panel.isSettingsSheetOpen)
             case .classic:
@@ -68,7 +64,10 @@ import Testing
                 #expect(!panel.isSettingsSheetOpen)
             case .implants: #expect(panel.anatomyMode == .implants)
             case .trace: #expect(panel.processController.state.peek().tab == .trace)
-            case .restore: #expect(panel.appearance == .dem)
+            case .restore:
+                #expect(panel.appearance == .dem && !panel.deck.isCompact)
+                // The settings of the step before stay open, now in DEM.
+                #expect(panel.isSettingsSheetOpen && scene.accessibilityNodes.contains { $0.identifier == "history.settings" })
             case .live:
                 #expect(studio.mode == .live)
                 #expect(studio.source.screen.sample == nil)
@@ -101,11 +100,8 @@ import Testing
         }
         panel.chooseAppearance(.cydeck)
         #expect(panel.appearance == .dem)
-        try await press("panel.settings")
-        // The settings controls are mounted once the louver shutter is shut.
-        for _ in 0..<40 where !panel.isSettingsSheetOpen || panel.isHoldingScreen {
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        // The board has no controls of its own. ⌘, opens the sheet.
+        panel.toggleSettings()
         try await press("cydeck.theme.cydeck")
         for _ in 0..<40 where panel.appearance != .cydeck { try await Task.sleep(for: .milliseconds(20)) }
         #expect(panel.appearance == .cydeck)
@@ -114,12 +110,10 @@ import Testing
         #expect(UserDefaults.standard.string(forKey: "panelAppearance") == before)
     }
 
-    @Test func deusExTransitionScrubCoversBothVariantsAndDirections() throws {
+    @Test func transitionScrubCoversBothDirectionsAndIgnoresDEM() throws {
         _ = NSApplication.shared
-        #expect(abs(CydeckStudioController.flightExpansion(raw: 0.5, isHistory: true, collapsing: true) - 0.5) < 0.0001)
-        #expect(abs(CydeckStudioController.flightExpansion(raw: 0.5, isHistory: true, collapsing: false) - 0.5) < 0.0001)
-        #expect(abs(CydeckStudioController.flightExpansion(raw: 0.5, isHistory: false, collapsing: true) - 0.125) < 0.0001)
-        #expect(abs(CydeckStudioController.flightExpansion(raw: 0.5, isHistory: false, collapsing: false) - 0.875) < 0.0001)
+        #expect(abs(CydeckStudioController.flightExpansion(raw: 0.5, collapsing: true) - 0.125) < 0.0001)
+        #expect(abs(CydeckStudioController.flightExpansion(raw: 0.5, collapsing: false) - 0.875) < 0.0001)
 
         let studio = CydeckStudioController()
         studio.view.frame = NSRect(x: 0, y: 0, width: 820, height: 844)
@@ -129,22 +123,27 @@ import Testing
         let panel = try #require(studio.panel)
         let host = try #require(panel.swiftalHostView)
 
+        #expect(panel.appearance == .dem)
+        studio.scrubTransition(to: 0.5)
+        studio.setCompact(true, animated: false)
+        #expect(!panel.deck.isFlying && !panel.deck.isCompact && !studio.compact)
+
+        studio.setAppearance(.cydeck)
         let stops: [Float] = [0.0, 0.25, 0.55, 0.85, 1.0]
-        for style in [HistoryTransformerVariant.ShellOpenStyle.hingedFlap, .splitShutter] {
-            studio.setTransformVariant(style)
-            for collapsing in [true, false] {
-                for stop in stops {
-                    studio.scrubTransition(to: stop, isCollapsing: collapsing)
-                    studio.view.layoutSubtreeIfNeeded()
-                    #expect(panel.deck.isFlying)
-                    #expect(panel.deck.expansion == stop)
-                    #expect(panel.deck.isCollapsing == collapsing)
-                    #expect(panel.deck.transformVariant.shellStyle == style)
-                    let scene = host.engine.buildSceneSync()
-                    #expect(!scene.primitives.isEmpty || !scene.meshes3D.isEmpty || !scene.textRuns.isEmpty)
-                }
+        for collapsing in [true, false] {
+            for stop in stops {
+                studio.scrubTransition(to: stop, isCollapsing: collapsing)
+                studio.view.layoutSubtreeIfNeeded()
+                #expect(panel.deck.isFlying)
+                #expect(panel.deck.expansion == stop)
+                #expect(panel.deck.isCollapsing == collapsing)
+                let scene = host.engine.buildSceneSync()
+                #expect(!scene.primitives.isEmpty || !scene.meshes3D.isEmpty || !scene.textRuns.isEmpty)
             }
         }
+        // Choosing DEM in the middle of a scrub returns to the whole panel.
+        studio.setAppearance(.dem)
+        #expect(!panel.deck.isFlying && panel.isExposed)
     }
 
     @Test(arguments: [false, true])
@@ -155,6 +154,7 @@ import Testing
         studio.view.frame = NSRect(x: 0, y: 0, width: 820, height: 844)
         studio.view.layoutSubtreeIfNeeded()
         studio.use(.recorded)
+        studio.setAppearance(.cydeck)
         defer { studio.suspend() }
         if compact {
             studio.setCompact(true, animated: false)
@@ -211,11 +211,9 @@ import Testing
             signalAt: GPUMotionClock.now(),
             motion: UpdateMotion(origin: GPUMotionClock.now(), limit: UpdateMotion.limit(for: .offline)),
             assembling: false,
-            lastTransfer: 45,
             receivedBytes: Int64(Double(StudioSamples.previewRelease.bytes) * 0.45)
         ))
         #expect(panel.softwareUpdate?.phase == .offline)
-        #expect(panel.softwareUpdate?.lastTransfer == 45)
         assertActiveSurface()
 
         // .downloading(92)
@@ -230,19 +228,10 @@ import Testing
         #expect(panel.softwareUpdate?.phase == .downloading(92))
         assertActiveSurface()
 
-        // .verifying (all 4 checks)
-        let checks: [(CydeckStudioController.UpdateScenario, UpdateInstaller.Check)] = [
-            (.verifyingDigest, .digest),
-            (.verifyingSignature, .signature),
-            (.verifyingBundle, .bundle),
-            (.verifyingGatekeeper, .gatekeeper)
-        ]
-        for (scenario, check) in checks {
-            studio.selectUpdateScenario(scenario)
-            #expect(panel.softwareUpdate?.phase == .verifying)
-            #expect(panel.softwareUpdate?.inspection == check)
-            assertActiveSurface()
-        }
+        // .verifying
+        studio.selectUpdateScenario(.verifying)
+        #expect(panel.softwareUpdate?.phase == .verifying)
+        assertActiveSurface()
 
         // .ready + focusable update.install + simulated onUpdate
         studio.selectUpdateScenario(.ready)
@@ -295,6 +284,7 @@ import Testing
         func selected(_ row: Int) -> Int? { studio.panel?.embeddedBar?.rows[row].selected }
 
         studio.use(.recorded)
+        studio.setAppearance(.cydeck)
         let panel = try #require(studio.panel)
         let host = try #require(panel.swiftalHostView)
         studio.view.layoutSubtreeIfNeeded()
@@ -312,7 +302,10 @@ import Testing
                 #expect(scene.accessibilityNodes.contains { $0.identifier == "embedded.choice.\(row).\(index)" })
             }
         }
-        #expect(scene.accessibilityNodes.contains { $0.identifier == "history.section.system" })
+        #expect(scene.accessibilityNodes.contains { $0.identifier == "stratum.system" })
+        // Only DEM's steam follows the pace, so its caption names the target.
+        studio.setAppearance(.dem)
+        #expect(panel.swiftalHostView === host)
 
         // Choosing a state enters the demo on the same host and sends that state at once.
         panel.onEmbeddedChoice?(1, StudioLowLoad.Hold.busy.rawValue)
@@ -339,7 +332,7 @@ import Testing
         try await settle { panel.paceLevel < first }
         #expect(studio.source.lowLoadStage?.phase == .idle)
         #expect(panel.paceLevel == first - 1)
-        #expect(panel.embeddedBar?.caption.contains("→") == true)
+        #expect(panel.embeddedBar?.caption.contains("→") == true, "\(panel.embeddedBar?.caption ?? "")")
 
         panel.onEmbeddedChoice?(1, StudioLowLoad.Hold.fanStopped.rawValue)
         #expect(studio.source.lowLoadHold == .fanStopped)
@@ -347,7 +340,8 @@ import Testing
         #expect(studio.source.screen.sample?.sensors?.fans.allSatisfy { $0.rpm == 0 } == true)
         #expect(panel.loadTier == .active)
 
-        // Low Power Mode locks the panel. Leaving it frees the panel again.
+        // Low Power Mode locks the panel. Leaving it frees the panel again. CYDECK has its own flat view and a HUD.
+        studio.setAppearance(.cydeck)
         panel.onEmbeddedChoice?(1, StudioLowLoad.Hold.lowPower.rawValue)
         try await wait(.lowPower)
         #expect(panel.lowPower)
@@ -393,7 +387,7 @@ import Testing
         #expect(selected(1) == nil)
     }
 
-    @Test func lowPowerViewsAndUpdateFallbackWorkAcrossThemes() async throws {
+    @Test func lowPowerViewsAndUpdateFallbackWork() async throws {
         _ = NSApplication.shared
         let studio = CydeckStudioController()
         studio.view.frame = NSRect(x: 0, y: 0, width: 820, height: 844)
@@ -403,49 +397,56 @@ import Testing
         let panel = try #require(studio.panel)
         let host = try #require(panel.swiftalHostView)
 
-        for appearance in [PanelAppearance.dem, .cydeck] {
-            studio.setCompact(false, animated: false)
-            studio.setAppearance(appearance)
-            studio.holdLowLoad(.lowPower)
-            for _ in 0..<40 where studio.source.lowLoadStage?.phase != .lowPower {
-                try await Task.sleep(for: .milliseconds(25))
-            }
-            #expect(studio.source.lowLoadStage?.phase == .lowPower)
-            try await Task.sleep(for: .milliseconds(50))
-            #expect(panel.lowPower)
-            let panelScene = host.engine.buildSceneSync()
-            #expect(panelScene.accessibilityNodes.contains { $0.identifier == "lowPower.summary" })
-            #expect(panelScene.meshes3D.isEmpty)
-            #expect(host.frameRatePolicy == .onDemand)
+        // DEM keeps its board, at rest.
+        studio.holdLowLoad(.lowPower)
+        for _ in 0..<40 where !panel.lowPower { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(panel.lowPower && panel.appearance == .dem)
+        await host.engine.waitUntilIdle()
+        let board = host.engine.buildSceneSync()
+        #expect(board.accessibilityNodes.contains { $0.identifier == "history.b1" })
+        #expect(!board.primitives.contains { $0.motion.isAnimated })
+        #expect(host.frameRatePolicy == .onDemand)
 
-            studio.applyUpdateNotice(UpdateNotice(
-                phase: .downloading(45),
-                release: StudioSamples.previewRelease,
-                signalAt: GPUMotionClock.now(),
-                motion: UpdateMotion(origin: GPUMotionClock.now(), limit: UpdateMotion.limit(for: .downloading(45))),
-                assembling: false,
-                receivedBytes: Int64(Double(StudioSamples.previewRelease.bytes) * 0.45)
-            ))
-            #expect(host.animationSuspended)
-            #expect(host.frameRatePolicy == .onDemand)
-            #expect(host.layer?.cornerRadius == CydeckDeckPanel.cornerRadius)
-
-            studio.setCompact(true, animated: false)
-            #expect(panel.deck.isCompact)
-            #expect(panel.deck.hud?.presentation.isLowPower == true)
-            #expect(panel.deck.hud?.viewport == Size2D(width: 248, height: 32))
-            let hudScene = host.engine.buildSceneSync()
-            #expect(hudScene.textRuns.contains { $0.text.contains("45%") })
-            #expect(host.frameRatePolicy == .onDemand)
-            #expect(host.layer?.cornerRadius == 0)
-
-            studio.selectUpdateScenario(.off)
-            #expect(panel.softwareUpdate == nil)
-            let idleHudScene = host.engine.buildSceneSync()
-            #expect(idleHudScene.accessibilityNodes.contains {
-                $0.identifier == SwiftalOverlayHUDView.accessibilityID && $0.label?.contains(L10n.text("lowPower.badge")) == true
-            })
+        studio.setAppearance(.cydeck)
+        studio.holdLowLoad(.lowPower)
+        for _ in 0..<40 where studio.source.lowLoadStage?.phase != .lowPower {
+            try await Task.sleep(for: .milliseconds(25))
         }
+        #expect(studio.source.lowLoadStage?.phase == .lowPower)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(panel.lowPower)
+        let panelScene = host.engine.buildSceneSync()
+        #expect(panelScene.accessibilityNodes.contains { $0.identifier == "lowPower.summary" })
+        #expect(panelScene.meshes3D.isEmpty)
+        #expect(host.frameRatePolicy == .onDemand)
+
+        studio.applyUpdateNotice(UpdateNotice(
+            phase: .downloading(45),
+            release: StudioSamples.previewRelease,
+            signalAt: GPUMotionClock.now(),
+            motion: UpdateMotion(origin: GPUMotionClock.now(), limit: UpdateMotion.limit(for: .downloading(45))),
+            assembling: false,
+            receivedBytes: Int64(Double(StudioSamples.previewRelease.bytes) * 0.45)
+        ))
+        #expect(host.animationSuspended)
+        #expect(host.frameRatePolicy == .onDemand)
+        #expect(host.layer?.cornerRadius == CydeckDeckPanel.cornerRadius)
+
+        studio.setCompact(true, animated: false)
+        #expect(panel.deck.isCompact)
+        #expect(panel.deck.hud?.presentation.isLowPower == true)
+        #expect(panel.deck.hud?.viewport == Size2D(width: 248, height: 32))
+        let hudScene = host.engine.buildSceneSync()
+        #expect(hudScene.textRuns.contains { $0.text.contains("45%") })
+        #expect(host.frameRatePolicy == .onDemand)
+        #expect(host.layer?.cornerRadius == 0)
+
+        studio.selectUpdateScenario(.off)
+        #expect(panel.softwareUpdate == nil)
+        let idleHudScene = host.engine.buildSceneSync()
+        #expect(idleHudScene.accessibilityNodes.contains {
+            $0.identifier == SwiftalOverlayHUDView.accessibilityID && $0.label?.contains(L10n.text("lowPower.badge")) == true
+        })
     }
 
     @Test func numericDeltaCyclesSyntheticJumpsInSampleMode() throws {
@@ -482,6 +483,8 @@ import Testing
         let available = studio.view.bounds.height - CydeckStudioController.topClearance - CydeckStudioController.bottomClearance
         let menu = CydeckStudioController.barHeight
         #expect(panel.controller.view.frame.width == S.panelWidth)
+        #expect(panel.controller.view.frame.height == HistoryBoard.panelHeight + menu)
+        studio.setAppearance(.cydeck)
         #expect(panel.controller.view.frame.height == min(available, S.panelHeight + menu))
         #expect(panel.controller.view.frame.maxY <= studio.view.bounds.height - CydeckStudioController.topClearance)
         #expect(panel.controller.view.frame.minY >= CydeckStudioController.bottomClearance)

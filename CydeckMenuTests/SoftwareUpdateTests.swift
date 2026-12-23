@@ -131,7 +131,7 @@ struct SoftwareUpdateTests {
                                                          streams: [streams.cpu, streams.gpu])
                 let notice = try #require(state.softwareUpdate)
                 let hud = SwiftalOverlayState(presentation: .init(screen: screen, agentActiveRecently: true,
-                                                                  options: .init(), panelWidth: CGFloat(width)),
+                                                                  options: .init()),
                                               theme: Theme(), update: notice)
                 let compact = try SwiftalSnapshot.render(root: SwiftalOverlayHUDView(state: hud), viewport: hud.viewport,
                                                          scale: 2, clearColor: .clear)
@@ -300,10 +300,8 @@ struct SoftwareUpdateTests {
         }
     }
 
-    @MainActor @Test(arguments: PanelAppearance.allCases)
-    func verifiedInstallTargetIsExclusiveAcrossThemes(_ appearance: PanelAppearance) throws {
+    @MainActor @Test func verifiedInstallTargetIsExclusive() throws {
         var screen = try PanelFixtures.screen()
-        screen.panelAppearance = appearance
         let streams = SwiftalPanelChartStreams(screen)
         for width: CGFloat in [320, 380] {
             let options = DisplayOptions(reduceMotion: width == 320, increaseContrast: width == 380)
@@ -315,27 +313,6 @@ struct SoftwareUpdateTests {
                 func check(_ engine: SwiftalEngine) throws {
                     requests.value = []
                     let scene = engine.buildSceneSync()
-                    if appearance == .dem {
-                        #expect(scene.particleAttraction == nil)
-                        #expect(!scene.meshes3D.contains { $0.id == UpdateRelief.meshID })
-                        #expect(!scene.spatialLayers.contains { $0.id == "update.cube" || $0.id == "update.glow" })
-                        #expect(!scene.accessibilityNodes.contains { ($0.help ?? $0.label ?? "").contains(L10n.text("update.cubeHint")) })
-                        #expect(scene.meshes3D.contains { $0.id == "dem.update.cpu" && !$0.mesh.isEmpty })
-                        #expect(scene.hitRegions.count == (phase == .ready ? 1 : 0))
-                        if phase == .ready {
-                            #expect(scene.meshes3D.contains { $0.id == "dem.update.brass" && !$0.mesh.isEmpty })
-                            let action = try #require(scene.accessibilityNodes.first { $0.identifier == "update.install" })
-                            #expect(action.label == L10n.text("update.installAction"))
-                            #expect(action.help == notice.versionLine)
-                            #expect(scene.textRuns.contains { $0.text.contains(L10n.text("update.coreHint")) })
-                            #expect(engine.handleTap(at: Point2D(x: action.frame.midX, y: action.frame.midY)))
-                            #expect(requests.value == [notice])
-                        } else {
-                            #expect(scene.accessibilityNodes.contains { $0.identifier == "update.status" })
-                            #expect(!scene.accessibilityNodes.contains { $0.identifier == "update.install" })
-                        }
-                        return
-                    }
                     #expect(scene.accessibilityNodes.contains { $0.identifier == "update.status" })
                     #expect(scene.hitRegions.count == (phase == .ready ? 1 : 0))
                     if phase == .downloading(90) {
@@ -358,7 +335,7 @@ struct SoftwareUpdateTests {
                 for style in OverlayStyle.allCases {
                     screen.overlayOptions.style = style
                     let presentation = OverlayPresentation(screen: screen, agentActiveRecently: true,
-                                                           options: options, panelWidth: width)
+                                                           options: options)
                     let hud = SwiftalOverlayState(presentation: presentation, theme: theme, update: notice)
                     try check(SwiftalEngine(root: SwiftalOverlayHUDView(state: hud, onUpdate: perform), viewport: hud.viewport))
                 }
@@ -372,10 +349,8 @@ struct SoftwareUpdateTests {
         }
     }
 
-    @MainActor @Test(arguments: PanelAppearance.allCases)
-    func retryInThePanelAndSettingsUsesTheCurrentNotice(_ appearance: PanelAppearance) throws {
-        var screen = try PanelFixtures.screen()
-        screen.panelAppearance = appearance
+    @MainActor @Test func retryInThePanelAndSettingsUsesTheCurrentNotice() throws {
+        let screen = try PanelFixtures.screen()
         let streams = SwiftalPanelChartStreams(screen)
         let failure = UpdateNotice(phase: .unavailable, release: nil)
         for settings in [false, true] {
@@ -714,7 +689,7 @@ struct SoftwareUpdateTests {
         let storage = UpdateStorage(root: dir.appendingPathComponent("continuity"))
         var operations = SoftwareUpdate.Operations()
         operations.latest = { try await UpdateRelease.latest(current: current) }
-        operations.prepare = { release, report, _, _ in
+        operations.prepare = { release, report, _ in
             try await UpdateInstaller.prepare(release, installed: installed, storage: storage, report: report)
         }
         operations.commit = { prepared, _ in
@@ -855,7 +830,7 @@ struct SoftwareUpdateTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         var operations = SoftwareUpdate.Operations()
         operations.latest = { [offer] in offer }
-        operations.prepare = { release, report, _, _ in
+        operations.prepare = { release, report, _ in
             await report(.verifying)
             return UpdateInstaller.Prepared(release: release, folder: dir)
         }

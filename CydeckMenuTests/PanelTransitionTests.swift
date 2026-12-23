@@ -97,34 +97,9 @@ struct PanelTransitionTests {
         #expect(panel.lastImpactTime == clock.now && panel.currentEmpEpoch == clock.now)
     }
 
-    @Test func appearanceChangeCancelsShutterAndDeferredFocus() async throws {
-        let fixture = try ThemeHostFixture(.dem)
-        defer { fixture.tearDown() }
-        let panel = PanelHost(id: "shutter-switch", model: fixture.model, theme: Theme(), confirm: { _, _ in })
-        let source = CurrentValueSubject<ScreenSnapshot, Never>(try PanelFixtures.screen())
-        panel.open(on: nil)
-        defer { panel.close() }
-        panel.attachExposedContent(from: source.eraseToAnyPublisher())
-        let host = try #require(panel.swiftalHostView)
-        await host.engine.waitUntilIdle()
-        panel.memoryAction(.open)
-        try #require(panel.isHoldingScreen && !panel.irisFlights.isEmpty && panel.memoryPanel == .details)
-        fixture.model.setPanelAppearance(.cydeck)
-        source.send(source.value)
-        #expect(!panel.isHoldingScreen && panel.irisFlights.isEmpty && panel.memoryPanel == .closed)
-        await host.engine.waitUntilIdle()
-        host.setFocus(id: "panel.mode.internal")
-        try #require(host.focusedID == "panel.mode.internal")
-        try await Task.sleep(for: .milliseconds(320))
-        await host.engine.waitUntilIdle()
-        #expect(host.focusedID == "panel.mode.internal" && panel.irisFlights.isEmpty)
-        #expect(host.engine.latestScene?.accessibilityNodes.contains { $0.identifier == "panel.header" } == true)
-    }
-
-    @Test(arguments: PanelAppearance.allCases, [320, 380])
-    func headerTargetsActivateExactlyOnceInBothThemes(appearance: PanelAppearance, width: Int) throws {
+    @Test(arguments: [320, 380])
+    func headerTargetsActivateExactlyOnce(width: Int) throws {
         var screen = try PanelFixtures.screen()
-        screen.panelAppearance = appearance
         screen.overlayOptions = .init(isEnabled: true)
         let events = OSAllocatedUnfairLock(initialState: [String]())
         let actions = SwiftalPanelActions(setOverlayOptions: { options in
@@ -486,7 +461,6 @@ extension MacAnatomyAndCRTHostTests {
         let panel = PanelHost(id: "dem-zero-transition", model: model, theme: Theme(), confirm: { _, _ in })
         var calm = try PanelFixtures.screen()
         calm.panelAppearance = .dem
-        calm.sampleSequence = 1
         let source = CurrentValueSubject<ScreenSnapshot, Never>(calm)
         panel.open(on: nil)
         defer { panel.close() }
@@ -498,7 +472,6 @@ extension MacAnatomyAndCRTHostTests {
 
         var stressed = try PanelFixtures.cyberpsychosisScreen()
         stressed.panelAppearance = .dem
-        stressed.sampleSequence = 2
         source.send(stressed)
         #expect(!panel.isTransitionTaskRunning)
         #expect(panel.currentTransitions == .settled)

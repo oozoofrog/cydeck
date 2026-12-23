@@ -22,6 +22,7 @@ Cydeck (`Cydeck.app`, `CydeckMenu`, `cydeck`, `CydeckCore`) is a pure-Swift macO
 4. **0-byte hidden-host GPU retention**: Closing or hiding any host must detach its `SwiftalHostView` and release recreatable Metal resources to `0 bytes`.
 5. **Single shared-component implementation**: Keep HUD, Main Panel, and hover morph visuals unified in `CydeckMenu/SwiftalSharedComponents.swift`, `OverlayHost.swift`, and `SwiftalMorphOverlay.swift`.
 6. **EN/KO parity**: Keep `CydeckMenu/Resources/en.lproj/Localizable.strings` and `ko.lproj/Localizable.strings` key-identical and non-clipping at both `320pt` and `380pt`.
+7. **No locks**: Do not add `NSLock`, `OSAllocatedUnfairLock`, `Mutex` or similar. Confine state to an actor or a serial queue. `LockLintTests` fails on a new lock and only lets the existing counts fall.
 
 ## Build & Verification
 

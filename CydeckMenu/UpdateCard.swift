@@ -5,7 +5,6 @@ import Swiftal
 struct UpdateStatus: SwiftalView {
     let notice: UpdateNotice
     let width: Float
-    var history = false
     var language = L10n.language
     let perform: @Sendable () -> Void
 
@@ -16,13 +15,11 @@ struct UpdateStatus: SwiftalView {
             let feedback = Canvas { frame, out in
                 L10n.withLocale(language.rawValue) { draw(&out, frame) }
             }.frame(width: width, height: Self.height)
-            let install = history && notice.canInstall
-            if let action = install ? notice.phase.action : notice.retryAction {
-                let id = install ? "update.install" : "update.retry"
-                return AnySwiftalView(feedback.focusable(id: id, action: perform)
+            if let action = notice.retryAction {
+                return AnySwiftalView(feedback.focusable(id: "update.retry", action: perform)
                     .cursor(.pointingHand)
-                    .accessibility(identifier: id, label: action,
-                                   help: install ? notice.versionLine : notice.spokenStatus, role: .button))
+                    .accessibility(identifier: "update.retry", label: action,
+                                   help: notice.spokenStatus, role: .button))
             }
             return AnySwiftalView(feedback.accessibility(identifier: "update.status",
                                                          label: notice.spokenStatus, role: .staticText))
@@ -33,23 +30,14 @@ struct UpdateStatus: SwiftalView {
         let phase = notice.phase
         let ink: ColorRGBA
         switch phase {
-        case .failed, .offline, .unavailable: ink = history ? HistorySheet.cursor : Ink.danger.rgba
-        case .complete, .current: ink = history ? HistorySheet.teal : Ink.green.rgba
-        default: ink = history ? HistorySheet.teal : Ink.cyan.rgba
+        case .failed, .offline, .unavailable: ink = Ink.danger.rgba
+        case .complete, .current: ink = Ink.green.rgba
+        default: ink = Ink.cyan.rgba
         }
         let version = notice.release?.version ?? CydeckVersion.current
         let short = "v" + version
         let text: String
-        if history, notice.canInstall, let action = phase.action {
-            let font = FontSpec(size: 11, weight: .bold)
-            let full = short + " · " + action
-            let title = CoreTextMeasurer.shared.measure(full, font: font).width <= width - 12 ? full : action
-            out.roundedRect(f, fill: HistorySheet.teal, cornerRadius: 3)
-            fitBadge(&out, title, .init(x: f.x + 6, y: f.y, width: width - 12, height: f.height), font, HistorySheet.paper)
-            return
-        }
-        if history { out.roundedRect(f, fill: HistorySheet.paper, cornerRadius: 3) }
-        else { out.chamferRect(f, cut: 4, fill: Ink.ground.rgba) }
+        out.chamferRect(f, cut: 4, fill: Ink.ground.rgba)
         if case .downloading(let percent) = phase {
             let ratio = Float(min(100, max(0, percent))) / 100
             let full = short + " · " + notice.detail
@@ -65,7 +53,7 @@ struct UpdateStatus: SwiftalView {
             let title = phase.title
             if CoreTextMeasurer.shared.measure(title, font: small).width <= width - 6 {
                 out.label(title, .init(x: f.x + 3, y: f.y, width: width - 6, height: 11), small,
-                          history ? HistorySheet.ink : Ink.text.rgba)
+                          Ink.text.rgba)
                 fitBadge(&out, retry, .init(x: f.x + 3, y: f.y + 11, width: width - 6, height: 13),
                          FontSpec(size: 10, weight: .bold), ink)
                 return

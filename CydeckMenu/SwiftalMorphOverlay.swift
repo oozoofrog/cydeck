@@ -596,8 +596,6 @@ struct SwiftalDeckLayer: Equatable, Sendable {
     var targets: MorphTargets?
     /// True during Main Panel → HUD collapse (`1 → 0`) so asymmetric gear-vault choreography runs.
     var isCollapsing: Bool = false
-    /// Selected Deus Ex Transformer choreography variant (collapse style + cadence).
-    var transformVariant: HistoryTransformerVariant = .active
 
     /// Settled compact HUD: the window is the exact `hudFrame` and the view is the HUD alone.
     var isCompact: Bool { expansion <= 0 && hud != nil && targets == nil }
@@ -647,24 +645,6 @@ struct SwiftalDeckView: SwiftalView {
         content
     }
 
-    /// Mechanical Transformer transition: stays open to the desktop throughout,
-    /// cracks armor dies open to expose overdrive gears, telescopes the vertical rack,
-    /// deploys articulating scissor trusses, and unfolds all panel modules on 3D compound hinges.
-    private func historyFlight(_ panel: SwiftalMainPanelView, _ hud: SwiftalOverlayState,
-                               _ morph: SwiftalMorphState) -> AnySwiftalView {
-        let state = panel.state
-        let pose = HistoryTransformerPose(
-            progress: morph.geometry,
-            panelSize: morph.panelBounds.size,
-            hudRect: layer.hudRectInPanel,
-            historyWidth: state.historyWidth,
-            hasAnatomy: state.isHistoryScreen && state.hasAnatomy,
-            isCollapsing: layer.isCollapsing,
-            variant: layer.transformVariant
-        )
-        return AnySwiftalView(HistoryTransformerView(panel: panel, hud: hud, pose: pose))
-    }
-
     private var content: AnySwiftalView {
         if let hud = layer.hud, layer.isCompact || panel == nil {
             return AnySwiftalView(SwiftalOverlayHUDView(state: hud, numericStreams: numericStreams,
@@ -673,9 +653,6 @@ struct SwiftalDeckView: SwiftalView {
         guard let panel else { return AnySwiftalView(Canvas { _, _ in }) }
         let width = Float(panel.state.size.width), height = Float(panel.state.size.height)
         let morph = Self.morph(layer, panel: panel.state)
-        if let morph, let hud = layer.hud, hud.presentation.historyBoard != nil {
-            return historyFlight(panel, hud, morph)
-        }
         let alpha = morph?.chromeAlpha() ?? 1
         let full = Rect2D(x: 0, y: 0, width: width, height: height)
         let clip = alpha > 0.001 ? (morph?.panelClip() ?? full) : full

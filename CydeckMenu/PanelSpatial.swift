@@ -5,31 +5,7 @@ import os
 import Swiftal
 import simd
 
-/// Shared recessed Z-planes for the Deus Ex Machina infinite clockwork abyss (`PanelAppearance.dem`).
-/// Matches `HistoryDepthLayerID` inside `panel.spatial` without duplicating that enum.
-enum HistoryDepthZ {
-    static let abyss: Float = -92
-    static let roseWheel: Float = -84
-    static let vault: Float = -56
-    static let flywheel: Float = -52
-    static let gallery: Float = -32
-    static let alcoves: Float = -10
-    static let shutter: Float = -4
-}
-
-/// Depth budget of the Deus Ex louver shutter (`HistoryIrisShutter`, viewport `dem.shutter.stage`).
-/// `PanelSpatial.maxParallax` is not involved: the shutter's camera does not follow the pointer.
-enum HistoryIrisZ {
-    /// Trunnion axes, guide rails and rack lie on the focal plane, so the mounted rails stay pixel-locked.
-    static let trunnion: Float = 0
-    /// Clearance between a slat edge at its forward-most pose and the camera's near plane.
-    static let nearMargin: Float = 16
-    /// Far plane distance in slat reaches. All viewports share one depth attachment, and the deck's
-    /// orthographic windows land near depth `0.05`. This span keeps every shutter fragment below `0.0003`.
-    static let depthSpan: Float = 8192
-}
-
-/// The Main Panel uses recessed planes. Only the DEM internal board also has solid geometry.
+/// The Main Panel uses recessed planes. DEM skips them and draws `HistoryBoardView` in its own viewport.
 ///
 /// Every recessed plane is placed with a rest-pose compensation (`plane(...)`): at zero head shift it
 /// projects exactly onto its flat layout scaled by `k` about its pivot, so only the hover parallax and
@@ -219,8 +195,7 @@ struct AnatomyStageGeometry: Equatable, Sendable {
 
     init(layout: MacAnatomyLayout, width: Float) {
         self.layout = layout
-        stage = CydeckStageLayout.resolve(stage: .panelInternal, width: CGFloat(width), onBoard: layout.onBoard)
-        guard !layout.onBoard else { return }
+        stage = CydeckStageLayout.resolve(stage: .panelInternal, width: CGFloat(width))
         let key = "\(layout.factor.rawValue)@\(width)"
         if let cached = Self.glideCache.withLock({ $0[key] }) {
             glides = cached
@@ -280,17 +255,12 @@ struct AnatomyStageGeometry: Equatable, Sendable {
     }
 
     func stageCamera(distance: Float) -> Camera3D {
-        var camera = PanelSpatial.nestedCamera(size, distance: distance)
-        // Parallel edges keep near and far labels the same size. This projection also
-        // keeps the whole board in front of the panel's perspective grid.
-        camera.orthographic = layout.onBoard
-        return camera
+        PanelSpatial.nestedCamera(size, distance: distance)
     }
 
     func coreTransform(_ phases: AnatomyChoreography, distance: Float) -> Transform3D {
-        if layout.onBoard { return PanelSpatial.flatCore(self, phases) }
-        return PanelSpatial.plane(z: phases.coreZ, scale: phases.coreScale, pivot: pivot, center: center,
-                                  distance: distance, anchor: anchor, brightness: phases.coreBrightness)
+        PanelSpatial.plane(z: phases.coreZ, scale: phases.coreScale, pivot: pivot, center: center,
+                           distance: distance, anchor: anchor, brightness: phases.coreBrightness)
     }
 
     // MARK: Phase 1 · target-core card folding

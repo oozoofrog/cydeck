@@ -33,7 +33,7 @@ private func waitUntil(seconds: Double = 20, sourceLocation: SourceLocation = #_
 @MainActor
 struct LowLoadVisualLanguageTests {
     /// Fixture screen with a chosen fan speed and CPU / GPU use. Memory stays at the fixture's 61 %.
-    private func screen(_ appearance: PanelAppearance, style: OverlayStyle = .xray, fanRPM: Double? = nil,
+    private func screen(_ appearance: PanelAppearance = .cydeck, style: OverlayStyle = .xray, fanRPM: Double? = nil,
                         cpu: Double? = nil, gpu: Double? = nil) throws -> ScreenSnapshot {
         var screen = try PanelFixtures.screen()
         screen.panelAppearance = appearance
@@ -57,19 +57,19 @@ struct LowLoadVisualLanguageTests {
         return options
     }
 
-    private func hudState(_ appearance: PanelAppearance, _ options: DisplayOptions, style: OverlayStyle = .xray,
+    private func hudState(_ options: DisplayOptions, style: OverlayStyle = .xray,
                           fanRPM: Double? = nil) throws -> SwiftalOverlayState {
-        let screen = try screen(appearance, style: style, fanRPM: fanRPM)
+        let screen = try screen(style: style, fanRPM: fanRPM)
         let presentation = OverlayPresentation(screen: screen, agentActiveRecently: false, options: options)
         var bank = FanRotorBank()
-        let fans = presentation.historyBoard?.fanCount ?? MacAnatomyLayout(presentation.formFactor).fans.count
+        let fans = MacAnatomyLayout(presentation.formFactor).fans.count
         bank.update(fanCount: fans, readings: presentation.cutaway, allowMotion: options.loops, at: 0)
         return SwiftalOverlayState(presentation: presentation, theme: Theme(options: options), fanRotors: bank.rotors)
     }
 
-    private func hudScene(_ appearance: PanelAppearance, _ options: DisplayOptions, style: OverlayStyle = .xray,
+    private func hudScene(_ options: DisplayOptions, style: OverlayStyle = .xray,
                           fanRPM: Double? = nil) throws -> RenderScene {
-        let state = try hudState(appearance, options, style: style, fanRPM: fanRPM)
+        let state = try hudState(options, style: style, fanRPM: fanRPM)
         return SwiftalEngine(root: SwiftalOverlayHUDView(state: state), viewport: state.viewport, scale: 2,
                              clearColor: .clear).buildSceneSync()
     }
@@ -80,8 +80,6 @@ struct LowLoadVisualLanguageTests {
             item.motion.isAnimated || (item.effect.map { $0.duration <= 0 && $0.speed != 0 } ?? false)
         }
     }
-
-    private func turn(_ a: Float, _ b: Float) -> Float { abs(remainder(a - b, 2 * .pi)) }
 
     // MARK: - Pace
 
@@ -116,112 +114,23 @@ struct LowLoadVisualLanguageTests {
         #expect(!options(.stasis).loops && options(.stasis).still)
         var reduced = options(.active, pace: 2)
         reduced.reduceMotion = true
-        #expect(!reduced.loops && reduced.still && reduced.restPose == .brake)
-        // A locked train carries no pace. A running one keeps the level of its surface.
-        #expect(reduced.historyPace == LoadPace.nominal && options(.active, pace: 2).historyPace == 2)
-        #expect(options(.active).restPose == .lifted && options(.stasis).restPose == .brake)
+        #expect(!reduced.loops && reduced.still)
     }
 
-    @Test(arguments: PanelAppearance.allCases, OverlayStyle.allCases)
-    func lowLoadKeepsTheLoopAndOnlyStasisLocksIt(_ appearance: PanelAppearance, style: OverlayStyle) throws {
-        if appearance == .dem || style == .xray {
+    @Test(arguments: OverlayStyle.allCases)
+    func lowLoadKeepsTheLoopAndOnlyStasisLocksIt(style: OverlayStyle) throws {
+        if style == .xray {
             // The fan keeps its full-rate loop at every pace. Lower load is never fewer frames.
             for pace in [0, 4, LoadPace.nominal] {
-                #expect(endless(try hudScene(appearance, options(.active, pace: pace), style: style, fanRPM: 1100)))
+                #expect(endless(try hudScene(options(.active, pace: pace), style: style, fanRPM: 1100)))
             }
         }
-        #expect(!endless(try hudScene(appearance, options(.stasis), style: style, fanRPM: 1800)))
-    }
-
-    // MARK: - Deus Ex
-
-    @Test func deusExTrainSlowsWithLoadWithoutSteppingOrLosingItsTooth() throws {
-        var drive = HistoryDrive()
-        let wheel = "dem.train.drive"
-        let nominal = try hudScene(.dem, options(.active))
-        #expect(nominal.spatialLayers.contains { $0.id == "dem.train.shafts" })
-        _ = drive.advance(nominal, at: 0)
-        let period = 36 * HistoryDrive.secondsPerTooth
-        var flight = try #require(drive.flights[wheel])
-        #expect(flight.timeline.repeats && flight.timeline.curve == .linear && abs(flight.timeline.duration - period) < 1e-4)
-        let open = try #require(drive.flights[HistoryRestPawl.upID])
-        #expect(abs(open.to.rotationEuler.z - HistoryRestPawl.liftRadians) < 0.0001)
-
-        // Each new pace re-times the same endless turn from the angle the wheel shows at that instant.
-        var now = 0.0
-        for level in [6, 3, 0, 5, LoadPace.nominal] {
-            now += 1.37
-            let scene = try hudScene(.dem, options(.active, pace: level))
-            let id = level == LoadPace.nominal ? "dem.train.shafts" : "dem.train.shafts.pace.\(level)"
-            #expect(scene.spatialLayers.contains { $0.id == id })
-            let shown = flight.transform(at: now).rotationEuler.z
-            let commands = drive.advance(scene, at: now)
-            #expect(!commands.isEmpty && commands.allSatisfy { $0.timeline.repeats && $0.timeline.curve == .linear })
-            let next = try #require(drive.flights[wheel])
-            #expect(turn(next.from.rotationEuler.z, shown) < 0.001, "level \(level)")
-            #expect(abs(next.timeline.duration - period / LoadPace.rate(level: level)) < 1e-3)
-            #expect(abs(abs(next.to.rotationEuler.z - next.from.rotationEuler.z) - 2 * .pi) < 1e-4)
-            // The pawl stays clear of the teeth: the train never stops for a lower load.
-            #expect(drive.flights[HistoryRestPawl.upID] == open)
-            // The same pace redraws without restarting anything.
-            #expect(drive.advance(scene, at: now + 0.5).isEmpty)
-            flight = next
-        }
-        // The slowest pace is the idle rate, still a continuous turn.
-        #expect(abs(period / LoadPace.rate(level: 0) - period / LoadPace.idleRate) < 1e-3)
-    }
-
-    @Test func deusExMainPanelCaseAndBoardShareThePace() throws {
-        let snapshot = try screen(.dem)
-        let state = SwiftalPanelState(data: PanelData(snapshot), theme: Theme(options: options(.active, pace: 2)),
-                                      size: CGSize(width: 320, height: 760))
-        let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(snapshot)),
-                                  viewport: Size2D(width: 320, height: 760), scale: 2).buildSceneSync()
-        #expect(scene.spatialLayers.contains { $0.id == "dem.case.live.pace.2" })
-        #expect(scene.spatialLayers.contains { $0.id == "dem.train.shafts.pace.2" })
-        var drive = HistoryDrive()
-        _ = drive.advance(scene, at: 0)
-        let rate = LoadPace.rate(level: 2)
-        let wheel = try #require(drive.flights["dem.train.drive"])
-        #expect(abs(wheel.timeline.duration - 36 * HistoryDrive.secondsPerTooth / rate) < 1e-3)
-        // Every continuous part of the case turns at the same pace as the board.
-        let endless = drive.flights.values.filter { $0.timeline.repeats }
-        #expect(endless.count > 4 && endless.contains { $0.id.hasPrefix("dem.case.") })
-        let nominal = SwiftalEngine(
-            root: SwiftalMainPanelView(state: SwiftalPanelState(data: PanelData(snapshot), theme: Theme(),
-                                                                size: CGSize(width: 320, height: 760)),
-                                       streams: .init(snapshot)),
-            viewport: Size2D(width: 320, height: 760), scale: 2).buildSceneSync()
-        var reference = HistoryDrive()
-        _ = reference.advance(nominal, at: 0)
-        for flight in endless {
-            let base = try #require(reference.flights[flight.id])
-            #expect(abs(flight.timeline.duration - base.timeline.duration / rate) < 1e-3, "\(flight.id)")
-        }
-    }
-
-    @Test func deusExStasisLocksTheTrainUnderASeatedBrakeAndWakesByLiftingIt() throws {
-        var drive = HistoryDrive()
-        _ = drive.advance(try hudScene(.dem, options(.active, pace: 2)), at: 0)
-        let scene = try hudScene(.dem, options(.stasis, pace: 2))
-        #expect(scene.spatialLayers.contains { $0.id == "dem.train.still" })
-        _ = drive.advance(scene, at: 5)
-        #expect(drive.flights.values.allSatisfy { !$0.timeline.repeats && $0.timeline.duration == 0 })
-        #expect(drive.flights[HistoryRestPawl.upID]?.to.rotationEuler.z == 0)
-        let locked = try #require(drive.flights["dem.train.drive"]).to.rotationEuler.z
-
-        let wake = drive.advance(try hudScene(.dem, options(.active, pace: 2)), at: 9)
-        let resumed = try #require(drive.flights["dem.train.drive"])
-        #expect(resumed.timeline.repeats && turn(resumed.from.rotationEuler.z, locked) < 0.001)
-        let lift = try #require(wake.first { $0.id == HistoryRestPawl.upID })
-        #expect(lift.from.rotationEuler.z == 0 && abs(lift.to.rotationEuler.z - HistoryRestPawl.liftRadians) < 0.0001)
-        #expect(lift.timeline.duration > 0 && !lift.timeline.repeats)
+        #expect(!endless(try hudScene(options(.stasis), style: style, fanRPM: 1800)))
     }
 
     // MARK: - Hosts
 
-    @Test(arguments: PanelAppearance.allCases)
-    func hudKeepsTheFullLoopRateAndOnlyRepacesItsWorks(_ appearance: PanelAppearance) async throws {
+    @Test func hudKeepsTheFullLoopRateAndOnlyRepacesItsWorks() async throws {
         _ = NSApplication.shared
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -234,13 +143,12 @@ struct LowLoadVisualLanguageTests {
         defaults.set(false, forKey: CyberSoundPlayer.defaultsKey)
         OverlayHUDOptions(isEnabled: true, style: .xray).save(to: defaults)
         // Mean of CPU, GPU and memory (61 %): 24 at rest, 59 when busy.
-        let idle = try #require(try screen(appearance, fanRPM: 0, cpu: 6, gpu: 5).sample)
-        let busy = try #require(try screen(appearance, fanRPM: 0, cpu: 62, gpu: 54).sample)
+        let idle = try #require(try screen(fanRPM: 0, cpu: 6, gpu: 5).sample)
+        let busy = try #require(try screen(fanRPM: 0, cpu: 62, gpu: 54).sample)
         let current = OSAllocatedUnfairLock(initialState: busy)
         let model = AppModel(directory: directory, defaults: defaults,
                              lanes: .init(fast: { current.withLock { $0 } }, processes: { _ in .init() }),
                              activityLease: ActivityLease(acquire: { NSObject() }, release: { _ in }))
-        model.setPanelAppearance(appearance)
         try await waitUntil { model.screen.sample != nil }
         let window = ExposedHUDPanel()
         let deck = DeckHost(model: model, theme: Theme(), window: window)
@@ -272,14 +180,6 @@ struct LowLoadVisualLanguageTests {
         }
         #expect(seen.isSuperset(of: Set(0..<LoadPace.nominal)))
         #expect(deck.loadTier == .active && host.frameRatePolicy == .capped(Int(Motion.loopFPS)))
-        await host.engine.waitUntilIdle()
-        let resting = try #require(host.engine.latestScene)
-        if appearance == .dem {
-            // The fan is at 0 RPM and the load is at rest, and the works still turn at the full loop rate.
-            #expect(resting.spatialLayers.contains { $0.id == "dem.train.shafts.pace.0" })
-            try await Task.sleep(for: .milliseconds(400))
-            #expect(host.metalView.renderer.isAnimating)
-        }
         current.withLock { $0 = busy }
         try await sample { deck.paceLevel == LoadPace.nominal }
         #expect(deck.loadTier == .active && host.frameRatePolicy == .capped(Int(Motion.loopFPS)))
@@ -370,9 +270,8 @@ struct LowLoadVisualLanguageTests {
 
     // MARK: - Evidence
 
-    /// Optional 18-second film of each theme's HUD (`CYDECK_LOW_LOAD_FILM=<directory>`), as PNG frames at
+    /// Optional 18-second film of the HUD (`CYDECK_LOW_LOAD_FILM=<directory>`), as PNG frames at
     /// 60 fps: a busy Mac comes to rest and its fan and works slow down, a spike speeds them up, then stasis.
-    /// `CYDECK_DEM_SEED` pins the Deus Ex works.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CYDECK_LOW_LOAD_FILM"] != nil))
     func filmLoadFallingAndRising() throws {
         let root = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["CYDECK_LOW_LOAD_FILM"]))
@@ -384,40 +283,34 @@ struct LowLoadVisualLanguageTests {
             (62, 54, 1800), (62, 54, 3000), (62, 54, 4200), (62, 54, 4200), (62, 54, 4200), (62, 54, 4200),
         ]
         let stasisFrom = 16
-        for appearance in PanelAppearance.allCases {
-            let directory = root.appendingPathComponent("\(appearance)")
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            var bank = FanRotorBank()
-            var drive = HistoryDrive()
-            var pace = LoadPace()
-            var second = -1
-            var scene: RenderScene?
-            for frame in 0..<(samples.count * 60) {
-                let time = Double(frame) / 60
-                while second + 1 <= Int(time) {
-                    second += 1
-                    let now = samples[second]
-                    let snapshot = try screen(appearance, fanRPM: now.rpm, cpu: now.cpu, gpu: now.gpu)
-                    var tier = options(second >= stasisFrom ? .stasis : .active)
-                    let probe = OverlayPresentation(screen: snapshot, agentActiveRecently: false, options: tier)
-                    tier.pace = pace.update(score: probe.strain.score, at: Double(second))
-                    let presentation = OverlayPresentation(screen: snapshot, agentActiveRecently: false, options: tier)
-                    let fans = presentation.historyBoard?.fanCount ?? MacAnatomyLayout(presentation.formFactor).fans.count
-                    bank.update(fanCount: fans, readings: presentation.cutaway, allowMotion: tier.loops,
-                                blades: SwiftalMacSchematic.bladeCount(onBoard: presentation.historyBoard != nil),
-                                at: Double(second))
-                    let state = SwiftalOverlayState(presentation: presentation, theme: Theme(options: tier),
-                                                    fanRotors: bank.rotors)
-                    let next = SwiftalEngine(root: SwiftalOverlayHUDView(state: state), viewport: state.viewport, scale: 3,
-                                             clearColor: RGB(hex: 0x10131A).rgba).buildSceneSync()
-                    _ = drive.advance(next, at: Double(second))
-                    scene = next
-                }
-                let image = try renderer.renderOffscreen(scene: try #require(scene), animationClock: time,
-                                                         spatialTransitions: Array(drive.flights.values))
-                let data = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
-                try data.write(to: directory.appendingPathComponent(String(format: "frame-%04d.png", frame)))
+        let directory = root.appendingPathComponent("cydeck")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var bank = FanRotorBank()
+        var pace = LoadPace()
+        var second = -1
+        var scene: RenderScene?
+        for frame in 0..<(samples.count * 60) {
+            let time = Double(frame) / 60
+            while second + 1 <= Int(time) {
+                second += 1
+                let now = samples[second]
+                let snapshot = try screen(fanRPM: now.rpm, cpu: now.cpu, gpu: now.gpu)
+                var tier = options(second >= stasisFrom ? .stasis : .active)
+                let probe = OverlayPresentation(screen: snapshot, agentActiveRecently: false, options: tier)
+                tier.pace = pace.update(score: probe.strain.score, at: Double(second))
+                let presentation = OverlayPresentation(screen: snapshot, agentActiveRecently: false, options: tier)
+                let fans = MacAnatomyLayout(presentation.formFactor).fans.count
+                bank.update(fanCount: fans, readings: presentation.cutaway, allowMotion: tier.loops,
+                            blades: SwiftalMacSchematic.bladeCount,
+                            at: Double(second))
+                let state = SwiftalOverlayState(presentation: presentation, theme: Theme(options: tier),
+                                                fanRotors: bank.rotors)
+                scene = SwiftalEngine(root: SwiftalOverlayHUDView(state: state), viewport: state.viewport, scale: 3,
+                                         clearColor: RGB(hex: 0x10131A).rgba).buildSceneSync()
             }
+            let image = try renderer.renderOffscreen(scene: try #require(scene), animationClock: time)
+            let data = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+            try data.write(to: directory.appendingPathComponent(String(format: "frame-%04d.png", frame)))
         }
     }
 }

@@ -61,9 +61,6 @@ struct UpdateHandoff: Equatable, Sendable, Codable {
     static let flag = "--cydeck-update-origin"
     private static let hudFlag = "--cydeck-update-hud"
     // Older persisted handoffs omitted the surface and always opened a panel.
-    private static let historyFlag = "--cydeck-history-exchange"
-    private let history: Bool?
-    var isHistory: Bool { history == true }
     private let compact: Bool?
     var isHUD: Bool { compact == true }
     let topLeft: CGPoint
@@ -72,22 +69,20 @@ struct UpdateHandoff: Equatable, Sendable, Codable {
         [topLeft.x, topLeft.y, cube.x, cube.y].allSatisfy { $0.isFinite && abs($0) < 1_000_000 }
     }
 
-    init(frame: CGRect, focus: Point2D, hud: Bool = false, dem: Bool = false) {
-        history = dem ? true : nil
+    init(frame: CGRect, focus: Point2D, hud: Bool = false) {
         compact = hud ? true : nil
         topLeft = CGPoint(x: frame.minX, y: frame.maxY)
         cube = CGPoint(x: frame.minX + CGFloat(focus.x), y: frame.maxY - CGFloat(focus.y))
     }
 
     var arguments: [String] {
-        [Self.flag] + [topLeft.x, topLeft.y, cube.x, cube.y].map { String(Double($0)) } + (isHUD ? [Self.hudFlag] : []) + (isHistory ? [Self.historyFlag] : [])
+        [Self.flag] + [topLeft.x, topLeft.y, cube.x, cube.y].map { String(Double($0)) } + (isHUD ? [Self.hudFlag] : [])
     }
 
     init?(arguments: [String]) {
         guard let index = arguments.firstIndex(of: Self.flag) else { return nil }
         let p = arguments.dropFirst(index + 1).prefix(4).compactMap { Double($0) }
         guard p.count == 4, p.allSatisfy({ $0.isFinite && abs($0) < 1_000_000 }) else { return nil }
-        history = arguments.dropFirst(index + 5).contains(Self.historyFlag) ? true : nil
         compact = arguments.dropFirst(index + 5).first == Self.hudFlag ? true : nil
         topLeft = CGPoint(x: p[0], y: p[1])
         cube = CGPoint(x: p[2], y: p[3])
@@ -116,9 +111,7 @@ struct UpdateNotice: Equatable, Sendable {
     var motion: UpdateMotion? = nil
     /// Changes once when the GPU finishes assembly, invalidating queued input.
     var assembling = false
-    var lastTransfer: Int?
     var receivedBytes: Int64?
-    var inspection: UpdateInstaller.Check?
     var waitedSeconds: Int? = nil
 
     var detail: String {
@@ -153,8 +146,8 @@ final class SoftwareUpdate {
             try await UpdateRelease.latest(current: CydeckVersion.current)
         }
         var prepare: @MainActor (UpdateRelease, @escaping UpdateInstaller.Progress,
-                                 @escaping UpdateInstaller.Inspection, @escaping UpdateInstaller.Received) async throws -> UpdateInstaller.Prepared = {
-            try await UpdateInstaller.prepare($0, installed: Bundle.main.bundleURL, inspect: $2, received: $3, report: $1)
+                                 @escaping UpdateInstaller.Received) async throws -> UpdateInstaller.Prepared = {
+            try await UpdateInstaller.prepare($0, installed: Bundle.main.bundleURL, received: $2, report: $1)
         }
         var revalidate: @MainActor (UpdateInstaller.Prepared) async throws -> Void = {
             try await UpdateInstaller.revalidate($0, installed: Bundle.main.bundleURL)
@@ -198,8 +191,8 @@ final class SoftwareUpdate {
          now: @escaping () -> Double = GPUMotionClock.now,
          display: @escaping @MainActor () -> DisplayOptions = { .current }) {
         var live = Operations()
-        live.prepare = { release, report, inspect, received in
-            try await UpdateInstaller.prepare(release, installed: Bundle.main.bundleURL, storage: storage, inspect: inspect, received: received, report: report)
+        live.prepare = { release, report, received in
+            try await UpdateInstaller.prepare(release, installed: Bundle.main.bundleURL, storage: storage, received: received, report: report)
         }
         self.operations = operations ?? live
         self.storage = storage
@@ -234,7 +227,7 @@ final class SoftwareUpdate {
     }
 
     var updateOwnsInput: Bool {
-        panel?.softwareUpdate?.ownsInput == true && panel?.window?.isVisible == true
+        panel?.updateOwnsInput == true && panel?.window?.isVisible == true
     }
 
     var replacing: Bool { notice?.phase == .installing || notice?.phase == .restarting }
@@ -353,16 +346,6 @@ final class SoftwareUpdate {
             return false
         }
         guard await waitForFrame(after: 0) else { return }
-        if handoff?.isHistory == true {
-            // First present a transparent, fully laid-out receiving instrument.
-            // The original window remains locked underneath until a live frame is on screen.
-            let release = now()
-            show(.complete, transit: .arriving(origin: focus, release: release))
-            guard await waitForFrame(after: release) else { return }
-            Self.acknowledge(token)
-            await finishArrival(focus: focus, release: release)
-            return
-        }
         let release = now() + 1.55
         let wallRelease = Date.timeIntervalSinceReferenceDate + 1.55
         show(.complete, transit: .arriving(origin: focus, release: release))
@@ -373,16 +356,11 @@ final class SoftwareUpdate {
         await finishArrival(focus: focus, release: release)
     }
 
-    private var arrivalDuration: Double {
-        guard handoff?.isHistory == true else { return ParticleAttraction.burstDuration }
-        return display().reduceMotion ? 0 : HistoryDrive.returnDuration
-    }
-
     private func finishArrival(focus: Point2D, release: Double) async {
-        let remaining = max(0, release + arrivalDuration - now())
+        let remaining = max(0, release + ParticleAttraction.burstDuration - now())
         do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
         if !stopping, notice?.transit == .arriving(origin: focus, release: release) {
-            let deadline = release + arrivalDuration + 12
+            let deadline = release + ParticleAttraction.burstDuration + 12
             show(deadline > now() ? .complete : nil, deadline: deadline)
         }
     }
@@ -422,7 +400,7 @@ final class SoftwareUpdate {
         }
         if saved.phase == .complete, let burst = saved.burstAt {
             let release = min(time + 1.55, burst)
-            let end = release + (saved.geometry?.isHistory == true ? HistoryDrive.returnDuration : ParticleAttraction.burstDuration)
+            let end = release + ParticleAttraction.burstDuration
             if end > time, let geometry = saved.geometry, let focus = restoreWindow(geometry) {
                 handoff = geometry
                 show(.complete, transit: .arriving(origin: focus, release: release))
@@ -606,8 +584,6 @@ final class SoftwareUpdate {
         let id = attemptID
         let candidate = try await operations.prepare(latest, { [weak self] phase in
             await self?.progress(phase, attempt: id)
-        }, { [weak self] check in
-            await self?.inspecting(check, attempt: id)
         }, { [weak self] offset in
             guard latest.bytes > 0, (0...latest.bytes).contains(offset) else { return }
             await self?.progress(.downloading(Int(offset*100/latest.bytes)), attempt: id, offset: offset)
@@ -639,7 +615,6 @@ final class SoftwareUpdate {
                       deadline: Double? = nil, diagnostic: String? = nil, saveReceipt: Bool = true, offset: Int64? = nil) {
         defer { updateSound?.setNotice(panel?.altUpdate) }
         let previous = notice?.phase
-        let transferred = notice?.transferPercent
         let previousOffset = notice?.release == offer ? notice?.receivedBytes : nil
         expiration = nil
         expiry?.cancel()
@@ -662,7 +637,7 @@ final class SoftwareUpdate {
             UpdateNotice(phase: $0, release: offer, attemptID: attemptID,
                          verifiedAt: $0 == .ready || transit != nil ? verifiedAt : nil, transit: transit,
                          diagnostic: diagnostic, signalAt: signalAt,
-                         motion: motion, assembling: delay > 0, lastTransfer: $0 == .offline ? transferred : nil,
+                         motion: motion, assembling: delay > 0,
                          receivedBytes: $0 == .offline ? previousOffset : offset)
         }
         panel?.softwareUpdate = notice
@@ -717,12 +692,7 @@ final class SoftwareUpdate {
         preparation?.cancel() // A background metadata refresh may still be in flight.
         self.prepared = nil
         handoff = nil
-        if !usesAltUpdates, let panel, let window = panel.window, window.isVisible {
-            let size = Size2D(width: Float(window.frame.width), height: Float(window.frame.height))
-            let pose = HistoryPlacement(presented, compact: panel.deck.isCompact, size: size,
-                                        board: panel.deck.hud?.presentation.historyBoard)
-            handoff = UpdateHandoff(frame: window.frame, focus: pose.center, hud: panel.deck.isCompact, dem: true)
-        } else if let panel, panel.deck.isCompact, let hud = panel.deck.hud,
+        if usesAltUpdates, let panel, panel.deck.isCompact, let hud = panel.deck.hud,
            let window = panel.window, window.isVisible {
             handoff = UpdateHandoff(frame: window.frame, focus: hud.updatePose.focus, hud: true)
         } else if usesAltUpdates, presented.holdsScreen(effectiveDisplay), let panel, panel.isExposed, let frame = panel.window?.frame,
@@ -741,7 +711,7 @@ final class SoftwareUpdate {
         approval = click
         let commit = min(click.time, now())
         let options = effectiveDisplay
-        let animate = handoff?.isHistory == true || (usesAltUpdates && handoff != nil && options.gutterEffects && !options.still)
+        let animate = usesAltUpdates && handoff != nil && options.gutterEffects && !options.still
         show(.installing, transit: animate ? .departing(commit: commit, release: nil) : nil)
         return Task {
             do {
@@ -757,13 +727,6 @@ final class SoftwareUpdate {
                 show(.failed(.install))
             }
         }
-    }
-
-    private func inspecting(_ check: UpdateInstaller.Check, attempt: UUID?) {
-        guard !usesAltUpdates, !stopping, !Task.isCancelled, attempt == attemptID,
-              notice?.phase == .verifying else { return }
-        notice?.inspection = check
-        panel?.softwareUpdate = notice
     }
 
     private func progress(_ phase: UpdatePhase, attempt: UUID?, offset: Int64? = nil) {
@@ -808,7 +771,6 @@ final class SoftwareUpdate {
     }
 
     private func relaunch(at installed: URL) async -> Bool {
-        if handoff?.isHistory == true { panel?.beforeReplacement?() }
         show(.restarting, transit: notice?.transit)
         return await Self.launchReplacement(at: installed, reopenPanel: handoff.map { !$0.isHUD } ?? (panel?.isExposed == true),
                                             handoff: handoff) { [weak self] release in

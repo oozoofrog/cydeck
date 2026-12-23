@@ -251,8 +251,8 @@ extension SwiftalMainPanelView {
                             checked: options.metrics.contains(metric)) { actions.setMenuBarOptions(options.toggling(metric)) }
                 }
             }
-            if state.isHistoryScreen { settingsHeading("settings.hud") }
-            overlaySettings
+            // DEM has no HUD. The saved HUD options wait for CYDECK.
+            if state.data.screen.panelAppearance.allowsHUD { overlaySettings }
             if state.isHistoryScreen { settingsHeading("settings.behavior") }
             HStack(spacing: 4) {
                 control("cydeck.crtEffect", L10n.text("settings.crt"), (width - 4) / 2, checked: screen.crtEffectEnabled) {
@@ -303,29 +303,26 @@ extension SwiftalMainPanelView {
         let half = (width - 4) / 2
         // The compact HUD is always draggable (drag ≥ 4 pt moves, a click expands): no Move/Lock mode.
         return VStack(spacing: 6) {
-            control("cydeck.overlayHUD", L10n.text(state.isHistoryScreen ? "settings.deviceHUD" : "settings.hud"), width, checked: overlay.isEnabled) {
+            control("cydeck.overlayHUD", L10n.text("settings.hud"), width, checked: overlay.isEnabled) {
                 var next = overlay
                 next.isEnabled.toggle()
                 actions.setOverlayOptions(next)
             }
             if overlay.isEnabled {
-                if !state.isHistoryScreen {
-                    HStack(spacing: 4) {
-                        for style in OverlayStyle.allCases {
-                            // Minimal uses the existing strip layout and its persisted raw value.
-                            let title = style == .strip ? L10n.text("style.minimal") : style.label
-                            control("cydeck.overlayStyle." + style.rawValue, title, half,
-                                    label: L10n.text("settings.style") + ", " + title,
-                                    checked: style == overlay.style, choice: true) {
-                                var next = overlay
-                                next.style = style
-                                actions.setOverlayOptions(next)
-                            }
+                HStack(spacing: 4) {
+                    for style in OverlayStyle.allCases {
+                        // Minimal uses the existing strip layout and its persisted raw value.
+                        let title = style == .strip ? L10n.text("style.minimal") : style.label
+                        control("cydeck.overlayStyle." + style.rawValue, title, half,
+                                label: L10n.text("settings.style") + ", " + title,
+                                checked: style == overlay.style, choice: true) {
+                            var next = overlay
+                            next.style = style
+                            actions.setOverlayOptions(next)
                         }
                     }
                 }
                 surfaceLockRow(overlay)
-                if state.isHistoryScreen { settingsCaption("settings.corner") }
                 // Four columns only when every corner label fits a quarter of this panel at full size
                 // (short CJK labels); longer European labels take two columns.
                 let corners = OverlayCorner.allCases
@@ -352,7 +349,7 @@ extension SwiftalMainPanelView {
     private func settingsCaption(_ key: String, help: String? = nil) -> some SwiftalView {
         let title = L10n.text(key)
         if state.isHistoryScreen {
-            return AnySwiftalView(HistoryReadout(key, width, 22, mechanical: false) { f, out in
+            return AnySwiftalView(HistoryReadout(width, 22) { f, out in
                 out.sheetText(title, f, HistoryFoundry.labelFont(11, weight: .bold), HistorySheet.ink)
             }.accessibility(identifier: key, label: title, help: help, role: .header))
         }
@@ -405,7 +402,7 @@ extension SwiftalMainPanelView {
 
     /// Engraved, not mechanical: the digits of a version are a name, not a reading.
     func statusReadout(_ title: String) -> some SwiftalView {
-        HistoryReadout("settings.status", state.contentWidth - 180, 18, mechanical: false) { f, out in
+        HistoryReadout(state.contentWidth - 180, 18) { f, out in
             out.sheetText(title, f, HistoryFoundry.labelFont(11), HistorySheet.ink)
         }
     }

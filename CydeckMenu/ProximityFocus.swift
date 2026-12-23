@@ -191,7 +191,7 @@ final class ProximityFocusController {
         }), let current = host.spatialTransform(forLayer: board.id) {
             let rest = board.declared
             let id = board.id
-            if options.reduceMotion || (pointer == nil && !animatedExit) {
+            if options.still || (pointer == nil && !animatedExit) {
                 if current != rest || wasTracking { host.setSpatialTransform(rest, forLayer: id) }
             } else if let pointer {
                 // Measure from the fixed frame so the moving board never chases its own origin.

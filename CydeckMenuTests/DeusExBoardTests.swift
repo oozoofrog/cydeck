@@ -1,0 +1,368 @@
+import AppKit
+import Combine
+import Swiftal
+import Testing
+
+@testable import CydeckCore
+@testable import CydeckMenu
+
+private final class ExposedDeckPanel: CydeckDeckPanel {
+    override var occlusionState: NSWindow.OcclusionState { .visible }
+}
+
+/// DEM shows `B1`, `B2` and the `CFG` sheet. It has no HUD, no strata and no update art.
+@MainActor
+struct DeusExBoardTests {
+    /// `B1`, then the six `B2` tiles. The board has no other element.
+    nonisolated static let identifiers = ["history.b1"] + MetricID.allCases.map { "history.b2." + $0.rawValue }
+    nonisolated static let meshes = ["history.b1", "history.b2"]
+
+    private func eventually(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(condition(), sourceLocation: sourceLocation)
+    }
+
+    private func key(_ characters: String, keyCode: UInt16 = 0, _ flags: NSEvent.ModifierFlags = .command) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
+                                      context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                                      isARepeat: false, keyCode: keyCode))
+    }
+
+    private func state(width: CGFloat, language: L10n.Language, settings: Bool = false, zones: Bool = false,
+                       options: DisplayOptions = .init(), formFactor: MacFormFactor = .macBookPro) throws -> SwiftalPanelState {
+        var screen = try PanelFixtures.screen(formFactor: formFactor)
+        screen.panelAppearance = .dem
+        screen.overlayOptions.isEnabled = true
+        screen.debugZoneLabelsEnabled = zones
+        return SwiftalPanelState(data: PanelData(screen), theme: Theme(options: options),
+                                 size: CGSize(width: width, height: settings ? S.panelHeight : HistoryBoard.panelHeight),
+                                 showSettingsSheet: settings, pinnedPhase: 0, language: language)
+    }
+
+    private func scene(_ state: SwiftalPanelState) -> RenderScene {
+        SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(state.data.screen)),
+                      viewport: .init(width: Float(state.size.width), height: Float(state.size.height)),
+                      scale: 2, clearColor: .clear).buildSceneSync()
+    }
+
+    private func identifiers(_ scene: RenderScene) -> [String] { scene.accessibilityNodes.compactMap(\.identifier) }
+
+    private func expectUntruncated(_ scene: RenderScene, width: CGFloat) {
+        for run in scene.textRuns {
+            #expect(!run.text.hasSuffix("…"), "\(run.text)")
+            let measured = CoreTextMeasurer.shared.measure(run.text, font: run.font).width
+            #expect(measured <= run.frame.width + 0.5, "\(run.text) \(measured) in \(run.frame.width)")
+        }
+    }
+
+    // MARK: - What DEM draws
+
+    @Test(arguments: [320, 360, 380], [L10n.Language.ko, .en])
+    func panelHoldsOnlyB1AndB2(width: CGFloat, language: L10n.Language) throws {
+        let state = try state(width: width, language: language)
+        let scene = scene(state)
+        #expect(identifiers(scene) == Self.identifiers)
+        #expect(scene.meshes3D.map(\.id) == Self.meshes)
+        #expect(scene.hitRegions.isEmpty && scene.scrollRegions.isEmpty)
+        #expect(!scene.primitives.isEmpty && scene.textRuns.contains { $0.text.contains("RPM") })
+        expectUntruncated(scene, width: width)
+    }
+
+    @Test(arguments: [320, 380], [L10n.Language.ko, .en])
+    func settingsUseTheActiveTheme(width: CGFloat, language: L10n.Language) throws {
+        for theme in PanelAppearance.allCases {
+            var state = try state(width: width, language: language, settings: true)
+            var screen = state.data.screen
+            screen.panelAppearance = theme
+            state.data = PanelData(screen)
+            let scene = scene(state)
+            let ids = Set(identifiers(scene))
+            #expect(ids.isSuperset(of: ["panel.settings", "cydeck.theme.dem", "cydeck.theme.cydeck",
+                                        "cydeck.launchAtLogin", "cydeck.soundEffects", "cydeck.crtEffect"]))
+            let choices = scene.accessibilityNodes.filter { $0.identifier?.hasPrefix("cydeck.theme.") == true }
+            #expect(choices.filter(\.isSelected).compactMap(\.identifier) == ["cydeck.theme." + theme.rawValue])
+            #expect(ids.contains("panel.header") == (theme == .cydeck))
+            #expect(ids.contains("history.settings") == (theme == .dem))
+            #expect(ids.contains("cydeck.overlayHUD") == (theme == .cydeck))
+            #expect(scene.scrollRegions.map(\.id) == [PanelStratum.settingsScrollRegion])
+            guard theme == .dem else { continue }
+            #expect(!ids.contains { $0.hasPrefix("cydeck.overlay") || $0.hasPrefix("cydeck.surfaceLock") })
+            #expect(scene.scrollOverflow == 0)
+            for run in scene.textRuns {
+                #expect(run.frame.x >= -0.5 && run.frame.maxX <= Float(width) + 0.5, "\(run.text)")
+            }
+            expectUntruncated(scene, width: width)
+        }
+    }
+
+    @Test(arguments: PanelAppearance.allCases)
+    func fansAdvanceCounterclockwise(_ appearance: PanelAppearance) throws {
+        var screen = try PanelFixtures.screen(formFactor: .macBookPro)
+        screen.panelAppearance = appearance
+        screen.overlayOptions.style = .xray
+        let fan = try #require(screen.sample?.sensors?.fans.first)
+        screen.sample?.sensors?.fans = [fan, fan]
+        var panel = SwiftalPanelState(data: PanelData(screen), size: .init(width: 380, height: 760))
+        var bank = FanRotorBank()
+        bank.update(fanCount: 2, readings: panel.readings, allowMotion: true, at: 0)
+        panel.fanRotors = bank.rotors
+        var scenes = [SwiftalEngine(root: SwiftalMainPanelView(state: panel, streams: .init(screen)),
+                                    viewport: .init(width: 380, height: 760)).buildSceneSync()]
+        if appearance.allowsHUD {
+            let presentation = OverlayPresentation(screen: screen, agentActiveRecently: false, options: .init())
+            let hud = SwiftalOverlayState(presentation: presentation, theme: Theme(), fanRotors: bank.rotors)
+            scenes.append(SwiftalEngine(root: SwiftalOverlayHUDView(state: hud), viewport: hud.viewport).buildSceneSync())
+        }
+        for scene in scenes {
+            let blades = scene.primitives.filter { !$0.isFlowPoint && !$0.isSpinningPoint }
+                .map(\.motion).filter(\.isAnimated)
+            #expect(Set(blades.map(\.pivot)).count == 2)
+            #expect(blades.allSatisfy { $0.rate < 0 })
+        }
+        bank.update(fanCount: 2, readings: panel.readings, allowMotion: false, at: 0.25)
+        #expect(!bank.isSpinning)
+    }
+
+    @Test(arguments: [320, 360, 380], [L10n.Language.ko, .en])
+    func debugZoneLabelsNameTheBoardAndTheSettingsSheet(width: CGFloat, language: L10n.Language) throws {
+        for settings in [false, true] {
+            let off = scene(try state(width: width, language: language, settings: settings))
+            let onState = try state(width: width, language: language, settings: settings, zones: true)
+            let on = scene(onState)
+            let zones = HistoryZoneDebugOverlay.zones(for: onState)
+            #expect(zones.count == 2)
+            var badges: [Rect2D] = []
+            for zone in zones {
+                #expect(!off.textRuns.contains { $0.text == zone.title })
+                let run = try #require(on.textRuns.first { $0.text == zone.title }, "missing \(zone.title)")
+                #expect(run.frame.x >= 0 && run.frame.y >= 0 && run.frame.maxX <= Float(width)
+                    && run.frame.maxY <= Float(onState.size.height), "\(zone.title) \(run.frame)")
+                if !settings {
+                    // The solids cover flat text, so a title over a tile or rotor would vanish.
+                    let board = HistoryBoard(onState.data.screen.sample)
+                    let origin = Point2D(x: (Float(width) - HistoryBoard.size.width) / 2,
+                                         y: (Float(HistoryBoard.panelHeight) - HistoryBoard.size.height) / 2)
+                    for part in board.rotors + board.clusters + Array(board.packages.values) {
+                        var solid = Rect2D(part)
+                        solid.x += origin.x
+                        solid.y += origin.y
+                        let covered = run.frame.intersected(with: solid)
+                        #expect(covered.width <= 0 || covered.height <= 0, "\(zone.title)")
+                    }
+                }
+                for other in badges {
+                    let overlap = run.frame.intersected(with: other)
+                    #expect(overlap.width <= 0 || overlap.height <= 0, "\(zone.title)")
+                }
+                badges.append(run.frame)
+            }
+            #expect(on.accessibilityNodes.count == off.accessibilityNodes.count)
+            // In the sheet the checked ⌘D row lights its own bead.
+            guard !settings else { continue }
+            #expect(on.primitives.filter(\.motion.isAnimated).count == off.primitives.filter(\.motion.isAnimated).count)
+        }
+    }
+
+    @Test(arguments: [1, 5, 10])
+    func narrowBanksKeepEachFansOwnReading(_ count: Int) throws {
+        var state = try state(width: 320, language: .en)
+        var screen = state.data.screen
+        let fan = try #require(screen.sample?.sensors?.fans.first)
+        screen.sample?.sensors?.fans = (0..<count).map { i in
+            var entry = fan
+            entry.rpm = i == 0 ? 0 : 10000 + Double(i)
+            return entry
+        }
+        state.data = PanelData(screen)
+        let runs = scene(state).textRuns
+        for i in 0..<count { #expect(runs.filter { $0.text == String(i == 0 ? 0 : 10000 + i) }.count == 1) }
+        let dials = runs.filter { $0.text == "RPM" || Int($0.text).map { $0 == 0 || $0 > 10000 } == true }
+        #expect(dials.count == count * 2)
+        for (index, run) in dials.enumerated() {
+            #expect(CoreTextMeasurer.shared.measure(run.text, font: run.font).width <= run.frame.width + 0.1)
+            for other in dials.prefix(index) {
+                let common = run.frame.intersected(with: other.frame)
+                #expect(common.width <= 0.01 || common.height <= 0.01, "\(run.text) \(other.text)")
+            }
+        }
+    }
+
+    // MARK: - The live panel
+
+    @Test func shortcutsReachOnlySettingsAndZoneLabels() throws {
+        let fixture = try ThemeHostFixture(.dem)
+        defer { fixture.tearDown() }
+        let model = fixture.model
+        let panel = PanelHost(id: "dem-keys", model: model, theme: Theme(options: .init(reduceMotion: true)), confirm: { _, _ in })
+        panel.open(on: nil)
+        defer { panel.close() }
+        panel.crt.snapOpen()
+        panel.attachExposedContent()
+        #expect(!model.debugZoneLabelsEnabled)
+        #expect(panel.handleShortcut(try key("d")) && model.debugZoneLabelsEnabled)
+        #expect(panel.handleShortcut(try key("d")) && !model.debugZoneLabelsEnabled)
+        for character in ["1", "2", "3", "["] { #expect(!panel.handleShortcut(try key(character))) }
+        #expect(!panel.handleShortcut(try key("\t", keyCode: 48, .control)))
+        #expect(panel.handleShortcut(try key(",")) && panel.isSettingsSheetOpen)
+        panel.handleEscape()
+        #expect(!panel.isSettingsSheetOpen && panel.isExposed)
+    }
+
+    @Test func lowPowerHoldsTheBoardStillWhileItsReadingsKeepUpdating() async throws {
+        let fixture = try ThemeHostFixture(.dem)
+        defer { fixture.tearDown() }
+        var screen = try PanelFixtures.screen(formFactor: .macBookPro)
+        screen.panelAppearance = .dem
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(screen)
+        let panel = PanelHost(id: "dem-low", model: fixture.model, theme: Theme(), confirm: { _, _ in })
+        panel.open(on: nil)
+        defer { panel.close() }
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        panel.lowPower = true
+        let host = try #require(panel.swiftalHostView)
+        await host.engine.waitUntilIdle()
+        let still = try #require(host.engine.latestScene)
+        #expect(identifiers(still) == Self.identifiers)
+        #expect(!still.spatialLayers.contains { $0.id.hasPrefix(HistoryNeedleDrive.prefix) })
+        #expect(!still.primitives.contains { $0.motion.isAnimated })
+        #expect(host.frameRatePolicy == .onDemand)
+
+        let fan = try #require(screen.sample?.sensors?.fans.first)
+        screen.sample?.sensors?.fans = [fan].map { var next = $0; next.rpm = 3210; return next }
+        source.send(screen)
+        try await eventually { host.engine.latestScene?.textRuns.contains { $0.text.contains("3210") || $0.text.contains("3,210") } == true }
+        #expect(host.engine.latestScene?.primitives.contains { $0.motion.isAnimated } == false)
+
+        panel.toggleSettings()
+        await host.engine.waitUntilIdle()
+        #expect(identifiers(try #require(host.engine.latestScene)).contains("cydeck.theme.cydeck"))
+    }
+
+    // MARK: - The window
+
+    @Test func demNeverShowsTheHUDAndKeepsItsSavedOptions() async throws {
+        let fixture = try ThemeHostFixture(.dem, hud: true)
+        defer { fixture.tearDown() }
+        let model = fixture.model
+        try await eventually { model.screen.sample != nil }
+        let saved = model.overlayOptions
+        #expect(saved.isEnabled)
+        let window = ExposedDeckPanel()
+        let deck = DeckHost(model: model, theme: Theme(options: .init(reduceMotion: true)), window: window)
+        defer { deck.hide(); window.orderOut(nil) }
+        deck.restore()
+        #expect(deck.mode == .hidden && deck.hostingView == nil)
+
+        deck.toggle(statusItemFrame: CGRect(x: 400, y: 800, width: 24, height: 24), screen: NSScreen.main)
+        #expect(deck.mode == .expanded && deck.origin == .menuBar)
+        #expect(window.frame.height == HistoryBoard.panelHeight)
+        deck.dismiss()
+        #expect(deck.mode == .hidden)
+        #expect(model.overlayOptions == saved)
+
+        // CYDECK brings the saved HUD back, and DEM takes it away again.
+        model.setPanelAppearance(.cydeck)
+        try await eventually { deck.mode == .compact }
+        #expect(model.overlayOptions == saved)
+        model.setPanelAppearance(.dem)
+        try await eventually { deck.mode == .hidden }
+        #expect(model.overlayOptions == saved)
+    }
+
+    @Test func settingsGrowTheWindowFromItsTopLeftCorner() async throws {
+        let fixture = try ThemeHostFixture(.dem)
+        defer { fixture.tearDown() }
+        try await eventually { fixture.model.screen.sample != nil }
+        let screen = try #require(NSScreen.main)
+        let window = ExposedDeckPanel()
+        let deck = DeckHost(model: fixture.model, theme: Theme(options: .init(reduceMotion: true)), window: window)
+        defer { deck.hide(); window.orderOut(nil) }
+        let top = screen.visibleFrame.maxY
+        deck.open(statusItemFrame: CGRect(x: screen.visibleFrame.midX, y: top, width: 24, height: 24), screen: screen)
+        try #require(deck.mode == .expanded)
+        let board = window.frame
+        #expect(board.size == CGSize(width: S.panelWidth, height: HistoryBoard.panelHeight))
+
+        deck.panel.toggleSettings()
+        let sheet = window.frame
+        #expect(sheet.size == S.fit(CGSize(width: S.panelWidth, height: S.panelHeight), on: screen))
+        #expect(sheet.minX == board.minX && abs(sheet.maxY - board.maxY) < 0.5)
+        deck.panel.toggleSettings()
+        #expect(window.frame == board)
+    }
+
+    // MARK: - Updates
+
+    @Test func updatesStayOutOfThePanelAndReachTheStatusMenu() async throws {
+        let fixture = try ThemeHostFixture(.dem)
+        defer { fixture.tearDown() }
+        let panel = PanelHost(id: "dem-update", model: fixture.model, theme: Theme(), confirm: { _, _ in })
+        panel.open(on: nil)
+        defer { panel.softwareUpdate = nil; panel.close() }
+        panel.attachExposedContent()
+        let host = try #require(panel.swiftalHostView)
+        let action = #selector(NSApplication.terminate(_:))
+        for phase: UpdatePhase in [.checking, .downloading(45), .verifying, .ready, .offline, .complete] {
+            let notice = UpdateNotice(phase: phase, release: nil, attemptID: UUID())
+            panel.softwareUpdate = notice
+            await host.engine.waitUntilIdle()
+            let scene = host.engine.buildSceneSync()
+            #expect(identifiers(scene) == Self.identifiers && scene.meshes3D.map(\.id) == Self.meshes, "\(phase)")
+            #expect(!panel.updateOwnsInput)
+
+            let item = AppDelegate.updateItem(notice, target: nil, action: action)
+            #expect(item.isEnabled == notice.canInstall && (item.action != nil) == notice.canInstall)
+            #expect(item.representedObject as? UpdateNotice == notice)
+            #expect(item.title.contains(notice.canInstall ? L10n.text("update.installAction") : phase.title))
+        }
+    }
+
+    @Test func switchingThemesKeepsTheOfferAndMovesOnlyWhereItIsInstalled() async throws {
+        let fixture = try ThemeHostFixture(.cydeck, hud: true)
+        defer { fixture.tearDown() }
+        let model = fixture.model
+        try await eventually { model.screen.sample != nil }
+        let window = ExposedDeckPanel()
+        let deck = DeckHost(model: model, theme: Theme(), window: window)
+        defer { deck.panel.softwareUpdate = nil; deck.hide(); window.orderOut(nil) }
+        deck.restore()
+        try #require(deck.mode == .compact)
+        let ready = UpdateNotice(phase: .ready, release: nil, attemptID: UUID())
+        deck.panel.softwareUpdate = ready
+        #expect(window.updateOwnsInput)
+
+        model.setPanelAppearance(.dem)
+        try await eventually { deck.mode == .hidden }
+        #expect(deck.panel.softwareUpdate == ready && !window.updateOwnsInput)
+        // The update no longer blocks the board or its way back to CYDECK.
+        deck.open(statusItemFrame: nil, screen: NSScreen.main)
+        #expect(deck.mode == .expanded)
+        let board = try #require(deck.hostingView)
+        #expect(identifiers(board.engine.buildSceneSync()) == Self.identifiers)
+
+        model.setPanelAppearance(.cydeck)
+        try await eventually { window.updateOwnsInput }
+        await board.engine.waitUntilIdle()
+        #expect(deck.panel.softwareUpdate == ready)
+        #expect(try #require(deck.hostingView).engine.buildSceneSync()
+            .accessibilityNodes.filter { $0.identifier == "update.install" }.count == 1)
+    }
+
+    /// Cydeck 1.17 and earlier may still launch this version with the removed board handoff.
+    @Test func handoffsFromOlderVersionsOpenWithoutUpdateArt() throws {
+        let request = UpdateHandoff(frame: CGRect(x: 20, y: 30, width: 380, height: 760), focus: Point2D(x: 190, y: 210))
+        #expect(UpdateHandoff(arguments: request.arguments + ["--cydeck-history-exchange"]) == request)
+        var json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
+        json["history"] = true
+        #expect(try JSONDecoder().decode(UpdateHandoff.self, from: JSONSerialization.data(withJSONObject: json)) == request)
+
+        let fixture = try ThemeHostFixture(.dem, hud: true)
+        defer { fixture.tearDown() }
+        let window = ExposedDeckPanel()
+        let deck = DeckHost(model: fixture.model, theme: Theme(), window: window)
+        defer { deck.hide(); window.orderOut(nil) }
+        #expect(deck.restoreUpdate(request) == nil)
+        #expect(deck.mode == .hidden && deck.panel.softwareUpdate == nil)
+    }
+}

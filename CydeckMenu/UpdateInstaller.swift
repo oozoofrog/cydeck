@@ -33,18 +33,8 @@ enum UpdateInstaller {
         guard task.terminationStatus == 0 else { throw UpdateFailure.install }
     }
 
-    // The display observes work in progress. Only prepare() returning a staged
-    // candidate can authorize an install action.
-    enum Check: String, Sendable, CaseIterable {
-        case digest, signature, bundle, gatekeeper
-    }
-    typealias Inspection = @Sendable (Check) async -> Void
-
-    static func stage(_ release: UpdateRelease, disk: URL, in folder: URL,
-                      inspect: Inspection = { _ in }) async throws -> URL {
-        await inspect(.digest)
+    static func stage(_ release: UpdateRelease, disk: URL, in folder: URL) async throws -> URL {
         try release.verifyDigest(disk)
-        await inspect(.signature)
         try verifySignature(disk, identifier: "Cydeck-\(release.version)-universal")
         try Task.checkCancellation()
         let mount = folder.appendingPathComponent("volume")
@@ -58,13 +48,11 @@ enum UpdateInstaller {
         else { throw UpdateFailure.invalid }
         try FileManager.default.copyItem(at: source, to: candidate)
         try Task.checkCancellation()
-        try await verifyCandidate(candidate, for: release, inspect: inspect)
+        try await verifyCandidate(candidate, for: release)
         return candidate
     }
 
-    private static func verifyCandidate(_ candidate: URL, for release: UpdateRelease,
-                                        inspect: Inspection = { _ in }) async throws {
-        await inspect(.bundle)
+    private static func verifyCandidate(_ candidate: URL, for release: UpdateRelease) async throws {
         guard try candidate.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true
         else { throw UpdateFailure.invalid }
         try verifySignature(candidate, identifier: bundleID)
@@ -76,7 +64,6 @@ enum UpdateInstaller {
               let executable = plist["CFBundleExecutable"] as? String,
               executable == "Cydeck" || executable == "CydeckMenu",
               plist["CFBundleShortVersionString"] as? String == release.version else { throw UpdateFailure.invalid }
-        await inspect(.gatekeeper)
         guard (try? run("/usr/sbin/spctl", ["--assess", "--type", "execute", candidate.path])) != nil
         else { throw UpdateFailure.invalid }
     }
@@ -129,7 +116,7 @@ enum UpdateInstaller {
 
     /// Leave the verified bundle in staging. No installed files change here.
     static func prepare(_ release: UpdateRelease, installed: URL, storage: UpdateStorage? = nil,
-                        inspect: @escaping Inspection = { _ in }, received: Received? = nil, report: @escaping Progress) async throws -> Prepared {
+                        received: Received? = nil, report: @escaping Progress) async throws -> Prepared {
         let fm = FileManager.default
         guard release.isValid else { throw UpdateFailure.invalid }
         let folder = try storage?.workspace(for: release) ??
@@ -168,7 +155,7 @@ enum UpdateInstaller {
         // Publish only the finished, verified candidate with one same-volume rename.
         try UpdateStorage.directory(scratch)
         defer { try? clearVerification(scratch) }
-        let verified = try await stage(release, disk: disk, in: scratch, inspect: inspect)
+        let verified = try await stage(release, disk: disk, in: scratch)
         try verifyUpgrade(release, installed: installed)
         try Task.checkCancellation()
         try fm.moveItem(at: verified, to: folder.appendingPathComponent("Cydeck.app"))

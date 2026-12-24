@@ -54,8 +54,9 @@ private func inertLease() -> ActivityLease {
         await valve.wait()
         return sample
     }, processes: { _ in .init() })
+    // The 2 s timer would add a pass of its own when the machine is slow.
     let model = AppModel(directory: directory, registration: fixtureRegistration(directory), lanes: lanes,
-                         activityLease: inertLease())
+                         activityLease: inertLease(), ticks: false)
 
     // `init` started the first pass, which is now blocked as if the CPU were pinned.
     try await waitUntil(seconds: 5) { await calls.value == 1 }

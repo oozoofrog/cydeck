@@ -267,6 +267,7 @@ final class AppModel {
     var exposureChanged: ((Bool) -> Void)?
     /// Called when the presence poll sees a change in the live Sessions.
     var sessionsChanged: (() -> Void)?
+    private let ticks: Bool
     private var timer: Timer?
     private var overlayVisible = false
     private var pointID: UInt64 = 0
@@ -320,6 +321,7 @@ final class AppModel {
     }
 
     private func scheduleTimer() {
+        guard ticks else { return }
         timer?.invalidate()
         let interval = overlayVisible ? Self.overlayRefreshInterval : Self.refreshInterval
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
@@ -333,8 +335,9 @@ final class AppModel {
     init(directory: URL = CydeckPaths.home, registration: RegistrationOperations? = nil,
          processGate: ProcessGeneration = ProcessGeneration(), termination: OrphanTermination.System? = nil,
          launchAtLogin: LaunchAtLoginOperations = .live, defaults: UserDefaults = .standard,
-         lanes: SamplingLanes? = nil, activityLease: ActivityLease = .live) {
+         lanes: SamplingLanes? = nil, activityLease: ActivityLease = .live, ticks: Bool = true) {
         self.defaults = defaults
+        self.ticks = ticks
         self.activityLease = activityLease
         self.lanes = lanes ?? .live(gate: processGate)
         screen.menuBarOptions = .load(from: defaults)

@@ -208,11 +208,13 @@ Restart your client if needed and ask which process is using the most CPU. See t
 | `get_environment` | `includeToolchain` | Describe the machine → macOS version, chip, RAM, cores, Xcode and Swift versions |
 | `get_process_tree` | `sort` (`cpu`, `mem`, `disk`), `limit`, `format` | Rank agent subtrees, shared hosts and unattributed processes by CPU, footprint or disk I/O → ranked tree. Terminal equivalent: `cydeck tree --sort mem` |
 | `get_simulator_usage` | none | Per booted simulator device → CPU (percent of one core), summed footprint and process count, keyed by its `launchd_sim` root PID, start token and boot time |
-| `get_developer_storage` | none | Disk headroom → capacity and free space of the boot data volume and Finder-visible volumes, cached sizes of Xcode, SwiftPM and simulator folders, recent disk drain rate |
+| `get_developer_storage` | none | Disk headroom → capacity and free space of the boot data volume and Finder-visible volumes, recent disk drain rate and cached developer folder sizes on qualified volumes |
 | `get_agent_sessions` | `origin`, `sort` (`cpu`, `memory`, `disk`), `calls`, `attribute`, `limit` | Live sessions → recent calls and CPU leaders by nearest agent process; `origin: true` adds CPU, memory or disk rankings and launch chains |
 | `get_orphan_processes` | none | Leftovers → live processes an ended agent session left behind, such as a dev server started by a tool call. Never signals; terminate from the app UI after explicit confirmation |
 | `get_stats_history` | `minutes`, `maxPoints` | Recent trend → last hour, recording state and recovery hints (recorded by the menu bar app) |
 | `get_external_devices` | none | Connected hardware → 6 canonical implant slots (`dock`, `optics`, `audio`, `storage`, `link`, `uplink`) via zero-TCC IOKit, CoreGraphics, CoreAudio, and FileManager APIs |
+
+On macOS 26, Cydeck reports volume capacity and free space. It skips cached Xcode, SwiftPM and simulator folder sizes on the boot volume (`volume_unqualified`) until directory accounting is qualified for that system.
 
 ### CLI
 
@@ -227,7 +229,7 @@ cydeck wait disk_free_above --above-gib 10
 cydeck preflight --json          # fast readiness check before heavy work
 cydeck tree --sort mem           # process tree and agent subtree totals
 cydeck sims --json               # CPU and memory per booted simulator device
-cydeck storage --json            # volume free space, developer folder sizes, drain rate
+cydeck storage --json            # volume free space, drain rate, eligible cached sizes
 cydeck orphans --json            # live processes left by ended agent sessions (read-only)
 cydeck track --name Xcode --children --duration 60 --spike-cpu 200
 cydeck --help

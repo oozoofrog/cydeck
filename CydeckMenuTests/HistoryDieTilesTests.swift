@@ -31,7 +31,10 @@ struct HistoryDieTilesTests {
     private func labels(_ tiles: HistoryDieTiles, _ id: MetricID) throws -> [TextRun] {
         var out = PrimitiveEmitter(bounds: Rect2D(try #require(tiles.board.packages[id])))
         tiles.face(&out, id)
-        return out.textRuns
+        guard id == .cpu else { return out.textRuns }
+        // The dial of the CPU has its own layer.
+        let layers = SwiftalEngine(root: tiles.movement, viewport: HistoryBoard.size).buildSceneSync()
+        return out.textRuns + layers.textRuns
     }
 
     // MARK: - Readings
@@ -50,7 +53,7 @@ struct HistoryDieTilesTests {
         for id in MetricID.allCases {
             let runs = try labels(tiles, id), texts = runs.map(\.text)
             switch id {
-            case .cpu: #expect(texts == ["CPU", "101°C", "23%"])
+            case .cpu: #expect(texts == ["CPU", "23%", "101°C"])
             case .network: #expect(texts == ["NET"] + (networkAvailable ? ["↓99.5MB/s", "↑11.5KB/s"] : ["—"]))
             case .disk: #expect(texts.contains("99.0") && texts.contains("GB"))
             case .battery: #expect(texts == ["PWR", "125W"])
@@ -133,6 +136,64 @@ struct HistoryDieTilesTests {
         #expect(!still.primitives.contains { $0.motion.isAnimated })
         #expect(HistoryNeedleDrive().advance(still, at: 0).isEmpty)
         #expect(still.textRuns.map(\.text) == live.textRuns.map(\.text))
+    }
+
+    // MARK: - CPU movement
+
+    @Test func theChainIsSharedBetweenTheBarrelAndTheFusee() throws {
+        var previous: Float = 1
+        for percent in 0...100 {
+            let level = Float(percent) / 100, wound = HistoryFusee.wound(level)
+            #expect(wound.fusee + wound.barrel == HistoryFusee.turns && wound.fusee >= 0 && wound.barrel >= 0)
+            let movement = HistoryFusee(Rect2D(width: 97, height: 41), level: level, hot: false)
+            // The free run of the chain lies on the turn that is being wound, between the plates.
+            let y = movement.height(0) + movement.chainShift
+            #expect(abs(y - movement.height(level)) < 0.001)
+            #expect(y > movement.plates.top && y < movement.plates.bottom)
+            // A more tightly wound spring pulls on a shorter arm.
+            let arm = HistoryFusee.fuseeRadius(level)
+            #expect(percent == 0 || arm < previous)
+            previous = arm
+        }
+        #expect(HistoryFusee.wound(0) == (0, HistoryFusee.turns) && HistoryFusee.wound(1) == (HistoryFusee.turns, 0))
+        let half = 1 / HistoryFusee.fuseeRadius(0.5), ends = 1 / HistoryFusee.fuseeRadius(0) + 1 / HistoryFusee.fuseeRadius(1)
+        #expect(abs(half - ends / 2) < 0.0001, "torque must stay even along the fusee")
+    }
+
+    @Test func theChainClimbsWithTheNeedle() throws {
+        func board(_ cpu: Double) throws -> RenderScene { scene(try screen { $0.sample?.cpu.usagePercent = cpu }) }
+        func layer(_ scene: RenderScene) throws -> Float {
+            try #require(scene.spatialLayers.first { $0.id == HistoryFusee.chainLayer }).declared.translation.y
+        }
+        let low = try board(20), high = try board(60), drive = HistoryNeedleDrive()
+        #expect(try layer(high) < layer(low))
+        #expect(!drive.advance(low, at: 0).contains { $0.id == HistoryFusee.chainLayer })
+        let changes = drive.advance(high, at: 1)
+        let climb = try #require(changes.first { $0.id == HistoryFusee.chainLayer })
+        let needle = try #require(changes.first { $0.id == HistoryNeedleDrive.prefix + "cpu" })
+        #expect(climb.timeline == needle.timeline && !climb.timeline.repeats)
+        #expect(try climb.from.translation.y == layer(low) && climb.to.translation.y == layer(high))
+        // An unchanged load leaves the chain at rest, and a drop during the climb starts from the visible place.
+        #expect(!drive.advance(high, at: 3).contains { $0.id == HistoryFusee.chainLayer })
+        #expect(drive.advance(low, at: 4).contains { $0.id == HistoryFusee.chainLayer })
+        let turned = try #require(drive.advance(high, at: 4.05).first { $0.id == HistoryFusee.chainLayer })
+        #expect(try turned.from.translation.y > layer(high) && turned.from.translation.y < layer(low))
+    }
+
+    @Test(arguments: [0, 1, 2])
+    func theCPUMovementFitsItsTile(fans: Int) throws {
+        let fan = try #require(try screen().sample?.sensors?.fans.first)
+        let board = HistoryBoard(try screen { $0.sample?.sensors?.fans = Array(repeating: fan, count: fans) }.sample)
+        let tile = Rect2D(try #require(board.packages[.cpu])), movement = HistoryFusee(tile, level: 0.5, hot: false)
+        let (center, radius) = movement.dial
+        #expect(center.y - radius >= tile.y && center.y + radius <= tile.maxY)
+        // The chain runs free on both sides of the dial.
+        #expect(movement.barrel.x + movement.barrel.r + 4 < center.x - radius)
+        #expect(movement.fuseeX - HistoryFusee.fuseeRadius(0) - 4 > center.x + radius)
+        for plate in [movement.title, movement.value] {
+            #expect(plate.y > movement.plates.bottom && plate.maxY <= tile.maxY - 2 && plate.x >= tile.x && plate.maxX <= tile.maxX)
+        }
+        #expect(movement.title.maxX <= center.x - 14 && movement.value.x >= center.x + 14)
     }
 
     // MARK: - Review renders

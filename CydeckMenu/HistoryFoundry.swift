@@ -54,7 +54,7 @@ enum HistoryFoundry {
     /// One lamp above the upper left edge lights every flat part, like the key light of the meshes.
     static let lightAngle: Float = 1.03
 
-    private static func mix(_ a: ColorRGBA, _ b: ColorRGBA, _ t: Float) -> ColorRGBA {
+    static func mix(_ a: ColorRGBA, _ b: ColorRGBA, _ t: Float) -> ColorRGBA {
         ColorRGBA(r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: a.a)
     }
 

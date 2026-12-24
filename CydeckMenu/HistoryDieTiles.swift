@@ -5,7 +5,8 @@ import Swiftal
 private typealias F = HistoryFoundry
 
 /// `B2`: the six live die tiles below the rotors. They show readings and hold no controls.
-/// - CPU / GPU / BAT: pressure dial with a GPU needle and an engraved readout.
+/// - CPU: spring barrel, chain and fusee behind an enamel dial (`HistoryFusee`).
+/// - GPU / BAT: pressure dial with a GPU needle and an engraved readout.
 /// - MEM: vertical glass sight-tube. SSD: sight-tube with a recessed unit shutter.
 /// - NET: both measured rates with independent flow bars.
 struct HistoryDieTiles {
@@ -96,8 +97,8 @@ struct HistoryDieTiles {
         guard let r = board.packages[id].map(Rect2D.init) else { return nil }
         switch id {
         case .cpu:
-            let face = Self.chronometer(r)
-            return Dial(center: face.center, radius: face.radius * 0.61, angle: Self.chronometerAngle(level(id)))
+            guard let face = fusee?.dial else { return nil }
+            return Dial(center: face.center, radius: face.radius, angle: HistoryFusee.angle(level(id)))
         case .gpu, .battery:
             let radius = min(r.height * 0.39, min(r.width * 0.17, 13.5))
             guard radius >= 9 else { return nil }
@@ -123,10 +124,16 @@ struct HistoryDieTiles {
         let size = HistoryBoard.size, hot = isHot(id)
         let anchor = SIMD3(dial.center.x / size.width, dial.center.y / size.height, 0)
         let key = HistoryNeedleDrive.prefix + id.rawValue + (hot ? HistoryNeedleDrive.hot : "")
-        return Surface3D(id: key + HistoryNeedleDrive.settle, transform: Transform3D(translation: SIMD3(0, 0, 1.2), anchor: anchor)) {
+        let fusee = id == .cpu ? fusee : nil, height = (fusee == nil ? 0 : HistoryFusee.dialHeight) + 1.2
+        return Surface3D(id: key + HistoryNeedleDrive.settle, transform: Transform3D(translation: SIMD3(0, 0, height), anchor: anchor)) {
             Surface3D(id: key, transform: Transform3D(rotationEuler: SIMD3(0, 0, dial.angle), anchor: anchor)) {
                 // Drawn at 12 o'clock. The layer turns it.
                 Canvas(size: size) { f, out in
+                    if let fusee {
+                        var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
+                        fusee.drawHand(&local, angle: 0)
+                        return out.emitTranslated(local, dx: f.x, dy: f.y)
+                    }
                     F.bourdonNeedle(&out, center: Point2D(x: f.x + dial.center.x, y: f.y + dial.center.y),
                                     radius: dial.radius, angle: 0, hot: hot)
                 }
@@ -140,7 +147,7 @@ struct HistoryDieTiles {
         guard let r = board.packages[id], let metric = readings.components[id] else { return }
         let fault = fault(id), level = Float(min(1, max(0, metric.fraction ?? 0)))
         F.rivetedPlate(&out, Rect2D(r), cut: 3, rim: fault != .none || level >= 0.80 ? F.rustRed : F.brass,
-                       doubleHairline: false, rivets: r.width >= 42 && r.height >= 28, rivetInset: 2.6, rivetRadius: 1.15)
+                       doubleHairline: false, rivets: id != .cpu && r.width >= 42 && r.height >= 28, rivetInset: 2.6, rivetRadius: 1.15)
         if !options.increaseContrast { opening(&out, id, Rect2D(r)) }
         let tag: String, temperature: Double?
         switch id {
@@ -166,7 +173,11 @@ struct HistoryDieTiles {
 
         switch id {
         case .cpu:
-            chronometer(&out, Rect2D(r), title: title, value: value, temp: temp, level: level, hot: hot)
+            guard let fusee else { return }
+            fusee.drawConsoles(&out)
+            fusee.drawPlates(&out)
+            out.sheetText(title, fusee.title, F.displayFont(9), F.ivory, alignment: .center)
+            out.sheetText(value, fusee.value, F.instrumentFont(10), hot ? F.amber : F.ivory, alignment: .center)
         case .network:
             let rates = metric.available ? metric.reading.split(separator: "\n") : []
             guard rates.count == 2 else {
@@ -245,55 +256,44 @@ struct HistoryDieTiles {
         out.roundedRect(well, fill: .clear, cornerRadius: 3, border: F.brassDark.opacity(0.8), borderWidth: 0.7)
     }
 
-    // MARK: - CPU chronometer
+    // MARK: - CPU movement
 
-    private static func chronometerAngle(_ fraction: Float) -> Float { (fraction - 0.5) * .pi }
-
-    /// Keeps the moving pointer above the numeral window, including at both stops.
-    private static func chronometer(_ f: Rect2D) -> (center: Point2D, radius: Float) {
-        (Point2D(x: f.midX, y: f.midY - 3), min(f.height / 2 - 0.6, f.width * 0.225))
+    private var fusee: HistoryFusee? {
+        board.packages[.cpu].map { HistoryFusee(Rect2D($0), level: level(.cpu), hot: isHot(.cpu)) }
     }
 
-    private func chronometer(_ out: inout PrimitiveEmitter, _ f: Rect2D, title: String, value: String, temp: String?,
-                             level: Float, hot: Bool) {
-        let c = Point2D(x: f.midX, y: f.midY), r = Self.chronometer(f).radius, w = f.width / 2 - r
-        // Milled rollers on both sides of the dial. The right roller turns green when P and E report.
-        for i in 0..<2 {
-            let x = i == 0 ? f.x + 2 : f.midX + r - 1, y = f.midY - 3, h = min(9, f.height * 0.21)
-            for (j, color) in [F.walnut, F.brassDark, F.brass, F.parchment, F.brass, F.brassDark].enumerated() {
-                out.roundedRect(.init(x: x, y: y - h + 2 * h * Float(j) / 6, width: w - 1, height: h / 3 + 0.3), fill: color)
+    /// The parts of the CPU tile that stand above its face, from the drums up to the dial.
+    @Swiftal.ViewBuilder
+    var movement: some SwiftalView {
+        if let fusee {
+            let size = HistoryBoard.size, c = fusee.wheelCenter
+            let rotor = trains.rotor(.rear, teeth: HistoryFusee.wheelTeeth), blurred = gait == .runaway
+            // The great wheel lies flat between the plates.
+            part("history.fusee.wheel", Transform3D(translation: SIMD3(0, 0, HistoryFusee.wheelHeight),
+                                                    rotationEuler: SIMD3(.pi / 2 - asin(HistoryFusee.sag), 0, 0),
+                                                    anchor: SIMD3(c.x / size.width, c.y / size.height, 0))) {
+                fusee.drawGreatWheel(&$0, rotor: rotor, blurred: blurred)
             }
-            for j in 0..<3 {
-                for k in 0..<4 {
-                    F.rivet(&out, at: Point2D(x: x + (Float(k) + 0.6) * (w - 2) / 4, y: y + Float(j - 1) * h * 0.61),
-                            radius: 0.87, cap: i == 1 && !board.clusters.isEmpty ? F.verdigris : F.brass)
-                }
+            part("history.fusee.drums", Transform3D(translation: SIMD3(0, 0, HistoryFusee.drumHeight))) { fusee.drawDrums(&$0) }
+            part(HistoryFusee.chainLayer, Transform3D(translation: SIMD3(0, fusee.chainShift, HistoryFusee.chainHeight))) { fusee.drawChain(&$0) }
+            part("history.fusee.dial", Transform3D(translation: SIMD3(0, 0, HistoryFusee.dialHeight))) { [temperature, options] out in
+                fusee.drawDial(&out, temperature: temperature)
+                if options.still { fusee.drawHand(&out, angle: HistoryFusee.angle(fusee.level)) }
             }
-            let edge = i == 0 ? x + 1 : x + w - 2
-            F.rod(&out, .init(x: edge, y: y - h), .init(x: edge, y: y + h), gauge: 2)
         }
-        F.cast(&out, c, r, height: 4.5)
-        for (inset, lift, color) in [(Float(0), Float(0), F.rivetShadow), (0.8, 0, F.brassDark), (1.6, 0.6, F.brass),
-                                     (2.5, 0, F.parchment), (3.2, 0, F.walnut), (4.3, 0, F.ivory)] {
-            let d = r - inset
-            out.circle(Rect2D(x: c.x - d, y: c.y - lift - d, width: 2 * d, height: 2 * d), fill: color)
-        }
-        for j in 0...24 {
-            let a = Self.chronometerAngle(Float(j) / 24) - .pi / 2, inner = r - (j.isMultiple(of: 4) ? 7 : 5.5)
-            out.line(from: .init(x: c.x + (r - 4.5) * cos(a), y: c.y + (r - 4.5) * sin(a)),
-                     to: .init(x: c.x + inner * cos(a), y: c.y + inner * sin(a)), color: F.castIron, width: 0.65, glow: 0)
-        }
-        let left = Rect2D(x: f.x + 1, y: min(f.maxY - 12, f.midY + 6), width: w - 1, height: 10)
-        let right = Rect2D(x: f.maxX - w, y: left.y, width: w - 1, height: 10)
-        for plate in [left, right] { out.chamferRect(plate, cut: 1, fill: F.sootCharcoal) }
-        out.sheetText(title, left, F.displayFont(9), F.ivory, alignment: .center)
-        let window = Rect2D(x: c.x - 14, y: c.y + 2, width: 28, height: 10)
-        out.chamferRect(window, cut: 2, fill: F.ivory, border: F.brass, borderWidth: 0.65)
-        out.sheetText(temp ?? "—", window, F.instrumentFont(8.5), F.sootCharcoal, alignment: .center)
-        out.sheetText(value, right, F.instrumentFont(10), hot ? F.amber : F.ivory, alignment: .center)
-        if options.still, let dial = dial(.cpu) {
-            F.bourdonNeedle(&out, center: dial.center, radius: dial.radius, angle: dial.angle, hot: hot)
-        }
+    }
+
+    private var temperature: String { readings.cpuTempCelsius.map { String(format: "%.0f°C", $0) } ?? "—" }
+
+    private func part(_ id: String, _ transform: Transform3D, _ draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) -> some SwiftalView {
+        let size = HistoryBoard.size
+        return Surface3D(id: id, transform: transform) {
+            Canvas(size: size) { f, out in
+                var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
+                draw(&local)
+                out.emitTranslated(local, dx: f.x, dy: f.y)
+            }
+        }.frame(width: size.width, height: size.height)
     }
 }
 
@@ -318,14 +318,26 @@ final class HistoryNeedleDrive: @unchecked Sendable {
             (angles, flights) = ([:], [:])
             return []
         }
-        let rests = Dictionary(uniqueKeysWithValues: layers.map { ($0.id, $0.declared) })
+        let rests = Dictionary(uniqueKeysWithValues: (layers + scene.spatialLayers.filter { $0.id == HistoryFusee.chainLayer }).map { ($0.id, $0.declared) })
         var changes: [SpatialTransition] = []
+        // The chain climbs the fusee together with the needle.
+        if let chain = rests[HistoryFusee.chainLayer] {
+            let y = chain.translation.y
+            if let previous = angles.updateValue(y, forKey: HistoryFusee.chainLayer), abs(y - previous) > 0.01 {
+                var from = chain
+                from.translation.y = flights[HistoryFusee.chainLayer]?.transform(at: now).translation.y ?? previous
+                let climb = SpatialTransition(id: HistoryFusee.chainLayer, from: from, to: chain,
+                                              timeline: GPUTimeline(startTime: now, duration: Self.sweepDuration, curve: .easeOut))
+                flights[HistoryFusee.chainLayer] = climb
+                changes.append(climb)
+            }
+        }
         func turned(_ pose: Transform3D, _ angle: Float) -> Transform3D {
             var pose = pose
             pose.rotationEuler.z = angle
             return pose
         }
-        for (id, target) in rests.sorted(by: { $0.key < $1.key }) where !id.hasSuffix(Self.settle) {
+        for (id, target) in rests.sorted(by: { $0.key < $1.key }) where id.hasPrefix(Self.prefix) && !id.hasSuffix(Self.settle) {
             let settleID = id + Self.settle
             guard let rest = rests[settleID] else { continue }
             let isHot = id.hasSuffix(Self.hot), gauge = isHot ? String(id.dropLast(Self.hot.count)) : id

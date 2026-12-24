@@ -38,10 +38,11 @@ struct HistoryBoard: Equatable, Sendable {
         // The tiles take the room a missing `B1` leaves.
         let top: CGFloat = fans > 0 ? 0.37 : measured ? 0.26 : 0.07
         let bottom: CGFloat = 0.735
-        let height = (bottom - top - 0.05) / 2
+        // The CPU movement needs more height than the GPU gauge.
+        let cpu = (bottom - top) * 0.53, gpu = (bottom - top) * 0.393
         packages = [
-            .cpu: place(0.295, top, 0.41, height),
-            .gpu: place(0.295, bottom - height, 0.41, height),
+            .cpu: place(0.295, top, 0.41, cpu),
+            .gpu: place(0.295, bottom - gpu, 0.41, gpu),
             .memory: place(0.035, top, 0.21, bottom - top),
             .disk: place(0.755, top, 0.21, bottom - top),
             .network: place(0.055, 0.79, 0.42, 0.16),
@@ -211,6 +212,7 @@ struct HistoryBoardView: SwiftalView {
                         for (i, frame) in board.rotors.enumerated() { rotor(&out, frame, index: i) }
                         for id in MetricID.allCases { tiles.face(&out, id) }
                     }
+                    tiles.movement
                     ForEach(cores, id: \.isP) { movement($0) }
                     if !options.still { tiles.needles }
                     layer { HistoryPhysicalLoad.drawTileContacts(&$0, board: board, readings: readings, options: options) }

@@ -97,7 +97,7 @@ struct HistoryFusee: Equatable, Sendable {
         }
     }
 
-    /// The great wheel of the fusee drives the train. Its layer lies flat, so the teeth pass in true perspective.
+    /// The great wheel of the fusee drives the train. Its layer lies flat, so the teeth look closer together toward its two ends.
     static let wheelTeeth = 24
     static let wheelRadius: Float = 9.6
     var wheelCenter: Point2D { Point2D(x: fuseeX, y: foot + 2.6) }

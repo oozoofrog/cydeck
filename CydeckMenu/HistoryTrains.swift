@@ -38,7 +38,7 @@ struct HistoryPace: Equatable, Sendable {
 
 /// Phase-continuous rotation of every wheel on the DEM board. A train has one nominal speed in teeth per
 /// second, and a change of speed never moves a wheel. Swiftal turns the wheels on the GPU and rounds each to a multiple
-/// of 1/256 turn per second, so at the idle pace the teeth of two wheels slowly drift against each other.
+/// of 1/256 turn per second, so the teeth of two wheels slowly drift against each other.
 struct HistoryTrains: Equatable, Sendable {
     enum Train: Int, CaseIterable, Sendable { case p, e, rear }
 

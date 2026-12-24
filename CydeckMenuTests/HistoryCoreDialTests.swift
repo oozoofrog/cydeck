@@ -8,7 +8,7 @@ import Testing
 
 private typealias Dial = HistoryCoreDial
 
-/// Rules and geometry of the P and E core dials (`docs/design/DEUS_EX_B1_CPU_VISUAL_LANGUAGE.md`).
+/// Rules and geometry of the P and E core dials (`docs/design/DEUS_EX_BOARD.md`).
 struct HistoryCoreDialTests {
     /// Points on the center lines of one engraved numeral, at most 0.2 pt apart. A dot stands for the tens zero.
     private func ink(_ digit: Int, sector: Float, radius: Float, dot: Bool) -> [SIMD2<Float>] {

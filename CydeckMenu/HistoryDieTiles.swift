@@ -92,7 +92,7 @@ struct HistoryDieTiles {
 
     private struct Dial { let center: Point2D, radius: Float, angle: Float }
 
-    /// Only the pressure gauges have a needle. A tile too small for a dial prints its reading alone.
+    /// Only the pressure gauges and the CPU dial have a needle. A tile too small for a dial prints its reading alone.
     private func dial(_ id: MetricID) -> Dial? {
         guard let r = board.packages[id].map(Rect2D.init) else { return nil }
         switch id {
@@ -110,7 +110,7 @@ struct HistoryDieTiles {
     private func isHot(_ id: MetricID) -> Bool { fault(id) != .none || level(id) >= (id == .battery ? 0.92 : 0.78) }
 
     /// Each needle turns in its own layer, inside a second layer that carries the overshoot. `HistoryNeedleDrive`
-    /// moves both on the GPU. A still board prints the needles in `face(_:_:)` instead.
+    /// moves both on the GPU. A still board prints the needles in `face(_:_:)` and `movement` instead.
     var needles: some SwiftalView {
         let size = HistoryBoard.size
         return ZStack(alignment: .topLeading) {

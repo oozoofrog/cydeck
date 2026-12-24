@@ -10,6 +10,7 @@ Cydeck (`Cydeck.app`, `CydeckMenu`, `cydeck`, `CydeckCore`) is a pure-Swift macO
 ## Graphics & UI Context (Read Before UI/Graphics Work)
 
 - **Architecture & component map**: `docs/design/GRAPHICS_CONTEXT.md`
+- **Deus Ex Machina theme**: `docs/design/DEUS_EX_MACHINA.md` (baroque, automata, mechanical engineering, steampunk), then `docs/design/DEUS_EX_BOARD.md`
 - **Machine-readable design tokens**: `docs/design/tokens.json` (canonical source: `CydeckMenu/Theme.swift`)
 - **Authoritative rendering ADR**: `docs/adr/0014-swiftal-pure-metal-and-gpu-motion.md` (supersedes ADR 0002 and ADR 0003)
 - **Visual mockups & icon reference**: `docs/design/mockups/cydeck-seamless-flow.html` (selected Concept B full-flow interactive prototype), `docs/design/mockups/cydeck-seamless-flow.png`, `docs/design/mockups/implants-concepts.html`, `docs/design/mockups/cyberpsychosis-vfx-studio.html`, `docs/design/CYBERPSYCHOSIS_VFX_CATALOG.md`, `Cydeck/AppIcon.png`, `scripts/make-icon.swift`

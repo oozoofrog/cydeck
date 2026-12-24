@@ -1,7 +1,7 @@
 import Foundation
 import Swiftal
 
-/// Heavy Industrial Steampunk visual grammar for Cydeck's Deus Ex (`dem`) theme.
+/// Steampunk materials and baroque scrollwork of Cydeck's Deus Ex (`dem`) theme (`docs/design/DEUS_EX_MACHINA.md`).
 /// Four-axis contrast: Foundry (soot charcoal / cast iron / walnut), Archive (aged parchment / ivory),
 /// Machinery (brushed brass / hammered copper / verdigris), and Energy (gaslamp amber / rust-red / steam blue).
 enum HistoryFoundry {

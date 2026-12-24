@@ -1,3 +1,5 @@
+> **보관 문서.** 2026-12-23에 지운 코드의 규격이다. 구현의 근거로 쓰지 않는다. [안내](README.md)
+
 # Deus Ex 숫자 변경 물리 시각언어 (Numeric Change Visual Language v1.0)
 
 > **상태**: 승인·확정 (Heavy Industrial v2.0)  

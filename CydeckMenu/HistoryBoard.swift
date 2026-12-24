@@ -9,7 +9,7 @@ struct HistoryBoard: Equatable, Sendable {
     static let viewportID = "history.isometric"
     static let size = Size2D(width: 258, height: 236)
     static let bladeCount = 9
-    /// Panel height while `CFG` is closed. The spare room holds the steam and the 35° tilt.
+    /// Panel height while `CFG` is closed. The spare room holds the steam and the tilt (`maxTilt`).
     static let panelHeight: CGFloat = 280
 
     let rotors: [CGRect]
@@ -31,7 +31,7 @@ struct HistoryBoard: Equatable, Sendable {
             let center = 0.5 + (CGFloat(index) - CGFloat(fans - 1) / 2) * pitch
             return place(center - pitch * 0.455, 0.026, pitch * 0.91, 0.293)
         }
-        // The meters flank the rotors, so they narrow as the bank widens.
+        // The core movements flank the rotors, so they narrow as the bank widens.
         let (margin, width, y): (CGFloat, CGFloat, CGFloat) = fans == 0 ? (0.07, 0.38, 0.052)
             : fans == 1 ? (0.04, 0.265, 0.09) : (0.025, 0.19, 0.09)
         clusters = measured ? [margin, 1 - margin - width].map { place($0, y, width, 0.16) } : []
@@ -192,7 +192,7 @@ struct HistoryBoardView: SwiftalView {
         return Viewport3D(id: HistoryBoard.viewportID, camera: camera, depthBuffer: .automatic) {
             Surface3D(id: PanelSpatial.coreLayer, transform: .identity) {
                 ZStack(alignment: .topLeading) {
-                    // The rear train lies in two planes below the feet of the tiles, so they stand over it when the board tilts.
+                    // The rear train lies in two planes behind the faces of the tiles, so they stand over it when the board tilts.
                     raised("rear.large", -34, brightness: 0.82) { rearPlate(&$0) }
                     raised("rear.small", -18) { rearTrain(&$0) }
                     layer { out in
@@ -262,7 +262,7 @@ struct HistoryBoardView: SwiftalView {
         for core in cores { HistoryFoundry.cast(&out, core.axle, HistoryCoreDial.toothRadius, height: 9, 0.8) }
     }
 
-    /// The layers of one core. A locked movement needs none and draws itself in place.
+    /// The layers of one core. A locked movement has no moving layer.
     private func movement(_ core: HistoryMovement) -> some SwiftalView {
         let size = HistoryBoard.size
         return ZStack(alignment: .topLeading) {

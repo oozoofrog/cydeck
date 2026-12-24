@@ -87,17 +87,10 @@ Quiet 단계, 3초 진입 유예, 샘플당 비트, `CYDECK` 브래킷 수축과
 4. **접근성** (MUST): Reduce Motion은 항상 Stasis다. Increase Contrast에서 Stasis의 팬 표시는 `Ink.text` 색을 쓰고, 휴지 폴은 업데이트 브레이크 폴과 같은 고대비 메시(`HistoryMechanism.brakePawl(contrast:)`)를 쓴다.
 5. **검증**: `LowLoadVisualLanguageTests`가 아래를 확인한다.
    - 점수와 레벨, 레벨과 속도의 대응. 감속 1레벨, 가속 3레벨, `0.4초` 간격.
-   - 두 테마 × HUD 두 스타일에서 팬이 도는 Active 씬은 모든 페이스에서 무한 루프를 유지하고, Stasis 씬에는 무한 애니메이션이 없다.
-   - Deus Ex 구동 휠이 페이스가 바뀔 때마다 그 순간의 각도에서 이어지고, 주기가 `기준 주기 / 속도`가 되고, 항상 선형 반복 비행이다. 같은 페이스의 재렌더는 비행을 다시 시작하지 않는다.
-   - 메인 패널에서 케이스와 보드의 모든 반복 비행이 같은 배율로 느려진다.
-   - HUD 호스트와 메인 패널 호스트에서 부하가 떨어지면 레벨이 `8`에서 `0`까지 한 단계씩 내려가고, 그동안 단계는 Active, 프레임 정책은 `.capped(60)`이다. Deus Ex HUD는 팬이 `0 RPM`이고 레벨이 `0`일 때도 렌더러가 `isAnimating == true`다.
-   - Reduce Motion인 HUD는 Stasis와 `.onDemand`다. 메인 패널은 저전력 모드에서 바로 Stasis에 들어갔다가 Active로 돌아온다.
-   - Stasis에서 기어열이 잠기고 폴이 물리며, 깨어날 때 잠겼던 각도에서 이어진다.
-6. **육안 확인**: 아래 명령은 테마별 HUD의 18초 영상 프레임(60 fps PNG 1080장)을 내보낸다. 바쁜 상태에서 부하가 떨어져 팬과 기어가 느려지고, 부하가 다시 오르고, 마지막 2초는 Stasis다. `CYDECK_DEM_SEED=<정수>`는 Deus Ex 기어 배치를 고정한다.
-
-   ```bash
-   CYDECK_LOW_LOAD_FILM=<출력 디렉터리> swift test --filter LowLoadVisualLanguageTests
-   ```
+   - CYDECK의 두 HUD 스타일에서 Active 씬은 모든 페이스에서 무한 루프를 유지하고, Stasis 씬에는 무한 애니메이션이 없다.
+   - HUD에서 부하가 떨어지면 레벨이 한 단계씩 내려가고, 그동안 단계는 Active로 유지된다. Reduce Motion을 켜면 Stasis와 `.onDemand`로 전환한다.
+   - Deus Ex에는 HUD가 없다. `DeusExBoardTests`는 저전력 모드에서도 B1과 B2의 수치가 갱신되고 기구는 정지해 있는지 확인한다.
+6. **육안 확인**에 쓰는 `LowLoadVisualLanguageTests.filmLoadFallingAndRising`은 `CYDECK_LOW_LOAD_FILM`이 가리키는 디렉터리에 CYDECK HUD의 18초 영상 프레임을 내보낸다. 마지막 2초는 Stasis다.
 
 ## 연계 규격
 

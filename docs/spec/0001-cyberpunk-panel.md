@@ -4,7 +4,7 @@ Status · Proposed
 
 ## Purpose and scope
 
-This specification covers CydeckMenu on macOS 14 or later. The Panel has two Hosts, the status item popover and the fallback window. The visual design uses cut corners, instrument marks, and motion at the edges of the data. The four HTML mockups provide reference layouts and colors. This specification takes precedence over the mockups. The implementation baseline excludes the menu bar blink, the menu bar mini bar, and the warning mockup swap value. The source code provides the baseline for functional parity.
+This specification covers CydeckMenu on macOS 26 or later. The Panel has two Hosts, the status item popover and the fallback window. The visual design uses cut corners, instrument marks, and motion at the edges of the data. The four HTML mockups provide reference layouts and colors. This specification takes precedence over the mockups. The implementation baseline excludes the menu bar blink, the menu bar mini bar, and the warning mockup swap value. The source code provides the baseline for functional parity.
 
 The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" in this document are to be interpreted as described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all capitals.
 
@@ -631,7 +631,7 @@ See [ADR 0006](../adr/0006-visual-verification.md) for the verification split.
 2. Run Fixture tests for state mapping, text, formatting, consent, timing, phase, and Theme values.
 3. Render the static normal and warning Fixtures at 380 pt width and 2× scale. Compare crops with Tables 1–8.
 4. Compare boot and interruption frames with Table 7. Capture start, midpoint, endpoint, and a loop boundary.
-5. Check the Status Item and both Hosts on macOS 14 and the current test macOS. Use light and dark appearance.
+5. Check the Status Item and both Hosts on macOS 26 and the current test macOS. Use light and dark appearance.
 6. Test opening, minimizing, hiding, covering, closing, and restoring a Host. Check with another Host still exposed.
 7. Check all six registration states and the pending state. Exercise all result branches with disposable fixtures.
 8. Check VoiceOver, keyboard focus, tooltips, and each display accessibility setting. Check the short-display layout.

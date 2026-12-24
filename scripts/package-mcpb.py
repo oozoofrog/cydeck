@@ -47,7 +47,7 @@ manifest = {
     "display_name": "Cydeck",
     "version": version,
     "description": registry["description"],
-    "long_description": "Runs locally on macOS 14 or later. Your MCP client can read system "
+    "long_description": "Runs locally on macOS 26 or later. Your MCP client can read system "
                         "metrics and information about your processes. History requires the "
                         "separate Cydeck menu bar app. Skip this extension if already connected.",
     "author": {"name": "oozoofrog"},

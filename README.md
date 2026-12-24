@@ -2,7 +2,7 @@
 
 Cydeck (formerly AIStats) is a native Swift macOS menu bar hardware monitor. Its local MCP server limits each tool call response to 4 KiB.
 
-Free · MIT License · `macOS 14+` · Apple Silicon & Intel Universal · Local monitoring · No analytics or account required · 11 app languages · English CLI and MCP server
+Free · MIT License · `macOS 26+` · Apple Silicon & Intel Universal · Local monitoring · No analytics or account required · 11 app languages · English CLI and MCP server
 
 [For humans](#for-humans) | [For coding agents](#for-coding-agents) | [Performance](#performance) | [Build from source](#build-from-source)
 
@@ -27,7 +27,7 @@ brew install --cask oozoofrog/tap/cydeck && open -a Cydeck
 | Landing page | [oozoofrog.dev/cydeck](https://oozoofrog.dev/cydeck/) |
 | Swiftal, the open-source background-layout Metal UI DSL that draws the HUD and charts | [github.com/oozoofrog/Swiftal](https://github.com/oozoofrog/Swiftal) |
 
-Requires macOS 14 or later. Only the current user's processes are readable (others need root).
+Requires macOS 26 or later. Only the current user's processes are readable (others need root).
 
 The app follows the macOS language setting. It supports English, Korean, Japanese, Simplified and Traditional Chinese, German, French, Spanish, Polish, Brazilian Portuguese and Italian. The `cydeck` CLI and MCP server are English only.
 
@@ -161,7 +161,7 @@ Hardware readings, process names and agent activity stay on the Mac. To disable 
 Choose one connection method per client. Your client can read local hardware metrics and information about your processes.
 
 - **VS Code** — Install Cydeck in `/Applications`, then select **Add to VS Code** on the [setup page](https://oozoofrog.dev/cydeck/#connect). Review the local command before accepting.
-- **Claude Desktop without the menu bar app** — Open the [Universal MCP bundle for macOS 14+](https://github.com/oozoofrog/cydeck/releases/download/v1.19.0/Cydeck-1.19.0-universal.mcpb) in Claude Desktop. The bundle contains the same Developer ID signed CLI as the DMG. The extension archive itself is unsigned. Install a new bundle to update this standalone copy. History requires the menu bar app.
+- **Claude Desktop without the menu bar app** — Open the [Universal MCP bundle for macOS 26+](https://github.com/oozoofrog/cydeck/releases/download/v1.19.0/Cydeck-1.19.0-universal.mcpb) in Claude Desktop. The bundle contains the same Developer ID signed CLI as the DMG. The extension archive itself is unsigned. Install a new bundle to update this standalone copy. History requires the menu bar app.
 - **Other stdio clients** — Set the command to `/Applications/Cydeck.app/Contents/MacOS/cydeck` and the arguments to `["mcp"]`. Adjust the path if you moved the app.
 
 Homebrew also installs the CLI on your PATH. To register it from Terminal, run one of the following commands.

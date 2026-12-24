@@ -20,7 +20,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-xcrun -sdk macosx metal -mmacosx-version-min=14.0 -c scripts/alt-lint/Glyphs.metal -o "$d/Glyphs.air"
+xcrun -sdk macosx metal -mmacosx-version-min=26.0 -c scripts/alt-lint/Glyphs.metal -o "$d/Glyphs.air"
 xcrun -sdk macosx metallib "$d/Glyphs.air" -o "$d/Glyphs.metallib"
 ALT_GLYPH_STUDIES="$d" swift test --no-parallel --build-path "$build" \
     --filter 'AltGlyphStudyTests|AltFlowStudyTests' >"$build/alt-glyphs.log" 2>&1 || {

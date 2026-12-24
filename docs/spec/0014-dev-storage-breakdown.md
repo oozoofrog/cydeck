@@ -183,7 +183,7 @@ ADR 0010 resolves the allowlist, unreached roots, the APFS container identifier,
 
 - Which ADR 0010 roots exist on typical developer Macs, and how long the App walk takes. The only figures are `du` proxies from one Mac.
 - The closed-panel App CPU time under a controlled PERF-004 run. The ADR 0010 slice budget and admission threshold are proposals until STO-019 passes.
-- Whether any ADR 0010 root causes a privacy consent prompt on macOS 14 or later. STO-003 must verify this before release.
+- Whether any ADR 0010 root causes a privacy consent prompt on macOS 26 or later. STO-003 must verify this before release.
 - Whether a `local_other` volume, for example an external local disk, causes a removable-volume consent prompt for the App. Until STO-003 verifies it for a macOS version, ADR 0010 does not walk such volumes.
 - Whether a pass started by the App is attributed to the App for privacy consent, and whether the same walk from the Server would be attributed to the agent host. This is an inference, not verified.
 - Whether `getfsstat` with `MNT_NOWAIT` returns without blocking for an unresponsive network volume on current macOS. Not verified in this repository. ADR 0010 bounds the pass read with a 200 ms deadline.

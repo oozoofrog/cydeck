@@ -376,9 +376,7 @@ struct OverlayHUDTests {
         let subviews = try #require(window.contentView?.subviews)
         #expect(subviews == [deck.panel.controller.view])
         #expect(!subviews.contains { $0 is NSVisualEffectView })
-        if #available(macOS 26.0, *) {
-            #expect(!subviews.contains { $0 is NSGlassEffectView })
-        }
+        #expect(!subviews.contains { $0 is NSGlassEffectView })
         let initialGlass = try #require(metal.engine.buildSceneSync().primitives.first { $0.kind == .glassPanel })
         #expect(initialGlass.isWindowGlass && initialGlass.glassProfile == .macOSClear)
         #expect(initialGlass.cornerRadius == 16 && initialGlass.param0 > 0 && initialGlass.param1 < 1)

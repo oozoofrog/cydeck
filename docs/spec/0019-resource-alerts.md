@@ -1,6 +1,6 @@
 # SDD 0019 · Resource Alerts
 
-Status: Accepted. The simulator review is added with its measured values.
+Status: Accepted
 
 ## Purpose
 
@@ -9,7 +9,7 @@ Tell the owner once when something is left over or the memory pressure stays hig
 ## Terms
 
 - **Check**: one evaluation, 60 s after the one before. It is quiet, busy or missing.
-- **Quiet**: the group used less than 5% of one core since the check before. The CPU time of a member that ended is taken from the parent that reaped it.
+- **Quiet**: the group used less than 5% of one core, or a Device less than 20%, since the check before. The CPU time of a member that ended is taken from the parent that reaped it.
 - **Missing**: no complete reading. A gap of more than 90 s awake time, sleep, a new writer, an unreadable table and a member with unknown CPU time make a check missing.
 - **Left Group**: the processes of one ended agent process (pid and start token) in the orphan report of SDD 0013, before its 15-row limit. Agent services and background tools form their own groups.
 - **Device**: one boot of one simulator device, known by the pid and start token of its `launchd_sim`. Only processes that live at the check count.
@@ -21,6 +21,8 @@ Tell the owner once when something is left over or the memory pressure stays hig
 | --- | --- | --- | --- |
 | Left Group | 29 of the last 30 checks are quiet, and all of the last 5 | The last process ends | Once per group |
 | Left Group, listed only | After 30 checks: `agent_service`, `background_tool`, or `uses_cpu` when more than one check is busy | The last process ends, or the group becomes quiet (`uses_cpu`) | None |
+| Device | 114 of the last 120 checks are quiet, and all of the last 15. GestureHub then answers that nobody holds it | The device shuts down, or 3 of the last 5 checks are busy | Once per quiet time |
+| Device, listed only | The same, but GestureHub gives no complete answer: `lease_unknown` | The same | None |
 | Memory pressure | At least 80% of a full 10-minute window was `warning` or `critical` | At most 10% of a full window | Once per episode, at most one per hour of awake time |
 
 An open Left Group with 3 busy checks among the last 5 is in use again and becomes `uses_cpu`. A Device in use again leaves the list, and a later quiet time is a new Review.
@@ -37,6 +39,7 @@ An open Left Group with 3 busy checks among the last 5 is in use again and becom
 | ALR-006 | An agent program's own executable, a known background tool and the processes below them MUST NOT cause a notification. | `servicesOfAgentProgramsAndKnownToolsAreOnlyListed` |
 | ALR-007 | A process without a lineage record, or below a live agent, MUST NOT open a Review. | `processesWithoutALineageRecordOrBelowALiveAgentAreSilent` |
 | ALR-014 | A Device MUST NOT be reported while GestureHub says that somebody holds it, or while a debugger, a test runner or an `xcodebuild` that names it runs. A Device of Xcode Previews MUST NOT be tracked. | `heldSimulatorIsSilentAndAnUnknownLeaseIsOnlyListed`, `simulatorInATestADebuggerOrPreviewsIsSilent` |
+| ALR-016 | The rule MUST report the measured idle Device once and MUST NOT take its background work for a use. | `measuredIdleSimulatorIsReportedOnceAndStaysInTheList` |
 | ALR-015 | A Device MUST only be listed, as `lease_unknown`, when GestureHub is installed and gives no complete answer. | `budgetOutputNamesTheHeldDevices` |
 | ALR-008 | The pressure share MUST NOT depend on the number of samples. | `pressureShareCountsTimeNotSamplesAndNeedsAFullWindow` |
 | ALR-009 | A press on an item MUST look the item up again and MUST do nothing when it is over. | `reusedPidEndsTheGroup` |
@@ -45,6 +48,24 @@ An open Left Group with 3 busy checks among the last 5 is in use again and becom
 | ALR-012 | `cydeck alerts --hook` MUST print nothing unless a Review needs attention. Its text MUST NOT hold a name, a path or a session. | `sessionHookSpeaksOnlyWhenSomethingNeedsAReview` |
 | ALR-013 | The minute check MUST keep PERF-004 and ORP-007. | `scripts/measure-cpu.swift`, closed panel, alerts on and off. |
 
+## Measurement
+
+One iPhone 18 Pro with iOS 27.3 was booted without the Simulator app on 24 December 2026, on macOS 27.3. Nobody used it. The counters of all its processes were read once a minute for 117 minutes. The first six minutes after the start used 11% to 127% of one core and are not in the table.
+
+| Limit | Minutes at or above the limit |
+| --- | --- |
+| 5% | 27 of 111 |
+| 7.5% | 15 of 111 |
+| 10% | 9 of 111 |
+| 15% | 5 of 111 |
+| 20% | 1 of 111 |
+
+The median was 3.04% and the highest value 25.63%. Processes that ended used about 5% more in each minute, because some daemons end and start again without end. The rule therefore counts living processes only.
+
+The rule allows 6 busy checks in 120, and it ends a Review when 3 of the last 5 checks are busy. With 10%, this device had 9 busy checks and no Review. With 15%, background work from 22:22 to 22:25 would have ended a Review and caused a second notification. 20% is the lowest of these limits that keeps both rules.
+
+A device in use was not measured. A use below 20% of one core for two hours looks the same as no use, and the review says "low CPU" for that reason. The trial shows whether the limit is right.
+
 ## Trial
 
-`open -a Cydeck --args -resourceAlertsTrial YES` starts the app without notifications. The list works. `alerts-trial.jsonl` in the data directory records each review that opened or closed, each notification that would have been sent, the numbers of quiet and valid checks and the longest quiet run.
+`defaults write com.oozoofrog.cydeck resourceAlertsTrial -bool YES` before the start of the app keeps all notifications back. The value stays after a restart of the app or the Mac. `defaults delete com.oozoofrog.cydeck resourceAlertsTrial` ends the trial at the next start. The list works during the trial. `alerts-trial.jsonl` in the data directory records each review that opened or closed, each notification that would have been sent, the numbers of quiet and valid checks and the longest quiet run.

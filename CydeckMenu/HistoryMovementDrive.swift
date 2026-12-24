@@ -72,7 +72,7 @@ final class HistoryMovementDrive: @unchecked Sendable {
                 if runs {
                     for part in [HistoryMovement.Part.balance, .escape] { play(part, turned(part, 0), turned(part, 0), 0, .linear) }
                     var seated = layers[.fork]!.rest
-                    seated.translation = .zero
+                    (seated.translation.x, seated.translation.y) = (0, 0)
                     play(.fork, seated, layers[.fork]!.rest, core.beats && !core.runs ? Self.liftDuration : 0, .easeOut)
                 } else {
                     // P and E beat against each other.

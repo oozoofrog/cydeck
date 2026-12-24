@@ -17,6 +17,8 @@ struct HistoryCaliber: Equatable, Sendable {
         var holes = 0
 
         var center: Point2D { Point2D(x: x, y: y) }
+        /// Large wheels lie in the lower of the two rear planes.
+        var isLarge: Bool { r > 20 }
         var teeth: Int { Int(2 * .pi * r / Self.pitch) }
     }
 
@@ -40,7 +42,7 @@ struct HistoryCaliber: Equatable, Sendable {
         wheels = lower + upper
         bridges = sole + arches
         // The rotors cover the hub of the wheel behind them, and the tiles cover the two large side wheels.
-        hubs = wheels.filter { $0.r < 20 }
+        hubs = wheels.filter { !$0.isLarge }
     }
 
     /// `B2`: wheels in the gaps between the tiles and along the edges of the board.

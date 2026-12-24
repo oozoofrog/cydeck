@@ -57,8 +57,8 @@ struct HistoryDieTiles {
         // The recessed support lies inside the CPU and GPU footprints. It shows when the board tilts.
         for box in [MetricID.cpu, .gpu].compactMap({ board.packages[$0].map(place) }) {
             let steel = F.castIron, rail = F.brass
-            mesh.block(box, cut: 4, bottom: -16, top: -12, face: steel, wall: steel, rim: rail)
-            mesh.block(box.expanded(-6), cut: 2, bottom: -20, top: -16, face: steel, wall: steel, rim: rail)
+            mesh.block(box, cut: 4, bottom: -34, top: -30, face: steel, wall: steel, rim: rail)
+            mesh.block(box.expanded(-6), cut: 2, bottom: -38, top: -34, face: steel, wall: steel, rim: rail)
         }
         for (i, pin) in (board.pins(left: true) + board.pins(left: false)).enumerated() {
             mesh.append(.extrudedDie(rect: place(pin), baseZ: -11.8, height: 2.3,
@@ -70,14 +70,14 @@ struct HistoryDieTiles {
             let heat = HistoryPhysicalLoad.effectiveHeat(sensorHeat: readings.componentHeat(id),
                                                          load: HistoryPhysicalLoad.drive(id, readings))
             let temper = HistoryPhysicalLoad.temperColor(heat: heat, highContrast: options.increaseContrast)
-            mesh.block(box.expanded(2), cut: 4, bottom: -12, top: -8, face: F.castIron, wall: F.rivetShadow, rim: temper)
+            mesh.block(box.expanded(2), cut: 4, bottom: -30, top: -8, face: F.castIron, wall: F.rivetShadow, rim: temper)
             mesh.block(box, cut: 3, bottom: -8, top: -0.35, face: F.sootCharcoal, wall: temper, rim: temper)
             guard load > 0 else { continue }
             let accent = fault(id) != .none || load >= 0.80 || heat >= 0.65 ? temper : F.verdigrisBright
             let band = Rect2D(x: box.x + 5, y: box.maxY - 0.6, width: (box.width - 10) * load, height: 1.2)
             mesh.append(.extrudedDie(rect: band, baseZ: -7, height: 4, topColor: accent, sideColor: accent, emissive: 0.85))
         }
-        return mesh
+        return mesh.bakedLight()
     }
 
     private func fault(_ id: MetricID) -> ComponentFault { readings.faults[id] ?? .none }
@@ -234,6 +234,10 @@ struct HistoryDieTiles {
             local.circle(.disk(w.center, 2.3), fill: HistoryCaliber.deepEdge)
             local.circle(.disk(w.center, 1.3), fill: HistoryCaliber.deepJewel)
         }
+        // The edges of the face throw their shadow into the well.
+        let clear = ColorRGBA.black.opacity(0), dark = ColorRGBA.black.opacity(0.8)
+        local.linearGradient(Rect2D(x: well.x, y: well.y, width: well.width, height: 9), startColor: dark, endColor: clear, angleRadians: .pi / 2)
+        local.linearGradient(Rect2D(x: well.x, y: well.y, width: 6, height: well.height), startColor: dark, endColor: clear)
         for var p in local.primitives {
             p.clipRect = well
             out.emit(p)
@@ -268,6 +272,7 @@ struct HistoryDieTiles {
             let edge = i == 0 ? x + 1 : x + w - 2
             F.rod(&out, .init(x: edge, y: y - h), .init(x: edge, y: y + h), gauge: 2)
         }
+        F.cast(&out, c, r, height: 4.5)
         for (inset, lift, color) in [(Float(0), Float(0), F.rivetShadow), (0.8, 0, F.brassDark), (1.6, 0.6, F.brass),
                                      (2.5, 0, F.parchment), (3.2, 0, F.walnut), (4.3, 0, F.ivory)] {
             let d = r - inset

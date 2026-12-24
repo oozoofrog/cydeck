@@ -49,6 +49,40 @@ enum HistoryFoundry {
         FontSpec(size: size, weight: weight, monospacedDigits: true, design: .serif)
     }
 
+    // MARK: - Light
+
+    /// One lamp above the upper left edge lights every flat part, like the key light of the meshes.
+    static let lightAngle: Float = 1.03
+
+    private static func mix(_ a: ColorRGBA, _ b: ColorRGBA, _ t: Float) -> ColorRGBA {
+        ColorRGBA(r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: a.a)
+    }
+
+    /// Metal that faces the lamp on one side and turns away on the other.
+    static func lit(_ color: ColorRGBA, _ up: Float = 0.3, _ down: Float = 0.55) -> LinearGradient {
+        LinearGradient(startColor: mix(color, ivory, up), endColor: mix(color, rivetShadow, down), angleRadians: lightAngle)
+    }
+
+    /// A hollow turns its far side to the lamp.
+    static func hollow(_ color: ColorRGBA, _ up: Float = 0.25) -> LinearGradient {
+        LinearGradient(startColor: mix(color, .black, 0.75), endColor: mix(color, castIron, up), angleRadians: lightAngle)
+    }
+
+    /// Shadow of a round part that stands `height` points above what is drawn so far.
+    static func cast(_ out: inout PrimitiveEmitter, _ c: Point2D, _ r: Float, height h: Float, _ strength: Float = 0.7) {
+        out.shadow(.disk(c, r), shape: .circle, color: ColorRGBA.black.opacity(strength), radius: h * 1.1, offsetX: h * 0.45, offsetY: h * 0.75)
+    }
+
+    static func cast(_ out: inout PrimitiveEmitter, _ rect: Rect2D, cornerRadius: Float, height h: Float, _ strength: Float = 0.7) {
+        out.shadow(rect, cornerRadius: cornerRadius, color: ColorRGBA.black.opacity(strength), radius: h * 1.1, offsetX: h * 0.45, offsetY: h * 0.75)
+    }
+
+    /// Shadow of a bar. Two strokes make its soft edge.
+    static func cast(_ out: inout PrimitiveEmitter, _ points: [Point2D], width: Float, height h: Float) {
+        let moved = points.map { Point2D(x: $0.x + h * 0.45, y: $0.y + h * 0.75) }
+        for (grow, alpha) in [(h * 0.8, Float(0.28)), (0, 0.42)] { out.path(moved, color: ColorRGBA.black.opacity(alpha), width: width + grow) }
+    }
+
     // MARK: - Material & Structural Primitives
 
     /// Cast-iron rivet with ambient-occlusion recess and hammered copper/brass specular cap.
@@ -78,7 +112,7 @@ enum HistoryFoundry {
         guard rect.width >= 6, rect.height >= 6 else { return }
         // Outer ambient occlusion shadow & heavy cast-iron flange.
         out.chamferRect(rect.expanded(0.8), cut: cut + 0.5, fill: rivetShadow)
-        out.chamferRect(rect, cut: cut, fill: bevel)
+        out.chamferRect(rect, cut: cut, fill: bevel, gradient: lit(bevel, 0.35))
         out.chamferRect(rect.expanded(-1.0), cut: max(1, cut - 0.8), fill: fill, border: rim, borderWidth: 1.0)
         // Top brushed-brass specular bevel highlight strictly along the outer flange edge.
         let topW = max(2, rect.width - cut * 2 - 4)
@@ -125,6 +159,7 @@ enum HistoryFoundry {
     }
 
     static func rod(_ out: inout PrimitiveEmitter, _ a: Point2D, _ b: Point2D, gauge: Float) {
+        cast(&out, [a, b], width: gauge, height: 2.4)
         for (color, width) in [(walnut, gauge), (brass, gauge * 0.69), (ivory, gauge * 0.27)] {
             out.line(from: a, to: b, color: color, width: width, glow: 0)
         }
@@ -133,7 +168,7 @@ enum HistoryFoundry {
     /// Watch jewel in a gold chaton.
     static func jewel(_ out: inout PrimitiveEmitter, at p: Point2D, radius r: Float) {
         out.circle(.disk(p, r + 1), fill: rivetShadow)
-        out.circle(.disk(p, r + 0.6), fill: brassBright)
+        out.circle(.disk(p, r + 0.6), fill: brassBright, gradient: lit(brassBright, 0.5))
         out.circle(.disk(p, r), fill: rustRed)
         out.circle(.disk(Point2D(x: p.x - r * 0.3, y: p.y - r * 0.3), r * 0.35), fill: rustBright)
     }
@@ -141,18 +176,22 @@ enum HistoryFoundry {
     /// Blued steel screw.
     static func screw(_ out: inout PrimitiveEmitter, at p: Point2D, slot: Float) {
         out.circle(.disk(p, 1.9), fill: rivetShadow)
-        out.circle(.disk(p, 1.5), fill: HistoryMovement.blued)
+        out.circle(.disk(p, 1.5), fill: HistoryMovement.blued, gradient: lit(HistoryMovement.blued, 0.55))
         out.line(from: .polar(p, 1, slot), to: .polar(p, 1, slot + .pi), color: rivetShadow, width: 0.6, glow: 0)
     }
 
     /// Cast-iron watch bridge with a brass edge.
     static func bridge(_ out: inout PrimitiveEmitter, _ points: [Point2D], width: Float) {
+        cast(&out, points, width: width, height: 4.5)
         for (color, w) in [(rivetShadow, width + 1.8), (brass, width + 0.7), (castIron, width - 0.6)] { out.path(points, color: color, width: w) }
+        // The lamp catches the upper bevel.
+        out.path(points.map { Point2D(x: $0.x - width * 0.12, y: $0.y - width * 0.24) }, color: mix(castIron, brass, 0.55), width: width * 0.22)
     }
 
     /// Train wheel with a dished web. At runaway speed its teeth blur into one band.
     static func wheel(_ out: inout PrimitiveEmitter, _ w: HistoryCaliber.Wheel, rotor: GPURotor, blurred: Bool, gloss: Float) {
-        let c = w.center, r = w.r, well = max(r * 0.55, r - 7)
+        let c = w.center, r = w.r, well = max(r * 0.55, r - 7), web = gloss > 0 ? lit(w.color) : lit(w.color, 0, 0.6)
+        cast(&out, c, r, height: min(6, 2 + r * 0.12))
         out.circle(.disk(c, r + 0.6), fill: rivetShadow)
         if blurred {
             out.circle(.disk(c, r), fill: w.color.opacity(0.45), ringWidth: 2)
@@ -164,9 +203,11 @@ enum HistoryFoundry {
                 }
             }
         }
-        out.circle(.disk(c, r - 1.7), fill: w.color)
+        out.circle(.disk(c, r - 1.7), fill: w.color, gradient: web)
         if gloss > 0 { out.circle(.disk(c, r - 2.3), fill: brassBright.opacity(gloss), ringWidth: 0.5) }
-        out.circle(.disk(c, well), fill: rivetShadow)
+        // The web is as thick as its lip, which the lamp lights on the far side.
+        out.circle(.disk(c, well + 0.8), fill: w.color, gradient: LinearGradient(startColor: rivetShadow, endColor: web.startColor, angleRadians: lightAngle))
+        out.circle(.disk(c, well), fill: rivetShadow, gradient: hollow(rivetShadow, gloss > 0 ? 0.45 : 0.1))
         out.rotating(about: c, rotor: rotor) { out in
             for i in 0..<w.holes {
                 let hole = Point2D.polar(c, (r - 1.7 + well) / 2, Float(i) * 2 * .pi / Float(w.holes))

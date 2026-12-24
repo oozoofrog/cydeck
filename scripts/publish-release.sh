@@ -9,7 +9,7 @@ app="$out/Cydeck-${tag#v}-universal"
 feed="$out/cydeck-update.json"
 shasum -a 256 -c "$out/sha256.txt"
 # Rebuild metadata from the staged app and recheck the public bridge before publishing.
-python3 "$(dirname "$0")/release-manifest.py" "$app.dmg" "$out/stage/Cydeck.app/Contents/Info.plist" --check-tag "$tag"
+python3 "$(dirname "$0")/release-manifest.py" "$app.dmg" "$out/stage/Cydeck.app/Contents/Info.plist" --check-tag "$tag" --check-server
 gh release create "$tag" "$app.dmg" "$app.mcpb" "$feed" --verify-tag \
   --title "Cydeck $tag" --notes-file "$notes"
 job="gui/$(id -u)/com.oozoofrog.cydeck.release-server"

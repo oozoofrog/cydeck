@@ -100,3 +100,17 @@ import Testing
     #expect(result == 42)
     #expect(await values.all() == [1, 2])
 }
+
+@Test func reusedWaiterRequiresTwoFreshNormalReadings() async throws {
+    let waiter = Waiter(condition: .memoryPressureNormal, timeout: 5)
+    let ticks = Inbox<Bool>()
+    waiter.tickPeriod = 0.01
+    waiter.readObservation = { _ in
+        ticks.add(true)
+        return .init(observation: .init(at: Date(), valid: true), satisfied: true)
+    }
+    for _ in 0..<2 {
+        #expect(try await waiter.run().state == "met")
+    }
+    #expect(await ticks.all().count == 4)
+}

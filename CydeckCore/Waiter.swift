@@ -91,7 +91,7 @@ public struct WaitResult: Codable, Sendable {
     }
 }
 
-/// One wait. Its state belongs to the task that calls `run()`.
+/// Each run owns its observations, process identities and clocks.
 public final class Waiter: @unchecked Sendable {
     public static let timeoutRange = 1.0...55.0
     public static let requiredConsecutive = 2
@@ -147,6 +147,15 @@ public final class Waiter: @unchecked Sendable {
     /// Waits for the condition or the timeout. The result never waits for a sampling tick after the timeout.
     /// Throws only `CancellationError`, when the calling task is cancelled.
     public func run() async throws -> WaitResult {
+        let attempt = Waiter(condition: condition, timeout: timeout, tracks: tracks, durations: durations)
+        attempt.tickPeriod = tickPeriod
+        attempt.readObservation = readObservation
+        attempt.readDisk = readDisk
+        attempt.commandReader = commandReader
+        return try await attempt.runOnce()
+    }
+
+    private func runOnce() async throws -> WaitResult {
         startNs = Proc.nowNs()
         deadlineNs = startNs + UInt64(timeout * 1e9)
         if let why = await prepare() { return finish("unavailable", reason: why) }

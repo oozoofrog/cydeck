@@ -892,7 +892,9 @@ public final class MCPServer: @unchecked Sendable {
         }
         work.add { [self] in
             guard await requests.shouldRecord(ticket) else { return }
-            waitDeadlines[ticket.number] = arrived.addingTimeInterval(timeout)
+            // Presence files truncate dates to whole seconds. Round up to keep the rank
+            // until the wait ends and its cleanup removes the deadline.
+            waitDeadlines[ticket.number] = arrived.addingTimeInterval(timeout + 1)
             touchPresence(at: arrived)
             var note = ""
             if case .cpuIdle(.selector(let selector), _) = condition { note = Self.argsNote(selector) }

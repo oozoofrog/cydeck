@@ -170,6 +170,9 @@ private func structured(_ r: [String: Any]?) -> [String: Any]? {
         }
         h.call(1, "wait_for", ["condition": "process_exit", "pid": Int(getpid()), "timeoutSeconds": 50])
         try #require(await eventually { await waiting() })
+        let presence = try #require(activity.connectedAgents().first { $0.name == "test-agent" })
+        let until = try #require(presence.waitUntil)
+        #expect(until.timeIntervalSince(presence.lastSeen) == 51)
         h.cancel(1)
         #expect(await eventually { await !waiting() })
         #expect(activity.recentCalls(limit: 200).contains { $0.tool == "wait_for" })

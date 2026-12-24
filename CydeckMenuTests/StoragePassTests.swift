@@ -12,7 +12,8 @@ private final class StorageTestBundle {}
 private let customBase: URL? = {
     let fm = FileManager.default
     let products = Bundle(for: StorageTestBundle.self).bundleURL.deletingLastPathComponent()
-    return [fm.temporaryDirectory, products].map { $0.resolvingSymlinksInPath() }.first {
+    let temp = ProcessInfo.processInfo.environment["TMPDIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+    return [temp, fm.temporaryDirectory, products].compactMap { $0?.resolvingSymlinksInPath() }.first {
         $0.path.hasPrefix("/Volumes/") && fm.isWritableFile(atPath: $0.path)
     }
 }()

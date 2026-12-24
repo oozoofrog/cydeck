@@ -439,6 +439,6 @@ func track(_ args: Arguments) async throws {
     // as saved after they finished.
     if let saved = await manager.finalReport(report.trackId) { final = saved }
     withExtendedLifetime(signals) {}
-    try? jsonl?.close()
+    // A stalled writer may outlive the bounded drain. Its last FileHandle reference closes the file.
     if let final { try printJSON(final) }
 }

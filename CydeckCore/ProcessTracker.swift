@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Synchronization
 
 // MARK: - Options and report
 
@@ -198,6 +199,9 @@ public struct TrackReport: Codable, Sendable {
     public var argsUnreadable: Int?
     /// Past Run durations of the newest Root Instance's job (SDD 0015). Kept by trimming, never stored with the report.
     public var baseline: Baseline?
+    /// Raw kqueue events and JSONL rows dropped before processing, separate from response trimming.
+    public var kernelEventsDropped: Int?
+    public var tickRowsDropped: Int?
 
     public var summaryLine: String {
         var parts = ["track \(trackId) \(state)\(endReason.map { " (\(Self.clip($0, 80)))" } ?? "") \(Int(elapsedSeconds))s/\(durationSeconds)s"]
@@ -211,6 +215,8 @@ public struct TrackReport: Codable, Sendable {
         if let r = restartCount { parts.append("restarts \(r)") }
         if let a = additionalInstances, a > 0 { parts.append("additional instances \(a)") }
         if let s = spawn { parts.append("forks \(s.forks) (unattributed \(s.unattributedForks))") }
+        if let kernelEventsDropped { parts.append("\(kernelEventsDropped) kernel events lost") }
+        if let tickRowsDropped { parts.append("\(tickRowsDropped) tick rows lost") }
         let spikeCount = spikes.count + (spikesOmitted ?? 0)
         if spikeCount > 0 { parts.append("spikes \(spikeCount)") }
         return parts.joined(separator: ", ")
@@ -409,9 +415,9 @@ final class ProcWatcher {
 
     var count: Int { registered.count }
 
-    func decode(_ batch: [Darwin.kevent]) -> [(key: Proc.Key, flags: UInt32)] {
+    func decode(_ batch: [TrackEvents.Event]) -> [(key: Proc.Key, flags: UInt32)] {
         batch.compactMap { event in
-            let pid = Int32(truncatingIfNeeded: event.ident), generation = UInt(bitPattern: event.udata)
+            let pid = event.pid, generation = event.generation
             guard let r = registered[pid], r.generation == generation else {
                 return ended.last { $0.generation == generation }.map { ($0.key, event.fflags) }
             }
@@ -455,6 +461,49 @@ final class ProcWatcher {
 
     /// The object that waits for the kernel; it is released with the watcher (tests).
     var source: AnyObject { events.source }
+}
+
+/// FileHandle delivers at most 128 events per batch. Count overflow synchronously so
+/// overload cannot create a second unbounded queue of tasks just to count losses.
+final class TrackEvents: Sendable {
+    struct Event: Sendable {
+        let pid: Int32
+        let generation: UInt
+        let fflags: UInt32
+
+        init(_ event: Darwin.kevent) {
+            pid = Int32(truncatingIfNeeded: event.ident)
+            generation = UInt(bitPattern: event.udata)
+            fflags = event.fflags
+        }
+    }
+
+    let batches: AsyncStream<[Event]>
+    private let sink: AsyncStream<[Event]>.Continuation
+    private let lost = Atomic<Int>(0)
+    var dropped: Int { lost.load(ordering: .relaxed) }
+
+    init(capacity: Int = 32) {
+        (batches, sink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(capacity))
+    }
+
+    func receive(_ events: [Darwin.kevent]) {
+        if case .dropped(let old) = sink.yield(events.map(Event.init)) { lost.wrappingAdd(old.count, ordering: .relaxed) }
+    }
+}
+
+/// A single writer consumes immutable values in order without occupying TrackManager.
+private final class TrackWriter<Value: Sendable> {
+    let sink: AsyncStream<Value>.Continuation
+    let task: Task<Void, Never>
+
+    init(_ policy: AsyncStream<Value>.Continuation.BufferingPolicy, write: @escaping @Sendable (Value) -> Void) {
+        let (stream, sink) = AsyncStream<Value>.makeStream(bufferingPolicy: policy)
+        self.sink = sink
+        task = Task.detached { for await value in stream { write(value) } }
+    }
+
+    deinit { sink.finish() }
 }
 
 // MARK: - One track
@@ -518,7 +567,11 @@ final class ProcessTrack {
     let directory: ProcessDirectory
     let home: URL
     let sampleExecutable: String
-    var onTick: ((TrackTickRow) -> Void)?
+    private let incoming = TrackEvents()
+    private let summaries: TrackWriter<TrackReport>
+    private var ticks: TrackWriter<TrackTickRow>?
+    private var tickRowsDropped = 0
+    var writers: [Task<Void, Never>] { [summaries.task] + (ticks.map { [$0.task] } ?? []) }
     var onFinish: ((TrackReport) -> Void)?
     var durations: DurationStore?
     var commandReader = CommandReader.live
@@ -577,7 +630,14 @@ final class ProcessTrack {
     /// The sampling clock, the child polling clock and the reader of kernel events.
     private var clocks: [Task<Void, Never>] = []
 
-    init(id: String, options: TrackOptions, manager: TrackManager, directory: ProcessDirectory, home: URL, sampleExecutable: String) {
+    init(id: String, options: TrackOptions, manager: TrackManager, directory: ProcessDirectory, home: URL, sampleExecutable: String,
+         onTick: (@Sendable (TrackTickRow) -> Void)?, initialSave: AsyncStream<Void>.Continuation) {
+        // Each full report supersedes the previous one, including the final capture update.
+        summaries = TrackWriter(.bufferingNewest(1)) {
+            TrackManager.save($0, home: home)
+            initialSave.finish()
+        }
+        if let onTick { ticks = TrackWriter(.bufferingOldest(32), write: onTick) }
         self.id = id; self.options = options; self.manager = manager; self.directory = directory
         self.home = home; self.sampleExecutable = sampleExecutable
     }
@@ -594,8 +654,8 @@ final class ProcessTrack {
     // MARK: Lifecycle
 
     func begin(rootUsage: Proc.Usage?) {
-        let (batches, sink) = AsyncStream<[Darwin.kevent]>.makeStream()
-        watcher = ProcWatcher { sink.yield($0) }
+        let batches = incoming.batches
+        watcher = ProcWatcher { [incoming] in incoming.receive($0) }
         if case .pid(let pid, _) = options.selector, let u = rootUsage {
             addRoot(Proc.Key(pid: pid, start: u.start), name: Proc.name(pid) ?? "pid \(pid)", path: nil, usage: u)
             discoveredOnce = true
@@ -658,7 +718,7 @@ final class ProcessTrack {
         persist(report)
         onFinish?(report)
         onFinish = nil
-        onTick = nil
+        ticks?.sink.finish()
     }
 
     // MARK: Sampling
@@ -715,11 +775,12 @@ final class ProcessTrack {
         lastTickNs = now
         pruneKnownChildren()
 
-        if let onTick {
-            onTick(TrackTickRow(t: Date(), cpuPercent: anyCPU ? Proc.round1(cpuSum) : nil,
-                                footprintBytes: anyRead ? footprintSum : nil,
-                                liveMembers: members.values.filter { $0.exitedAt == nil }.count,
-                                forks: options.includeChildren ? forks : nil))
+        if let ticks {
+            let row = TrackTickRow(t: Date(), cpuPercent: anyCPU ? Proc.round1(cpuSum) : nil,
+                                   footprintBytes: anyRead ? footprintSum : nil,
+                                   liveMembers: members.values.filter { $0.exitedAt == nil }.count,
+                                   forks: options.includeChildren ? forks : nil)
+            if case .dropped = ticks.sink.yield(row) { tickRowsDropped += 1 }
         }
 
         if case .pid = options.selector, !roots.isEmpty, roots.values.allSatisfy({ $0.exitedAt != nil }) {
@@ -930,7 +991,7 @@ final class ProcessTrack {
 
     // MARK: Child spawn accounting
 
-    func handle(_ batch: [Darwin.kevent]) {
+    func handle(_ batch: [TrackEvents.Event]) {
         guard isRunning, let watcher else { return }
         var rootExited = false
         for (key, flags) in watcher.decode(batch) {
@@ -1053,12 +1114,11 @@ final class ProcessTrack {
 
     func captureFinished(_ spikeID: Int, frames: [String]?, error: String?) {
         captures[spikeID] = nil
+        defer { if !isRunning { persist(report()) } }
         guard let i = spikes.firstIndex(where: { $0.id == spikeID }) else { return }
         spikes[i].sampleTopFrames = frames
         spikes[i].sampleError = error
         if error != nil { spikes[i].sampleFile = nil }
-        // A track that already ended saved its summary before the capture finished: save it again.
-        if !isRunning { persist(report()) }
     }
 
     // MARK: Report
@@ -1143,7 +1203,8 @@ final class ProcessTrack {
             spikesRateLimited: nonZero(spikesRateLimited),
             spawn: spawn, notes: notes.isEmpty ? nil : notes,
             argsFilter: options.selector.argsContain != nil ? true : nil,
-            argsUnreadable: options.selector.argsContain != nil ? argsUnreadable.count : nil)
+            argsUnreadable: options.selector.argsContain != nil ? argsUnreadable.count : nil,
+            kernelEventsDropped: nonZero(incoming.dropped), tickRowsDropped: nonZero(tickRowsDropped))
     }
 
     /// The held path and Subcommand of the newest Root Instance that has a Command Signature. Its Baseline is looked up
@@ -1156,7 +1217,8 @@ final class ProcessTrack {
     private func nonZero(_ n: Int) -> Int? { n > 0 ? n : nil }
 
     func persist(_ report: TrackReport) {
-        TrackManager.save(report, home: home)
+        summaries.sink.yield(report)
+        if !isRunning && captures.isEmpty { summaries.sink.finish() }
     }
 }
 
@@ -1276,7 +1338,7 @@ public actor TrackManager {
     }
 
     private func begin(_ options: TrackOptions, onTick: (@Sendable (TrackTickRow) -> Void)?,
-                       onFinish: (@Sendable (TrackReport) -> Void)?) throws -> Held {
+                       onFinish: (@Sendable (TrackReport) -> Void)?) async throws -> Held {
         guard activeCount < Self.maxActive else { throw TrackError.tooManyActive }
         var rootUsage: Proc.Usage?
         if case .pid(let pid, let token) = options.selector {
@@ -1291,9 +1353,9 @@ public actor TrackManager {
             rootUsage = u
         }
         let id = "trk-" + UUID().uuidString.prefix(8).lowercased()
+        let (saved, initialSave) = AsyncStream<Void>.makeStream()
         let track = ProcessTrack(id: id, options: options, manager: self, directory: directory, home: home,
-                                 sampleExecutable: sampleExecutable)
-        track.onTick = onTick
+                                 sampleExecutable: sampleExecutable, onTick: onTick, initialSave: initialSave)
         track.onFinish = { [weak self] r in
             self?.assumeIsolated { $0.trackFinished(id) }
             onFinish?(r)
@@ -1308,7 +1370,16 @@ public actor TrackManager {
         track.begin(rootUsage: rootUsage)
         let report = track.report()
         if track.isRunning { track.persist(report) }
-        return (report, track.baselineIdentity())
+        let result = (report, track.baselineIdentity())
+        // A cursor or another reader can open the summary immediately after start.
+        // Suspend the caller, leaving the manager free even if storage stalls.
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(2))
+            initialSave.finish()
+        }
+        defer { timeout.cancel() }
+        for await _ in saved {}
+        return result
     }
 
     /// Adds the Baseline outside the actor, so a lookup never delays a track tick (DUR-015).
@@ -1340,7 +1411,7 @@ public actor TrackManager {
         return tracks[id]?.isRunning == true
     }
 
-    fileprivate func handle(_ id: String, _ batch: [Darwin.kevent]) { tracks[id]?.handle(batch) }
+    fileprivate func handle(_ id: String, _ batch: [TrackEvents.Event]) { tracks[id]?.handle(batch) }
 
     fileprivate func captureFinished(_ id: String, _ spikeID: Int, frames: [String]?, error: String?) {
         tracks[id]?.captureFinished(spikeID, frames: frames, error: error)
@@ -1350,9 +1421,12 @@ public actor TrackManager {
 
     private func held(_ id: String) -> Held? { tracks[id].map { ($0.report(), $0.baselineIdentity()) } }
 
-    private func stopHeld(_ id: String) -> Held? {
-        tracks[id]?.finish(state: "stopped", reason: "stopped_by_caller")
-        return held(id)
+    private func stopHeld(_ id: String) async -> Held? {
+        guard let track = tracks[id] else { return nil }
+        track.finish(state: "stopped", reason: "stopped_by_caller")
+        let result = held(id)
+        await wait(for: track.writers, atMost: 2)
+        return result
     }
 
     /// In-session tracks first; otherwise the summary saved by whichever session ran it.
@@ -1376,6 +1450,7 @@ public actor TrackManager {
         for t in tracks.values {
             if t.isRunning { t.finish(state: "stopped", reason: reason) }
             captures += t.captures.values
+            captures += t.writers
         }
         await wait(for: captures, atMost: captureWait)
     }

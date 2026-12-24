@@ -121,6 +121,33 @@ func uniqueSleeper(in dir: URL) async throws -> URL {
 // MARK: - track_processes
 
 @Suite(.serialized) struct TrackTests {
+    @Test func eventOverflowCountsEventsRatherThanBatches() async {
+        let events = TrackEvents(capacity: 2)
+        for count in [3, 4, 1, 2] {
+            events.receive(Array(repeating: Darwin.kevent(), count: count))
+        }
+        #expect(events.dropped == 7)
+        var iterator = events.batches.makeAsyncIterator()
+        #expect(await iterator.next()?.count == 1)
+        #expect(await iterator.next()?.count == 2)
+    }
+
+    @Test func stalledTickOutputDoesNotBlockManager() async throws {
+        let m = await manager()
+        let gate = Gate()
+        let entered = Inbox<Bool>(), answered = Inbox<Bool>()
+        let start = Task {
+            try await m.start(TrackOptions(selector: .pid(getpid(), startToken: nil), durationSeconds: 30, intervalSeconds: 5),
+                              onTick: { _ in if gate.arrivals == 0 { entered.add(true); gate.pass() } })
+        }
+        #expect(await entered.first(within: 5) == true)
+        Task { _ = await m.list(); answered.add(true) }
+        #expect(await answered.first(within: 2) == true)
+        gate.open()
+        let report = try await start.value
+        _ = try await m.stop(report.trackId)
+    }
+
     func manager() async -> TrackManager {
         let m = TrackManager(home: tempDir())
         await m.with { $0.discoveryInterval = 300_000_000 }

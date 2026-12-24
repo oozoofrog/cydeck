@@ -323,13 +323,13 @@ private func manager(_ home: URL = tempDir()) async -> TrackManager {
     }
 
     @Test func eventsReceivedBeforeUnwatchStillCount() async throws {
-        let (batches, sink) = AsyncStream<[Darwin.kevent]>.makeStream()
-        let watcher = try #require(ProcWatcher { sink.yield($0) })
+        let incoming = TrackEvents()
+        let watcher = try #require(ProcWatcher { incoming.receive($0) })
         let child = try Child("/bin/sleep", ["60"])
         let key = Proc.Key(pid: child.pid, start: try #require(Proc.usage(child.pid)).start)
         #expect(watcher.watch(key, forks: true))
         child.kill()
-        var iterator = batches.makeAsyncIterator()
+        var iterator = incoming.batches.makeAsyncIterator()
         let batch = try #require(await iterator.next())
         watcher.unwatch(key)
         #expect(watcher.count == 0)

@@ -531,7 +531,7 @@ import os
         panel.close()
     }
 
-    private static func bytes(_ s: MetalResourceSnapshot) -> [Int] {
+    static func bytes(_ s: MetalResourceSnapshot) -> [Int] {
         [s.atlasBytes, s.intermediateTextureBytes, s.geometryBufferBytes, s.glyphBufferBytes, s.streamBufferBytes,
          s.depthTextureBytes, s.meshBufferBytes, s.activeRendererCount, s.atlasPageCount]
     }

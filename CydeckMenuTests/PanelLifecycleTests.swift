@@ -417,7 +417,7 @@ struct PanelLifecycleTests {
         }
         let baseline = context.resourceSnapshot()
         var peak = 0
-        for _ in 0..<100 {
+        for cycle in 1...100 {
             weak var retired: SwiftalHostView?
             try autoreleasepool {
                 panel.open(on: nil)
@@ -443,7 +443,14 @@ struct PanelLifecycleTests {
                 panel.close()
                 #expect(panel.swiftalHostView == nil && panel.appliedData == nil)
             }
-            try await waitUntil { retired == nil && context.resourceSnapshot() == baseline }
+            do {
+                try await waitUntil {
+                    retired == nil && StrataNavigationTests.bytes(context.resourceSnapshot()) == StrataNavigationTests.bytes(baseline)
+                }
+            } catch {
+                print("Cycle \(cycle) baseline \(baseline), current \(context.resourceSnapshot())")
+                throw error
+            }
         }
         let settled = context.resourceSnapshot()
         #expect(settled.depthTextureBytes == 0 && settled.meshBufferBytes == 0 && settled.atlasBytes == 0)

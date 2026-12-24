@@ -155,6 +155,73 @@ private let fixedStats: @Sendable (MountEntry) -> VolumeStats? = { m in
         #expect(list.unavailable.isEmpty && gate.arrivals == 2, "a mount that answers again is read again")
     }
 
+    @Test func mountKeysUseTheDeepestWholeComponentAndRespectDataAliases() {
+        let mounts = ["/", VolumeList.bootData, "/Volumes/A", "/Volumes/A/sdk", "/Volumes/B", "/Volumes/b",
+                      "/Users/Shared/Builds"].map { MountEntry(path: $0, flags: local) }
+        func key(_ path: String) -> String { VolumeList.mountKey(for: path, mounts: mounts) }
+        #expect(key("/Volumes/A//sdk/./repo/build/") == "/Volumes/A/sdk")
+        #expect(key("/Volumes/A/sdk-old/test") == "/Volumes/A")
+        #expect(key("/Volumes/A/sdk/../other") == "/Volumes/A")
+        #expect(key("/Volumes/AB/test") == "/Volumes/AB")
+        #expect(key("/System/Volumes/Data/Volumes/a/SDK/repo") == "/Volumes/A/sdk")
+        #expect(key("/Volumes/B/path") == "/Volumes/B")
+        #expect(key("/Volumes/b/path") == "/Volumes/b")
+        #expect(key("/Users/Shared/Builds/job") == "/Users/Shared/Builds")
+        #expect(key("/System/Volumes/Data/Users") == VolumeList.bootData)
+        #expect(key("/System/Library") == "/")
+    }
+
+    @Test func diskWaitSubpathsShareTheBlockedVolumeListRead() async throws {
+        let root = "/Volumes/Test-" + UUID().uuidString
+        let dead = MountEntry(path: root, flags: local)
+        let healthy = MountEntry(path: root + "-healthy", flags: local)
+        let boot = MountEntry(path: "/", flags: local)
+        let mounts = [boot, dead, healthy]
+        let gate = Gate()
+        let count = ProbeRegistry.maxBlocked + 2
+        defer { for _ in 0...count { gate.open() } }
+
+        let list = await VolumeList.build(mounts: [dead]) { mount in gate.pass(); return fixedStats(mount) }
+        try #require(list.unavailable == [root])
+        try #require(gate.arrivals == 1)
+        let results = try await withThrowingTaskGroup(of: WaitResult.self) { group in
+            for index in 0..<count {
+                group.addTask {
+                    let path = root + "/project-\(index)/build"
+                    let waiter = Waiter(condition: .diskFree(path: path, bytes: 1), timeout: 1)
+                    waiter.diskMounts = { mounts }
+                    waiter.readDisk = { _ in gate.pass(); return nil }
+                    return try await waiter.run()
+                }
+            }
+            return try await group.reduce(into: [WaitResult]()) { $0.append($1) }
+        }
+        #expect(results.count == count)
+        #expect(results.allSatisfy { $0.state == "timed_out" && $0.reason == "Volume did not answer" })
+        #expect(gate.arrivals == 1, "the list and all child paths must share one outstanding read")
+        let other = await VolumeList.build(mounts: [boot, healthy], stats: fixedStats)
+        #expect(other.volumes.first?.availableBytes == 200 * gib)
+        if ProbeRegistry.maxBlocked >= 3 {
+            #expect(other.unavailable.isEmpty, "a single dead mount must not starve another external volume")
+            #expect(other.volumes.last?.availableBytes == 200 * gib)
+            // Admission uses the mount but the sampler must still check the requested path.
+            let requested = healthy.path + "/repo/./build"
+            let waiter = Waiter(condition: .diskFree(path: requested, bytes: 1), timeout: 2)
+            waiter.diskMounts = { mounts }
+            waiter.readDisk = { path in
+                guard path == requested else { return nil }
+                return .init(mountPath: healthy.path, totalBytes: 2, availableBytes: 2)
+            }
+            let result = try await waiter.run()
+            #expect(result.state == "met" && result.mountPath == healthy.path)
+        }
+        gate.open()
+        #expect(await eventually(5) { await !VolumeList.isBlocked(root) })
+        let recovered = await VolumeList.build(mounts: [dead], stats: fixedStats)
+        #expect(recovered.volumes.first?.availableBytes == 200 * gib)
+        #expect(gate.arrivals == 1, "expired waits must not start late")
+    }
+
     @Test func blockedVolumesDoNotHideTheBootVolume() async {
         let gate = Gate(), prefix = "/Volumes/Blocked-\(UUID().uuidString.prefix(8))-"
         let stuck = (0..<ProbeRegistry.maxBlocked + 1).map { prefix + "\($0)" }
@@ -166,7 +233,9 @@ private let fixedStats: @Sendable (MountEntry) -> VolumeStats? = { m in
             }
             #expect(list.unavailable == stuck.sorted() && list.volumes.prefix(2).allSatisfy { $0.availableBytes != nil })
         }
-        for _ in 0..<gate.arrivals { gate.open() }
+        let occupied = gate.arrivals
+        for _ in 0..<occupied { gate.open() }
+        #expect(occupied <= max(1, ProbeRegistry.maxBlocked - 1), "reserve boot capacity within the global read budget")
         for path in stuck { #expect(await eventually(5) { await !VolumeList.isBlocked(path) }) }
     }
 

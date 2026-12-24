@@ -58,8 +58,6 @@ struct StorageEnvironment {
     /// Blocked mount-table reads. Shared by every live pass; a fresh registry per test environment.
     var mountProbes = ProbeRegistry()
 
-    private static let liveMountProbes = ProbeRegistry()
-
     static func live(cydeckHome: URL = CydeckPaths.home) -> StorageEnvironment {
         StorageEnvironment(
             home: FileManager.default.homeDirectoryForCurrentUser.path, cydeckHome: cydeckHome, now: Date.init,
@@ -68,7 +66,7 @@ struct StorageEnvironment {
             preference: { CFPreferencesCopyAppValue("IDECustomDerivedDataLocation" as CFString, "com.apple.dt.Xcode" as CFString) },
             mounts: { MountEntry.table().map { StorageMount(path: $0.path, local: $0.isLocal) } },
             macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
-            budgetCheckStride: 64, mountProbes: liveMountProbes)
+            budgetCheckStride: 64, mountProbes: .storage)
     }
 }
 

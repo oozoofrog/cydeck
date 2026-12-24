@@ -102,6 +102,7 @@ public final class Waiter: @unchecked Sendable {
     /// Sampling period override (tests: a period far past the timeout shows that the deadline ends the wait).
     var tickPeriod: TimeInterval?
     var readObservation: ((UInt64) async -> Observed)?
+    var diskMounts: @Sendable () -> [MountEntry] = { MountEntry.table() }
     var readDisk: @Sendable (String) -> Snapshot.Disk? = { SystemSampler.readDisk(at: $0) }
     private var startNs: UInt64 = 0
     private var deadlineNs: UInt64 = 0
@@ -150,6 +151,7 @@ public final class Waiter: @unchecked Sendable {
         let attempt = Waiter(condition: condition, timeout: timeout, tracks: tracks, durations: durations)
         attempt.tickPeriod = tickPeriod
         attempt.readObservation = readObservation
+        attempt.diskMounts = diskMounts
         attempt.readDisk = readDisk
         attempt.commandReader = commandReader
         return try await attempt.runOnce()
@@ -282,10 +284,19 @@ public final class Waiter: @unchecked Sendable {
     private func observe(now: UInt64) async -> Observed {
         switch condition {
         case .diskFree(let path, let threshold):
-            let left = deadlineNs > now ? Double(deadlineNs - now) / 1e9 : 0
-            let key = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
-            // All waits on a volume that does not answer share one thread with the volume list.
-            guard let answer = await VolumeList.registry(key).value(key, within: left, patient: true, { [readDisk] in .some(readDisk(path)) }) else {
+            let probes = ProbeRegistry.storage
+            func remaining() -> TimeInterval {
+                let time = Proc.nowNs()
+                return deadlineNs > time ? Double(deadlineNs - time) / 1e9 : 0
+            }
+            let key: String?
+            if path == "/" || path == VolumeList.bootData {
+                key = path
+            } else {
+                let mounts = await probes.value("mount_table", within: remaining(), patient: true) { [diskMounts] in diskMounts() }
+                key = mounts.map { VolumeList.mountKey(for: path, mounts: $0) }
+            }
+            guard let key, let answer = await probes.value(key, within: remaining(), patient: true, { [readDisk] in .some(readDisk(path)) }) else {
                 // The wait has run out of time, or it was cancelled.
                 invalidReason = "Volume did not answer"
                 return Observed(observation: .init(at: Date(), valid: false), satisfied: false)

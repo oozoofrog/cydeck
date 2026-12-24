@@ -195,21 +195,32 @@ public actor ProbeRegistry {
     private var next = 0
     /// Reads that wait for a thread. A read that leaves this set does not start.
     private var entered = Set<Int>()
-    private var running = Set<Int>()
-    /// The keys of the running reads.
-    private var busy = Set<String>()
-    /// The running reads that missed their deadline, and the latest of them for each key.
-    private var blocked = Set<Int>()
+    /// One probe per key. A timed-out read still occupies its slot until the syscall returns.
+    private var running: [String: Int] = [:]
     private var stuck: [String: Int] = [:]
     private var waiting: [CheckedContinuation<Void, Never>] = []
+    private let reserved: Set<String>
 
-    public init() {}
+    public init() { reserved = [] }
+
+    private init(reservingFor keys: Set<String>) { reserved = keys }
+
+    /// Share one budget across disk waits, local volume statistics and mount discovery.
+    public static let storage = ProbeRegistry(reservingFor: ["/", VolumeList.bootData])
+
+    /// Leave the last slot for a boot read unless a boot read already has one.
+    private func full(_ reads: [String: Int], for key: String) -> Bool {
+        if reads.count >= Self.maxBlocked { return true }
+        return Self.maxBlocked > 1 && reads.count == Self.maxBlocked - 1 && !reserved.isEmpty
+            && !reserved.contains(key) && reserved.isDisjoint(with: reads.keys)
+    }
 
     /// Runs `read` in a task of its own and waits at most `deadline` for its value. Nil when it takes longer, while an
     /// earlier read for `key` is blocked, or while blocked reads hold every thread that reads may use. A `patient` read
     /// waits for these too, until its own deadline.
     public nonisolated func value<T: Sendable>(_ key: String, within deadline: TimeInterval, priority: TaskPriority? = nil,
                                                patient: Bool = false, _ read: @escaping @Sendable () -> T?) async -> T? {
+        guard deadline > 0, !Task.isCancelled else { return nil }
         let probe = await enter()
         let (values, sink) = AsyncStream<T?>.makeStream()
         // Not detached: a read below the caller's priority would lose to the deadline on a busy Mac.
@@ -239,21 +250,18 @@ public actor ProbeRegistry {
 
     /// Waits for the running read of `key` and for a free thread. False when the read must not start.
     private func start(_ key: String, _ probe: Int, patient: Bool) async -> Bool {
-        func refused() -> Bool { !patient && (stuck[key] != nil || blocked.count >= Self.maxBlocked) }
+        func refused() -> Bool { !patient && (stuck[key] != nil || full(stuck, for: key)) }
         // A read that ends and a caller that leaves, also this one, wake the waiting reads.
-        while entered.contains(probe), !refused(), running.count >= Self.maxBlocked || busy.contains(key) {
+        while entered.contains(probe), !refused(), full(running, for: key) || running[key] != nil {
             await withCheckedContinuation { waiting.append($0) }
         }
         guard entered.remove(probe) != nil, !refused() else { return false }
-        running.insert(probe)
-        busy.insert(key)
+        running[key] = probe
         return true
     }
 
     private func finish(_ key: String, _ probe: Int) {
-        running.remove(probe)
-        busy.remove(key)
-        blocked.remove(probe)
+        running[key] = nil
         if stuck[key] == probe { stuck[key] = nil }
         wakeWaiting()
     }
@@ -262,8 +270,7 @@ public actor ProbeRegistry {
     /// caller says nothing about its read.
     private func leave(_ key: String, _ probe: Int, late: Bool) {
         if entered.remove(probe) == nil {
-            guard late, running.contains(probe) else { return }
-            blocked.insert(probe)
+            guard late, running[key] == probe else { return }
             stuck[key] = probe
         }
         wakeWaiting()
@@ -281,11 +288,35 @@ public enum VolumeList {
     public static let bootData = "/System/Volumes/Data"
     static let deadline: TimeInterval = 0.15
 
-    /// A statistics read that blocks keeps its thread. A later call starts no second read for that mount and lists it
-    /// as unavailable until the blocked read returns.
-    static let probes = ProbeRegistry()
-    /// `/` and the boot data volume. Blocked reads of other volumes do not take their threads.
-    static let bootProbes = ProbeRegistry()
+    /// Use the deepest enclosing mount without stat or realpath on a possibly stalled disk.
+    /// Only the admission key is normalized. The read itself still uses the requested path.
+    static func mountKey(for path: String, mounts: [MountEntry]) -> String {
+        var parts: [Substring] = []
+        for part in path.split(separator: "/") where part != "." {
+            if part == ".." { _ = parts.popLast() } else { parts.append(part) }
+        }
+        // The Data alias can name the same mount as /Volumes/<name>.
+        if parts.prefix(4).map({ $0.lowercased() }) == ["system", "volumes", "data", "volumes"] {
+            parts.removeFirst(3)
+        }
+        // Prefer the actual spelling when a case-sensitive parent has two similar names.
+        let normalized = "/" + parts.joined(separator: "/")
+        let folded = normalized.lowercased()
+        var best: String?
+        var depth = 0
+        for mount in mounts where mount.path != "/" {
+            let candidate = mount.path.lowercased()
+            guard folded == candidate || folded.hasPrefix(candidate + "/") else { continue }
+            let length = candidate.utf8.count
+            guard length > depth || (length == depth && (normalized == mount.path || normalized.hasPrefix(mount.path + "/"))) else { continue }
+            best = mount.path
+            depth = length
+        }
+        if let best { return best }
+        // A newly attached or disappearing volume may be missing from the cached table.
+        if parts.count >= 2, parts[0].lowercased() == "volumes" { return "/Volumes/" + parts[1] }
+        return "/"
+    }
 
     /// The boot data volume and every mount Finder shows. Local statistics are read in parallel and a
     /// volume that misses the deadline is unavailable; network volumes use the cached mount-table statistics.
@@ -296,7 +327,7 @@ public enum VolumeList {
             .sorted { rank($0.path) == rank($1.path) ? $0.path < $1.path : rank($0.path) < rank($1.path) }
         let done = await withTaskGroup(of: (Int, VolumeStats?).self) { group in
             for (i, mount) in shown.enumerated() where mount.isLocal {
-                group.addTask { (i, await registry(mount.path).value(mount.path, within: deadline) { stats(mount) }) }
+                group.addTask { (i, await ProbeRegistry.storage.value(mount.path, within: deadline) { stats(mount) }) }
             }
             return await group.reduce(into: [Int: VolumeStats]()) { $0[$1.0] = $1.1 }
         }
@@ -319,8 +350,7 @@ public enum VolumeList {
         return (volumes, mounts.count - volumes.count, unavailable)
     }
 
-    static func registry(_ path: String) -> ProbeRegistry { rank(path) < 2 ? bootProbes : probes }
-    static func isBlocked(_ path: String) async -> Bool { await registry(path).isBlocked(path) }
+    static func isBlocked(_ path: String) async -> Bool { await ProbeRegistry.storage.isBlocked(path) }
 
     private static func rank(_ path: String) -> Int { path == "/" ? 0 : path == bootData ? 1 : 2 }
 }

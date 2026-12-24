@@ -41,7 +41,7 @@ public enum Alerts {
     /// Part of one core below which a check is quiet.
     static let quietShare = 0.05
     /// The same for a simulator device. An idle device uses more (SDD 0019, Measurement).
-    static let simulatorQuietShare = 0.10
+    static let simulatorQuietShare = 0.20
     static let historyLength = 120
     /// Busy checks among the last five that end an open item: the group is in use again.
     static let reuse = (busy: 3, of: 5)

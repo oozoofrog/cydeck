@@ -291,6 +291,25 @@ private func run(_ mac: Mac, _ monitor: AlertMonitor, minutes: Int, _ percent: (
     #expect(monitor.asksForHolds)
 }
 
+/// CPU of the living processes of a booted iPhone 18 Pro that nobody used, in percent of one core, once a minute from its
+/// start (SDD 0019, Measurement).
+private let idleDevice: [Double] = [
+    127.32, 60.79, 22.89, 16.19, 15.44, 11.4, 4.33, 5.46, 1.81, 3.86, 16.34, 12.01, 4.31, 3.71, 4.51, 7.81, 14.09, 3.26, 2.46, 3.56,
+    6.59, 3.08, 5.93, 2.73, 2.26, 2.68, 4.62, 1.89, 1.89, 9.77, 5.44, 9.88, 6.89, 1.84, 2.29, 3.04, 4.84, 3.25, 9, 1.53,
+    2.45, 1.71, 3.07, 1.49, 1.58, 1.87, 6.31, 4.44, 1.6, 1.48, 1.47, 1.15, 3.39, 1.38, 1.45, 1.43, 1.5, 2.73, 2.84, 5.14,
+    4.91, 1.87, 2.3, 3.06, 1.81, 4.61, 5.46, 1.84, 3.5, 5.78, 25.63, 7.25, 11.76, 1.59, 4.02, 1.58, 1.82, 1.48, 2.01, 3.72,
+    2.06, 2.06, 1.4, 3.83, 2.89, 2.17, 1.49, 1.74, 1.93, 2.36, 3.18, 3.73, 1.59, 2.44, 1.82, 3.01, 1.52, 4.9, 9.04, 14.95,
+    4.09, 5.89, 2.18, 1.61, 1.72, 5.67, 3.51, 4.2, 17.94, 7.53, 15.77, 19.48, 3.84, 2.71, 2.73, 1.37, 1.9,
+]
+
+@Test func measuredIdleSimulatorIsReportedOnceAndStaysInTheList() {
+    let checks = idleDevice.map { $0 / 100 < Alerts.simulatorQuietShare ? AlertCheck.quiet.rawValue : AlertCheck.busy.rawValue }
+    // The device was read for 117 minutes. Three quiet checks complete the window.
+    #expect(QuietRule.simulator.holds(String(checks + "qqq")))
+    #expect(checks.indices.dropFirst(10).allSatisfy { i in checks[(i - 4)...i].count { $0 == AlertCheck.busy.rawValue } < Alerts.reuse.busy },
+            "background work of the device is not a use")
+}
+
 @Test func budgetOutputNamesTheHeldDevices() {
     func holds(_ owners: String, failed: Bool = false, unreadable: Int = 0) -> SimulatorHolds {
         SimulatorHolds(budget: Data(#"{"booted":[{"name":"iPhone 18 Pro","owners":[\#(owners)],"udid":"\#(udid)"}],"processScanFailed":\#(failed),"unreadableClaims":\#(unreadable)}"#.utf8))

@@ -11,6 +11,7 @@ ASC_HELPER="${CYDECK_ASC_HELPER:-$HOME/.agents/skills/app-store-release/scripts/
 mkdir -p "$OUT_DIR/src" "$OUT_DIR/tmp" "$OUT_DIR/stage" "$OUT_DIR/derived"
 git archive "$REF" | tar -x -C "$OUT_DIR/src"
 cd "$OUT_DIR/src"
+python3 -B scripts/release-manifest.py --preflight Cydeck/Info.plist
 
 echo "=== 1. Universal Release Build (arm64 + x86_64) via Xcode ==="
 TMPDIR="$OUT_DIR/tmp" xcodebuild build \

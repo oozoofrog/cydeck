@@ -9,7 +9,7 @@ import plistlib
 import re
 from pathlib import Path
 
-from release_feed import LIMIT, encode, published, system, validate
+from release_feed import LIMIT, encode, published, system, validate, version
 
 
 def manifest(image):
@@ -28,16 +28,26 @@ def manifest(image):
     }]}
 
 
-def build(image, minimum, bridge_tag=None):
-    release = dict(manifest(image), minimum_system_version=minimum)
+def preflight(tag, minimum, bridge_tag=None):
+    target = version(tag)
     if system(minimum) == (14, 0, 0):
-        return validate(release)
+        return None
+    if system(minimum) < (26, 0, 0):
+        raise ValueError("Expected a macOS 14 bridge or a macOS 26+ release")
     if not bridge_tag:
         raise ValueError("Set CYDECK_BRIDGE_TAG to the published macOS 14 bridge release")
-    bridge = published(bridge_tag)
-    if "next" in bridge or "minimum_system_version" not in bridge:
+    if version(bridge_tag) >= target:
+        raise ValueError("The new release must be newer than CYDECK_BRIDGE_TAG")
+    bridge = validate(published(bridge_tag))
+    if "next" in bridge or "minimum_system_version" not in bridge or bridge["tag_name"] != bridge_tag:
         raise ValueError("Expected a standalone bridge release with an OS minimum")
-    return validate(dict(bridge, next=release))
+    return bridge
+
+
+def build(image, minimum, bridge_tag=None):
+    release = dict(manifest(image), minimum_system_version=minimum)
+    bridge = preflight(release["tag_name"], minimum, bridge_tag)
+    return validate(dict(bridge, next=release) if bridge else release)
 
 
 def check_fallback(feed):
@@ -67,14 +77,18 @@ def check_fallback(feed):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("image", type=Path)
+    parser.add_argument("image", type=Path, nargs="?")
+    parser.add_argument("--preflight", action="store_true")
     parser.add_argument("plist", type=Path)
     parser.add_argument("--check-tag")
     parser.add_argument("--check-server", action="store_true")
     args = parser.parse_args()
     info = plistlib.loads(args.plist.read_bytes())
     tag = "v" + info["CFBundleShortVersionString"]
-    if args.image.name != f"Cydeck-{tag[1:]}-universal.dmg":
+    if args.preflight:
+        preflight(tag, info["LSMinimumSystemVersion"], os.getenv("CYDECK_BRIDGE_TAG"))
+        raise SystemExit(0)
+    if not args.image or args.image.name != f"Cydeck-{tag[1:]}-universal.dmg":
         raise SystemExit("Release image and app version do not match")
     feed = args.image.with_name("cydeck-update.json")
     release = build(args.image, info["LSMinimumSystemVersion"], os.getenv("CYDECK_BRIDGE_TAG"))

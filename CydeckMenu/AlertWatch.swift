@@ -1,0 +1,309 @@
+import AppKit
+import CydeckCore
+import UserNotifications
+
+/// What the status menu and the tooltip show of the resource alerts (SDD 0019).
+struct AlertList: Equatable, Sendable {
+    enum Source: Equatable, Sendable {
+        case off
+        /// This copy of the app checks and writes the file.
+        case own
+        /// Another copy holds the writer claim. `available` is false when its file cannot be used, for example an older version.
+        case other(available: Bool)
+    }
+
+    var source = Source.off
+    var allowed = true
+    var items: [AlertItem] = []
+
+    var reviewCount: Int { items.count(where: \.needsReview) }
+    /// Without a usable check the menu never says that there is nothing to review.
+    var isKnown: Bool { source == .own || source == .other(available: true) }
+}
+
+/// Runs the check once a minute on the timeline of the Lineage Recorder, so the check and the recorder share one writer
+/// claim (ADR 0015). All state lives on that timeline.
+final class AlertWatch: @unchecked Sendable {
+    struct Center: Sendable {
+        /// Asks for the permission state. The answer can come late, so the timeline never waits for the notification service.
+        var allowed: @Sendable (@escaping @Sendable (Bool) -> Void) -> Void
+        var send: @Sendable (AlertItem) async -> Void
+        var withdraw: @Sendable ([String]) -> Void
+    }
+
+    private let timeline: StorageTimeline
+    private let monitor: AlertMonitor
+    private let claim: () -> Bool
+    private let read: () -> AlertReport
+    private let center: Center
+    private let trial: AlertTrialLog?
+    /// Keeps the minute timer on time without a visible window. Returns the release.
+    private let keepTimely: () -> () -> Void
+    private let publish: @Sendable (AlertList) -> Void
+    private var enabled = false
+    private var writes = false
+    private var allowed = false
+    private var cancel: (() -> Void)?
+    private var release: (() -> Void)?
+
+    init(timeline: StorageTimeline, monitor: AlertMonitor, claim: @escaping () -> Bool, read: @escaping () -> AlertReport, center: Center,
+         trial: AlertTrialLog? = nil, keepTimely: @escaping () -> () -> Void = { {} }, publish: @escaping @Sendable (AlertList) -> Void) {
+        self.timeline = timeline
+        self.monitor = monitor
+        self.claim = claim
+        self.read = read
+        self.center = center
+        self.trial = trial
+        self.keepTimely = keepTimely
+        self.publish = publish
+    }
+
+    static func live(lineage: LineageController, home: URL = CydeckPaths.home, defaults: UserDefaults = .standard,
+                     publish: @escaping @MainActor (AlertList) -> Void) -> AlertWatch {
+        AlertWatch(timeline: lineage.timeline, monitor: AlertMonitor(home: home), claim: lineage.claimWriter, read: { AlertReport.read(home: home) },
+                   center: .live, trial: defaults.bool(forKey: Alerts.trialKey) ? AlertTrialLog(home: home) : nil, keepTimely: {
+            let token = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Resource alerts")
+            return { ProcessInfo.processInfo.endActivity(token) }
+        }, publish: { list in Task { @MainActor in publish(list) } })
+    }
+
+    func setEnabled(_ on: Bool) {
+        _ = timeline.after(0) { [self] in
+            guard on != enabled else { return }
+            enabled = on
+            if on {
+                release = keepTimely()
+                tick()
+            } else {
+                cancel?()
+                cancel = nil
+                release?()
+                release = nil
+                if claim() { handle(monitor.turnOff()) }
+                writes = false
+                publish(AlertList())
+            }
+        }
+    }
+
+    /// The app's own sample of the kernel pressure level. Only the copy that checks counts it.
+    func addMemory(level: String, swapBytes: UInt64?) {
+        _ = timeline.after(0) { [self] in
+            if enabled, writes { monitor.addMemory(level: level, swapBytes: swapBytes) }
+        }
+    }
+
+    /// Looks the item up again before the press acts. `done` gets nil when it is over.
+    func find(_ id: String, _ done: @escaping @MainActor (AlertItem?) -> Void) {
+        _ = timeline.after(0) { [self] in
+            let item = writes ? monitor.current(id) : read().items.first { $0.id == id }
+            Task { @MainActor in done(item) }
+        }
+    }
+
+    func mute(_ id: String, _ done: @escaping @MainActor (AlertItem?) -> Void) {
+        _ = timeline.after(0) { [self] in
+            let item = writes && monitor.current(id) != nil ? monitor.mute(id) : nil
+            if item != nil {
+                center.withdraw([id])
+                show()
+            }
+            Task { @MainActor in done(item) }
+        }
+    }
+
+    private func tick() {
+        guard enabled else { return }
+        writes = claim()
+        if writes { handle(monitor.check(delivery: trial != nil ? .trial : allowed ? .send : .hold)) }
+        show()
+        cancel = timeline.after(Alerts.interval) { [self] in tick() }
+        center.allowed { [self] now in
+            _ = timeline.after(0) { [self] in
+                guard now != allowed else { return }
+                allowed = now
+                if enabled { show() }
+            }
+        }
+    }
+
+    private func handle(_ events: [AlertEvent]) {
+        for event in events {
+            trial?.add(event, at: timeline.now())
+            switch event {
+            case .notify(let item): Task { [center] in await center.send(item) }
+            case .closed(let item): center.withdraw([item.id])
+            case .opened, .wouldNotify: break
+            }
+        }
+    }
+
+    private func show() {
+        if writes {
+            publish(AlertList(source: .own, allowed: allowed, items: monitor.state?.open ?? []))
+        } else {
+            let report = read()
+            publish(AlertList(source: .other(available: report.reason == nil), allowed: allowed, items: report.items))
+        }
+    }
+}
+
+extension AlertWatch.Center {
+    static let categoryPrefix = "cydeck.review"
+    static let showAction = "cydeck.review.show", muteAction = "cydeck.review.mute"
+    static let itemKey = "review"
+
+    static let live = AlertWatch.Center(
+        allowed: { answer in
+            guard OriginAlertRule.supportsNotifications else { return answer(false) }
+            UNUserNotificationCenter.current().getNotificationSettings { answer($0.authorizationStatus == .authorized) }
+        },
+        send: { item in
+            guard OriginAlertRule.supportsNotifications else { return }
+            let text = AlertText.notification(item, now: Date())
+            let content = UNMutableNotificationContent()
+            content.title = text.title
+            content.body = text.body
+            content.categoryIdentifier = category(item.kind)
+            content.interruptionLevel = .active
+            content.userInfo = [itemKey: item.id]
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier(item.id), content: content, trigger: nil))
+        },
+        withdraw: { ids in
+            guard OriginAlertRule.supportsNotifications else { return }
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids.map(identifier))
+        })
+
+    /// Stable, so a repeated request replaces the notification.
+    static func identifier(_ id: String) -> String { "\(categoryPrefix).\(id)" }
+    static func category(_ kind: Alerts.Kind) -> String { "\(categoryPrefix).\(kind.rawValue)" }
+
+    static func register() {
+        let show = UNNotificationAction(identifier: showAction, title: L10n.text("review.show"), options: .foreground)
+        let mute = UNNotificationAction(identifier: muteAction, title: L10n.text("review.muteGroup"))
+        UNUserNotificationCenter.current().setNotificationCategories([
+            UNNotificationCategory(identifier: category(.leftProcesses), actions: [show, mute], intentIdentifiers: []),
+            UNNotificationCategory(identifier: category(.memoryPressure), actions: [show], intentIdentifiers: []),
+        ])
+    }
+}
+
+/// The texts of one item. They say what Cydeck saw, with the source, and never what a person intended.
+enum AlertText {
+    static func notification(_ i: AlertItem, now: Date) -> (title: String, body: String) {
+        switch i.kind {
+        case .leftProcesses:
+            let end = i.lastSeen.map { L10n.text("orphan.lastSeen", elapsedText(now.timeIntervalSince($0))) }
+                ?? L10n.text("orphan.ended", elapsedText(now.timeIntervalSince(i.since)))
+            return (L10n.text("orphan.count", i.count ?? 0),
+                    [L10n.text("review.session", i.session ?? "", end), L10n.text("review.largest", Format.bytes(i.memoryBytes ?? 0), i.name ?? ""),
+                     L10n.text("review.keep")].joined(separator: "\n"))
+        case .memoryPressure:
+            return (L10n.text("strain.memoryWarning"),
+                    L10n.text("review.pressure", "\(Int(((i.highShare ?? 0) * 100).rounded()))%", elapsedText(PressureWindow.length), level(i.level),
+                              i.swapBytes.map(Format.bytes) ?? "–"))
+        }
+    }
+
+    static func level(_ level: String?) -> String {
+        switch level {
+        case "normal": return L10n.text("review.level.normal")
+        case "warning": return L10n.text("review.level.warning")
+        case "critical": return L10n.text("review.level.critical")
+        default: return L10n.text("review.level.unknown")
+        }
+    }
+
+    static func row(_ i: AlertItem, now: Date) -> String {
+        switch i.kind {
+        case .leftProcesses: return L10n.text("review.row", i.count ?? 0, i.session ?? "", Format.bytes(i.memoryBytes ?? 0))
+        case .memoryPressure: return L10n.text("strain.memoryWarning") + " · " + elapsedText(now.timeIntervalSince(i.since))
+        }
+    }
+
+    /// Why there was no notification.
+    static func note(_ i: AlertItem) -> String? {
+        let reason: String? = switch i.listedOnly {
+        case .agentService: L10n.text("review.service", i.name ?? "")
+        case .backgroundTool: L10n.text("review.tool")
+        case .usesCPU: L10n.text("review.usesCPU")
+        case nil: nil
+        }
+        let parts = [reason, i.muted ? L10n.text("review.muted") : nil].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+/// The items of the status menu: the switch, and the list while the switch is on.
+@MainActor
+enum AlertMenu {
+    static func items(_ list: AlertList, now: Date, target: AnyObject?, toggle: Selector, show: Selector, mute: Selector) -> [NSMenuItem] {
+        let on = list.source != .off
+        let main = NSMenuItem(title: L10n.text("review.switch"), action: toggle, keyEquivalent: "")
+        main.target = target
+        main.state = on ? .on : .off
+        guard on else { return [main] }
+        main.subtitle = switch list.source {
+        case .other: L10n.text("review.otherCopy")
+        default: L10n.text(list.allowed ? "review.checks" : "review.notAllowed")
+        }
+        guard list.isKnown else { return [main] }
+        let heading = NSMenuItem(title: list.items.isEmpty ? L10n.text("review.none") : L10n.text("review.heading", list.items.count),
+                                 action: nil, keyEquivalent: "")
+        heading.isEnabled = false
+        return [main, heading] + list.items.map { item in
+            let row = NSMenuItem(title: AlertText.row(item, now: now), action: nil, keyEquivalent: "")
+            row.subtitle = AlertText.note(item)
+            row.indentationLevel = 1
+            let actions = NSMenu()
+            actions.autoenablesItems = false
+            let open = actions.addItem(withTitle: L10n.text("review.show"), action: show, keyEquivalent: "")
+            open.target = target
+            open.representedObject = item.id
+            if item.kind == .leftProcesses, list.source == .own, !item.muted {
+                let quiet = actions.addItem(withTitle: L10n.text("review.muteGroup"), action: mute, keyEquivalent: "")
+                quiet.target = target
+                quiet.representedObject = item.id
+            }
+            row.submenu = actions
+            return row
+        }
+    }
+}
+
+/// `alerts-trial.jsonl`: what a trial would have sent, how quiet each item was and how long it stayed open.
+/// Confined to the timeline.
+final class AlertTrialLog {
+    private struct Line: Encodable {
+        var at: Date, event: String, id: String, kind: Alerts.Kind, name: String?, listedOnly: Alerts.ListedOnly?
+        var memoryBytes: UInt64?, highShare: Double?, quietChecks: Int, validChecks: Int, longestQuietRun: Int, openMinutes: Int?
+    }
+
+    static let maxBytes: UInt64 = 1024 * 1024
+    let url: URL
+
+    init(home: URL) { url = home.appendingPathComponent("alerts-trial.jsonl") }
+
+    func add(_ event: AlertEvent, at now: Date) {
+        let (name, item): (String, AlertItem) = switch event {
+        case .opened(let i): ("opened", i)
+        case .closed(let i): ("closed", i)
+        case .notify(let i): ("notified", i)
+        case .wouldNotify(let i): ("would_notify", i)
+        }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        guard var data = try? encoder.encode(Line(at: now, event: name, id: item.id, kind: item.kind, name: item.name, listedOnly: item.listedOnly,
+                                                  memoryBytes: item.memoryBytes, highShare: item.highShare, quietChecks: item.quietChecks,
+                                                  validChecks: item.validChecks, longestQuietRun: item.longestQuietRun,
+                                                  openMinutes: item.openedAt.map { Int(now.timeIntervalSince($0) / 60) })) else { return }
+        data.append(10)
+        if !FileManager.default.fileExists(atPath: url.path) {
+            FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
+        }
+        guard let handle = try? FileHandle(forWritingTo: url), let end = try? handle.seekToEnd(), end < Self.maxBytes else { return }
+        try? handle.write(contentsOf: data)
+        try? handle.close()
+    }
+}

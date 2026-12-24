@@ -7,7 +7,8 @@ import CydeckCore
 final class LineageController: @unchecked Sendable {
     struct Inputs { var exposed = false; var closedPanel = false }
 
-    private let timeline: StorageTimeline
+    /// Shared with the resource alerts, so one instance takes the writer claim for both.
+    let timeline: StorageTimeline
     private let recorder: LineageRecorder
     private let presences: () -> [ActivityStore.Presence]
     private let drain: (@escaping () -> Void) async -> Void
@@ -35,7 +36,7 @@ final class LineageController: @unchecked Sendable {
         let activity = ActivityStore(directory: home)
         let cache = PresenceCache(activity: activity)
         return LineageController(timeline: timeline, recorder: LineageRecorder(home: home), presences: { cache.read() },
-                                 closedPanel: defaults.bool(forKey: Lineage.closedPanelKey), drain: timeline.finish, keepTimely: {
+                                 closedPanel: closedPanelRecording(defaults), drain: timeline.finish, keepTimely: {
             // App Nap can delay the timers of an accessory app without a visible window.
             let token = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Lineage recording")
             return { ProcessInfo.processInfo.endActivity(token) }
@@ -68,6 +69,15 @@ final class LineageController: @unchecked Sendable {
     }
 
     var isRecording: Bool { recorder.recording }
+
+    /// Resource alerts need the lineage of sessions that run with the panel closed, so their switch turns the recording on too.
+    /// The stored recording setting stays as it is.
+    static func closedPanelRecording(_ defaults: UserDefaults) -> Bool {
+        defaults.bool(forKey: Lineage.closedPanelKey) || defaults.bool(forKey: Alerts.enabledKey)
+    }
+
+    /// Only for blocks of the timeline.
+    func claimWriter() -> Bool { recorder.claimWriter() }
 
     func update(_ change: @escaping (inout Inputs) -> Void) {
         _ = timeline.after(0) { [self] in

@@ -337,6 +337,32 @@
 "action.unpin" = "Soltar painel";
 "action.pinHelp" = "Mantém o painel principal aberto em vez de voltar ao HUD";
 
+/* Resource alerts */
+"calls.alerts" = "Recursos para revisar";
+"review.checks" = "O Cydeck verifica uma vez por minuto e continua registrando o histórico de processos com o painel fechado.";
+"review.heading" = "Para revisar: %@";
+"review.keep" = "Pode ser um trabalho que você quer manter.";
+"review.largest" = "%@ · Maior: %@";
+"review.level.critical" = "crítica";
+"review.level.normal" = "normal";
+"review.level.unknown" = "desconhecida";
+"review.level.warning" = "alta";
+"review.muteGroup" = "Silenciar este grupo";
+"review.muted" = "Silenciado";
+"review.none" = "Nada para revisar";
+"review.notAllowed" = "As notificações do Cydeck estão desativadas. Esta lista continua funcionando.";
+"review.otherCopy" = "Outra cópia do Cydeck está verificando. Esta cópia só mostra a lista dela.";
+"review.over" = "Já resolvido. O Cydeck não fez nada.";
+"review.pressure" = "Alta em %1$@ das leituras nos últimos %2$@ · Agora: %3$@ · Swap: %4$@";
+"review.row" = "Processos órfãos: %@ · Sessão: %@ · %@";
+"review.service" = "Serviço em segundo plano de %@";
+"review.session" = "Sessão: %@ · %@";
+"review.show" = "Mostrar";
+"review.switch" = "Alertas de recursos";
+"review.tool" = "Ferramenta em segundo plano conhecida";
+"review.tooltip" = "Para revisar: %@";
+"review.usesCPU" = "Ainda usa a CPU";
+
 /* Software updates */
 "update.installAction" = "Instalar e reiniciar";
 "update.ready" = "Pronto para instalar";

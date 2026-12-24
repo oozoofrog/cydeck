@@ -337,6 +337,32 @@
 "action.unpin" = "Désépingler";
 "action.pinHelp" = "Garder le panneau principal ouvert au lieu de revenir au HUD";
 
+/* Resource alerts */
+"calls.alerts" = "Ressources à vérifier";
+"review.checks" = "Cydeck vérifie une fois par minute et continue d’enregistrer l’historique des processus panneau fermé.";
+"review.heading" = "À vérifier : %@";
+"review.keep" = "Il peut s’agir d’un travail à conserver.";
+"review.largest" = "%@ · Le plus gros : %@";
+"review.level.critical" = "critique";
+"review.level.normal" = "normale";
+"review.level.unknown" = "inconnue";
+"review.level.warning" = "élevée";
+"review.muteGroup" = "Ignorer ce groupe";
+"review.muted" = "Ignoré";
+"review.none" = "Rien à vérifier";
+"review.notAllowed" = "Les notifications de Cydeck sont désactivées. Cette liste reste disponible.";
+"review.otherCopy" = "Une autre copie de Cydeck effectue les vérifications. Celle-ci affiche seulement sa liste.";
+"review.over" = "Déjà résolu. Cydeck n’a rien fait.";
+"review.pressure" = "Élevée dans %1$@ des mesures sur les dernières %2$@ · Actuellement : %3$@ · Swap : %4$@";
+"review.row" = "Processus orphelins : %@ · Session : %@ · %@";
+"review.service" = "Service en arrière-plan de %@";
+"review.session" = "Session : %@ · %@";
+"review.show" = "Afficher";
+"review.switch" = "Alertes de ressources";
+"review.tool" = "Outil d’arrière-plan connu";
+"review.tooltip" = "À vérifier : %@";
+"review.usesCPU" = "Utilise encore le processeur";
+
 /* Software updates */
 "update.installAction" = "Installer et relancer";
 "update.ready" = "Prêt à installer";

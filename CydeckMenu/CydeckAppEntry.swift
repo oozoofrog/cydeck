@@ -10,7 +10,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private let updates = SoftwareUpdate(storage: .live())
     private let storage = StorageScheduler.live()
     private let lineage = LineageController.live()
-    private var closedPanelRecording = UserDefaults.standard.bool(forKey: Lineage.closedPanelKey)
+    private lazy var alerts = AlertWatch.live(lineage: lineage) { [weak self] list in
+        self?.alertList = list
+        self?.updateButton()
+    }
+    private var alertList = AlertList()
+    private var closedPanelRecording = LineageController.closedPanelRecording(.standard)
     private var theme = Theme(options: .current)
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var statusPresentation: StatusPresentation?
@@ -24,12 +29,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private lazy var deck = DeckHost(model: model, theme: theme, panel: makeHost("deck", standalone: true))
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        UserDefaults.standard.bool(forKey: "originAlerts") ? [.banner, .list] : []
+        if notification.request.content.categoryIdentifier.hasPrefix(AlertWatch.Center.categoryPrefix) { return [.banner, .list] }
+        return UserDefaults.standard.bool(forKey: "originAlerts") ? [.banner, .list] : []
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard let id = response.notification.request.content.userInfo[AlertWatch.Center.itemKey] as? String else { return }
+        switch response.actionIdentifier {
+        case AlertWatch.Center.muteAction: await muteReview(id)
+        case AlertWatch.Center.showAction, UNNotificationDefaultActionIdentifier: await showReview(id)
+        default: break
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if OriginAlertRule.supportsNotifications {
             UNUserNotificationCenter.current().delegate = self
+            AlertWatch.Center.register()
         }
         _ = PanelFonts.shared
         storage.observeConditions()
@@ -37,10 +53,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model.exposureChanged = { [lineage] exposed in lineage.update { $0.exposed = exposed } }
         model.sessionsChanged = { [lineage] in lineage.sessionsChanged() }
         lineage.sessionsChanged()
+        model.memoryRead = { [alerts] level, swap in alerts.addMemory(level: level, swapBytes: swap) }
+        alerts.setEnabled(UserDefaults.standard.bool(forKey: Alerts.enabledKey))
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .sink { [weak self] _ in
                 guard let self else { return }
-                let on = UserDefaults.standard.bool(forKey: Lineage.closedPanelKey)
+                let on = LineageController.closedPanelRecording(.standard)
                 guard on != self.closedPanelRecording else { return }
                 self.closedPanelRecording = on
                 self.lineage.update { $0.closedPanel = on }
@@ -148,7 +166,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         guard let button = statusItem.button else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let isDark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let next = StatusPresentation(model: model, increaseContrast: theme.options.increaseContrast, isDarkAppearance: isDark)
+        let next = StatusPresentation(model: model, increaseContrast: theme.options.increaseContrast, isDarkAppearance: isDark,
+                                      reviewCount: alertList.reviewCount)
             .holdingTitle(of: statusPresentation, writtenAt: statusReadingsWritten, now: now)
         guard next != statusPresentation else { return }
         if next.readingSignature != statusPresentation?.readingSignature { statusReadingsWritten = now }
@@ -219,6 +238,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if theme == .dem {
             menu.addItem(withTitle: L10n.text("settings.title"), action: #selector(openSettings), keyEquivalent: ",").target = self
         }
+        for item in AlertMenu.items(alertList, now: Date(), target: self, toggle: #selector(toggleAlerts), show: #selector(showReviewItem(_:)),
+                                    mute: #selector(muteReviewItem(_:))) { menu.addItem(item) }
         let automatic = menu.addItem(withTitle: L10n.text("update.autoCheck"), action: #selector(toggleUpdateChecks), keyEquivalent: "")
         automatic.target = self
         automatic.state = updates.automaticChecks ? .on : .off
@@ -232,6 +253,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         statusMenu = menu
         defer { statusMenu = nil }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 5), in: button)
+    }
+
+    /// The list works without the permission, so a denied request does not turn the switch off.
+    @objc private func toggleAlerts() {
+        let on = !UserDefaults.standard.bool(forKey: Alerts.enabledKey)
+        UserDefaults.standard.set(on, forKey: Alerts.enabledKey)
+        guard on else { return alerts.setEnabled(false) }
+        Task { @MainActor [alerts] in
+            if OriginAlertRule.supportsNotifications { _ = try? await OriginAlertRule.requestPermission() }
+            // The switch can change while the permission dialog is open.
+            alerts.setEnabled(UserDefaults.standard.bool(forKey: Alerts.enabledKey))
+        }
+    }
+
+    @objc private func showReviewItem(_ sender: NSMenuItem) { (sender.representedObject as? String).map(showReview) }
+    @objc private func muteReviewItem(_ sender: NSMenuItem) { (sender.representedObject as? String).map(muteReview) }
+
+    private func showReview(_ id: String) {
+        alerts.find(id) { [weak self] item in
+            guard let self, let item else { self?.reviewIsOver(); return }
+            if item.kind == .leftProcesses { deck.panel.processController.update { $0.tab = .orphan } }
+            openDeck()
+        }
+    }
+
+    private func muteReview(_ id: String) {
+        alerts.mute(id) { [weak self] item in if item == nil { self?.reviewIsOver() } }
+    }
+
+    private func reviewIsOver() {
+        let alert = NSAlert()
+        alert.messageText = L10n.text("review.over")
+        NSApp.activate()
+        alert.runModal()
     }
 
     @objc private func toggleUpdateChecks() {

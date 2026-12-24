@@ -267,6 +267,8 @@ final class AppModel {
     var exposureChanged: ((Bool) -> Void)?
     /// Called when the presence poll sees a change in the live Sessions.
     var sessionsChanged: (() -> Void)?
+    /// Kernel memory pressure level and swap of each sample, for the resource alerts.
+    var memoryRead: ((String, UInt64?) -> Void)?
     private let ticks: Bool
     private var timer: Timer?
     private var overlayVisible = false
@@ -538,6 +540,8 @@ final class AppModel {
         }
         if previousWarnings.isEmpty, !currentWarnings.isEmpty { screen.warningGeneration += 1 }
         screen.sample = snapshot
+        memoryRead?(snapshot.isAvailable("memoryPressure") ? snapshot.memory.pressure : "unknown",
+                    snapshot.isAvailable("swap") ? snapshot.memory.swapUsedBytes : nil)
         if snapshot.isAvailable("cpu") {
             screen.cpuHistory.append(point(snapshot.cpu.usagePercent))
             if screen.cpuHistory.count > Self.sparklineLength { screen.cpuHistory.removeFirst() }

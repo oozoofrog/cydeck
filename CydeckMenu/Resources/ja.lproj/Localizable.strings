@@ -337,6 +337,32 @@
 "action.unpin" = "固定を解除";
 "action.pinHelp" = "HUD に戻らず、メインパネルを開いたままにします";
 
+/* Resource alerts */
+"calls.alerts" = "リソースの確認項目";
+"review.checks" = "Cydeck は 1 分ごとに確認し、パネルを閉じてもプロセス履歴の記録を続けます。";
+"review.heading" = "確認する項目: %@";
+"review.keep" = "必要な作業の可能性があります。";
+"review.largest" = "%@ · 最大のプロセス: %@";
+"review.level.critical" = "危険";
+"review.level.normal" = "正常";
+"review.level.unknown" = "不明";
+"review.level.warning" = "高";
+"review.muteGroup" = "このグループの通知を停止";
+"review.muted" = "通知停止中";
+"review.none" = "確認する項目なし";
+"review.notAllowed" = "Cydeck の通知はオフです。このリストは引き続き表示されます。";
+"review.otherCopy" = "別の Cydeck が確認しています。ここではそのリストだけを表示します。";
+"review.over" = "すでに解決済みです。Cydeck は何も行いませんでした。";
+"review.pressure" = "直近%2$@の測定値の%1$@でメモリプレッシャー高 · 現在: %3$@ · スワップ: %4$@";
+"review.row" = "孤立プロセス: %@ · セッション: %@ · %@";
+"review.service" = "%@ のバックグラウンドサービス";
+"review.session" = "セッション: %@ · %@";
+"review.show" = "表示";
+"review.switch" = "リソースアラート";
+"review.tool" = "既知のバックグラウンドツール";
+"review.tooltip" = "確認する項目: %@";
+"review.usesCPU" = "CPU を使用中";
+
 /* Software updates */
 "update.installAction" = "インストール・再起動";
 "update.ready" = "インストールの準備完了";

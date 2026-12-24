@@ -25,20 +25,6 @@
 - 차분 레지스터와 업데이트 바이트 레지스터는 **수평 X축 오도미터 드럼**([HistoryRegister](../../Sources/CydeckMenu/HistoryRegister.swift))으로 통합했다. 각 행(`t−1 / Δ / t` 또는 `수신 / 남음 / 전체`)은 독립 수평축과 행별 측면 디텐트 폴을 가지며, 3자리부터 19자리(`Int64.max`)까지 기구 교체 없이 동일한 오도미터 드럼으로 표시한다. 정확한 바이트 수가 없을 때 진행률로 추정하지 않는다.
 - 패널을 접으면 계기판과 부품이 함께 움직인다. 경첩식 표시 행은 약 30°에서 잠시 멈추고 서랍이 접근하면 약 85°까지 닫힌다. 기어 중심 간격은 유지한다. HUD 업데이트 때는 CPU와 GPU를 양쪽으로 7.5pt씩 밀어 소형 기어를 넣고, 버전은 하단에 표시한다.
 
-## 재현
+## 현재 보드 검증
 
-아래 명령은 Mac에서 저장소 루트를 기준으로 실행한다. 사진은 [Bryan MacKinnon의 가부키초 야경](https://commons.wikimedia.org/wiki/File:Kabukicho-at-night.jpg)이다. 사진과 테스트 패턴은 캡처할 때만 합성한다.
-
-```sh
-B=/Volumes/InternalFast/build/cydeck/unit
-mkdir -p "$B/clutter"
-curl -fL https://upload.wikimedia.org/wikipedia/commons/c/c1/Kabukicho-at-night.jpg -o "$B/clutter/tokyo.jpg"
-CYDECK_DEM_SEED=200 CYDECK_CLUTTER="$B/clutter/tokyo.jpg" eyebuild lock unit -- swift test \
-  --build-path "$B" --filter 'CydeckMenuTests\.HistoryContrastTests'
-python3 scripts/history-contrast-report.py "$B/clutter"
-open "$B/clutter/report.html"
-```
-
-각 화면당 사진 위치 세 곳, 두 크기의 격자와 그 반전, 색 잡음과 반전, 일곱 밝기의 무채색으로 총 16개 배경을 쓴다. 2배율에서 한 번 만든 장면을 유지한 채 문자, 플랩, 드럼, 그래프의 주요 선, 이벤트 표시를 각각 분리한다. 검정과 흰색으로 다시 그릴 때 녹색 채널 차이가 230 이상인 핵심 픽셀을 골라 표시가 있을 때와 지웠을 때의 상대 휘도를 비교한다.
-
-[문자 대비 4.5 대 1](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html)과 [비문자 대비 3 대 1](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)을 참고한다. 핵심 픽셀이 8개 이상인 20 × 20pt 구역마다 충족률을 구한다. 보고서는 구역별 동일 가중 평균과 최저 구역의 수치 및 위치를 따로 보여 준다. 완전히 가려진 글자, 가장자리, 측정하지 않은 전환 시점은 이 점수로 판정할 수 없다. 좁은 화면과 겹침은 HistoryEngravingTests와 HistoryBoardReadoutTests에서 별도로 검사한다.
+이 문서의 배경 대비 측정은 이전 화면에서 수행한 기록이다. 현재 Deus Ex 보드는 B1과 B2로 구성되며 HUD가 없다. [DeusExBoardTests](../../CydeckMenuTests/DeusExBoardTests.swift)의 `panelHoldsOnlyB1AndB2`는 한국어와 영어로 320, 360, 380pt에서 숫자와 단위가 잘리지 않는지 검사한다. 이 검사는 과거의 대비 측정값을 재현하지 않는다.

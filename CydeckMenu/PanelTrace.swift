@@ -23,8 +23,7 @@ enum PanelTrace {
     }
 }
 
-/// Which Hosts are exposed. The process table is read on the main actor too, so no read can start or still run once
-/// the last Host has closed.
+/// The last Host to close invalidates both queued reads and results already in flight.
 @MainActor
 final class ProcessGeneration {
     enum Change: Equatable { case first, last, unchanged }
@@ -48,8 +47,10 @@ final class ProcessGeneration {
 
     func allows(_ ticket: UInt64?) -> Bool { !exposed.isEmpty && ticket == generation }
 
-    /// Nil, without a read, when the scan's exposure has ended.
-    func enumerate<T: Sendable>(_ ticket: UInt64?, _ read: @Sendable () -> T) -> T? {
-        allows(ticket) ? read() : nil
+    /// Check exposure on main, but keep the synchronous sysctl and table conversion off it.
+    @concurrent func enumerate<T: Sendable>(_ ticket: UInt64?, _ read: @Sendable () -> T) async -> T? {
+        guard await allows(ticket) else { return nil }
+        let result = read()
+        return await allows(ticket) ? result : nil
     }
 }

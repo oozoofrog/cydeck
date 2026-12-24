@@ -72,7 +72,8 @@ private func temporaryDirectory() throws -> URL {
     await resumeScan.admit()
     #expect(await scan.value == nil)
     #expect(await enumerations.all().isEmpty)
-    #expect(gate.enumerate(gate.ticket()) { [42] } == [42])
+    let passed = await gate.enumerate(gate.ticket()) { Thread.isMainThread ? [] : [42] }
+    #expect(passed == [42])
 }
 
 @Test @MainActor func lastHostCloseRevokesQueuedScanBeforeCloseTraceAndStateChange() throws {
@@ -89,13 +90,13 @@ private func temporaryDirectory() throws -> URL {
                          traceClose: { _ in
                              closeTraces += 1
                              #expect(closingHost?.shown == true)
-                             #expect(gate.enumerate(queued) { true } == nil, "a queued scan reads nothing from here on")
+                             #expect(!gate.allows(queued), "a queued scan reads nothing from here on")
                          }) { _, _ in }
     closingHost = host
     host.open(on: nil)
     host.attachExposedContent()
     queued = gate.ticket()
-    #expect(gate.enumerate(queued) { true } == true)
+    #expect(gate.allows(queued))
     host.close()
     #expect(closeTraces == 1)
     #expect(!host.shown)

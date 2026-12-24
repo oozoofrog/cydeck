@@ -409,8 +409,54 @@ private func checkSavedTrack(_ h: Harness, track: String, daemon: Int) async thr
     }
 }
 
+/// `cydeck alerts` and its hook, with files that this process wrote as a menu app would.
+private func checkAlerts(_ h: Harness) async throws {
+    let file = h.home.appendingPathComponent("alerts.json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    func text(_ args: String...) async throws -> String { String(decoding: try await cliOutput(h, ["alerts"] + args), as: UTF8.self) }
+    func expect(_ condition: Bool, _ message: String) throws { try require(condition, message) }
+    let agents = ["claude-code", "codex", "antigravity"]
+    try expect(try await text().contains("unavailable (off)"), "Alerts without a file")
+    for agent in agents { try expect(try await text("--hook", agent).isEmpty, "Hook of \(agent) without a file") }
+    for bad in [["alerts", "--hook", "other"], ["alerts", "--all"]] { try expect(try await h.run(bad).status != 0, "Bad arguments: \(bad)") }
+
+    var usage = rusage_info_v2()
+    let read = withUnsafeMutablePointer(to: &usage) {
+        $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V2, $0) }
+    }
+    var boot = [UInt8](repeating: 0, count: 64), size = 64
+    let named = sysctlbyname("kern.bootsessionuuid", &boot, &size, nil, 0)
+    try expect(read == 0 && named == 0, "Identity of the fixture writer")
+    let now = Date().ISO8601Format()
+    func write(_ change: Object, items: [Object]) throws {
+        let state: Object = ["version": 1, "boot": String(decoding: boot.prefix { $0 != 0 }, as: UTF8.self), "writer": ["pid": Int(getpid()), "startToken": String(usage.ri_proc_start_abstime)],
+                             "enabled": true, "checkedAt": now, "checkedAwake": clock_gettime_nsec_np(CLOCK_UPTIME_RAW), "items": items]
+        try JSONSerialization.data(withJSONObject: state.merging(change) { $1 }).write(to: file)
+    }
+    let left: Object = ["id": "left.1.1", "kind": "left_processes", "since": now, "openedAt": now, "history": String(repeating: "q", count: 30),
+                        "muted": false, "name": "smoke-left", "count": 2, "memoryBytes": 1_000_000, "session": "smoke-session"]
+    try write([:], items: [])
+    try expect(try await text().hasPrefix("No open resource reviews"), "An empty list of a live writer")
+    try write([:], items: [left])
+    let list = try await text(), json = try await jsonObject(cliOutput(h, ["alerts", "--json"]))
+    try expect(list.contains("1 open resource review.") && list.contains("smoke-left") && json["state"] as? String == "ok"
+                && json.objects("alerts").first?["kind"] as? String == "left_processes", "One open review")
+    for agent in agents {
+        let line = try await text("--hook", agent)
+        try expect(line.contains("1 resource review is open") && !line.contains("smoke-") && line.split(separator: "\n").count == 1, "Hook of \(agent)")
+        _ = try jsonObject(Data(line.utf8))
+    }
+    try write(["incomplete": true], items: [])
+    let failed = try await text(), failedHook = try await text("--hook", "codex")
+    try expect(failed.contains("unavailable (check_failed)") && failedHook.contains("not known now"), "A check that failed")
+    try write(["writer": ["pid": 1, "startToken": "1"]], items: [left])
+    let ended = try await text(), endedHook = try await text("--hook", "codex")
+    try expect(ended.contains("unavailable (app_not_running)") && endedHook.isEmpty, "A writer that ended")
+}
+
 func smoke(_ h: Harness) async throws {
     try await checkInitialSession(h)
+    try await checkAlerts(h)
     try await checkHistory(h)
     try await checkProcessSession(h)
     print("MCP smoke test passed")

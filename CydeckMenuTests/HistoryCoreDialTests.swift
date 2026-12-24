@@ -96,17 +96,17 @@ struct HistoryCoreDialTests {
             sample?.sensors?.fans = Array(repeating: fan, count: count)
             let board = HistoryBoard(sample)
             #expect(board.clusters.count == 2)
-            let seats = board.clusters.enumerated().map { Dial.seat(in: $1, isP: $0 == 0, rotor: board.rotors.first) }
-            func box(_ c: SIMD2<Float>, _ r: Float) -> CGRect { CGRect(x: CGFloat(c.x - r), y: CGFloat(c.y - r), width: CGFloat(2 * r), height: CGFloat(2 * r)) }
-            let bounds = CGRect(x: 0, y: 0, width: CGFloat(HistoryBoard.size.width), height: CGFloat(HistoryBoard.size.height))
-            for seat in seats {
-                for part in [box(seat.center, Dial.toothRadius), box(seat.escapeCenter, seat.escapeRadius)] {
-                    #expect(bounds.contains(part), "\(count) fans")
-                    for other in board.rotors + Array(board.packages.values) { #expect(!part.intersects(other), "\(count) fans \(part) \(other)") }
+            let centers = board.clusters.enumerated().map { Dial.center(in: $1, isP: $0 == 0, rotor: board.rotors.first) }
+            for center in centers {
+                let dial = Rect2D.disk(Point2D(x: center.x, y: center.y), Dial.toothRadius)
+                #expect(dial.x >= 0 && dial.y >= 0 && dial.maxX <= HistoryBoard.size.width && dial.maxY <= HistoryBoard.size.height, "\(count) fans")
+                for other in board.rotors + Array(board.packages.values) {
+                    let common = dial.intersected(with: Rect2D(other))
+                    #expect(common.width <= 0 || common.height <= 0, "\(count) fans \(other)")
                 }
             }
-            #expect(seats[0].center.x + seats[1].center.x == HistoryBoard.size.width && seats[0].center.y == seats[1].center.y)
-            #expect(seats[1].center.x - seats[0].center.x > 2 * Dial.toothRadius)
+            #expect(centers[0].x + centers[1].x == HistoryBoard.size.width && centers[0].y == centers[1].y)
+            #expect(centers[1].x - centers[0].x > 2 * Dial.toothRadius)
         }
     }
 }

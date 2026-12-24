@@ -1,0 +1,151 @@
+import Foundation
+import Swiftal
+
+/// Layout of the watch movement that carries the DEM board. Pure values, no drawing.
+/// The rear train lies under the rotors and tiles, a second train fills the open-worked tiles, and each core has its
+/// own movement around its dial.
+struct HistoryCaliber: Equatable, Sendable {
+    struct Wheel: Equatable, Sendable {
+        /// Tooth pitch in points. One pitch for every wheel lets any two of them mesh.
+        static let pitch: Float = 3.4
+
+        let x: Float, y: Float, r: Float
+        let color: ColorRGBA
+        let forward: Bool
+        var spokes = 4
+        /// Round openings in the web of a large wheel.
+        var holes = 0
+
+        var center: Point2D { Point2D(x: x, y: y) }
+        var teeth: Int { Int(2 * .pi * r / Self.pitch) }
+    }
+
+    /// Center lines of a bridge. Its screws sit on the given points.
+    struct Bridge: Equatable, Sendable {
+        let points: [Point2D]
+        let width: Float
+        var screws: [Point2D] = []
+    }
+
+    static let warm = RGB(hex: 0x7A5F39).rgba, cool = RGB(hex: 0x2E5C46).rgba, red = RGB(hex: 0x8A5630).rgba
+
+    /// In paint order. A wheel with a hub has its jewel above the bridges.
+    let wheels: [Wheel]
+    let bridges: [Bridge]
+    let hubs: [Wheel]
+
+    init(_ board: HistoryBoard) {
+        let (lower, sole) = Self.lower(board)
+        let (upper, arches) = Self.upper(board)
+        wheels = lower + upper
+        bridges = sole + arches
+        // The rotors cover the hub of the wheel behind them, and the tiles cover the two large side wheels.
+        hubs = wheels.filter { $0.r < 20 }
+    }
+
+    /// `B2`: wheels in the gaps between the tiles and along the edges of the board.
+    private static func lower(_ board: HistoryBoard) -> ([Wheel], [Bridge]) {
+        guard let mem = board.packages[.memory].map(Rect2D.init), let ssd = board.packages[.disk].map(Rect2D.init),
+              let gpu = board.packages[.gpu].map(Rect2D.init), let net = board.packages[.network].map(Rect2D.init),
+              let bat = board.packages[.battery].map(Rect2D.init) else { return ([], []) }
+        let mid = HistoryBoard.size.width / 2, seam = (gpu.maxY + net.y) / 2, low = net.maxY
+        /// The same wheel on both sides of the board, turning in opposite directions.
+        func pair(_ x: Float, _ y: Float, _ r: Float, _ left: ColorRGBA, _ right: ColorRGBA, _ forward: Bool,
+                  spokes: Int = 4, holes: Int = 0) -> [Wheel] {
+            [Wheel(x: x, y: y, r: r, color: left, forward: forward, spokes: spokes, holes: holes),
+             Wheel(x: 2 * mid - x, y: y, r: r, color: right, forward: !forward, spokes: spokes, holes: holes)]
+        }
+        let corner = pair(net.x - 1, net.midY + 2, 17, warm, cool, false, spokes: 5)
+        let wheels = pair(mem.midX, mem.midY, 41, warm, cool, true, spokes: 0, holes: 28)
+            + [Wheel(x: mid, y: mem.midY + 3, r: 36, color: red, forward: false, spokes: 8)]
+            + corner + [Wheel(x: mid, y: net.midY, r: 18.5, color: red, forward: true, spokes: 6)]
+            + pair(net.midX - 14, low - 1, 13, warm, cool, true, spokes: 5)
+            + pair(net.midX + 15, low + 3, 9.5, red, red, false)
+            + pair(10.5, seam - 3, 7.5, red, red, true) + pair(8.5, mem.y + 7, 6, red, red, false)
+            + pair(mem.maxX + 6, mem.y - 2, 7, red, red, false)
+            + [Wheel(x: mid, y: low + 4, r: 7, color: warm, forward: false)]
+            + pair(net.x + 14, low + 4, 7, red, red, true) + pair(mid - 22, seam, 7, warm, cool, true)
+            + pair(mem.maxX + 6, seam, 9, red, red, true)
+        let sole = (0...12).map { i in
+            let u = Float(i) / 6 - 1
+            return Point2D(x: mid + u * 104, y: low + 14 - 4.5 * u * u)
+        }
+        return (wheels, [Bridge(points: [sole[0], corner[0].center], width: 4.2),
+                         Bridge(points: [sole[12], corner[1].center], width: 4.2),
+                         Bridge(points: sole, width: 4.2, screws: stride(from: 0, through: 12, by: 3).map { sole[$0] })])
+    }
+
+    /// `B1`: large wheels around the rotors and the center train between P and E.
+    private static func upper(_ board: HistoryBoard) -> ([Wheel], [Bridge]) {
+        guard board.clusters.count == 2 else { return ([], []) }
+        let mid = HistoryBoard.size.width / 2
+        let y = HistoryCoreDial.center(in: board.clusters[0], isP: true, rotor: board.rotors.first).y
+        func at(_ x: Float, _ dy: Float) -> Point2D { Point2D(x: mid + x, y: y + dy) }
+        func pair(_ x: Float, _ dy: Float, _ r: Float, _ left: ColorRGBA, _ right: ColorRGBA, _ forward: Bool, spokes: Int = 4) -> [Wheel] {
+            [Wheel(x: mid - x, y: y + dy, r: r, color: left, forward: forward, spokes: spokes),
+             Wheel(x: mid + x, y: y + dy, r: r, color: right, forward: !forward, spokes: spokes)]
+        }
+        switch board.rotors.count {
+        case 0:
+            return ([Wheel(x: mid, y: y, r: 31, color: red, forward: true, spokes: 6, holes: 18),
+                     Wheel(x: mid, y: y - 7, r: 12.5, color: warm, forward: false),
+                     Wheel(x: mid, y: y + 13, r: 7, color: red, forward: true, spokes: 3)],
+                    [Bridge(points: [at(-26, -27), at(0, -24), at(26, -27)], width: 4.4, screws: [at(-10, -25), at(10, -25)]),
+                     Bridge(points: [at(0, -24), at(0, -7)], width: 3.4)])
+        case 1:
+            return (pair(34, -24, 17, warm, cool, false, spokes: 5) + pair(35, 25, 14, warm, cool, true, spokes: 5)
+                        + [Wheel(x: mid, y: y, r: 36, color: red, forward: true, spokes: 0, holes: 24)]
+                        + pair(41, 0, 7.5, warm, cool, false),
+                    [Bridge(points: [at(-62, -31), at(-34, -36), at(0, -39), at(34, -36), at(62, -31)], width: 4.6,
+                            screws: [at(-20, -37.5), at(20, -37.5)])]
+                        + [-34, 34].map { Bridge(points: [at($0, -36), at($0, -24)], width: 3.6) })
+        default:
+            let fan = mid - Float(board.rotors[0].midX)
+            return ([Wheel(x: mid + fan, y: y, r: 35.5, color: cool, forward: false, spokes: 0, holes: 24),
+                     Wheel(x: mid - fan, y: y, r: 35.5, color: warm, forward: true, spokes: 0, holes: 24)]
+                        + pair(57, -33, 8.5, warm, cool, false) + pair(66, 32, 8.5, red, red, true)
+                        + pair(17, -34, 8, warm, cool, false) + pair(17, 34, 8, warm, cool, true)
+                        + [Wheel(x: mid, y: y - 27, r: 11, color: red, forward: false), Wheel(x: mid, y: y + 27, r: 11, color: red, forward: true)],
+                    [Bridge(points: [at(-fan - 40, -34), at(-fan, -39.5), at(0, -41), at(fan, -39.5), at(fan + 40, -34)], width: 4.6,
+                            screws: [at(-fan - 18, -37.2), at(-14, -40.5), at(14, -40.5), at(fan + 18, -37.2)]),
+                     Bridge(points: [at(0, -41), at(0, -27)], width: 3.6)])
+        }
+    }
+
+    // MARK: - Open-worked tiles
+
+    static let wellInset: Float = 3
+    /// Dark enough for every reading: each text color keeps `4.5 : 1` on each of these.
+    static let deepWarm = RGB(hex: 0x3D2F1C).rgba, deepCool = RGB(hex: 0x1A382A).rgba, deepRed = RGB(hex: 0x4A2A17).rgba
+    static let deepStrut = RGB(hex: 0x2A231C).rgba, deepEdge = RGB(hex: 0x40311D).rgba, deepJewel = RGB(hex: 0x5C1C11).rgba
+
+    /// Wheels inside one tile. The struts join their pivots in this order.
+    static func inner(_ id: MetricID, _ rect: Rect2D) -> [Wheel] {
+        let well = rect.expanded(-wellInset)
+        func wheel(_ x: Float, _ y: Float, _ r: Float, _ color: ColorRGBA, _ forward: Bool, _ spokes: Int = 4, holes: Int = 0) -> Wheel {
+            Wheel(x: well.x + x * well.width, y: well.y + y * well.height, r: r, color: color, forward: forward, spokes: spokes, holes: holes)
+        }
+        switch id {
+        case .memory, .disk:
+            // SSD mirrors MEM.
+            let left = id == .memory, main = left ? deepWarm : deepCool
+            func side(_ x: Float, _ y: Float, _ r: Float, _ color: ColorRGBA, _ forward: Bool, _ spokes: Int = 4, holes: Int = 0) -> Wheel {
+                wheel(left ? x : 1 - x, y, r, color, forward == left, spokes, holes: holes)
+            }
+            return [side(0.72, 0.16, 17, main, true, 5), side(0.30, 0.42, 13, deepRed, false), side(0.86, 0.56, 15, main, true, 0, holes: 14),
+                    side(0.42, 0.86, 18, main, false, 6), side(0.92, 0.92, 9, deepRed, true), side(0.28, 0.10, 8, deepRed, false, 3)]
+        case .cpu:
+            return [wheel(0.10, 0.12, 13, deepWarm, true, 5), wheel(0.26, 0.96, 10, deepRed, false),
+                    wheel(0.74, 0.96, 10, deepRed, true), wheel(0.90, 0.12, 13, deepCool, false, 5)]
+        case .gpu:
+            return [wheel(0.80, 0.34, 18, deepRed, true, 6), wheel(0.52, 0.72, 14, deepWarm, false, 5), wheel(0.95, 0.94, 10, deepCool, true),
+                    wheel(0.40, 0.12, 9, deepCool, true), wheel(0.08, 0.95, 9, deepWarm, false), wheel(0.06, 0.06, 9, deepRed, true)]
+        case .network:
+            return [wheel(0.14, 0.30, 14, deepWarm, false, 5), wheel(0.42, 0.75, 14, deepRed, true, 5),
+                    wheel(0.68, 0.22, 13, deepWarm, false, 0, holes: 12), wheel(0.90, 0.80, 12, deepCool, true)]
+        case .battery:
+            return [wheel(0.50, 0.28, 13, deepCool, true, 5), wheel(0.74, 0.74, 15, deepRed, false, 6),
+                    wheel(0.95, 0.20, 11, deepCool, true), wheel(0.06, 0.92, 9, deepWarm, true)]
+        }
+    }
+}

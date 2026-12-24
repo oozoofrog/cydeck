@@ -17,7 +17,8 @@ struct HistoryDieTilesTests {
 
     private func tiles(_ screen: ScreenSnapshot, options: DisplayOptions = .init()) -> HistoryDieTiles {
         let state = SwiftalPanelState(data: PanelData(screen), size: .init(width: 360, height: HistoryBoard.panelHeight))
-        return HistoryDieTiles(board: HistoryBoard(screen.sample), readings: state.readings, sample: screen.sample, options: options)
+        return HistoryDieTiles(board: HistoryBoard(screen.sample), readings: state.readings, sample: screen.sample, options: options,
+                               trains: state.trains, gait: .still)
     }
 
     private func scene(_ screen: ScreenSnapshot, options: DisplayOptions = .init()) -> RenderScene {

@@ -130,6 +130,54 @@ enum HistoryFoundry {
         }
     }
 
+    /// Watch jewel in a gold chaton.
+    static func jewel(_ out: inout PrimitiveEmitter, at p: Point2D, radius r: Float) {
+        out.circle(.disk(p, r + 1), fill: rivetShadow)
+        out.circle(.disk(p, r + 0.6), fill: brassBright)
+        out.circle(.disk(p, r), fill: rustRed)
+        out.circle(.disk(Point2D(x: p.x - r * 0.3, y: p.y - r * 0.3), r * 0.35), fill: rustBright)
+    }
+
+    /// Blued steel screw.
+    static func screw(_ out: inout PrimitiveEmitter, at p: Point2D, slot: Float) {
+        out.circle(.disk(p, 1.9), fill: rivetShadow)
+        out.circle(.disk(p, 1.5), fill: HistoryMovement.blued)
+        out.line(from: .polar(p, 1, slot), to: .polar(p, 1, slot + .pi), color: rivetShadow, width: 0.6, glow: 0)
+    }
+
+    /// Cast-iron watch bridge with a brass edge.
+    static func bridge(_ out: inout PrimitiveEmitter, _ points: [Point2D], width: Float) {
+        for (color, w) in [(rivetShadow, width + 1.8), (brass, width + 0.7), (castIron, width - 0.6)] { out.path(points, color: color, width: w) }
+    }
+
+    /// Train wheel with a dished web. At runaway speed its teeth blur into one band.
+    static func wheel(_ out: inout PrimitiveEmitter, _ w: HistoryCaliber.Wheel, rotor: GPURotor, blurred: Bool, gloss: Float) {
+        let c = w.center, r = w.r, well = max(r * 0.55, r - 7)
+        out.circle(.disk(c, r + 0.6), fill: rivetShadow)
+        if blurred {
+            out.circle(.disk(c, r), fill: w.color.opacity(0.45), ringWidth: 2)
+        } else {
+            out.rotating(about: c, rotor: rotor) { out in
+                for i in 0..<w.teeth {
+                    let a = Float(i) * 2 * .pi / Float(w.teeth)
+                    out.line(from: .polar(c, r - 2, a), to: .polar(c, r - 0.7, a), color: w.color, width: 1.6, glow: 0)
+                }
+            }
+        }
+        out.circle(.disk(c, r - 1.7), fill: w.color)
+        if gloss > 0 { out.circle(.disk(c, r - 2.3), fill: brassBright.opacity(gloss), ringWidth: 0.5) }
+        out.circle(.disk(c, well), fill: rivetShadow)
+        out.rotating(about: c, rotor: rotor) { out in
+            for i in 0..<w.holes {
+                let hole = Point2D.polar(c, (r - 1.7 + well) / 2, Float(i) * 2 * .pi / Float(w.holes))
+                out.line(from: hole, to: hole, color: rivetShadow, width: 2.2, glow: 0)
+            }
+            for i in 0..<w.spokes {
+                out.line(from: c, to: .polar(c, well + 0.5, Float(i) * 2 * .pi / Float(w.spokes)), color: w.color, width: max(1.2, r * 0.1), glow: 0)
+            }
+        }
+    }
+
     /// Twelve-tooth bevel dial with one index dot.
     static func dial(_ out: inout PrimitiveEmitter, center: Point2D, radius r: Float) {
         for i in 0..<12 {

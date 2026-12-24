@@ -108,9 +108,11 @@ struct DeusExBoardTests {
             let hud = SwiftalOverlayState(presentation: presentation, theme: Theme(), fanRotors: bank.rotors)
             scenes.append(SwiftalEngine(root: SwiftalOverlayHUDView(state: hud), viewport: hud.viewport).buildSceneSync())
         }
+        // The balance wheels of the DEM cores turn too, at their own rate.
+        let speeds = Set(bank.rotors.map { abs($0.rate) })
         for scene in scenes {
             let blades = scene.primitives.filter { !$0.isFlowPoint && !$0.isSpinningPoint }
-                .map(\.motion).filter(\.isAnimated)
+                .map(\.motion).filter { $0.isAnimated && speeds.contains(abs($0.rate)) }
             #expect(Set(blades.map(\.pivot)).count == 2)
             #expect(blades.allSatisfy { $0.rate < 0 })
         }
@@ -226,6 +228,17 @@ struct DeusExBoardTests {
         screen.sample?.sensors?.fans = [fan].map { var next = $0; next.rpm = 3210; return next }
         source.send(screen)
         try await waitUntil { host.engine.latestScene?.textRuns.contains { $0.text.contains("3210") || $0.text.contains("3,210") } == true }
+        #expect(host.engine.latestScene?.primitives.contains { $0.motion.isAnimated } == false)
+
+        // A locked ring cannot say 100 %, so a full core runs away here too, until its load falls.
+        screen.sample?.cpu.pCorePercent = 100
+        source.send(screen)
+        try await waitUntil { host.frameRatePolicy == .capped(Int(Motion.loopFPS)) }
+        try await waitUntil { host.engine.latestScene?.spatialLayers.contains { $0.id.hasSuffix(HistoryMovementDrive.run) } == true }
+        screen.sample?.cpu.pCorePercent = 40
+        source.send(screen)
+        try await waitUntil { host.frameRatePolicy == .onDemand }
+        await host.engine.waitUntilIdle()
         #expect(host.engine.latestScene?.primitives.contains { $0.motion.isAnimated } == false)
 
         panel.toggleSettings()

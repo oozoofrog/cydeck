@@ -36,6 +36,8 @@ enum HistoryCoreDial {
     /// Distance of the numerals from the axle of their own wheel.
     static let tensRadius = (ringRadius + holeRadius) / 2
     static let unitsRadius: Float = 15.9
+    /// The units disc is cut open inside its numerals.
+    static let openWork: Float = 11
     /// The units axle lies this far to the right of the tens axle.
     static let eccentricity: Float = 4.2
 
@@ -44,7 +46,7 @@ enum HistoryCoreDial {
 
     /// Wheel speeds at `100 %`, in turns per second. At 60 frames per second no wheel moves half a numeral per frame,
     /// so neither seems to run backwards.
-    static let freeRunTens = 1.0, freeRunUnits = 1.6
+    static let freeRunTens = 1.0, freeRunUnits = 2.0
 
     // MARK: - Change of reading
 
@@ -85,26 +87,21 @@ enum HistoryCoreDial {
         return SIMD2(x * c - point.y * s, x * s + point.y * c)
     }
 
+    // MARK: - Window
+
+    /// Half the height of the bridge that crosses the dial, including its two rails.
+    static let bridgeHalf: Float = slitHeight / 2 + 2
+    /// Openings in the bridge over the resting tens and units numerals, relative to the tens axle.
+    static let cells: [Rect2D] = {
+        let left = -ringRadius + 0.6, wall = -holeRadius + 0.05, end = eccentricity - unitsRadius + glyph.x / 2 + 0.8
+        return [(left, wall - 0.3), (wall + 0.4, end)].map { Rect2D(x: $0, y: -slitHeight / 2, width: $1 - $0, height: slitHeight) }
+    }()
+
     // MARK: - Place on the board
 
-    struct Seat: Equatable, Sendable {
-        let center: SIMD2<Float>
-        /// Escape wheel outside the dial, or behind its shoulder where the slot is narrow.
-        let escapeCenter: SIMD2<Float>
-        let escapeRadius: Float
-    }
-
-    static let escapeRadius: Float = 14
-    /// P has a 12-tooth escape wheel, E has 18.
-    static func escapeTeeth(isP: Bool) -> Int { isP ? 12 : 18 }
-
-    /// The dial stays round. A wider slot only gives the escape wheel more room on the outer side.
-    static func seat(in slot: CGRect, isP: Bool, rotor: CGRect?) -> Seat {
-        let inward: Float = isP ? 1 : -1
+    /// The dial stays round. A wider slot moves it toward the middle and leaves the outer side to the movement.
+    static func center(in slot: CGRect, isP: Bool, rotor: CGRect?) -> SIMD2<Float> {
         let room = max(0, Float(slot.width) / 2 - toothRadius)
-        let y = rotor.map { Float($0.midY) } ?? Float(slot.minY) - 11.1 + toothRadius
-        let center = SIMD2(Float(slot.midX) + inward * room, y)
-        let outer = isP ? Float(slot.minX) + escapeRadius : Float(slot.maxX) - escapeRadius
-        return Seat(center: center, escapeCenter: SIMD2(outer, room > 6 ? y : y - toothRadius * 0.62), escapeRadius: escapeRadius)
+        return SIMD2(Float(slot.midX) + (isP ? room : -room), rotor.map { Float($0.midY) } ?? Float(slot.minY) - 11.1 + toothRadius)
     }
 }

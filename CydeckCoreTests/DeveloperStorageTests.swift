@@ -106,7 +106,24 @@ private let fixedStats: @Sendable (MountEntry) -> VolumeStats? = { m in
         try await waitForFreeThreads()
         let table = MountEntry.table()
         #expect(table.contains { $0.path == "/" })
-        let list = await VolumeList.build(mounts: table)
+        // A read that misses the 150 ms deadline makes its volume unavailable, which is correct on a busy Mac. Another test
+        // checks the deadline. This one checks the values, so it repeats the call until the boot volumes answer in time.
+        var list = (volumes: [StorageVolume](), omitted: 0, unavailable: [String]())
+        let bootPaths = table.map(\.path).filter { $0 == "/" || $0 == VolumeList.bootData }
+        let inTime = try await eventually {
+            list = await VolumeList.build(mounts: table)
+            #expect(list.volumes.count + list.omitted == table.count)
+            for path in bootPaths {
+                let volume = try #require(list.volumes.first { $0.mountPath == path })
+                if list.unavailable.contains(path) {
+                    #expect(volume.totalBytes == nil && volume.availableBytes == nil)
+                } else {
+                    #expect((volume.totalBytes ?? 0) > 0 && volume.availableBytes != nil)
+                }
+            }
+            return Set(bootPaths).isDisjoint(with: list.unavailable)
+        }
+        try #require(inTime, "Boot volumes never answered within the live read deadline")
         let boot = try #require(list.volumes.first)
         #expect(boot.mountPath == "/" && (boot.totalBytes ?? 0) > 0 && boot.availableBytes != nil)
         #expect(list.volumes.count + list.omitted == table.count)

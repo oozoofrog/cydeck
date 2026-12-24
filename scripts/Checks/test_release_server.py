@@ -84,6 +84,22 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 release_feed.validate(dict(feed, next=dict(feed["next"], assets=[])))
 
+    def test_preflight_checks_the_published_tag_without_an_image(self):
+        generator = load("release-manifest")
+        with tempfile.TemporaryDirectory() as root:
+            bridge, dual = self.releases_for_test(Path(root))
+        with patch.object(generator, "published", return_value=bridge) as lookup:
+            for tag in (None, "v1.20.0", "v1.20.1"):
+                with self.assertRaises(ValueError):
+                    generator.preflight("v1.20.0", "26.0", tag)
+            lookup.assert_not_called()
+            self.assertEqual(generator.preflight("v1.20.0", "26.0", "v1.19.1"), bridge)
+            with self.assertRaises(ValueError):
+                generator.preflight("v1.20.0", "26.0", "v1.19.2")
+            lookup.return_value = dual
+            with self.assertRaises(ValueError):
+                generator.preflight("v1.20.0", "26.0", "v1.19.1")
+
     def test_dual_feed_requires_an_updated_or_unavailable_fallback(self):
         generator = load("release-manifest")
         with tempfile.TemporaryDirectory() as root:

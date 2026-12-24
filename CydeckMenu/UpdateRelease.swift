@@ -61,8 +61,18 @@ struct UpdateRelease: Equatable, Sendable, Codable {
         return ![system.majorVersion, system.minorVersion, system.patchVersion].lexicographicallyPrecedes(required)
     }
 
+    struct SystemRequirement: Error, Sendable {
+        let version: String
+        let minimum: String
+    }
+
     static func decode(_ data: Data, current: String,
                        system: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) throws -> Self? {
+        do { return try select(data, current: current, system: system) }
+        catch is SystemRequirement { return nil }
+    }
+
+    private static func select(_ data: Data, current: String, system: OperatingSystemVersion) throws -> Self? {
         guard data.count <= 4096 else { throw UpdateFailure.invalid }
         let envelope: Feed
         do {
@@ -70,16 +80,32 @@ struct UpdateRelease: Equatable, Sendable, Codable {
         } catch DecodingError.typeMismatch(_, let context) where context.codingPath.last?.stringValue == "minimum_system_version" {
             throw UpdateFailure.invalid
         }
-        var feed = envelope.bridge
-        if let minimum = feed.minimum_system_version, try !supports(minimum, on: system) { return nil }
+        let bridge = envelope.bridge
+        if let minimum = bridge.minimum_system_version, try !supports(minimum, on: system) { return nil }
         if let next = envelope.next {
             guard let minimum = next.minimum_system_version else { throw UpdateFailure.invalid }
-            if try supports(minimum, on: system) { feed = next }
+            if try supports(minimum, on: system) { return try offer(next, current: current) }
+            if let compatible = try offer(bridge, current: current) { return compatible }
+            // No download is possible here. An unavailable nested image must not
+            // invalidate the bridge on a Mac that cannot run that image.
+            if let newer = newerVersion(next, current: current) {
+                throw SystemRequirement(version: newer, minimum: minimum)
+            }
+            return nil
         }
+        return try offer(bridge, current: current)
+    }
+
+    private static func newerVersion(_ feed: Release, current: String) -> String? {
         let version = String(feed.tag_name.dropFirst())
         guard !feed.draft, !feed.prerelease, feed.tag_name.first == "v",
               let next = components(version), let installed = components(current),
               installed.lexicographicallyPrecedes(next) else { return nil }
+        return version
+    }
+
+    private static func offer(_ feed: Release, current: String) throws -> Self? {
+        guard let version = newerVersion(feed, current: current) else { return nil }
         let name = "Cydeck-\(version)-universal.dmg"
         guard let asset = feed.assets.first(where: { $0.name == name }),
               let digest = asset.digest else {
@@ -110,16 +136,21 @@ struct UpdateRelease: Equatable, Sendable, Codable {
         try await lookup(current: current) { try await metadata(at: $0, current: current) }
     }
 
-    static func lookup(current: String, read: (URL) async throws -> Data) async throws -> Self? {
+    static func lookup(current: String, system: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
+                       read: (URL) async throws -> Data) async throws -> Self? {
         do {
-            return try decode(try await read(feed), current: current)
+            return try select(try await read(feed), current: current, system: system)
+        } catch let requirement as SystemRequirement {
+            throw requirement
         } catch let failure as UpdateFailure {
             throw failure
         } catch {
             try Task.checkCancellation()
             let primary = LookupFailure.reason(error)
             do {
-                return try decode(try await read(UpdateStream.endpoint), current: current)
+                return try select(try await read(UpdateStream.endpoint), current: current, system: system)
+            } catch let requirement as SystemRequirement {
+                throw requirement
             } catch let failure as UpdateFailure {
                 throw failure
             } catch {

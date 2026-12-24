@@ -344,6 +344,7 @@
 "update.retry" = "再試行";
 "update.check" = "アップデートを確認…";
 "update.checking" = "更新を確認中";
+"update.requiresSystem" = "Cydeck %@ には macOS %@ 以降が必要です";
 "update.current" = "最新バージョンです";
 "update.unavailable" = "接続に失敗";
 "update.available" = "新しいバージョン";

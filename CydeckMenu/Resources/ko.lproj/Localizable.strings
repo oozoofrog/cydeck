@@ -344,6 +344,7 @@
 "update.retry" = "다시 시도";
 "update.check" = "업데이트 확인…";
 "update.checking" = "업데이트 확인 중";
+"update.requiresSystem" = "Cydeck %@에는 macOS %@ 이상이 필요합니다";
 "update.current" = "최신 버전 사용 중";
 "update.unavailable" = "연결 실패";
 "update.available" = "새 버전이 있습니다";

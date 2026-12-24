@@ -344,6 +344,7 @@
 "update.retry" = "Retry";
 "update.check" = "Check for Updates…";
 "update.checking" = "Checking for updates";
+"update.requiresSystem" = "Cydeck %@ needs macOS %@";
 "update.current" = "Up to date";
 "update.unavailable" = "Connection failed";
 "update.available" = "Update available";

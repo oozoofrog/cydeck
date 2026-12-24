@@ -27,15 +27,39 @@ struct SoftwareUpdateTests {
         }
     }
 
-    @Test func bridgeAndNextRespectTheWholeSystemVersion() throws {
-        func release(_ version: String, minimum: String) -> [String: Any] {
-            let item = UpdateRelease(version: version, bytes: 42, digest: offer.digest)
-            return ["tag_name": "v" + version, "draft": false, "prerelease": false,
-                    "minimum_system_version": minimum, "assets": [[
-                        "name": item.fileName, "browser_download_url": item.url.absoluteString,
-                        "size": item.bytes, "digest": item.digest
-                    ]]]
+    private func release(_ version: String, minimum: String) -> [String: Any] {
+        let item = UpdateRelease(version: version, bytes: 42, digest: offer.digest)
+        return ["tag_name": "v" + version, "draft": false, "prerelease": false,
+                "minimum_system_version": minimum, "assets": [[
+                    "name": item.fileName, "browser_download_url": item.url.absoluteString,
+                    "size": item.bytes, "digest": item.digest
+                ]]]
+    }
+
+    @MainActor @Test func manualCheckOn14ExplainsTheNewerSystemsRequirement() async throws {
+        var feed = release("1.19.1", minimum: "14.0")
+        feed["next"] = release("1.20.0", minimum: "26.0")
+        let data = try JSONSerialization.data(withJSONObject: feed)
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var operations = SoftwareUpdate.Operations()
+        operations.latest = {
+            try await UpdateRelease.lookup(current: "1.19.1", system: .init(majorVersion: 14, minorVersion: 0, patchVersion: 0)) { url in
+                #expect(url == UpdateRelease.feed)
+                return data
+            }
         }
+        let subject = SoftwareUpdate(operations: operations, defaults: defaults)
+        await subject.check(manual: true)
+        let notice = try #require(subject.notice)
+        #expect(notice.phase == .requiresSystem(version: "1.20.0", minimum: "26.0"))
+        #expect(notice.phase.title.contains("1.20.0") && notice.phase.title.contains("26.0"))
+        #expect(notice.release == nil && notice.phase.action == nil)
+        await subject.shutdown()
+    }
+
+    @Test func bridgeAndNextRespectTheWholeSystemVersion() throws {
         var feed = release("1.19.1", minimum: "14.0")
         func selected(_ major: Int, _ minor: Int = 0, _ patch: Int = 0, current: String = "1.19.1") throws -> String? {
             try UpdateRelease.decode(JSONSerialization.data(withJSONObject: feed), current: current,

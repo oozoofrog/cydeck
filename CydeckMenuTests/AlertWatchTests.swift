@@ -17,21 +17,41 @@ private final class Copy {
     let seen = Seen()
     let sent = Box<[String]>([])
     let sending = Turnstile()
+    /// The questions to GestureHub. The test answers them.
+    private(set) var questions: [(SimulatorHolds) -> Void] = []
+    private(set) var cancelled: [Int] = []
 
-    init(home: URL, timeline: VirtualTimeline, pid: Int32, allowed: Bool = true, trial: Bool = false, processes: @escaping () -> [Int32: Double]) {
+    init(home: URL, timeline: VirtualTimeline, pid: Int32, allowed: Bool = true, trial: Bool = false, name: String = "node", processes: @escaping () -> [Int32: Double]) {
         let recorder = LineageRecorder(home: home)
         self.recorder = recorder
         let start = timeline.now()
         func awake() -> UInt64 { 1_000_000_000_000 + UInt64(timeline.now().timeIntervalSince(start) * 1e9) }
         let writer = LineageIdentity(pid: pid, startToken: "\(pid)")
         let probe = AlertMonitor.Probe(
-            table: { processes().map { Proc.Entry(pid: $0.key, ppid: 1, comm: "node", startSec: 1, startUsec: 0) } },
+            table: { processes().map { Proc.Entry(pid: $0.key, ppid: 1, comm: name, startSec: 1, startUsec: 0) } },
             usage: { pid in processes()[pid].map { Proc.Usage(start: UInt64(pid), cpuNs: UInt64($0 * 1e9), footprint: 50_000_000, lifetimeMaxFootprint: 0) } },
             name: { $0.comm }, path: { _ in nil }, presences: { _ in [] }, now: { timeline.now() }, awake: awake, boot: "boot", writer: writer)
+        var ask: ((@escaping (SimulatorHolds) -> Void) -> () -> Void)?
         watch = AlertWatch(timeline: timeline, monitor: AlertMonitor(home: home, probe: probe), claim: recorder.claimWriter,
                            read: { AlertReport.read(home: home, boot: "boot", awake: awake(), token: { String($0) }) },
                            center: .init(allowed: { $0(allowed) }, send: { [sent, sending] item in await sent.change { $0.append(item.id) }; await sending.admit() }, withdraw: { [seen] in seen.withdrawn += $0 }),
-                           trial: trial ? AlertTrialLog(home: home) : nil, publish: { [seen] in seen.list = $0 })
+                           holds: { ask!($0) }, trial: trial ? AlertTrialLog(home: home) : nil, publish: { [seen] in seen.list = $0 })
+        ask = { [unowned self] answer in
+            questions.append(answer)
+            let index = questions.count - 1
+            return { [unowned self] in cancelled.append(index) }
+        }
+    }
+
+    /// The identifier that a press gets, or "over".
+    @MainActor
+    func result(_ timeline: VirtualTimeline, _ press: (@escaping @MainActor (AlertItem?) -> Void) -> Void) async -> String? {
+        var pressed: String?
+        press { pressed = $0?.id ?? "over" }
+        await timeline.run(until: timeline.now() + 1)
+        // The answer comes in a task of the main actor.
+        for _ in 0..<1000 where pressed == nil { try? await Task.sleep(for: .milliseconds(2)) }
+        return pressed
     }
 }
 
@@ -73,14 +93,17 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     #expect(await own.sent.value == ["left.40.1"])
 
     // The second copy can look, but the mute belongs to the copy that writes.
-    second.watch.mute("left.40.1") { _ in }
-    await timeline.run(until: timeline.now() + 1)
+    for copy in [own, second] { #expect(await copy.result(timeline) { copy.watch.find("left.40.1", $0) } == "left.40.1") }
+    #expect(await second.result(timeline) { second.watch.mute("left.40.1", $0) } == "over")
     #expect(own.seen.list.reviewCount == 1)
-    own.watch.mute("left.40.1") { _ in }
-    await timeline.run(until: timeline.now() + 1)
+    #expect(await own.result(timeline) { own.watch.mute("left.40.1", $0) } == "left.40.1")
     #expect(own.seen.list.reviewCount == 0 && own.seen.list.items.count == 1 && own.seen.withdrawn == ["left.40.1"])
 
     running = [:]
+    // Both copies look at the live processes, also while the list still shows the item.
+    #expect(second.seen.list.items.count == 1)
+    for copy in [own, second] { #expect(await copy.result(timeline) { copy.watch.find("left.40.1", $0) } == "over") }
+    #expect(await own.result(timeline) { own.watch.mute("left.40.1", $0) } == "over")
     await timeline.run(until: timeline.now() + 61)
     #expect(own.seen.list.items.isEmpty && own.seen.list.isKnown)
 
@@ -111,6 +134,92 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 }
 
 @MainActor
+@Test func gestureHubIsAskedOneAtATimeAndAnOldAnswerIsDropped() async throws {
+    let home = try leftBehind([])
+    defer { try? FileManager.default.removeItem(at: home) }
+    let timeline = VirtualTimeline(t0)
+    let copy = Copy(home: home, timeline: timeline, pid: 1, name: "launchd_sim") { [300: 1] }
+    copy.watch.setEnabled(true)
+    await timeline.run(until: t0 + 130 * 60)
+    #expect(copy.questions.count == 1 && copy.cancelled.isEmpty, "ten checks wait for one slow answer")
+    copy.watch.setEnabled(false)
+    await timeline.run(until: timeline.now() + 1)
+    #expect(copy.cancelled == [0])
+    copy.watch.setEnabled(true)
+    await timeline.run(until: timeline.now() + 125 * 60)
+    #expect(copy.questions.count == 2)
+    copy.questions[0](.notInstalled)
+    await timeline.run(until: timeline.now() + 1)
+    #expect(copy.seen.list.items.isEmpty, "the answer from before the switch went off")
+    copy.questions[1](.held([]))
+    await timeline.run(until: timeline.now() + 1)
+    #expect(copy.seen.list.items.first?.listedOnly == .leaseUnknown, "GestureHub cannot know a device without an identifier")
+    await timeline.run(until: timeline.now() + 6 * 60)
+    #expect(copy.questions.count == 3)
+    copy.questions[2](.notInstalled)
+    await timeline.run(until: timeline.now() + 1)
+    #expect(copy.seen.list.reviewCount == 1 && copy.cancelled == [0])
+}
+
+@MainActor
+@Test func withTheSwitchOffTheAppMakesNoWatchAndSendsNoReading() throws {
+    let home = try leftBehind([])
+    defer { try? FileManager.default.removeItem(at: home) }
+    let model = AppModel(directory: home), timeline = VirtualTimeline(t0)
+    var made: [Copy] = []
+    let alerts = AlertSwitch(model: model) {
+        made.append(Copy(home: home, timeline: timeline, pid: 1) { [:] })
+        return made[0].watch
+    }
+    alerts.set(false)
+    #expect(made.isEmpty && model.memoryRead == nil)
+    alerts.set(true)
+    #expect(made.count == 1 && model.memoryRead != nil)
+    alerts.set(false)
+    #expect(model.memoryRead == nil)
+    alerts.set(true)
+    #expect(made.count == 1 && model.memoryRead != nil, "one watch for the life of the app")
+}
+
+@MainActor
+@Test func resultThatCannotBeWrittenIsNotAnAllClear() async throws {
+    let home = try leftBehind([])
+    defer { try? FileManager.default.removeItem(at: home) }
+    try FileManager.default.createDirectory(at: Alerts.fileURL(home: home).appendingPathComponent("x"), withIntermediateDirectories: true)
+    let timeline = VirtualTimeline(t0)
+    let copy = Copy(home: home, timeline: timeline, pid: 1) { [:] }
+    copy.watch.setEnabled(true)
+    await timeline.run(until: t0 + 1)
+    #expect(copy.seen.list.source == .own && !copy.seen.list.isKnown)
+    try FileManager.default.removeItem(at: Alerts.fileURL(home: home))
+    await timeline.run(until: t0 + 61)
+    #expect(copy.seen.list.isKnown)
+}
+
+@MainActor
+@Test func trialLogHasAnHourlyLineWithTheReasonsAndSaysWhenItIsFull() async throws {
+    func lines(_ url: URL) throws -> [[String: Any]] {
+        try Data(contentsOf: url).split(separator: 10).map { try #require(try JSONSerialization.jsonObject(with: $0) as? [String: Any]) }
+    }
+    let home = try leftBehind([501])
+    defer { try? FileManager.default.removeItem(at: home) }
+    let timeline = VirtualTimeline(t0)
+    // Half a core all the time.
+    let copy = Copy(home: home, timeline: timeline, pid: 1, trial: true) { [501: timeline.now().timeIntervalSince(t0) / 2] }
+    copy.watch.setEnabled(true)
+    await timeline.run(until: t0 + 121 * 60)
+    let hourly = try lines(home.appendingPathComponent("alerts-trial.jsonl")).filter { $0["event"] as? String == "hourly" }
+    #expect(hourly.count == 2 && hourly.map { $0["reasons"] as? [String: Int] } == [["cpu": 59], ["cpu": 60]], "the first check has no reading")
+
+    let small = AlertTrialLog(home: home.appendingPathComponent("lineage"), maxBytes: 2000)
+    for i in 0..<30 { small.add("hourly", AlertItem(id: "left.\(i).1", kind: .leftProcesses, since: t0), at: t0) }
+    small.add("closed", AlertItem(id: "m", kind: .memoryPressure, since: t0), at: t0)
+    let full = try lines(small.url)
+    #expect(full.count > 3 && full.last?["event"] as? String == "log_full" && full.filter { $0["event"] as? String == "log_full" }.count == 1)
+    #expect(try Data(contentsOf: small.url).count <= 2000)
+}
+
+@MainActor
 @Test func menuShowsTheSwitchTheListAndNoFalseAllClear() throws {
     final class Target: NSObject { @objc func act(_ sender: Any?) {} }
     let target = Target(), now = t0 + 7200
@@ -123,12 +232,18 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     service.id = "left.40.1.claude"; service.listedOnly = .agentService; service.name = "claude"; service.muted = true
     var pressure = AlertItem(id: "memory", kind: .memoryPressure, since: t0)
     pressure.openedAt = t0
+    pressure.awakeSeconds = 7200
     L10n.withLocale("en") {
         #expect(menu(AlertList()).map(\.title) == ["Resource Alerts"])
         #expect(menu(AlertList(source: .own)).map(\.title) == ["Resource Alerts", "Nothing to Review"])
         #expect(menu(AlertList(source: .own, allowed: false))[0].subtitle == "Notifications are off for Cydeck. This list still works.")
         let blind = menu(AlertList(source: .other(available: false)))
-        #expect(blind.count == 1 && blind[0].subtitle?.hasPrefix("Another copy") == true)
+        #expect(blind.count == 1 && blind[0].subtitle == "This copy of Cydeck cannot check. Another open copy may be the reason.")
+        for source in [AlertList.Source.own, .other(available: true)] {
+            let failed = menu(AlertList(source: source, complete: false))
+            #expect(failed.count == 1 && failed[0].subtitle == "The last check was not complete. There may be more to review.")
+            #expect(menu(AlertList(source: source, complete: false, items: [left])).map(\.title)[1] == "To Review: 1")
+        }
         let items = menu(AlertList(source: .own, items: [pressure, left, service]))
         #expect(items.map(\.title) == ["Resource Alerts", "To Review: 3", "High memory pressure · 2h 0m",
                                        "Orphaned processes: 5 · Session: antigravity-client-2 · \(Format.bytes(149_000_000))",
@@ -142,7 +257,8 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 @Test func notificationTextsMatchTheApprovedOnes() {
     var left = AlertItem(id: "a", kind: .leftProcesses, since: t0)
     left.count = 5; left.session = "antigravity-client-2"; left.memoryBytes = 149_000_000; left.name = "Google Chrome"
-    var sim = AlertItem(id: "sim.1.1", kind: .simulatorLowCPU, since: t0 + 2 * 3600 + 18 * 60)
+    var sim = AlertItem(id: "sim.1.1", kind: .simulatorLowCPU, since: t0)
+    sim.awakeSeconds = 7200
     sim.name = "iPhone 18 Pro"; sim.bootedAt = t0; sim.memoryBytes = 1_900_000_000; sim.relation = .init(process: "simctl", program: "claude")
     var pressure = AlertItem(id: "memory", kind: .memoryPressure, since: t0)
     pressure.highShare = 0.834; pressure.level = "critical"; pressure.swapBytes = 3 << 30

@@ -341,6 +341,7 @@
 "calls.alerts" = "资源待查看列表";
 "review.checks" = "Cydeck 每分钟检查一次，并在关闭面板后继续记录进程历史。";
 "review.heading" = "待查看：%@";
+"review.incomplete" = "上次检查未完成。可能还有其他需要查看的项目。";
 "review.keep" = "这可能是你想保留的工作。";
 "review.largest" = "%@ · 最大进程：%@";
 "review.lease" = "无法确认 GestureHub 是否正在使用它。";
@@ -354,6 +355,7 @@
 "review.none" = "没有待查看的项目";
 "review.notAllowed" = "Cydeck 的通知已关闭。此列表仍然可用。";
 "review.otherCopy" = "另一个 Cydeck 正在检查。这里只显示它的列表。";
+"review.otherUnknown" = "此 Cydeck 无法检查。可能是因为另一个 Cydeck 正在运行。";
 "review.over" = "该项目已解决。Cydeck 未执行任何操作。";
 "review.pressure" = "最近 %2$@内 %1$@ 的读数显示内存压力高 · 当前：%3$@ · 交换：%4$@";
 "review.row" = "孤儿进程：%@ · 会话：%@ · %@";

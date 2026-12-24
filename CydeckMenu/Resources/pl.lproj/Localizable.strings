@@ -341,6 +341,7 @@
 "calls.alerts" = "Zasoby do sprawdzenia";
 "review.checks" = "Cydeck sprawdza raz na minutę i zapisuje historię procesów także przy zamkniętym panelu.";
 "review.heading" = "Do sprawdzenia: %@";
+"review.incomplete" = "Ostatnie sprawdzenie było niepełne. Może być więcej pozycji do przejrzenia.";
 "review.keep" = "To może być praca, którą chcesz zachować.";
 "review.largest" = "%@ · Największy: %@";
 "review.lease" = "Nie udało się sprawdzić, czy używa go GestureHub.";
@@ -354,6 +355,7 @@
 "review.none" = "Nic do sprawdzenia";
 "review.notAllowed" = "Powiadomienia Cydeck są wyłączone. Ta lista nadal działa.";
 "review.otherCopy" = "Sprawdza inna kopia Cydeck. Ta kopia tylko pokazuje jej listę.";
+"review.otherUnknown" = "Ta kopia Cydeck nie może sprawdzać. Przyczyną może być inna otwarta kopia.";
 "review.over" = "Już rozwiązane. Cydeck nic nie zrobił.";
 "review.pressure" = "Wysokie w %1$@ odczytów z ostatnich %2$@ · Teraz: %3$@ · Swap: %4$@";
 "review.row" = "Osierocone procesy: %@ · Sesja: %@ · %@";

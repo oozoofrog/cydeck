@@ -10,9 +10,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private let updates = SoftwareUpdate(storage: .live())
     private let storage = StorageScheduler.live()
     private let lineage = LineageController.live()
-    private lazy var alerts = AlertWatch.live(lineage: lineage) { [weak self] list in
-        self?.alertList = list
-        self?.updateButton()
+    private lazy var alerts = AlertSwitch(model: model) { [weak self, lineage] in
+        if OriginAlertRule.supportsNotifications { AlertWatch.Center.register() }
+        return AlertWatch.live(lineage: lineage) { [weak self] list in
+            self?.alertList = list
+            self?.updateButton()
+        }
     }
     private var alertList = AlertList()
     private var closedPanelRecording = LineageController.closedPanelRecording(.standard)
@@ -45,7 +48,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func applicationDidFinishLaunching(_ notification: Notification) {
         if OriginAlertRule.supportsNotifications {
             UNUserNotificationCenter.current().delegate = self
-            AlertWatch.Center.register()
         }
         _ = PanelFonts.shared
         storage.observeConditions()
@@ -53,8 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model.exposureChanged = { [lineage] exposed in lineage.update { $0.exposed = exposed } }
         model.sessionsChanged = { [lineage] in lineage.sessionsChanged() }
         lineage.sessionsChanged()
-        model.memoryRead = { [alerts] level, swap in alerts.addMemory(level: level, swapBytes: swap) }
-        alerts.setEnabled(UserDefaults.standard.bool(forKey: Alerts.enabledKey))
+        if UserDefaults.standard.bool(forKey: Alerts.enabledKey) { alerts.set(true) }
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .sink { [weak self] _ in
                 guard let self else { return }
@@ -259,11 +260,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     @objc private func toggleAlerts() {
         let on = !UserDefaults.standard.bool(forKey: Alerts.enabledKey)
         UserDefaults.standard.set(on, forKey: Alerts.enabledKey)
-        guard on else { return alerts.setEnabled(false) }
+        guard on else { return alerts.set(false) }
         Task { @MainActor [alerts] in
             if OriginAlertRule.supportsNotifications { _ = try? await OriginAlertRule.requestPermission() }
             // The switch can change while the permission dialog is open.
-            alerts.setEnabled(UserDefaults.standard.bool(forKey: Alerts.enabledKey))
+            alerts.set(UserDefaults.standard.bool(forKey: Alerts.enabledKey))
         }
     }
 
@@ -271,7 +272,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     @objc private func muteReviewItem(_ sender: NSMenuItem) { (sender.representedObject as? String).map(muteReview) }
 
     private func showReview(_ id: String) {
-        alerts.find(id) { [weak self] item in
+        guard let watch = alerts.watch else { return reviewIsOver() }
+        watch.find(id) { [weak self] item in
             guard let self, let item else { self?.reviewIsOver(); return }
             switch item.kind {
             case .leftProcesses: deck.panel.processController.update { $0.tab = .orphan }
@@ -283,7 +285,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     private func muteReview(_ id: String) {
-        alerts.mute(id) { [weak self] item in if item == nil { self?.reviewIsOver() } }
+        guard let watch = alerts.watch else { return reviewIsOver() }
+        watch.mute(id) { [weak self] item in if item == nil { self?.reviewIsOver() } }
     }
 
     private func reviewIsOver() {

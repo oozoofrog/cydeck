@@ -14,11 +14,13 @@ struct AlertList: Equatable, Sendable {
 
     var source = Source.off
     var allowed = true
+    /// The last check read everything and its result was written.
+    var complete = true
     var items: [AlertItem] = []
 
     var reviewCount: Int { items.count(where: \.needsReview) }
     /// Without a usable check the menu never says that there is nothing to review.
-    var isKnown: Bool { source == .own || source == .other(available: true) }
+    var isKnown: Bool { complete && (source == .own || source == .other(available: true)) }
 }
 
 /// Runs the check once a minute on the timeline of the Lineage Recorder, so the check and the recorder share one writer
@@ -36,8 +38,9 @@ final class AlertWatch: @unchecked Sendable {
     private let claim: () -> Bool
     private let read: () -> AlertReport
     private let center: Center
-    /// Asks GestureHub who holds devices. It starts a process, so the timeline does not wait for the answer.
-    private let holds: (@escaping @Sendable (SimulatorHolds) -> Void) -> Void
+    /// Asks GestureHub who holds devices and returns the cancellation. It starts a process, so the timeline does not wait for
+    /// the answer. Every question gets an answer, also a cancelled one.
+    private let holds: (@escaping @Sendable (SimulatorHolds) -> Void) -> () -> Void
     private let trial: AlertTrialLog?
     /// Keeps the minute timer on time without a visible window. Returns the release.
     private let keepTimely: () -> () -> Void
@@ -48,9 +51,12 @@ final class AlertWatch: @unchecked Sendable {
     private var cancel: (() -> Void)?
     private var release: (() -> Void)?
     private var checks = 0
+    private var questions = 0
+    /// The one open question. Answers to other questions are dropped.
+    private var question: (id: Int, cancel: () -> Void)?
 
     init(timeline: StorageTimeline, monitor: AlertMonitor, claim: @escaping () -> Bool, read: @escaping () -> AlertReport, center: Center,
-         holds: @escaping (@escaping @Sendable (SimulatorHolds) -> Void) -> Void = { $0(.notInstalled) },
+         holds: @escaping (@escaping @Sendable (SimulatorHolds) -> Void) -> () -> Void = { $0(.notInstalled); return {} },
          trial: AlertTrialLog? = nil, keepTimely: @escaping () -> () -> Void = { {} }, publish: @escaping @Sendable (AlertList) -> Void) {
         self.timeline = timeline
         self.monitor = monitor
@@ -66,10 +72,13 @@ final class AlertWatch: @unchecked Sendable {
     static func live(lineage: LineageController, home: URL = CydeckPaths.home, defaults: UserDefaults = .standard,
                      publish: @escaping @MainActor (AlertList) -> Void) -> AlertWatch {
         AlertWatch(timeline: lineage.timeline, monitor: AlertMonitor(home: home), claim: lineage.claimWriter, read: { AlertReport.read(home: home) },
-                   center: .live, holds: { answer in Task { answer(await SimulatorHolds.read()) } }, trial: defaults.bool(forKey: Alerts.trialKey) ? AlertTrialLog(home: home) : nil, keepTimely: {
-            let token = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Resource alerts")
-            return { ProcessInfo.processInfo.endActivity(token) }
-        }, publish: { list in Task { @MainActor in publish(list) } })
+                   center: .live, holds: { answer in
+                       let task = Task { answer(await SimulatorHolds.read()) }
+                       return { task.cancel() }
+                   }, trial: defaults.bool(forKey: Alerts.trialKey) ? AlertTrialLog(home: home) : nil, keepTimely: {
+                       let token = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Resource alerts")
+                       return { ProcessInfo.processInfo.endActivity(token) }
+                   }, publish: { list in Task { @MainActor in publish(list) } })
     }
 
     func setEnabled(_ on: Bool) {
@@ -82,6 +91,8 @@ final class AlertWatch: @unchecked Sendable {
             } else {
                 cancel?()
                 cancel = nil
+                question?.cancel()
+                question = nil
                 release?()
                 release = nil
                 if claim() { handle(monitor.turnOff()) }
@@ -101,7 +112,7 @@ final class AlertWatch: @unchecked Sendable {
     /// Looks the item up again before the press acts. `done` gets nil when it is over.
     func find(_ id: String, _ done: @escaping @MainActor (AlertItem?) -> Void) {
         _ = timeline.after(0) { [self] in
-            let item = writes ? monitor.current(id) : read().items.first { $0.id == id }
+            let item = writes ? monitor.current(id) : read().items.first { $0.id == id }.flatMap { monitor.isOver($0) ? nil : $0 }
             Task { @MainActor in done(item) }
         }
     }
@@ -128,14 +139,21 @@ final class AlertWatch: @unchecked Sendable {
             if checks % 60 == 0 { monitor.state?.items.forEach { trial?.add("hourly", $0, at: timeline.now()) } }
         }
         show()
-        if writes, monitor.asksForHolds {
-            holds { [self] answer in
+        if writes, question == nil, monitor.asksForHolds {
+            questions += 1
+            let id = questions
+            // Set first, because the answer can come at once.
+            question = (id, {})
+            let cancel = holds { [self] answer in
                 _ = timeline.after(0) { [self] in
-                    guard enabled, writes else { return }
+                    guard question?.id == id else { return }
+                    question = nil
+                    guard writes else { return }
                     handle(monitor.add(answer, delivery: delivery))
                     show()
                 }
             }
+            question?.cancel = cancel
         }
         cancel = timeline.after(Alerts.interval) { [self] in tick() }
         center.allowed { [self] now in
@@ -160,11 +178,34 @@ final class AlertWatch: @unchecked Sendable {
 
     private func show() {
         if writes {
-            publish(AlertList(source: .own, allowed: allowed, items: monitor.state?.open ?? []))
+            publish(AlertList(source: .own, allowed: allowed, complete: monitor.isComplete, items: monitor.state?.open ?? []))
         } else {
             let report = read()
-            publish(AlertList(source: .other(available: report.reason == nil), allowed: allowed, items: report.items))
+            publish(AlertList(source: .other(available: report.reason == nil || report.reason == .checkFailed), allowed: allowed,
+                              complete: report.reason == nil, items: report.items))
         }
+    }
+}
+
+/// The switch. While it is off there is no watch, no wake and no reading for it, so the app does what it did before.
+@MainActor
+final class AlertSwitch {
+    private let model: AppModel
+    private let make: @MainActor () -> AlertWatch
+    private(set) var watch: AlertWatch?
+
+    init(model: AppModel, make: @escaping @MainActor () -> AlertWatch) { self.model = model; self.make = make }
+
+    func set(_ on: Bool) {
+        guard on else {
+            model.memoryRead = nil
+            watch?.setEnabled(false)
+            return
+        }
+        let watch = watch ?? make()
+        self.watch = watch
+        model.memoryRead = { watch.addMemory(level: $0, swapBytes: $1) }
+        watch.setEnabled(true)
     }
 }
 
@@ -216,7 +257,7 @@ enum AlertText {
         switch i.kind {
         case .simulatorLowCPU:
             let relation = i.relation.map { L10n.text("review.simRelated", $0.process, $0.program) } ?? L10n.text("review.simNoSession")
-            return (simulator(i, now),
+            return (simulator(i),
                     [L10n.text("review.simBooted", elapsedText(now.timeIntervalSince(i.bootedAt ?? i.since)), Format.bytes(i.memoryBytes ?? 0)), relation,
                      L10n.text(i.appOpen == true ? "review.simOpen" : "review.simShutdown")].joined(separator: "\n"))
         case .leftProcesses:
@@ -232,8 +273,10 @@ enum AlertText {
         }
     }
 
-    private static func simulator(_ i: AlertItem, _ now: Date) -> String {
-        let quiet = elapsedText(now.timeIntervalSince(i.since))
+    private static func lasted(_ i: AlertItem) -> String { elapsedText(TimeInterval(i.awakeSeconds ?? 0)) }
+
+    private static func simulator(_ i: AlertItem) -> String {
+        let quiet = lasted(i)
         return i.name.map { L10n.text("review.sim", $0, quiet) } ?? L10n.text("review.simUnnamed", quiet)
     }
 
@@ -248,9 +291,9 @@ enum AlertText {
 
     static func row(_ i: AlertItem, now: Date) -> String {
         switch i.kind {
-        case .simulatorLowCPU: return simulator(i, now) + " · " + Format.bytes(i.memoryBytes ?? 0)
+        case .simulatorLowCPU: return simulator(i) + " · " + Format.bytes(i.memoryBytes ?? 0)
         case .leftProcesses: return L10n.text("review.row", i.count ?? 0, i.session ?? "", Format.bytes(i.memoryBytes ?? 0))
-        case .memoryPressure: return L10n.text("strain.memoryWarning") + " · " + elapsedText(now.timeIntervalSince(i.since))
+        case .memoryPressure: return L10n.text("strain.memoryWarning") + " · " + lasted(i)
         }
     }
 
@@ -278,10 +321,12 @@ enum AlertMenu {
         main.state = on ? .on : .off
         guard on else { return [main] }
         main.subtitle = switch list.source {
+        case .other(available: false): L10n.text("review.otherUnknown")
+        case _ where !list.complete: L10n.text("review.incomplete")
         case .other: L10n.text("review.otherCopy")
         default: L10n.text(list.allowed ? "review.checks" : "review.notAllowed")
         }
-        guard list.isKnown else { return [main] }
+        guard list.isKnown || !list.items.isEmpty else { return [main] }
         let heading = NSMenuItem(title: list.items.isEmpty ? L10n.text("review.none") : L10n.text("review.heading", list.items.count),
                                  action: nil, keyEquivalent: "")
         heading.isEnabled = false
@@ -310,13 +355,16 @@ enum AlertMenu {
 final class AlertTrialLog {
     private struct Line: Encodable {
         var at: Date, event: String, id: String, kind: Alerts.Kind, name: String?, listedOnly: Alerts.ListedOnly?, held: Bool?
+        /// Checks of the last hour that were busy or held, per reason. The hourly lines count each check once.
+        var reasons: [String: Int]?
         var memoryBytes: UInt64?, highShare: Double?, quietChecks: Int, validChecks: Int, longestQuietRun: Int, openMinutes: Int?
     }
 
-    static let maxBytes: UInt64 = 1024 * 1024
+    private static let full = #""event":"log_full""#
     let url: URL
+    private let maxBytes: UInt64
 
-    init(home: URL) { url = home.appendingPathComponent("alerts-trial.jsonl") }
+    init(home: URL, maxBytes: UInt64 = 1024 * 1024) { url = home.appendingPathComponent("alerts-trial.jsonl"); self.maxBytes = maxBytes }
 
     func add(_ event: AlertEvent, at now: Date) {
         let (name, item): (String, AlertItem) = switch event {
@@ -334,6 +382,7 @@ final class AlertTrialLog {
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         guard var data = try? encoder.encode(Line(at: now, event: event, id: item.id, kind: item.kind, name: item.name, listedOnly: item.listedOnly, held: item.held,
+                                                  reasons: item.busyReasons.isEmpty ? nil : item.busyReasons,
                                                   memoryBytes: item.memoryBytes, highShare: item.highShare, quietChecks: item.quietChecks,
                                                   validChecks: item.validChecks, longestQuietRun: item.longestQuietRun,
                                                   openMinutes: item.openedAt.map { Int(now.timeIntervalSince($0) / 60) })) else { return }
@@ -341,7 +390,14 @@ final class AlertTrialLog {
         if !FileManager.default.fileExists(atPath: url.path) {
             FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
         }
-        guard let handle = try? FileHandle(forWritingTo: url), let end = try? handle.seekToEnd(), end < Self.maxBytes else { return }
+        guard let handle = try? FileHandle(forUpdating: url), let end = try? handle.seekToEnd() else { return }
+        // Nothing follows the line that says that the log is full.
+        try? handle.seek(toOffset: end - min(end, 128))
+        guard let tail = try? handle.readToEnd() ?? Data(), !String(decoding: tail, as: UTF8.self).contains(Self.full) else { return }
+        // 128 bytes stay free for it.
+        if end + UInt64(data.count) + 128 > maxBytes {
+            data = Data("{\"at\":\"\(now.ISO8601Format())\",\(Self.full)}\n".utf8)
+        }
         try? handle.write(contentsOf: data)
         try? handle.close()
     }

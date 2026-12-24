@@ -341,6 +341,7 @@
 "calls.alerts" = "자원 확인 목록";
 "review.checks" = "패널을 닫아도 1분마다 확인하고 프로세스 계보를 계속 기록합니다.";
 "review.heading" = "확인할 항목 %@개";
+"review.incomplete" = "마지막 검사를 끝까지 하지 못했습니다. 확인할 항목이 더 있을 수 있습니다.";
 "review.keep" = "필요한 작업일 수 있습니다.";
 "review.largest" = "%@ · 가장 큰 프로세스: %@";
 "review.lease" = "GestureHub에서 사용 중인지 확인하지 못했습니다.";
@@ -354,6 +355,7 @@
 "review.none" = "확인할 항목 없음";
 "review.notAllowed" = "Cydeck 알림이 꺼져 있습니다. 이 목록은 계속 표시됩니다.";
 "review.otherCopy" = "다른 Cydeck이 확인하고 있습니다. 여기서는 그 목록만 표시합니다.";
+"review.otherUnknown" = "이 Cydeck은 검사할 수 없습니다. 열려 있는 다른 Cydeck 때문일 수 있습니다.";
 "review.over" = "이미 해결된 항목이라 아무 작업도 하지 않았습니다.";
 "review.pressure" = "최근 %2$@ 동안 측정값의 %1$@에서 메모리 압박 높음 · 현재: %3$@ · 스왑 %4$@";
 "review.row" = "남은 프로세스 %@개 · 세션: %@ · %@";

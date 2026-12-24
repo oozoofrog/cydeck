@@ -341,6 +341,7 @@
 "calls.alerts" = "リソースの確認項目";
 "review.checks" = "Cydeck は 1 分ごとに確認し、パネルを閉じてもプロセス履歴の記録を続けます。";
 "review.heading" = "確認する項目: %@";
+"review.incomplete" = "前回の確認は完了しませんでした。確認が必要な項目がほかにもある可能性があります。";
 "review.keep" = "必要な作業の可能性があります。";
 "review.largest" = "%@ · 最大のプロセス: %@";
 "review.lease" = "GestureHub で使用中かどうかを確認できませんでした。";
@@ -354,6 +355,7 @@
 "review.none" = "確認する項目なし";
 "review.notAllowed" = "Cydeck の通知はオフです。このリストは引き続き表示されます。";
 "review.otherCopy" = "別の Cydeck が確認しています。ここではそのリストだけを表示します。";
+"review.otherUnknown" = "このCydeckでは確認できません。開いている別のCydeckが原因の可能性があります。";
 "review.over" = "すでに解決済みです。Cydeck は何も行いませんでした。";
 "review.pressure" = "直近%2$@の測定値の%1$@でメモリプレッシャー高 · 現在: %3$@ · スワップ: %4$@";
 "review.row" = "孤立プロセス: %@ · セッション: %@ · %@";

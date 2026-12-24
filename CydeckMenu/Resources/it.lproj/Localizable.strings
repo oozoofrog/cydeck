@@ -341,6 +341,7 @@
 "calls.alerts" = "Risorse da controllare";
 "review.checks" = "Cydeck controlla una volta al minuto e continua a registrare la cronologia dei processi a pannello chiuso.";
 "review.heading" = "Da controllare: %@";
+"review.incomplete" = "L’ultimo controllo non è completo. Potrebbero esserci altri elementi da verificare.";
 "review.keep" = "Potrebbe essere un lavoro da conservare.";
 "review.largest" = "%@ · Il più grande: %@";
 "review.lease" = "Impossibile verificare se GestureHub lo sta usando.";
@@ -354,6 +355,7 @@
 "review.none" = "Niente da controllare";
 "review.notAllowed" = "Le notifiche di Cydeck sono disattivate. Questo elenco resta disponibile.";
 "review.otherCopy" = "Un’altra copia di Cydeck sta controllando. Questa copia mostra solo il suo elenco.";
+"review.otherUnknown" = "Questa copia di Cydeck non può controllare. La causa può essere un’altra copia aperta.";
 "review.over" = "Già risolto. Cydeck non ha fatto nulla.";
 "review.pressure" = "Elevata nel %1$@ delle letture degli ultimi %2$@ · Ora: %3$@ · Swap: %4$@";
 "review.row" = "Processi orfani: %@ · Sessione: %@ · %@";

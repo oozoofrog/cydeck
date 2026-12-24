@@ -341,6 +341,7 @@
 "calls.alerts" = "Resource reviews";
 "review.checks" = "Cydeck checks once a minute and keeps recording process history with the panel closed.";
 "review.heading" = "To Review: %@";
+"review.incomplete" = "The last check was not complete. There may be more to review.";
 "review.keep" = "It may be work you want to keep.";
 "review.largest" = "%@ · Largest: %@";
 "review.lease" = "Couldn’t check whether GestureHub is using it.";
@@ -354,6 +355,7 @@
 "review.none" = "Nothing to Review";
 "review.notAllowed" = "Notifications are off for Cydeck. This list still works.";
 "review.otherCopy" = "Another copy of Cydeck is checking. This copy only shows its list.";
+"review.otherUnknown" = "This copy of Cydeck cannot check. Another open copy may be the reason.";
 "review.over" = "Already resolved. Cydeck did nothing.";
 "review.pressure" = "High in %1$@ of readings over the last %2$@ · Now: %3$@ · Swap: %4$@";
 "review.row" = "Orphaned processes: %@ · Session: %@ · %@";

@@ -45,11 +45,19 @@ public final class TaskLane: Sendable {
 
     /// Runs `body` after every job added before it and returns its value.
     public func run<T: Sendable>(_ body: @escaping @Sendable () async -> T) async -> T {
-        await withCheckedContinuation { done in jobs.yield { done.resume(returning: await body()) } }
+        await withCheckedContinuation { done in
+            if case .terminated = jobs.yield({ done.resume(returning: await body()) }) {
+                // The closed stream did not take this job. Drain accepted work first.
+                Task {
+                    await loop.value
+                    done.resume(returning: await body())
+                }
+            }
+        }
     }
 
-    /// Waits for the jobs added before this call and drops later ones: a later `run` would never return. The lane gets at
-    /// least the caller's priority.
+    /// Stops accepting jobs and drains the lane. Later `add` calls are ignored. A later
+    /// `run` still gets an answer, outside the closed lane and after the drain.
     public func finish() async {
         jobs.finish()
         await loop.value

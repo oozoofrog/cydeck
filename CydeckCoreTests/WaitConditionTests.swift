@@ -90,3 +90,13 @@ import Testing
     let result = try await waiting.value
     #expect(result.matched == 1 && result.processes?.first?.pid == children.last?.pid)
 }
+
+@Test func runAfterLaneFinishAnswersOnce() async {
+    let lane = TaskLane()
+    let values = Inbox<Int>()
+    lane.add { values.add(1) }
+    await lane.finish()
+    let result = await lane.run { values.add(2); return 42 }
+    #expect(result == 42)
+    #expect(await values.all() == [1, 2])
+}

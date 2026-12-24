@@ -49,6 +49,24 @@ import Testing
     }
 }
 
+/// The tools size an answer with the short text, so an answer that fits with that text is sent and not refused.
+@Test func anAnswerThatFitsWithTheShortTextIsSent() throws {
+    let h = MCPHarness()
+    defer { h.close() }
+    var atTheLimit = 0
+    for width in 1...2000 {
+        // JSONSerialization writes 34.7 as 34.700000000000003.
+        let report = AgentSessions(observedAt: Date(timeIntervalSince1970: 0), caller: String(repeating: "c", count: width), sessions: [],
+                                   recentCalls: [], busy: [.init(pid: 1, startToken: "1", name: "w", cpuPercent: 34.7, memoryBytes: 1)])
+        func answer(_ text: String) throws -> [String: Any] { try ["jsonrpc": "2.0", "id": 1, "result": h.server.leanResult(text, report)] }
+        let full = try answer("Agent sessions and recent calls."), short = MCPServer.encodeLine(try answer("Result details follow."))
+        guard MCPServer.encodeLine(full).count > MCPServer.maxResponseBytes, short.count <= MCPServer.maxResponseBytes else { continue }
+        atTheLimit += 1
+        #expect(MCPServer.line(full, toolCall: true) == short, "width \(width)")
+    }
+    #expect(atTheLimit > 0)
+}
+
 @Test func worstCaseToolPayloadsRetainTheirFactsAndRankOrder() async throws {
     typealias Object = [String: Any]
     let h = MCPHarness()

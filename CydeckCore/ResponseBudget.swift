@@ -6,15 +6,19 @@ enum ResponseBudget {
         let lineLimit = MCPServer.maxResponseBytes
         if payload.count <= MCPServer.maxResponseBytes && line.count <= lineLimit { return line }
         var fields = body
-        func fittedLine() -> Data? {
-            guard let data = try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys, .withoutEscapingSlashes]),
-                  data.count <= MCPServer.maxResponseBytes else { return nil }
+        func shortLine(_ data: Data) -> Data? {
+            guard data.count <= MCPServer.maxResponseBytes else { return nil }
             var response = object
             response["result"] = ["content": [["type": "text", "text": "Result details follow.\n\n" + String(decoding: data, as: UTF8.self)]],
                                   "isError": false, "structuredContent": RawJSON(data: data)] as [String: Any]
             let candidate = MCPServer.encodeLine(response)
             return candidate.count <= lineLimit ? candidate : nil
         }
+        func fittedLine() -> Data? {
+            (try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys, .withoutEscapingSlashes])).flatMap(shortLine)
+        }
+        // The tools size their answers with these exact bytes. A second encoding can be longer: 34.7 becomes 34.700000000000003.
+        if let result = shortLine(payload) { return result }
         if let result = fittedLine() { return result }
         for key in ["tracks", "topProcesses", "culprits", "processes"] {
             guard var rows = fields[key] as? [Any] else { continue }

@@ -707,6 +707,14 @@ enum SharedGPUBaseline {
         while held { try await Task.sleep(for: .milliseconds(10)) }
         held = true
         defer { held = false }
+        // A momentary zero between parallel suites opening their windows is not an idle
+        // baseline. Let pending main-actor work run before measuring the shared context.
+        let context = try SwiftalMetalContext.shared()
+        var idleSince = ContinuousClock.now
+        try await waitUntil(seconds: 15) {
+            if context.resourceSnapshot().activeRendererCount != 0 { idleSince = .now }
+            return ContinuousClock.now - idleSince >= .milliseconds(100)
+        }
         try await body()
     }
 }

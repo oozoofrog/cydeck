@@ -55,7 +55,9 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         new = root / "Cydeck-1.20.0-universal.dmg"
         old.write_bytes(b"bridge")
         new.write_bytes(b"next")
-        bridge = generator.build(old, "14.0")
+        with patch.object(generator, "published", return_value={}) as latest:
+            bridge = generator.build(old, "14.0")
+            latest.assert_called_once_with()
         with patch.object(generator, "published", return_value=bridge) as lookup:
             feed = generator.build(new, "26.0", "v1.19.1")
             lookup.assert_called_once_with("v1.19.1")
@@ -128,6 +130,13 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(TimeoutError):
                 generator.check_fallback(dual)
 
+    def test_bridge_cannot_flatten_a_live_dual_feed(self):
+        generator = load("release-manifest")
+        with tempfile.TemporaryDirectory() as root:
+            _, dual = self.releases_for_test(Path(root))
+            with patch.object(generator, "published", return_value=dual), self.assertRaisesRegex(ValueError, "remove next"):
+                generator.build(Path(root) / "Cydeck-1.19.1-universal.dmg", "14.0")
+
     def test_publish_check_recomputes_the_staged_feed(self):
         with tempfile.TemporaryDirectory() as root:
             folder = Path(root)
@@ -136,13 +145,19 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             plist = folder / "Info.plist"
             info = dict(CFBundleShortVersionString="1.19.1", LSMinimumSystemVersion="14.0")
             plist.write_bytes(plistlib.dumps(info))
-            command = [sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "release-manifest.py"),
+            # Exercise argument parsing and file checks without consulting the public release.
+            runner = ("import runpy,sys; sys.argv.pop(0); sys.path.insert(0,sys.argv.pop(0)); "
+                      "import release_feed; release_feed.published=lambda: {}; "
+                      "runpy.run_path(sys.argv[0],run_name='__main__')")
+            scripts = Path(__file__).resolve().parents[1]
+            command = [sys.executable, "-B", "-c", runner, str(scripts), str(scripts / "release-manifest.py"),
                        str(image), str(plist)]
 
             def check(*args):
                 return subprocess.run(command + list(args), env=dict(os.environ, CYDECK_BRIDGE_TAG=""),
                                       capture_output=True).returncode
 
+            self.assertEqual(subprocess.run(command[:-2] + ["--preflight", str(plist)]).returncode, 0)
             self.assertEqual(check(), 0)
             self.assertEqual(check("--check-tag", "v1.19.1"), 0)
             self.assertNotEqual(check("--check-tag", "v1.19.2"), 0)

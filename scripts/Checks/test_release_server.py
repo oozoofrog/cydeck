@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import plistlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,15 @@ server = load("release-server")
 
 
 class ServerTests(unittest.IsolatedAsyncioTestCase):
+    def test_isolated_deployment(self):
+        with tempfile.TemporaryDirectory() as root:
+            scripts = Path(__file__).resolve().parents[1]
+            for name in ("release-server.py", "release_feed.py"):
+                shutil.copyfile(scripts / name, Path(root) / name)
+            subprocess.run(["python3", "-I", "-B", "-c",
+                            "import runpy; runpy.run_path('release-server.py')"], cwd=root, check=True)
+            self.assertEqual(sorted(os.listdir(root)), ["release-server.py", "release_feed.py"])
+
     def test_only_public_official_images(self):
         with tempfile.TemporaryDirectory() as root:
             image = Path(root) / "Cydeck-1.11.0-universal.dmg"

@@ -88,6 +88,23 @@ private func structured(_ r: [String: Any]?) -> [String: Any]? {
 }
 
 @Suite(.serialized) struct MCPServerTests {
+    @Test func pipelinedWaitIsLoggedInAppendOrder() async throws {
+        let home = tempDir(), h = MCPHarness(home: home)
+        defer { h.close() }
+        await h.initialize()
+        // Each attribution takes a pair of samples one second apart on the work lane.
+        h.call(1, "get_agent_sessions", ["attribute": true])
+        h.call(2, "get_agent_sessions", ["attribute": true])
+        h.call(3, "get_environment", ["includeToolchain": false])
+        h.call(4, "wait_for", ["condition": "process_exit", "pid": Int(getpid()), "timeoutSeconds": 50])
+        h.call(5, "get_environment", ["includeToolchain": false])
+        try #require(await h.response(5) != nil)
+        let calls = ActivityStore(directory: home).recentCalls(limit: 3)
+        #expect(calls.map(\.tool) == ["get_environment", "wait_for", "get_environment"])
+        #expect(calls.map(\.date) == calls.map(\.date).sorted())
+        h.cancel(4)
+    }
+
     @Test func eofSkipsQueuedToolchainProbe() async throws {
         let h = MCPHarness()
         await h.initialize()

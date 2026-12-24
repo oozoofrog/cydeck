@@ -895,7 +895,7 @@ public final class MCPServer: @unchecked Sendable {
             touchPresence(at: arrived)
             var note = ""
             if case .cpuIdle(.selector(let selector), _) = condition { note = Self.argsNote(selector) }
-            activity.record(.init(date: arrived, agent: agentName, tool: "wait_for", detail: condition.name + note))
+            record("wait_for", condition.name + note)
         }
         _ = await requests.start(ticket) { [self] in
             defer {

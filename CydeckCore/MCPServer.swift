@@ -84,9 +84,14 @@ public final class MCPServer: @unchecked Sendable {
         /// Runs `body` in a task that a cancellation of the request also cancels. Starting and registering are one step, so
         /// a shutdown in between can't miss the task.
         func start<T: Sendable>(_ ticket: Ticket, _ body: @escaping @Sendable () async -> T) -> Task<T, Never> {
-            let task = Task { await body() }
-            if isCancelled(ticket) { task.cancel() } else { pending[ticket.key]!.stop = { task.cancel() } }
+            // Keep the first instruction isolated here until registration or cancellation completes.
+            let task = Task { await registered(body) }
+            if closing != nil || isCancelled(ticket) { task.cancel() } else { pending[ticket.key]!.stop = { task.cancel() } }
             return task
+        }
+
+        private func registered<T: Sendable>(_ body: @Sendable () async -> T) async -> T {
+            await body()
         }
 
         /// `notifications/cancelled`: the request's response is suppressed; a pending wait stops at once.

@@ -88,6 +88,18 @@ private func structured(_ r: [String: Any]?) -> [String: Any]? {
 }
 
 @Suite(.serialized) struct MCPServerTests {
+    @Test func eofSkipsQueuedToolchainProbe() async throws {
+        let h = MCPHarness()
+        await h.initialize()
+        h.call(1, "get_agent_sessions", ["attribute": true])
+        h.call(2, "get_environment", ["includeToolchain": true])
+        h.close()
+        #expect(await h.ended(within: 30))
+        let answer = try #require(structured(await h.response(2)))
+        #expect(answer["macOSVersion"] != nil)
+        #expect(answer["toolchain"] == nil)
+    }
+
     @Test func listsAllToolsAndAnswersCompactly() async throws {
         let h = MCPHarness()
         await h.initialize()

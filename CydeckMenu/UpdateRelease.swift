@@ -21,6 +21,7 @@ struct UpdateRelease: Equatable, Sendable, Codable {
         let tag_name: String
         let prerelease, draft: Bool
         let assets: [Asset]
+        let minimum_system_version: String?
         struct Asset: Decodable {
             let name, browser_download_url: String
             let size: Int64
@@ -35,8 +36,46 @@ struct UpdateRelease: Equatable, Sendable, Codable {
         return numbers
     }
 
-    static func decode(_ data: Data, current: String) throws -> Self? {
-        let feed = try JSONDecoder().decode(Release.self, from: data)
+    // 1.19.0 reads the outer release on every Mac. It must always be the last
+    // compatible update for the original deployment target.
+    private struct Feed: Decodable {
+        let bridge: Release
+        let next: Release?
+
+        private enum Keys: CodingKey { case next, minimum_system_version }
+        init(from decoder: Decoder) throws {
+            bridge = try Release(from: decoder)
+            let container = try decoder.container(keyedBy: Keys.self)
+            if container.contains(.minimum_system_version), bridge.minimum_system_version == nil {
+                throw UpdateFailure.invalid
+            }
+            next = container.contains(.next) ? try container.decode(Release.self, forKey: .next) : nil
+        }
+    }
+
+    static func supports(_ minimum: String, on system: OperatingSystemVersion) throws -> Bool {
+        let fields = minimum.split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...3).contains(fields.count),
+              let required = components(minimum + String(repeating: ".0", count: 3 - fields.count)),
+              required[0] > 0 else { throw UpdateFailure.invalid }
+        return ![system.majorVersion, system.minorVersion, system.patchVersion].lexicographicallyPrecedes(required)
+    }
+
+    static func decode(_ data: Data, current: String,
+                       system: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) throws -> Self? {
+        guard data.count <= 4096 else { throw UpdateFailure.invalid }
+        let envelope: Feed
+        do {
+            envelope = try JSONDecoder().decode(Feed.self, from: data)
+        } catch DecodingError.typeMismatch(_, let context) where context.codingPath.last?.stringValue == "minimum_system_version" {
+            throw UpdateFailure.invalid
+        }
+        var feed = envelope.bridge
+        if let minimum = feed.minimum_system_version, try !supports(minimum, on: system) { return nil }
+        if let next = envelope.next {
+            guard let minimum = next.minimum_system_version else { throw UpdateFailure.invalid }
+            if try supports(minimum, on: system) { feed = next }
+        }
         let version = String(feed.tag_name.dropFirst())
         guard !feed.draft, !feed.prerelease, feed.tag_name.first == "v",
               let next = components(version), let installed = components(current),

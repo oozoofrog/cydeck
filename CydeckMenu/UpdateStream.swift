@@ -16,6 +16,8 @@ enum UpdateStream {
     struct Decoder {
         private var line: [UInt8] = []
         private var pending: String?
+        private var minimum: String?
+        private(set) var minimumSystemVersion: String?
 
         mutating func append(_ byte: UInt8) throws -> String? {
             guard byte == 10 else {
@@ -26,11 +28,18 @@ enum UpdateStream {
             defer { line.removeAll(keepingCapacity: true) }
             if line.last == 13 { line.removeLast() }
             if line.isEmpty {
-                defer { pending = nil }
+                minimumSystemVersion = minimum
+                defer { pending = nil; minimum = nil }
                 return pending
             }
-            if line.first == 58 { return nil } // SSE comment / heartbeat
             let text = String(decoding: line, as: UTF8.self)
+            // Older clients ignore SSE comments and still receive a plain version.
+            if text.hasPrefix(": macOS ") {
+                guard minimum == nil else { throw UpdateFailure.invalid }
+                minimum = String(text.dropFirst(8))
+                return nil
+            }
+            if line.first == 58 { return nil } // SSE comment / heartbeat
             guard pending == nil, text.hasPrefix("data: ") else { throw UpdateFailure.invalid }
             let version = String(text.dropFirst(6))
             guard UpdateRelease.components(version) != nil else { throw UpdateFailure.invalid }
@@ -39,7 +48,7 @@ enum UpdateStream {
         }
     }
 
-    static func listen(_ receive: @escaping @MainActor @Sendable (String) async -> Void) async {
+    static func listen(_ receive: @escaping @MainActor @Sendable (String, String?) async -> Void) async {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil
@@ -63,7 +72,7 @@ enum UpdateStream {
                 var decoder = Decoder()
                 for try await byte in bytes {
                     try Task.checkCancellation()
-                    if let version = try decoder.append(byte) { await receive(version) }
+                    if let version = try decoder.append(byte) { await receive(version, decoder.minimumSystemVersion) }
                 }
             } catch {
                 if Task.isCancelled { return }

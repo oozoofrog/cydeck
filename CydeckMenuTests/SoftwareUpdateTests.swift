@@ -27,6 +27,50 @@ struct SoftwareUpdateTests {
         }
     }
 
+    @Test func bridgeAndNextRespectTheWholeSystemVersion() throws {
+        func release(_ version: String, minimum: String) -> [String: Any] {
+            let item = UpdateRelease(version: version, bytes: 42, digest: offer.digest)
+            return ["tag_name": "v" + version, "draft": false, "prerelease": false,
+                    "minimum_system_version": minimum, "assets": [[
+                        "name": item.fileName, "browser_download_url": item.url.absoluteString,
+                        "size": item.bytes, "digest": item.digest
+                    ]]]
+        }
+        var feed = release("1.19.1", minimum: "14.0")
+        func selected(_ major: Int, _ minor: Int = 0, _ patch: Int = 0, current: String = "1.19.1") throws -> String? {
+            try UpdateRelease.decode(JSONSerialization.data(withJSONObject: feed), current: current,
+                                     system: .init(majorVersion: major, minorVersion: minor, patchVersion: patch))?.version
+        }
+        #expect(try selected(14, current: "1.19.0") == "1.19.1")
+        #expect(try selected(27) == nil)
+        let next = release("1.20.0", minimum: "26.0")
+        feed["next"] = next
+        #expect(try selected(14, current: "1.19.0") == "1.19.1")
+        #expect(try selected(14) == nil)
+        #expect(try selected(15) == nil)
+        #expect(try selected(26) == "1.20.0")
+        #expect(try selected(27) == "1.20.0")
+        #expect(try selected(27, current: "1.20.0") == nil)
+        #expect(try selected(27, current: "2.0.0") == nil)
+        feed["next"] = release("1.20.0", minimum: "26.1.2")
+        #expect(try selected(26, 1, 1) == nil)
+        #expect(try selected(26, 1, 2) == "1.20.0")
+        for bad: Any? in [nil, NSNull(), 26, "", "0", "26.", "026", "26.-1", "26.0b", "26..1", "26.0.0.1", "10000"] {
+            var invalid = next
+            invalid["minimum_system_version"] = bad
+            feed["next"] = invalid
+            #expect(throws: UpdateFailure.invalid) { try selected(27) }
+        }
+        var broken = next
+        broken["assets"] = []
+        feed["next"] = broken
+        #expect(throws: UpdateFailure.invalid) { try selected(26) }
+        #expect(try selected(14) == nil)
+        feed["next"] = next
+        feed["minimum_system_version"] = "bad"
+        #expect(throws: UpdateFailure.invalid) { try selected(27) }
+    }
+
     private func sandbox() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)

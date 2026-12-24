@@ -12,14 +12,14 @@ private struct LoopbackSocket {
     let handle: FileHandle
     let port: Int
 
-    init(family: Int32, port: Int = 0, connect: Bool = false) throws {
+    init(family: Int32, port: Int, connect: Bool = false, wildcard: Bool = false) throws {
         var hints = addrinfo()
         hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV
         hints.ai_family = family
         hints.ai_socktype = SOCK_STREAM
         hints.ai_protocol = IPPROTO_TCP
         var result: UnsafeMutablePointer<addrinfo>?
-        let host = family == AF_INET6 ? "::1" : "127.0.0.1"
+        let host = family == AF_INET6 ? (wildcard ? "::" : "::1") : (wildcard ? "0.0.0.0" : "127.0.0.1")
         let rc = getaddrinfo(host, String(port), &hints, &result)
         guard rc == 0, let result else { throw NSError(domain: "getaddrinfo", code: Int(rc)) }
         defer { freeaddrinfo(result) }
@@ -50,17 +50,41 @@ private struct LoopbackSocket {
         }
     }
 
+    /// The product probes both wildcard addresses. A kernel-assigned loopback port can
+    /// already belong to another address or be claimed by an outgoing connection while
+    /// we scan. Choose outside the dynamic range and check both families before use.
+    static func available(family: Int32) throws -> Self {
+        for _ in 0..<32 {
+            let port = Int.random(in: 10240..<49152)
+            do {
+                for candidate in [AF_INET, AF_INET6] {
+                    let probe = try Self(family: candidate, port: port, wildcard: true)
+                    try probe.handle.close()
+                }
+                return try Self(family: family, port: port)
+            } catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == EADDRINUSE {
+                continue
+            }
+        }
+        throw ProbeFailure("No free dual-family test port")
+    }
+
     func listen() throws {
         _ = try checkedSocketResult(Darwin.listen(handle.fileDescriptor, 16))
     }
 }
 
-/// sleep keeps exactly the descriptor installed as stdin. Foundation reaps each child on exit.
-private func socketHolder(_ descriptor: FileHandle) throws -> Process {
+/// sleep keeps exactly the descriptors installed as stdin and stdout. Foundation reaps each child on exit.
+///
+/// The listeners under test belong to a holder, not to this process. While another test starts a program, the new process
+/// has a copy of every descriptor of this process until exec closes them, even with FD_CLOEXEC. A port scan sees that copy
+/// as a second owner. sleep starts no process.
+private func socketHolder(_ descriptor: FileHandle, _ second: FileHandle? = nil) throws -> Process {
     let child = Process()
     child.executableURL = URL(fileURLWithPath: "/bin/sleep")
-    child.arguments = ["60"]
+    child.arguments = ["120"]
     child.standardInput = descriptor
+    if let second { child.standardOutput = second }
     try child.run()
     return child
 }
@@ -102,16 +126,20 @@ private func stopHolder(_ child: Process) {
     }
 
     for family in [AF_INET, AF_INET6] {
-        let listener = try LoopbackSocket(family: family), port = listener.port
+        let listener = try LoopbackSocket.available(family: family), port = listener.port
         let bound = try await find(port), probed = try await find(port, ["probeFree": true])
         #expect(bound["portState"] as? String == "unknown")
         #expect(probed["portState"] as? String == "in_use")
         try listener.listen()
+        let holder = try socketHolder(listener.handle), owner = Int(holder.processIdentifier)
+        defer { stopHolder(holder) }
+        try listener.handle.close()
+
         let lsof = try await Subprocess.run("/usr/sbin/lsof", ["-nP", "-a", "-u", String(geteuid()),
-                                                        "-iTCP:\(port)", "-sTCP:LISTEN", "-Fp"], timeout: 5)
+                                                        "-iTCP:\(port)", "-sTCP:LISTEN", "-Fp"], timeout: 60)
         try #require(lsof.succeeded, "\(lsof.stderr)")
         let owners = Set(lsof.stdout.split(separator: "\n").filter { $0.first == "p" }.compactMap { Int($0.dropFirst()) })
-        #expect(owners == [Int(getpid())])
+        #expect(owners == [owner])
 
         var samples = [Double]()
         let clock = ContinuousClock()
@@ -125,7 +153,7 @@ private func stopHolder(_ child: Process) {
             let rows = try report.field("processes", [ProbeObject].self)
             #expect(rows.count == 1)
             let row = try #require(rows.first)
-            #expect(try row.field("pid", Int.self) == Int(getpid()))
+            #expect(try row.field("pid", Int.self) == owner)
             #expect(try !row.field("startToken", String.self).isEmpty)
             #expect(row["path"] == nil)
         }
@@ -138,9 +166,9 @@ private func stopHolder(_ child: Process) {
         #expect(try observed.field("elapsedSeconds", Double.self) <= 0.3)
         #expect((observed["lastObservation"] as? ProbeObject)?["portListening"] as? Bool == true)
         #expect(observed["matched"] as? Int == 1)
-        #expect((observed["processes"] as? [ProbeObject])?.first?["pid"] as? Int == Int(getpid()))
+        #expect((observed["processes"] as? [ProbeObject])?.first?["pid"] as? Int == owner)
 
-        try listener.handle.close()
+        stopHolder(holder)
         let free = try await find(port, ["probeFree": true])
         #expect(free["portState"] as? String == "free")
         let rebound = try LoopbackSocket(family: family, port: port)
@@ -151,10 +179,9 @@ private func stopHolder(_ child: Process) {
         #expect((timeout["lastObservation"] as? ProbeObject)?["portListening"] as? Bool == false)
     }
 
-    // Both listeners belong to this process. A different PID holds the connected client.
-    let v4 = try LoopbackSocket(family: AF_INET)
+    // Both listeners belong to one holder. This process has the accepted connection, and another PID holds the connected client.
+    let v4 = try LoopbackSocket.available(family: AF_INET)
     let v6 = try LoopbackSocket(family: AF_INET6, port: v4.port)
-    defer { try? v6.handle.close() }
     try v4.listen()
     try v6.listen()
     let clientSocket = try LoopbackSocket(family: AF_INET, port: v4.port, connect: true)
@@ -163,8 +190,13 @@ private func stopHolder(_ child: Process) {
     try clientSocket.handle.close()
     let peer = try checkedSocketResult(accept(v4.handle.fileDescriptor, nil, nil))
     defer { Darwin.close(peer) }
+    let holder = try socketHolder(v4.handle, v6.handle)
+    defer { stopHolder(holder) }
+    try v4.handle.close()
+    try v6.handle.close()
+
     let both = try await find(v4.port).field("processes", [ProbeObject].self)
-    let owner = try await call("find_processes", ["pid": Int(getpid())]).field("processes", [ProbeObject].self)
+    let owner = try await call("find_processes", ["pid": Int(holder.processIdentifier)]).field("processes", [ProbeObject].self)
     #expect(both.count == 1)
     let row = try #require(both.first), identity = try #require(owner.first)
     #expect(try row.field("pid", Int.self) == identity.field("pid", Int.self))
@@ -172,7 +204,8 @@ private func stopHolder(_ child: Process) {
     #expect(try row.field("name", String.self) == identity.field("name", String.self))
     #expect(try row.field("startToken", String.self) == identity.field("startToken", String.self))
 
-    let delayed = try LoopbackSocket(family: AF_INET)
+    let delayed = try LoopbackSocket.available(family: AF_INET)
+    try await waitForFreeThreads()
     let transition = Task {
         try await Task.sleep(for: .milliseconds(550))
         do { try delayed.listen() } catch { Issue.record("Delayed listener failed: \(error)") }
@@ -184,7 +217,8 @@ private func stopHolder(_ child: Process) {
 
     var holders = [Process]()
     defer { holders.forEach(stopHolder) }
-    for _ in 0..<20 { holders.append(try socketHolder(delayed.handle)) }
+    for _ in 0..<21 { holders.append(try socketHolder(delayed.handle)) }
+    try delayed.handle.close()
     let limited = try await find(delayed.port, ["limit": 15])
     #expect(limited["matched"] as? Int == 21)
     #expect(limited["truncated"] as? Bool == true)

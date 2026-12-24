@@ -49,6 +49,9 @@ struct HistoryTrains: Equatable, Sendable {
     /// One rotor per number of teeth in each train.
     private var rotors = Train.allCases.map { _ in teeth.map { _ in GPURotor() } }
 
+    /// Flywheel of the steam engine (`HistoryEngine`). Its speed follows the measured power.
+    private(set) var engine = GPURotor()
+
     /// Turns the balance wheels back against their eased layers. `HistoryMovementDrive` explains the beat.
     private(set) var balance = GPURotor(rate: -HistoryMovementDrive.balanceTurns / HistoryMovementDrive.beat)
 
@@ -65,9 +68,12 @@ struct HistoryTrains: Equatable, Sendable {
     /// Holds every wheel at the angle it shows, so a covered panel resumes there.
     mutating func freeze(at now: Double = GPUMotionClock.now()) {
         rotors = rotors.map { $0.map { $0.frozen(at: now) } }
+        engine = engine.frozen(at: now)
     }
 
-    mutating func update(_ pace: HistoryPace, level: Int, at now: Double = GPUMotionClock.now()) {
+    /// `power` is on `0...1`. The engine stands while it is `nil`.
+    mutating func update(_ pace: HistoryPace, level: Int, power: Double? = nil, at now: Double = GPUMotionClock.now()) {
+        engine = engine.rebased(rate: power.map(HistoryEngine.speed) ?? 0, at: now)
         for train in Train.allCases {
             let speed = switch pace[train] {
             case .still: 0.0

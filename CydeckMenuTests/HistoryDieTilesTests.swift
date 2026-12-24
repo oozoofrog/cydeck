@@ -31,10 +31,7 @@ struct HistoryDieTilesTests {
     private func labels(_ tiles: HistoryDieTiles, _ id: MetricID) throws -> [TextRun] {
         var out = PrimitiveEmitter(bounds: Rect2D(try #require(tiles.board.packages[id])))
         tiles.face(&out, id)
-        guard id == .cpu else { return out.textRuns }
-        // The dial of the CPU has its own layer.
-        let layers = SwiftalEngine(root: tiles.movement, viewport: HistoryBoard.size).buildSceneSync()
-        return out.textRuns + layers.textRuns
+        return out.textRuns
     }
 
     // MARK: - Readings
@@ -55,7 +52,7 @@ struct HistoryDieTilesTests {
             switch id {
             case .cpu: #expect(texts == ["CPU", "23%", "101°C"])
             case .network: #expect(texts == ["NET"] + (networkAvailable ? ["↓99.5MB/s", "↑11.5KB/s"] : ["—"]))
-            case .disk: #expect(texts.contains("99.0") && texts.contains("GB"))
+            case .disk: #expect(texts.first == "SSD" && texts.dropFirst().first == "99.0GB")
             case .battery: #expect(texts == ["PWR", "125W"])
             default: #expect(texts.count >= 2)
             }
@@ -103,49 +100,164 @@ struct HistoryDieTilesTests {
         }
     }
 
-    // MARK: - Needles
+    // MARK: - Motion
 
-    @Test func needlesSweepSettleAndTrembleOnTheGPU() throws {
-        func board(cpu: Double, options: DisplayOptions = .init()) throws -> RenderScene {
-            scene(try screen { $0.sample?.cpu.usagePercent = cpu }, options: options)
+    @Test func partsGlideToANewReadingOnTheGPU() throws {
+        func board(_ cpu: Double) throws -> RenderScene { scene(try screen { $0.sample?.cpu.usagePercent = cpu }) }
+        let pinion = HistoryGlideDrive.prefix + "cpu.pinion", drive = HistoryGlideDrive()
+        func place(_ scene: RenderScene) throws -> Float {
+            try #require(scene.spatialLayers.first { $0.id == pinion }).declared.translation.x
         }
-        let drive = HistoryNeedleDrive()
-        let cpu = HistoryNeedleDrive.prefix + "cpu", hot = cpu + HistoryNeedleDrive.hot
+        let low = try board(20), high = try board(60)
+        #expect(try place(high) > place(low))
         // The first scene snaps. An unchanged reading moves nothing.
-        #expect(drive.advance(try board(cpu: 25), at: 0).allSatisfy { $0.timeline.duration == 0 })
-        #expect(drive.advance(try board(cpu: 25), at: 0.5).allSatisfy { !$0.id.hasPrefix(cpu) })
-
-        // The gauge enters its danger zone and continues from the old angle in its hot layer.
-        let sweep = drive.advance(try board(cpu: 85), at: 1)
-        let needle = try #require(sweep.first { $0.id == hot })
-        let settle = try #require(sweep.first { $0.id == hot + HistoryNeedleDrive.settle })
-        #expect(abs(needle.from.rotationEuler.z + .pi / 4) < 0.001 && needle.to.rotationEuler.z > 1)
-        #expect(settle.from.rotationEuler.z > 0.01 && settle.to.rotationEuler.z == 0)
-        #expect(!needle.timeline.repeats && !settle.timeline.repeats)
-
-        let tremble = try #require(drive.advance(try board(cpu: 85), at: 2).first { $0.id == hot + HistoryNeedleDrive.settle })
-        #expect(tremble.timeline.repeats && tremble.from.rotationEuler.z == -tremble.to.rotationEuler.z)
-        #expect(drive.advance(try board(cpu: 85), at: 3).allSatisfy { !$0.id.hasPrefix(cpu) })
+        #expect(drive.advance(low, at: 0).allSatisfy { $0.timeline.duration == 0 })
+        #expect(drive.advance(low, at: 0.5).isEmpty)
+        let glide = try #require(drive.advance(high, at: 1).first { $0.id == pinion })
+        #expect(try glide.from.translation.x == place(low) && glide.to.translation.x == place(high))
+        #expect(glide.timeline.duration == HistoryGlideDrive.duration && !glide.timeline.repeats)
+        // A drop during the glide starts from the visible place.
+        #expect(drive.advance(low, at: 4).contains { $0.id == pinion })
+        let turned = try #require(drive.advance(high, at: 4.05).first { $0.id == pinion })
+        #expect(try turned.from.translation.x < place(high) && turned.from.translation.x > place(low))
+        // Without its layer the part forgets its place, so it snaps when it returns.
+        #expect(drive.advance(scene(try screen(), options: .init(reduceMotion: true)), at: 6).isEmpty)
+        #expect(drive.advance(high, at: 7).allSatisfy { $0.timeline.duration == 0 })
     }
 
     @Test(arguments: [DisplayOptions(reduceMotion: true), DisplayOptions(load: .stasis, lowPower: true)])
-    func stillBoardPrintsItsNeedles(_ options: DisplayOptions) throws {
-        let live = scene(try screen()), still = scene(try screen(), options: options)
-        #expect(live.spatialLayers.contains { $0.id.hasPrefix(HistoryNeedleDrive.prefix) })
-        #expect(!still.spatialLayers.contains { $0.id.hasPrefix(HistoryNeedleDrive.prefix) })
-        #expect(!still.primitives.contains { $0.motion.isAnimated })
-        #expect(HistoryNeedleDrive().advance(still, at: 0).isEmpty)
-        #expect(still.textRuns.map(\.text) == live.textRuns.map(\.text))
+    func aStillBoardShowsTheSamePartsWithoutMotion(_ options: DisplayOptions) throws {
+        func parts(_ scene: RenderScene) -> Set<String> {
+            Set(scene.spatialLayers.map { $0.id.replacingOccurrences(of: HistoryGlideDrive.prefix, with: "history.part.") }.filter { $0.hasPrefix("history.part.") })
+        }
+        for battery in [true, false] {
+            let screen = try screen { if !battery { $0.sample?.battery = nil } }
+            let live = scene(screen), still = scene(screen, options: options)
+            #expect(parts(live) == parts(still) && !parts(still).isEmpty)
+            #expect(!still.spatialLayers.contains { $0.id.hasPrefix(HistoryGlideDrive.prefix) })
+            #expect(!still.primitives.contains { $0.motion.isAnimated })
+            #expect(still.textRuns.map(\.text) == live.textRuns.map(\.text))
+        }
     }
 
-    // MARK: - CPU movement
+    // MARK: - Mechanisms
 
-    @Test func theChainIsSharedBetweenTheBarrelAndTheFusee() throws {
+    @Test(arguments: [true, false])
+    func everyMetricDrivesItsOwnMechanism(battery: Bool) throws {
+        let ids = scene(try screen { if !battery { $0.sample?.battery = nil } }).spatialLayers.map(\.id)
+        for part in ["cpu.pinion", "gpu.blade.0", "memory.finger", "disk.drawer", "network.tubes", battery ? "power.chain" : "power.piston"] {
+            #expect(ids.contains { $0.hasSuffix(part) }, "\(part)")
+        }
+        #expect(ids.contains { $0.hasSuffix("power.chain") } == battery)
+    }
+
+    @Test func morePinionTravelEngagesMoreTeeth() {
+        #expect(HistoryCalculator.engaged(0) == 0 && HistoryCalculator.engaged(1) == HistoryCalculator.teeth)
+        for percent in 0...100 where percent % 9 != 5 {
+            let level = Float(percent) / 100
+            let drum = HistoryCalculator(frame: Rect2D(width: 97, height: 41), level: level, hot: false, rotor: .init(), blurred: false)
+            let pinion = drum.run.from + drum.travel
+            // The pinion stands over exactly the teeth that count as engaged.
+            #expect((1...HistoryCalculator.teeth).filter { drum.start(ofTooth: $0) <= pinion + 0.001 }.count == HistoryCalculator.engaged(level), "\(percent) %")
+        }
+    }
+
+    @Test func theIrisOpensWithTheLoadAndLeaksNoLight() {
+        let q = HistoryLantern.pinRadius, half = HistoryLantern.bladeWidth / 2
+        for percent in stride(from: 0, through: 100, by: 20) {
+            let level = Float(percent) / 100, turn = HistoryLantern.turn(level), hole = HistoryLantern.opening * level
+            func covered(_ x: Float, _ y: Float) -> Bool {
+                (0..<HistoryLantern.blades).contains { k in
+                    let a = Float(k) * 2 * .pi / Float(HistoryLantern.blades), px = q * cos(a), py = q * sin(a)
+                    // Turn the point back into the open pose of the blade.
+                    let bx = px + (x - px) * cos(turn) + (y - py) * sin(turn), by = py - (x - px) * sin(turn) + (y - py) * cos(turn)
+                    let along = (atan2(by, bx) - a + 4 * .pi).truncatingRemainder(dividingBy: 2 * .pi)
+                    return abs((bx * bx + by * by).squareRoot() - q) <= half && along <= HistoryLantern.bladeSpan
+                }
+            }
+            for i in 0..<48 {
+                let a = Float(i) * .pi / 24
+                #expect(!(hole > 0.03 && covered((hole - 0.02) * cos(a), (hole - 0.02) * sin(a))), "the hole at \(percent) %")
+                for r in stride(from: hole + 0.03, through: HistoryLantern.opening, by: 0.05) {
+                    #expect(covered(r * cos(a), r * sin(a)), "a gap at \(percent) %")
+                }
+            }
+        }
+    }
+
+    @Test(arguments: [49.6, 60] as [Float], [78, 102, 142] as [Float])
+    func theSpringFillsTheRoomAboveTheCams(width: Float, height: Float) {
+        for percent in stride(from: 0, through: 100, by: 5) {
+            let level = Float(percent) / 100
+            let stack = HistoryCamStack(frame: Rect2D(width: width, height: height), level: level, hot: false, pressure: nil, rotor: .init())
+            #expect(stack.travel > 20 && stack.springScale > 0 && stack.springScale <= 1)
+            #expect(stack.foot + stack.shift > stack.frame.y + 8 && stack.foot < height - HistoryCamStack.textHeight)
+            let pitch = stack.travel / Float(HistoryCamStack.cams)
+            #expect(Float(HistoryCamStack.complete(level)) * pitch <= -stack.shift + 0.001)
+        }
+    }
+
+    @Test func theDrawersHoldTheUsedPartOfTheDisk() {
+        for percent in 0...100 {
+            let (full, part) = HistoryCabinet.filled(Float(percent) / 100)
+            #expect(abs((Float(full) + part) / Float(HistoryCabinet.drawers) - Float(percent) / 100) < 0.001 && full <= HistoryCabinet.drawers)
+        }
+        let cabinet = HistoryCabinet(frame: Rect2D(width: 49.6, height: 78), level: 0.5, hot: false, active: false, still: false)
+        for i in 0..<HistoryCabinet.drawers {
+            let slot = cabinet.slot(i)
+            #expect(slot.x >= cabinet.body.x && slot.maxX <= cabinet.body.maxX && slot.y >= cabinet.body.y && slot.maxY <= cabinet.body.maxY)
+            #expect(slot.height > 3)
+        }
+    }
+
+    @Test func moreTrafficSendsMoreAndFasterCapsules() {
+        #expect(HistoryPost.capsules(0) == 0 && HistoryPost.capsules(0.01) == 1 && HistoryPost.capsules(1) == 3)
+        #expect(HistoryPost.pace(1) > HistoryPost.pace(0.2))
+    }
+
+    @Test func everyRateAndTemperatureMovesAnInstrument() throws {
+        func rider(_ bytes: Double) throws -> Float {
+            let scene = scene(try screen { $0.sample?.network.receivedBytesPerSecond = bytes })
+            return try #require(scene.spatialLayers.first { $0.id == HistoryGlideDrive.prefix + "network.rider.0" }).declared.translation.x
+        }
+        #expect(try rider(0) == 0 && rider(50_000) > rider(2_000) && rider(50_000_000) > rider(50_000))
+        #expect(HistoryFoundry.mercury(20) == 0 && HistoryFoundry.mercury(60) == 0.5 && HistoryFoundry.mercury(130) == 1)
+        // A mercury thread for each measured temperature, and none without a sensor.
+        func threads(_ id: MetricID, _ edit: (inout ScreenSnapshot) -> Void = { _ in }) throws -> Int {
+            var out = PrimitiveEmitter(bounds: Rect2D(width: HistoryBoard.size.width, height: HistoryBoard.size.height))
+            tiles(try screen(edit)).face(&out, id)
+            return out.primitives.count { $0.kind == .lineSegment && $0.fill == HistoryFoundry.amberWarm }
+        }
+        for id in [MetricID.cpu, .gpu, .disk] {
+            #expect(try threads(id) == 1, "\(id)")
+            #expect(try threads(id) { $0.sample?.sensors = nil } == 0, "\(id)")
+        }
+    }
+
+    @Test func theEngineFollowsTheMeasuredPower() throws {
+        var trains = HistoryTrains()
+        let pace = HistoryPace(p: 20, e: 20, options: .init())
+        trains.update(pace, level: 0, power: 0.1, at: 10)
+        let slow = trains.engine
+        trains.update(pace, level: 0, power: 0.9, at: 20)
+        #expect(trains.engine.rate > slow.rate && slow.isSpinning)
+        #expect(abs((trains.engine.cycles(at: 20) - slow.cycles(at: 20)).remainder(dividingBy: 1)) < 1e-4)
+        trains.update(pace, level: 0, power: nil, at: 30)
+        #expect(!trains.engine.isSpinning)
+        #expect(HistoryEngine.spread(0.9) > HistoryEngine.spread(0.1) && HistoryEngine.spread(1) < .pi / 2)
+        // The wheel needs three frames or more for one spoke at full power.
+        #expect(Motion.loopFPS / (HistoryEngine.speed(1) * 6) >= 3)
+        // The rod reaches the cylinder at both ends of its way.
+        let engine = HistoryEngine(frame: Rect2D(width: 99, height: 34), level: 1, hot: false, rotor: .init())
+        #expect(engine.wheel.center.x + engine.wheel.radius < engine.cylinder.x)
+    }
+
+    @Test func theChainIsSharedBetweenTheBarrelAndTheFusee() {
         var previous: Float = 1
         for percent in 0...100 {
             let level = Float(percent) / 100, wound = HistoryFusee.wound(level)
             #expect(wound.fusee + wound.barrel == HistoryFusee.turns && wound.fusee >= 0 && wound.barrel >= 0)
-            let movement = HistoryFusee(Rect2D(width: 97, height: 41), level: level, hot: false)
+            let movement = HistoryFusee(frame: Rect2D(width: 99, height: 34), level: level, hot: false, rotor: .init(), blurred: false)
             // The free run of the chain lies on the turn that is being wound, between the plates.
             let y = movement.height(0) + movement.chainShift
             #expect(abs(y - movement.height(level)) < 0.001)
@@ -160,40 +272,16 @@ struct HistoryDieTilesTests {
         #expect(abs(half - ends / 2) < 0.0001, "torque must stay even along the fusee")
     }
 
-    @Test func theChainClimbsWithTheNeedle() throws {
-        func board(_ cpu: Double) throws -> RenderScene { scene(try screen { $0.sample?.cpu.usagePercent = cpu }) }
-        func layer(_ scene: RenderScene) throws -> Float {
-            try #require(scene.spatialLayers.first { $0.id == HistoryFusee.chainLayer }).declared.translation.y
-        }
-        let low = try board(20), high = try board(60), drive = HistoryNeedleDrive()
-        #expect(try layer(high) < layer(low))
-        #expect(!drive.advance(low, at: 0).contains { $0.id == HistoryFusee.chainLayer })
-        let changes = drive.advance(high, at: 1)
-        let climb = try #require(changes.first { $0.id == HistoryFusee.chainLayer })
-        let needle = try #require(changes.first { $0.id == HistoryNeedleDrive.prefix + "cpu" })
-        #expect(climb.timeline == needle.timeline && !climb.timeline.repeats)
-        #expect(try climb.from.translation.y == layer(low) && climb.to.translation.y == layer(high))
-        // An unchanged load leaves the chain at rest, and a drop during the climb starts from the visible place.
-        #expect(!drive.advance(high, at: 3).contains { $0.id == HistoryFusee.chainLayer })
-        #expect(drive.advance(low, at: 4).contains { $0.id == HistoryFusee.chainLayer })
-        let turned = try #require(drive.advance(high, at: 4.05).first { $0.id == HistoryFusee.chainLayer })
-        #expect(try turned.from.translation.y > layer(high) && turned.from.translation.y < layer(low))
-    }
-
     @Test(arguments: [0, 1, 2])
-    func theCPUMovementFitsItsTile(fans: Int) throws {
+    func theCalculatorFitsItsTile(fans: Int) throws {
         let fan = try #require(try screen().sample?.sensors?.fans.first)
         let board = HistoryBoard(try screen { $0.sample?.sensors?.fans = Array(repeating: fan, count: fans) }.sample)
-        let tile = Rect2D(try #require(board.packages[.cpu])), movement = HistoryFusee(tile, level: 0.5, hot: false)
-        let (center, radius) = movement.dial
-        #expect(center.y - radius >= tile.y && center.y + radius <= tile.maxY)
-        // The chain runs free on both sides of the dial.
-        #expect(movement.barrel.x + movement.barrel.r + 4 < center.x - radius)
-        #expect(movement.fuseeX - HistoryFusee.fuseeRadius(0) - 4 > center.x + radius)
-        for plate in [movement.title, movement.value] {
-            #expect(plate.y > movement.plates.bottom && plate.maxY <= tile.maxY - 2 && plate.x >= tile.x && plate.maxX <= tile.maxX)
-        }
-        #expect(movement.title.maxX <= center.x - 14 && movement.value.x >= center.x + 14)
+        let tile = Rect2D(try #require(board.packages[.cpu]))
+        let work = HistoryCalculator(frame: tile, level: 1, hot: false, rotor: .init(), blurred: false), labels = work.labels
+        #expect(work.shaftY - work.pinionRadius >= tile.y && work.drumY + work.drumRadius < labels.title.y)
+        #expect(work.run.from + work.travel < tile.maxX - 12)
+        #expect(labels.title.maxX < labels.temperature.x && labels.temperature.maxX < labels.value.x)
+        #expect(labels.title.x >= tile.x && labels.value.maxX <= tile.maxX && labels.value.maxY <= tile.maxY - 2)
     }
 
     // MARK: - Review renders

@@ -212,9 +212,8 @@ struct HistoryBoardView: SwiftalView {
                         for (i, frame) in board.rotors.enumerated() { rotor(&out, frame, index: i) }
                         for id in MetricID.allCases { tiles.face(&out, id) }
                     }
-                    tiles.movement
+                    tiles.works
                     ForEach(cores, id: \.isP) { movement($0) }
-                    if !options.still { tiles.needles }
                     layer { HistoryPhysicalLoad.drawTileContacts(&$0, board: board, readings: readings, options: options) }
                     if let box = board.instruments { spoken("history.b1", spokenReading, in: box) }
                     ForEach(MetricID.allCases, id: \.self) { id in

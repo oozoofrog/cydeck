@@ -220,7 +220,7 @@ struct DeusExBoardTests {
         await host.engine.waitUntilIdle()
         let still = try #require(host.engine.latestScene)
         #expect(identifiers(still) == Self.identifiers)
-        #expect(!still.spatialLayers.contains { $0.id.hasPrefix(HistoryNeedleDrive.prefix) })
+        #expect(!still.spatialLayers.contains { $0.id.hasPrefix(HistoryGlideDrive.prefix) })
         #expect(!still.primitives.contains { $0.motion.isAnimated })
         #expect(host.frameRatePolicy == .onDemand)
 

@@ -803,7 +803,9 @@ final class PanelHost {
         if dem {
             let pace = HistoryPace(state)
             runsAway = pace.rear == .runaway && !state.showSettingsSheet
-            trains.update(pace, level: paceLevel)
+            // The engine shows the same fraction as its tile. A Mac with a battery has no engine.
+            let power = state.theme.options.still || state.readings.hasBattery ? nil : state.readings.components[.battery]?.fraction
+            trains.update(pace, level: paceLevel, power: power)
             state.trains = trains
         } else {
             runsAway = false
@@ -866,11 +868,11 @@ final class PanelHost {
         }
         host.frame = controller.view.bounds
         host.autoresizingMask = [.width, .height]
-        let needles = HistoryNeedleDrive(), movements = HistoryMovementDrive(epoch: beatEpoch)
+        let glides = HistoryGlideDrive(), movements = HistoryMovementDrive(epoch: beatEpoch)
         host.engine.onScenePublished = { [weak engine = host.engine] scene in
             guard let engine else { return }
             let now = GPUMotionClock.now()
-            for change in needles.advance(scene, at: now) + movements.advance(scene, at: now) { engine.playSpatialTransition(change) }
+            for change in glides.advance(scene, at: now) + movements.advance(scene, at: now) { engine.playSpatialTransition(change) }
         }
         host.allowsKeyboardFocus = true
         if bezelless {

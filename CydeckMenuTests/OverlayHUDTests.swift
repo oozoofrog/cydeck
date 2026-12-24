@@ -44,6 +44,19 @@ private struct DeckFixture {
 }
 
 struct OverlayHUDTests {
+    @MainActor @Test func wakeReconcilesSessionAfterMissedActivation() async throws {
+        let fixture = try DeckFixture(options: .init(isEnabled: false), ticks: false)
+        defer { fixture.tearDown() }
+        let workspace = NotificationCenter()
+        let host = DeckHost(model: fixture.model, theme: Theme(), window: TestHUDPanel(),
+                            workspace: workspace, sessionActive: { true })
+        workspace.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        try await waitUntil { host.inactive }
+        workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        try await waitUntil { !host.inactive }
+    }
+
     @MainActor @Test func crtPreferencePersistsAndPublishesToHUD() throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

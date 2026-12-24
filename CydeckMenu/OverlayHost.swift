@@ -143,7 +143,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
     private var enabled = false
     private var suspended = false
     private var asleep = false
-    private var inactive = false
+    private(set) var inactive = false
     private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     private var positioning = false
     private var pendingLaunch = false
@@ -223,7 +223,11 @@ final class DeckHost: NSObject, NSWindowDelegate {
         enabled && mode == .compact && !asleep && !inactive && window.isVisible && window.occlusionState.contains(.visible)
     }
 
-    init(model: AppModel, theme: Theme, panel: PanelHost? = nil, window: CydeckDeckPanel? = nil) {
+    init(model: AppModel, theme: Theme, panel: PanelHost? = nil, window: CydeckDeckPanel? = nil,
+         workspace: NotificationCenter = NSWorkspace.shared.notificationCenter,
+         sessionActive: @escaping () -> Bool? = {
+             (CGSessionCopyCurrentDictionary() as? [String: Any])?[kCGSessionOnConsoleKey as String] as? Bool
+         }) {
         self.model = model
         self.theme = theme
         self.lastSurfaceLock = model.overlayOptions.surfaceLock
@@ -297,22 +301,26 @@ final class DeckHost: NSObject, NSWindowDelegate {
                     self.sync()
                 }
             }.store(in: &observers)
-        let workspace = NSWorkspace.shared.notificationCenter
+        let (changes, sender) = AsyncStream<Notification.Name>.makeStream()
         for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification,
                      NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
-            workspace.publisher(for: name).sink { [weak self] _ in
-                Task { @MainActor in
-                    guard let self else { return }
-                    switch name {
-                    case NSWorkspace.screensDidSleepNotification: self.asleep = true
-                    case NSWorkspace.screensDidWakeNotification: self.asleep = false
-                    case NSWorkspace.sessionDidResignActiveNotification: self.inactive = true
-                    default: self.inactive = false
-                    }
-                    self.sync(reposition: true)
-                }
-            }.store(in: &observers)
+            workspace.publisher(for: name).sink { _ in sender.yield(name) }.store(in: &observers)
         }
+        let consumer = Task { @MainActor [weak self] in
+            for await change in changes {
+                guard let self else { return }
+                switch change {
+                case NSWorkspace.screensDidSleepNotification: self.asleep = true
+                case NSWorkspace.screensDidWakeNotification:
+                    self.asleep = false
+                    if let active = sessionActive() { self.inactive = !active }
+                case NSWorkspace.sessionDidResignActiveNotification: self.inactive = true
+                default: self.inactive = false
+                }
+                self.sync(reposition: true)
+            }
+        }
+        AnyCancellable { sender.finish(); consumer.cancel() }.store(in: &observers)
     }
 
     // MARK: - Public entry points

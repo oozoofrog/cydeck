@@ -35,11 +35,11 @@ If you downloaded the DMG, drag Cydeck into Applications and open it there. Clic
 
 ### Deus Ex Machina theme
 
-Choose **Deus Ex Machina** in Settings to see the fans, the P and E cores and six gauges (CPU, GPU, memory, SSD, network and power) as one mechanical board. The theme opens from the menu bar and has no HUD. To go back, open **Settings** from the menu bar icon's menu or press ⌘, on the board. Your HUD settings return with the CYDECK theme.
+Choose **Deus Ex Machina** in Settings to see the fans, the P and E cores and six gauges (CPU, GPU, memory, SSD, network and power) as one mechanical board. Through Cydeck 1.19.x, the theme has a HUD. In the macOS 26-only release, it opens from the menu bar and has no HUD. To go back, open **Settings** from the menu bar icon's menu or press ⌘, on the board. Your HUD settings return with the CYDECK theme.
 
 ### Updating Cydeck
 
-Cydeck checks for updates, downloads them and verifies them in the background by default. In the default Cyberpunk theme, **select the cube** to install and relaunch. In Deus Ex Machina, open the menu bar icon's menu and choose **Install & Relaunch**. The cube supports keyboard and VoiceOver activation. The verified update waits for your choice, even after sleep or a restart.
+Cydeck checks for updates, downloads them and verifies them in the background by default. In the default Cyberpunk theme, **select the cube** to install and relaunch. In Deus Ex Machina through 1.19.x, select the **brass core** to install and relaunch. In the macOS 26-only release of that theme, open the menu bar icon's menu and choose **Install & Relaunch**. The cube supports keyboard and VoiceOver activation. The verified update waits for your choice, even after sleep or a restart.
 
 Versions 1.12.0 through 1.12.2 can still install a newer release automatically using their previous 12-second timer. Cydeck preserves your preference if you disabled automatic checks.
 

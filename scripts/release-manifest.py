@@ -31,6 +31,8 @@ def manifest(image):
 def preflight(tag, minimum, bridge_tag=None):
     target = version(tag)
     if system(minimum) == (14, 0, 0):
+        if "next" in published():
+            raise ValueError("A standalone macOS 14 release would remove next from the live feed")
         return None
     if system(minimum) < (26, 0, 0):
         raise ValueError("Expected a macOS 14 bridge or a macOS 26+ release")

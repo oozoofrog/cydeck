@@ -25,7 +25,7 @@ private struct DeckFixture {
 
     init(options: OverlayHUDOptions, gate: ProcessGeneration = ProcessGeneration(),
          lease: ActivityLease = ActivityLease(acquire: { NSObject() }, release: { _ in }),
-         screen: ScreenSnapshot? = nil) throws {
+         screen: ScreenSnapshot? = nil, ticks: Bool = true) throws {
         _ = NSApplication.shared
         defaults = try #require(UserDefaults(suiteName: suite))
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
@@ -34,7 +34,7 @@ private struct DeckFixture {
         options.save(to: defaults)
         let sample = try #require((screen ?? PanelFixtures.screen()).sample)
         model = AppModel(directory: directory, processGate: gate, defaults: defaults,
-                         lanes: .init(fast: { sample }, processes: { _ in .init() }), activityLease: lease)
+                         lanes: .init(fast: { sample }, processes: { _ in .init() }), activityLease: lease, ticks: ticks)
     }
 
     func tearDown() {
@@ -698,7 +698,7 @@ struct OverlayHUDTests {
 
     @MainActor @Test(arguments: [false, true])
     func updatesUseTheExistingWindowAndFocusOnlyTheVerifiedTarget(hud: Bool) async throws {
-        let fixture = try DeckFixture(options: .init(isEnabled: hud, style: .strip))
+        let fixture = try DeckFixture(options: .init(isEnabled: hud, style: .strip), ticks: false)
         defer { fixture.tearDown() }
         try await waitUntil { fixture.model.screen.sample != nil }
         let window = TestHUDPanel()
@@ -726,6 +726,16 @@ struct OverlayHUDTests {
         try hover(point)
         #expect(!deck.panel.installFocused)
         #expect(preview.hitRegions.isEmpty)
+        // The opening wordmark schedules glyph substitutions after the engine first goes idle.
+        // Also let exposure's registration and device reads finish before measuring hover alone.
+        if !hud {
+            try await waitUntil {
+                let screen = fixture.model.screen
+                let boot = deck.panel.motionSnapshot().boot
+                return (boot.map { GPUMotionClock.now() - $0 >= Motion.decode } ?? true)
+                    && screen.externalDevices != nil && screen.registrations.values.allSatisfy { !$0.busy }
+            }
+        }
         deck.panel.softwareUpdate = .init(phase: .ready, release: nil)
         await host.engine.waitUntilIdle()
         let frame = window.frame

@@ -125,7 +125,10 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(ValueError, "Update or stop"):
                 generator.check_fallback(dual)
             response.status = 503
-            generator.check_fallback(dual)
+            with self.assertRaises(ValueError) as caught:
+                generator.check_fallback(dual)
+            self.assertEqual(str(caught.exception), "The local release server has no current feed. "
+                             "Update it, refresh it with SIGUSR1 or stop it, then publish again.")
             response.status = 404
             with self.assertRaises(ValueError):
                 generator.check_fallback(dual)

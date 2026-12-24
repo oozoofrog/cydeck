@@ -343,10 +343,12 @@
 "review.heading" = "待查看：%@";
 "review.keep" = "这可能是你想保留的工作。";
 "review.largest" = "%@ · 最大进程：%@";
+"review.lease" = "无法确认 GestureHub 是否正在使用它。";
 "review.level.critical" = "严重";
 "review.level.normal" = "正常";
 "review.level.unknown" = "未知";
 "review.level.warning" = "高";
+"review.muteDevice" = "静音直到关机";
 "review.muteGroup" = "将此组静音";
 "review.muted" = "已静音";
 "review.none" = "没有待查看的项目";
@@ -358,6 +360,13 @@
 "review.service" = "%@ 的后台服务";
 "review.session" = "会话：%@ · %@";
 "review.show" = "显示";
+"review.sim" = "%@ 模拟器 · CPU 使用率低已持续 %@";
+"review.simBooted" = "%@前启动 · %@";
+"review.simNoSession" = "未找到相关会话";
+"review.simOpen" = "Simulator 应用已打开。你可能仍在使用此设备。";
+"review.simRelated" = "相关进程仍在运行：%@（由 %@ 启动）";
+"review.simShutdown" = "如果不再需要，请将其关闭。";
+"review.simUnnamed" = "模拟器 · CPU 使用率低已持续 %@";
 "review.switch" = "资源提醒";
 "review.tool" = "已知的后台工具";
 "review.tooltip" = "待查看：%@";

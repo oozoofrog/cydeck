@@ -37,7 +37,7 @@ struct LocalizationTests {
 
     @Test func bundledTranslationsMatch() throws {
         let en = try table("en")
-        #expect(en.count == 391)
+        #expect(en.count == 400)
         #expect(en["update.requiresSystem"] == "Cydeck %@ needs macOS %@")
         #expect(en["update.cubeHint"] != nil)
         en.values.forEach(expectEnglish)
@@ -113,6 +113,7 @@ struct LocalizationTests {
         "Cydeck", "cydeck", "macOS", "CPU", "GPU", "MEM", "RAM", "DRAM", "SSD", "PID", "HUD", "CRT", "ICE", "Ray", "MCP", "CLI", "API",
         "GitHub", "Claude", "Desktop", "launchd", "SIGTERM", "SIGKILL", "TCC", "SCAN", "TRACE", "PROC", "AGT", "SYS",
         "Tab", "Shift", "Mac", "MiB", "GiB", "proc", "pid", "rusage", "phys", "footprint", "Applications", "backups", "DISK", "NET", "TOP",
+        "GestureHub", "Simulator", "App",
     ]
 
     /// Keys whose value is spelled the same as English in a language's own vocabulary: code names and SI symbols

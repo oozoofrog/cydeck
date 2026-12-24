@@ -273,7 +273,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private func showReview(_ id: String) {
         alerts.find(id) { [weak self] item in
             guard let self, let item else { self?.reviewIsOver(); return }
-            if item.kind == .leftProcesses { deck.panel.processController.update { $0.tab = .orphan } }
+            switch item.kind {
+            case .leftProcesses: deck.panel.processController.update { $0.tab = .orphan }
+            case .simulatorLowCPU: deck.panel.processController.update { $0.tab = .trace }
+            case .memoryPressure: break
+            }
             openDeck()
         }
     }

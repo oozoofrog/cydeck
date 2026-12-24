@@ -343,10 +343,12 @@
 "review.heading" = "待查看：%@";
 "review.keep" = "這可能是你想保留的工作。";
 "review.largest" = "%@ · 最大的處理程序：%@";
+"review.lease" = "無法確認 GestureHub 是否正在使用它。";
 "review.level.critical" = "嚴重";
 "review.level.normal" = "正常";
 "review.level.unknown" = "不明";
 "review.level.warning" = "高";
+"review.muteDevice" = "靜音直到關機";
 "review.muteGroup" = "將此群組靜音";
 "review.muted" = "已靜音";
 "review.none" = "沒有待查看的項目";
@@ -358,6 +360,13 @@
 "review.service" = "%@ 的背景服務";
 "review.session" = "工作階段：%@ · %@";
 "review.show" = "顯示";
+"review.sim" = "%@ 模擬器 · CPU 使用率低已持續 %@";
+"review.simBooted" = "%@前啟動 · %@";
+"review.simNoSession" = "找不到相關的工作階段";
+"review.simOpen" = "Simulator App 已打開。你可能仍在使用此裝置。";
+"review.simRelated" = "相關處理程序仍在執行：%@（由 %@ 啟動）";
+"review.simShutdown" = "如果不再需要，請將其關閉。";
+"review.simUnnamed" = "模擬器 · CPU 使用率低已持續 %@";
 "review.switch" = "資源警示";
 "review.tool" = "已知的背景工具";
 "review.tooltip" = "待查看：%@";

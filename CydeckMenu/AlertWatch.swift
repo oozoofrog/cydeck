@@ -36,6 +36,8 @@ final class AlertWatch: @unchecked Sendable {
     private let claim: () -> Bool
     private let read: () -> AlertReport
     private let center: Center
+    /// Asks GestureHub who holds devices. It starts a process, so the timeline does not wait for the answer.
+    private let holds: (@escaping @Sendable (SimulatorHolds) -> Void) -> Void
     private let trial: AlertTrialLog?
     /// Keeps the minute timer on time without a visible window. Returns the release.
     private let keepTimely: () -> () -> Void
@@ -45,14 +47,17 @@ final class AlertWatch: @unchecked Sendable {
     private var allowed = false
     private var cancel: (() -> Void)?
     private var release: (() -> Void)?
+    private var checks = 0
 
     init(timeline: StorageTimeline, monitor: AlertMonitor, claim: @escaping () -> Bool, read: @escaping () -> AlertReport, center: Center,
+         holds: @escaping (@escaping @Sendable (SimulatorHolds) -> Void) -> Void = { $0(.notInstalled) },
          trial: AlertTrialLog? = nil, keepTimely: @escaping () -> () -> Void = { {} }, publish: @escaping @Sendable (AlertList) -> Void) {
         self.timeline = timeline
         self.monitor = monitor
         self.claim = claim
         self.read = read
         self.center = center
+        self.holds = holds
         self.trial = trial
         self.keepTimely = keepTimely
         self.publish = publish
@@ -61,7 +66,7 @@ final class AlertWatch: @unchecked Sendable {
     static func live(lineage: LineageController, home: URL = CydeckPaths.home, defaults: UserDefaults = .standard,
                      publish: @escaping @MainActor (AlertList) -> Void) -> AlertWatch {
         AlertWatch(timeline: lineage.timeline, monitor: AlertMonitor(home: home), claim: lineage.claimWriter, read: { AlertReport.read(home: home) },
-                   center: .live, trial: defaults.bool(forKey: Alerts.trialKey) ? AlertTrialLog(home: home) : nil, keepTimely: {
+                   center: .live, holds: { answer in Task { answer(await SimulatorHolds.read()) } }, trial: defaults.bool(forKey: Alerts.trialKey) ? AlertTrialLog(home: home) : nil, keepTimely: {
             let token = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Resource alerts")
             return { ProcessInfo.processInfo.endActivity(token) }
         }, publish: { list in Task { @MainActor in publish(list) } })
@@ -112,11 +117,26 @@ final class AlertWatch: @unchecked Sendable {
         }
     }
 
+    private var delivery: Alerts.Delivery { trial != nil ? .trial : allowed ? .send : .hold }
+
     private func tick() {
         guard enabled else { return }
         writes = claim()
-        if writes { handle(monitor.check(delivery: trial != nil ? .trial : allowed ? .send : .hold)) }
+        if writes {
+            handle(monitor.check(delivery: delivery))
+            checks += 1
+            if checks % 60 == 0 { monitor.state?.items.forEach { trial?.add("hourly", $0, at: timeline.now()) } }
+        }
         show()
+        if writes, monitor.asksForHolds {
+            holds { [self] answer in
+                _ = timeline.after(0) { [self] in
+                    guard enabled, writes else { return }
+                    handle(monitor.add(answer, delivery: delivery))
+                    show()
+                }
+            }
+        }
         cancel = timeline.after(Alerts.interval) { [self] in tick() }
         center.allowed { [self] now in
             _ = timeline.after(0) { [self] in
@@ -181,8 +201,10 @@ extension AlertWatch.Center {
     static func register() {
         let show = UNNotificationAction(identifier: showAction, title: L10n.text("review.show"), options: .foreground)
         let mute = UNNotificationAction(identifier: muteAction, title: L10n.text("review.muteGroup"))
+        let muteDevice = UNNotificationAction(identifier: muteAction, title: L10n.text("review.muteDevice"))
         UNUserNotificationCenter.current().setNotificationCategories([
             UNNotificationCategory(identifier: category(.leftProcesses), actions: [show, mute], intentIdentifiers: []),
+            UNNotificationCategory(identifier: category(.simulatorLowCPU), actions: [show, muteDevice], intentIdentifiers: []),
             UNNotificationCategory(identifier: category(.memoryPressure), actions: [show], intentIdentifiers: []),
         ])
     }
@@ -192,6 +214,11 @@ extension AlertWatch.Center {
 enum AlertText {
     static func notification(_ i: AlertItem, now: Date) -> (title: String, body: String) {
         switch i.kind {
+        case .simulatorLowCPU:
+            let relation = i.relation.map { L10n.text("review.simRelated", $0.process, $0.program) } ?? L10n.text("review.simNoSession")
+            return (simulator(i, now),
+                    [L10n.text("review.simBooted", elapsedText(now.timeIntervalSince(i.bootedAt ?? i.since)), Format.bytes(i.memoryBytes ?? 0)), relation,
+                     L10n.text(i.appOpen == true ? "review.simOpen" : "review.simShutdown")].joined(separator: "\n"))
         case .leftProcesses:
             let end = i.lastSeen.map { L10n.text("orphan.lastSeen", elapsedText(now.timeIntervalSince($0))) }
                 ?? L10n.text("orphan.ended", elapsedText(now.timeIntervalSince(i.since)))
@@ -205,6 +232,11 @@ enum AlertText {
         }
     }
 
+    private static func simulator(_ i: AlertItem, _ now: Date) -> String {
+        let quiet = elapsedText(now.timeIntervalSince(i.since))
+        return i.name.map { L10n.text("review.sim", $0, quiet) } ?? L10n.text("review.simUnnamed", quiet)
+    }
+
     static func level(_ level: String?) -> String {
         switch level {
         case "normal": return L10n.text("review.level.normal")
@@ -216,6 +248,7 @@ enum AlertText {
 
     static func row(_ i: AlertItem, now: Date) -> String {
         switch i.kind {
+        case .simulatorLowCPU: return simulator(i, now) + " · " + Format.bytes(i.memoryBytes ?? 0)
         case .leftProcesses: return L10n.text("review.row", i.count ?? 0, i.session ?? "", Format.bytes(i.memoryBytes ?? 0))
         case .memoryPressure: return L10n.text("strain.memoryWarning") + " · " + elapsedText(now.timeIntervalSince(i.since))
         }
@@ -224,6 +257,7 @@ enum AlertText {
     /// Why there was no notification.
     static func note(_ i: AlertItem) -> String? {
         let reason: String? = switch i.listedOnly {
+        case .leaseUnknown: L10n.text("review.lease")
         case .agentService: L10n.text("review.service", i.name ?? "")
         case .backgroundTool: L10n.text("review.tool")
         case .usesCPU: L10n.text("review.usesCPU")
@@ -260,8 +294,8 @@ enum AlertMenu {
             let open = actions.addItem(withTitle: L10n.text("review.show"), action: show, keyEquivalent: "")
             open.target = target
             open.representedObject = item.id
-            if item.kind == .leftProcesses, list.source == .own, !item.muted {
-                let quiet = actions.addItem(withTitle: L10n.text("review.muteGroup"), action: mute, keyEquivalent: "")
+            if item.kind != .memoryPressure, list.source == .own, !item.muted {
+                let quiet = actions.addItem(withTitle: L10n.text(item.kind == .simulatorLowCPU ? "review.muteDevice" : "review.muteGroup"), action: mute, keyEquivalent: "")
                 quiet.target = target
                 quiet.representedObject = item.id
             }
@@ -275,7 +309,7 @@ enum AlertMenu {
 /// Confined to the timeline.
 final class AlertTrialLog {
     private struct Line: Encodable {
-        var at: Date, event: String, id: String, kind: Alerts.Kind, name: String?, listedOnly: Alerts.ListedOnly?
+        var at: Date, event: String, id: String, kind: Alerts.Kind, name: String?, listedOnly: Alerts.ListedOnly?, held: Bool?
         var memoryBytes: UInt64?, highShare: Double?, quietChecks: Int, validChecks: Int, longestQuietRun: Int, openMinutes: Int?
     }
 
@@ -291,10 +325,15 @@ final class AlertTrialLog {
         case .notify(let i): ("notified", i)
         case .wouldNotify(let i): ("would_notify", i)
         }
+        add(name, item, at: now)
+    }
+
+    /// `hourly` lines hold every tracked item, so they also show what stayed silent and how close it was.
+    func add(_ event: String, _ item: AlertItem, at now: Date) {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        guard var data = try? encoder.encode(Line(at: now, event: name, id: item.id, kind: item.kind, name: item.name, listedOnly: item.listedOnly,
+        guard var data = try? encoder.encode(Line(at: now, event: event, id: item.id, kind: item.kind, name: item.name, listedOnly: item.listedOnly, held: item.held,
                                                   memoryBytes: item.memoryBytes, highShare: item.highShare, quietChecks: item.quietChecks,
                                                   validChecks: item.validChecks, longestQuietRun: item.longestQuietRun,
                                                   openMinutes: item.openedAt.map { Int(now.timeIntervalSince($0) / 60) })) else { return }

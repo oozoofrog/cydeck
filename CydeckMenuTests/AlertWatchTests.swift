@@ -142,16 +142,27 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 @Test func notificationTextsMatchTheApprovedOnes() {
     var left = AlertItem(id: "a", kind: .leftProcesses, since: t0)
     left.count = 5; left.session = "antigravity-client-2"; left.memoryBytes = 149_000_000; left.name = "Google Chrome"
+    var sim = AlertItem(id: "sim.1.1", kind: .simulatorLowCPU, since: t0 + 2 * 3600 + 18 * 60)
+    sim.name = "iPhone 18 Pro"; sim.bootedAt = t0; sim.memoryBytes = 1_900_000_000; sim.relation = .init(process: "simctl", program: "claude")
     var pressure = AlertItem(id: "memory", kind: .memoryPressure, since: t0)
     pressure.highShare = 0.834; pressure.level = "critical"; pressure.swapBytes = 3 << 30
     let now = t0 + 4 * 3600 + 18 * 60, size = Format.bytes(149_000_000), swap = Format.bytes(3 << 30)
+    let simSize = Format.bytes(1_900_000_000)
     L10n.withLocale("en") {
+        #expect(AlertText.notification(sim, now: now) == ("iPhone 18 Pro simulator · Low CPU for 2h 0m",
+                "Booted 4h 18m ago · \(simSize)\nRelated process still running: simctl, started under claude\nShut it down if you no longer need it."))
+        #expect(AlertText.row(sim, now: now) == "iPhone 18 Pro simulator · Low CPU for 2h 0m · \(simSize)")
         let text = AlertText.notification(left, now: now)
         #expect(text.title == "Orphaned processes: 5")
         #expect(text.body == "Session: antigravity-client-2 · Session ended 4h 18m ago\n\(size) · Largest: Google Chrome\nIt may be work you want to keep.")
         #expect(AlertText.notification(pressure, now: now).body == "High in 83% of readings over the last 10m · Now: critical · Swap: \(swap)")
     }
     L10n.withLocale("ko") {
+        #expect(AlertText.notification(sim, now: now) == ("iPhone 18 Pro 시뮬레이터 · 2시간 0분 동안 CPU 사용량 낮음",
+                "부팅 4시간 18분 전 · \(simSize)\n관련 프로세스 실행 중: simctl (claude에서 시작)\n더 필요 없으면 종료하세요."))
+        sim.relation = nil; sim.appOpen = true; sim.name = nil
+        #expect(AlertText.notification(sim, now: now) == ("시뮬레이터 · 2시간 0분 동안 CPU 사용량 낮음",
+                "부팅 4시간 18분 전 · \(simSize)\n관련 세션을 찾지 못함\nSimulator 앱이 열려 있습니다. 아직 사용 중인 기기일 수 있습니다."))
         #expect(AlertText.notification(left, now: now).title == "남은 프로세스 5개")
         #expect(AlertText.notification(left, now: now).body
                 == "세션: antigravity-client-2 · 세션 종료 4시간 18분 전\n\(size) · 가장 큰 프로세스: Google Chrome\n필요한 작업일 수 있습니다.")
@@ -162,7 +173,7 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     }
     for language in L10n.Language.allCases {
         L10n.withLocale(language.rawValue) {
-            for item in [left, pressure] {
+            for item in [left, pressure, sim] {
                 let text = AlertText.notification(item, now: now)
                 #expect(!(text.title + text.body + AlertText.row(item, now: now)).contains("%@") && !text.body.contains("review."), "\(language)")
             }

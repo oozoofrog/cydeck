@@ -343,10 +343,12 @@
 "review.heading" = "Por revisar: %@";
 "review.keep" = "Puede ser un trabajo que quieras conservar.";
 "review.largest" = "%@ · El mayor: %@";
+"review.lease" = "No se pudo comprobar si GestureHub lo está usando.";
 "review.level.critical" = "crítica";
 "review.level.normal" = "normal";
 "review.level.unknown" = "desconocida";
 "review.level.warning" = "alta";
+"review.muteDevice" = "Silenciar hasta que se apague";
 "review.muteGroup" = "Silenciar este grupo";
 "review.muted" = "Silenciado";
 "review.none" = "Nada por revisar";
@@ -358,6 +360,13 @@
 "review.service" = "Servicio en segundo plano de %@";
 "review.session" = "Sesión: %@ · %@";
 "review.show" = "Mostrar";
+"review.sim" = "Simulador %@ · Poco uso de CPU desde hace %@";
+"review.simBooted" = "Iniciado hace %@ · %@";
+"review.simNoSession" = "No se encontró ninguna sesión relacionada";
+"review.simOpen" = "La app Simulator está abierta. Puede que aún uses este dispositivo.";
+"review.simRelated" = "Proceso relacionado aún en ejecución: %@, iniciado con %@";
+"review.simShutdown" = "Apágalo si ya no lo necesitas.";
+"review.simUnnamed" = "Simulador · Poco uso de CPU desde hace %@";
 "review.switch" = "Alertas de recursos";
 "review.tool" = "Herramienta en segundo plano conocida";
 "review.tooltip" = "Por revisar: %@";

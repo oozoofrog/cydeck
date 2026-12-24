@@ -8,3 +8,5 @@ _context/
 
 # SwiftPM editable Swiftal checkout
 /Packages/swiftal
+
+/default.profraw

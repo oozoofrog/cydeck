@@ -81,7 +81,7 @@ Active Recording requires all of these conditions:
 
 The closed-panel setting is off by default. With the setting off, the recorder runs only while a Host is exposed. Closing the last Exposed Host stops the recorder within one interval. The stop starts a coverage gap. With the setting off, the app reads no process table without an Exposed Host.
 
-With the setting on, the recorder continues while both Hosts are closed. This is the only process-table read allowed without an Exposed Host. The recorder does not build a tree, a top-process list, or an origin notification.
+With the setting on, the recorder continues while both Hosts are closed. This and the minute check of [ADR 0015](0015-resource-alerts.md) are the only process-table reads allowed without an Exposed Host. Resource Alerts turn the recording on while they are on, and leave the stored setting as it is. The recorder does not build a tree, a top-process list, or an origin notification.
 
 ### Specification amendments
 

@@ -19,6 +19,7 @@
 - [SDD 0015 · Job Duration Baselines](0015-job-duration-baselines.md) · [#14](https://github.com/oozoofrog/cydeck/issues/14)
 - [SDD 0016 · Simulator Resources](0016-simulator-resources.md) · [#15](https://github.com/oozoofrog/cydeck/issues/15)
 - [SDD 0017 · Live Process Origin](0017-process-origin.md) · [#16](https://github.com/oozoofrog/cydeck/issues/16)
+- [SDD 0019 · Resource Alerts](0019-resource-alerts.md)
 
 ## Architecture decisions
 
@@ -34,6 +35,7 @@
 - [ADR 0010 · Measure a fixed set of developer directories in the app](../adr/0010-storage-accounting.md)
 - [ADR 0011 · Derive local duration baselines from observed process exits](../adr/0011-duration-baselines.md)
 - [ADR 0012 · Account for visible simulator process trees without an owner registry](../adr/0012-simulator-accounting.md)
+- [ADR 0015 · Resource alerts from one writer, on time, without actions](../adr/0015-resource-alerts.md)
 
 ## Document conventions
 

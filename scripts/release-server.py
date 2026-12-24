@@ -3,7 +3,12 @@
 import asyncio
 import logging
 import signal
+import sys
 import time
+from pathlib import Path
+
+# The launch agent runs python3 -I -B, which omits the script directory.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from release_feed import encode, manifest_from_feed, published
 
 PORT = 48562

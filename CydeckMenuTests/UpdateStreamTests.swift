@@ -14,6 +14,21 @@ struct UpdateStreamTests {
         #expect(UpdateRelease.feed.lastPathComponent == "cydeck-update.json")
     }
 
+    @Test func minimumAppliesOnlyToItsOwnHint() throws {
+        var decoder = UpdateStream.Decoder()
+        var versions: [String] = []
+        var minimums: [String?] = []
+        for byte in ": macOS 26.0\ndata: 1.20.0\n\ndata: 1.20.1\n\n".utf8 {
+            if let version = try decoder.append(byte) {
+                versions.append(version)
+                minimums.append(decoder.minimumSystemVersion)
+            }
+        }
+        #expect(versions == ["1.20.0", "1.20.1"])
+        #expect(minimums == ["26.0", nil])
+        #expect(throws: UpdateFailure.invalid) { try events(": macOS 14\n: macOS 26\ndata: 1.20.0\n\n") }
+    }
+
     @Test func untrustedInputCannotNameADownloadOrGrowWithoutBound() {
         for input in ["data: https://other.test/file", "data: 1.2.3\ndata: 4.5.6",
                       "data: 01.0.0", "data: 1.0.0/../../../me", "event: install",

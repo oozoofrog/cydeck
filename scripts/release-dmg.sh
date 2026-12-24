@@ -97,7 +97,8 @@ trap - EXIT
 echo "=== 7. Package the signed CLI for local MCP clients ==="
 python3 scripts/package-mcpb.py "$APP" "$OUT_DIR"
 MCPB="$OUT_DIR/Cydeck-$VER-universal.mcpb"
-python3 scripts/release-manifest.py "$DMG"
+# For macOS 26+ CYDECK_BRIDGE_TAG identifies the already published 14-compatible release.
+python3 scripts/release-manifest.py "$DMG" "$APP/Contents/Info.plist"
 FEED="$OUT_DIR/cydeck-update.json"
 shasum -a 256 "$DMG" "$MCPB" "$FEED" | tee "$OUT_DIR/sha256.txt"
 echo "Attach all three files to the GitHub release: $DMG $MCPB $FEED"

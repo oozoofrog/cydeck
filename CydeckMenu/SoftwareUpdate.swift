@@ -285,8 +285,8 @@ final class SoftwareUpdate {
         stream = nil
         guard automaticChecks, !stopping else { return }
         stream = Task { [weak self] in
-            await UpdateStream.listen { [weak self] version in
-                await self?.receiveReleaseHint(version)
+            await UpdateStream.listen { [weak self] version, minimum in
+                await self?.receiveReleaseHint(version, minimum: minimum)
             }
         }
     }
@@ -309,7 +309,8 @@ final class SoftwareUpdate {
         await check()
     }
 
-    func receiveReleaseHint(_ version: String) async {
+    func receiveReleaseHint(_ version: String, minimum: String? = nil,
+                            system: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) async {
         guard automaticChecks, !stopping, !replacing, !Task.isCancelled else { return }
         if version == CydeckVersion.current {
             currentSignalAt = now()
@@ -319,9 +320,12 @@ final class SoftwareUpdate {
               let next = UpdateRelease.components(version), current.lexicographicallyPrecedes(next),
               prepared?.release.version != version, lastHint.map({ now() - $0 < 60 }) != true else { return }
         lastHint = now()
+        // A newer hint may name only the nested release. Still check for a compatible
+        // outer update, but do not take over the display until metadata confirms it.
+        let eligible = minimum.map { (try? UpdateRelease.supports($0, on: system)) == true } ?? true
         // Present the signal before awaiting the network. A hint can join a silent
         // lookup but must never displace an already prepared or in-flight release.
-        if prepared == nil, notice?.transit == nil, notice?.phase != .failed(.recovery),
+        if eligible, prepared == nil, notice?.transit == nil, notice?.phase != .failed(.recovery),
            notice?.phase.busy != true, signalAt == nil {
             signalAt = now()
             if preparation == nil { manualOffer = false }

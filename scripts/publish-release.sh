@@ -8,21 +8,8 @@ notes="${3:?release notes file required}"
 app="$out/Cydeck-${tag#v}-universal"
 feed="$out/cydeck-update.json"
 shasum -a 256 -c "$out/sha256.txt"
-python3 - "$tag" "$feed" "$app.dmg" <<'PY'
-import hashlib
-import json
-import pathlib
-import sys
-
-tag, feed, image = sys.argv[1:]
-manifest = json.loads(pathlib.Path(feed).read_bytes())
-asset, = manifest["assets"]
-path = pathlib.Path(image)
-if (manifest["tag_name"] != tag or manifest["draft"] or manifest["prerelease"]
-        or asset["name"] != path.name or asset["size"] != path.stat().st_size
-        or asset["digest"] != "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()):
-    raise SystemExit("Release image and manifest do not match")
-PY
+# Rebuild metadata from the staged app and recheck the public bridge before publishing.
+python3 "$(dirname "$0")/release-manifest.py" "$app.dmg" "$out/stage/Cydeck.app/Contents/Info.plist" --check-tag "$tag"
 gh release create "$tag" "$app.dmg" "$app.mcpb" "$feed" --verify-tag \
   --title "Cydeck $tag" --notes-file "$notes"
 job="gui/$(id -u)/com.oozoofrog.cydeck.release-server"

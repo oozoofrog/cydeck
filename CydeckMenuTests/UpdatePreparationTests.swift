@@ -296,6 +296,21 @@ struct UpdatePreparationTests {
         }
     }
 
+    @Test func unsupportedHintChecksSilentlyWithoutTakingOverInput() async throws {
+        let fixture = try Fixture(animated: true)
+        let updates = try #require(fixture.subject)
+        fixture.offer = nil
+        fixture.duringLookup = { #expect(updates.notice == nil) }
+        await updates.receiveReleaseHint("9.0.0", minimum: "26.0",
+                                         system: .init(majorVersion: 14, minorVersion: 7, patchVersion: 0))
+        #expect(fixture.checks == 1 && fixture.stages == 0 && updates.notice == nil)
+        fixture.clock += 61
+        fixture.duringLookup = { #expect(updates.notice?.phase == .checking) }
+        await updates.receiveReleaseHint("9.0.0", minimum: "26.0",
+                                         system: .init(majorVersion: 26, minorVersion: 0, patchVersion: 0))
+        #expect(fixture.checks == 2 && fixture.stages == 0 && updates.notice == nil)
+    }
+
     @Test func releaseHintsPrepareOnceAndWaitForTheDisplayedCube() async throws {
         let f = try Fixture()
         let updates = try #require(f.subject)

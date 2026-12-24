@@ -160,6 +160,8 @@ public enum Proc {
         public var comm: String
         public var startSec: Int
         public var startUsec: Int32
+        /// A debugger is attached (`P_TRACED`).
+        public var traced = false
     }
 
     /// Processes whose effective user is the current user, in one sysctl call. Nil if the call failed.
@@ -185,7 +187,8 @@ public enum Proc {
                 }
                 return Entry(pid: pid, ppid: k.kp_eproc.e_ppid, comm: comm,
                              startSec: k.kp_proc.p_un.__p_starttime.tv_sec,
-                             startUsec: k.kp_proc.p_un.__p_starttime.tv_usec)
+                             startUsec: k.kp_proc.p_un.__p_starttime.tv_usec,
+                             traced: k.kp_proc.p_flag & P_TRACED != 0)
             }
         }
         return nil

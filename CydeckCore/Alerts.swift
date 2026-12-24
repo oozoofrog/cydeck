@@ -5,12 +5,15 @@ import Foundation
 /// One app instance evaluates and writes. The MCP server, the CLI and other app instances only read.
 public enum Alerts {
     public enum Kind: String, Codable, Sendable {
+        case simulatorLowCPU = "simulator_low_cpu"
         case leftProcesses = "left_processes"
         case memoryPressure = "memory_pressure"
     }
 
     /// Why an item is in the list without a notification.
     public enum ListedOnly: String, Codable, Sendable {
+        /// GestureHub is installed but did not say whether somebody holds the device.
+        case leaseUnknown = "lease_unknown"
         case agentService = "agent_service"
         case backgroundTool = "background_tool"
         case usesCPU = "uses_cpu"
@@ -37,6 +40,8 @@ public enum Alerts {
     static let gapNs: UInt64 = 90_000_000_000
     /// Part of one core below which a check is quiet.
     static let quietShare = 0.05
+    /// The same for a simulator device. An idle device uses more (SDD 0019, Measurement).
+    static let simulatorQuietShare = 0.10
     static let historyLength = 120
     /// Busy checks among the last five that end an open item: the group is in use again.
     static let reuse = (busy: 3, of: 5)
@@ -69,6 +74,7 @@ struct QuietRule {
     var quiet: Int
     var run: Int
     static let leftProcesses = QuietRule(window: 30, quiet: 29, run: 5)
+    static let simulator = QuietRule(window: 120, quiet: 114, run: 15)
 
     func holds(_ history: String) -> Bool {
         let last = history.suffix(window)
@@ -216,6 +222,15 @@ public struct AlertItem: Codable, Sendable, Equatable, Identifiable {
     /// Last time the session was seen alive, when its end was not observed.
     public var lastSeen: Date?
 
+    // Simulator. `count` and `memoryBytes` cover the device.
+    public var udid: String?
+    public var bootedAt: Date?
+    public var relation: SimulatorRelation?
+    /// The Simulator app runs, so a person may look at the device.
+    public var appOpen: Bool?
+    /// GestureHub said that somebody holds the device. The reason why it is not in the list.
+    public var held: Bool?
+
     // Memory pressure.
     public var highShare: Double?
     public var level: String?
@@ -283,6 +298,8 @@ struct AlertObservation {
     var awake: UInt64
     /// Nil when the process table or the lineage store could not be read.
     var groups: [Group]?
+    /// Nil when the process table could not be read.
+    var simulators: [SimulatorFacts]? = []
     var memory: PressureWindow
 }
 
@@ -295,26 +312,63 @@ extension AlertState {
         let before = items
         checkedAt = o.now
         checkedAwake = o.awake
+        advanceSimulators(o, missed: missed)
         advanceGroups(o, missed: missed)
         advanceMemory(o)
+        return report(since: before, now: o.now, awake: o.awake, delivery)
+    }
+
+    /// Applies a new answer of GestureHub. Only this opens the review of a device, so nobody took it since the last check.
+    mutating func settle(_ holds: SimulatorHolds, now: Date, awake: UInt64, delivery: Alerts.Delivery = .send) -> [AlertEvent] {
+        let before = items
+        for i in items.indices where items[i].kind == .simulatorLowCPU && items[i].isCandidate { items[i].judge(holds, now: now) }
+        return report(since: before, now: now, awake: awake, delivery)
+    }
+
+    /// Devices that are about to be reported or are in the list. GestureHub has to be asked about them.
+    var candidates: Set<String> { Set(items.filter { $0.kind == .simulatorLowCPU && $0.isCandidate }.map(\.id)) }
+
+    private mutating func report(since before: [AlertItem], now: Date, awake: UInt64, _ delivery: Alerts.Delivery) -> [AlertEvent] {
         var events: [AlertEvent] = []
         for old in before where old.openedAt != nil && !items.contains(where: { $0.id == old.id && $0.openedAt != nil }) { events.append(.closed(old)) }
         for item in items where item.openedAt != nil && !before.contains(where: { $0.id == item.id && $0.openedAt != nil }) { events.append(.opened(item)) }
         guard delivery != .hold else { return events }
         for i in items.indices where items[i].needsReview && items[i].notifiedAt == nil && (delivery == .send || items[i].trialAt == nil) {
             if items[i].kind == .memoryPressure {
-                if let last = memoryNotifiedAwake, o.awake < last + Alerts.memoryNotificationNs { continue }
-                memoryNotifiedAwake = o.awake
+                if let last = memoryNotifiedAwake, awake < last + Alerts.memoryNotificationNs { continue }
+                memoryNotifiedAwake = awake
             }
             if delivery == .trial {
-                items[i].trialAt = o.now
+                items[i].trialAt = now
                 events.append(.wouldNotify(items[i]))
             } else {
-                items[i].notifiedAt = o.now
+                items[i].notifiedAt = now
                 events.append(.notify(items[i]))
             }
         }
         return events
+    }
+
+    private mutating func advanceSimulators(_ o: AlertObservation, missed: String) {
+        guard let devices = o.simulators else {
+            for i in items.indices where items[i].kind == .simulatorLowCPU { items[i].add(missed + String(AlertCheck.missing.rawValue)) }
+            return
+        }
+        items.removeAll { item in item.kind == .simulatorLowCPU && !devices.contains { $0.id == item.id } }
+        for d in devices {
+            let known = items.firstIndex { $0.id == d.id }
+            var item = known.map { items[$0] } ?? AlertItem(id: d.id, kind: .simulatorLowCPU, since: o.now)
+            item.udid = d.udid
+            item.name = d.name
+            item.bootedAt = d.bootedAt
+            item.count = d.count
+            item.memoryBytes = d.memoryBytes
+            item.relation = d.relation
+            item.appOpen = d.appOpen
+            item.add((known == nil ? "" : missed) + String(d.check.rawValue))
+            item.endAfterUse()
+            if let known { items[known] = item } else { items.append(item) }
+        }
     }
 
     private mutating func advanceGroups(_ o: AlertObservation, missed: String) {
@@ -355,9 +409,33 @@ extension AlertState {
 extension AlertItem {
     mutating func add(_ checks: String) { history = String((history + checks).suffix(Alerts.historyLength)) }
 
+    /// At least three of the last five checks were busy.
+    private var isInUseAgain: Bool { history.suffix(Alerts.reuse.of).count { $0 == AlertCheck.busy.rawValue } >= Alerts.reuse.busy }
+    fileprivate var isCandidate: Bool { openedAt != nil ? !isInUseAgain : QuietRule.simulator.holds(history) }
+
+    /// A use ends the review of a device, and a later quiet time is a new one.
+    fileprivate mutating func endAfterUse() {
+        if openedAt != nil, !isCandidate { (openedAt, listedOnly, notifiedAt, trialAt) = (nil, nil, nil, nil) }
+    }
+
+    fileprivate mutating func judge(_ holds: SimulatorHolds, now: Date) {
+        held = nil
+        switch holds {
+        case .held(let devices) where udid.map { devices.contains($0.uppercased()) } == true:
+            held = true
+            (openedAt, listedOnly) = (nil, nil)
+            return
+        case .failed: listedOnly = .leaseUnknown
+        case .held: listedOnly = udid == nil ? .leaseUnknown : nil
+        case .notInstalled: listedOnly = nil
+        }
+        guard openedAt == nil else { return }
+        openedAt = now
+        since = now.addingTimeInterval(-Double(QuietRule.simulator.window) * Alerts.interval)
+    }
+
     fileprivate mutating func judge(_ role: AlertRole, now: Date) {
         let rule = QuietRule.leftProcesses
-        let recent = history.suffix(Alerts.reuse.of).count { $0 == AlertCheck.busy.rawValue }
         let reason: Alerts.ListedOnly?
         if history.count < rule.window { return }
         switch role {
@@ -365,8 +443,8 @@ extension AlertItem {
         case .tool: reason = .backgroundTool
         case .ordinary:
             if rule.holds(history) { reason = nil }
-            else if openedAt != nil, listedOnly == nil, recent < Alerts.reuse.busy { return }
-            else if rule.isBusy(history) || recent >= Alerts.reuse.busy { reason = .usesCPU }
+            else if openedAt != nil, listedOnly == nil, !isInUseAgain { return }
+            else if rule.isBusy(history) || isInUseAgain { reason = .usesCPU }
             // Missing checks say nothing. The item keeps its place.
             else { return }
         }
@@ -383,6 +461,9 @@ public final class AlertMonitor {
         public var usage: (Int32) -> Proc.Usage?
         public var name: (Proc.Entry) -> String
         public var path: (Int32) -> String?
+        public var arguments: (Int32) -> [String]? = { _ in nil }
+        /// The name of a device from the directory of the device.
+        public var deviceName: (String) -> String? = { _ in nil }
         public var presences: (URL) -> [ActivityStore.Presence]
         public var now: () -> Date
         public var awake: () -> UInt64
@@ -391,6 +472,7 @@ public final class AlertMonitor {
 
         public static var live: Probe {
             Probe(table: Proc.currentUserTable, usage: Proc.usage, name: Lineage.executableName, path: Proc.path,
+                  arguments: Proc.arguments, deviceName: SimulatorReader.deviceName,
                   presences: { ActivityStore(directory: $0).connectedAgents() }, now: Date.init, awake: Proc.nowNs, boot: Alerts.bootID(),
                   writer: LineageIdentity(pid: getpid(), startToken: Proc.usage(getpid()).map { String($0.start) } ?? ""))
         }
@@ -402,6 +484,9 @@ public final class AlertMonitor {
     private var memory = PressureWindow()
     private var readings: [String: [Proc.Key: CPUReading]] = [:]
     private var readAt: (awake: UInt64, wall: Date)?
+    private var simulators = SimulatorReader()
+    /// The devices of the last question to GestureHub, and its time.
+    private var asked: (ids: Set<String>, at: UInt64)?
 
     public init(home: URL = CydeckPaths.home, probe: Probe = .live) {
         self.home = home
@@ -432,7 +517,24 @@ public final class AlertMonitor {
         return events
     }
 
-    /// Mutes an item until its group ends. Returns the item, or nil when it is over.
+    /// GestureHub is asked before a device is reported, and every five minutes while a quiet device is there.
+    public var asksForHolds: Bool {
+        guard let candidates = state?.candidates, !candidates.isEmpty else { return false }
+        guard let asked, candidates.isSubset(of: asked.ids) else { return true }
+        return probe.awake() >= asked.at + 295_000_000_000
+    }
+
+    /// The answer of GestureHub.
+    public func add(_ holds: SimulatorHolds, delivery: Alerts.Delivery = .send) -> [AlertEvent] {
+        guard var next = state else { return [] }
+        asked = (next.candidates, probe.awake())
+        let events = next.settle(holds, now: probe.now(), awake: probe.awake(), delivery: delivery)
+        guard next != state, (try? AlertFile.replace(next, home: home)) != nil else { return [] }
+        state = next
+        return events
+    }
+
+    /// Mutes an item until its group ends or its device shuts down. Returns the item, or nil when it is over.
     public func mute(_ id: String) -> AlertItem? {
         guard var next = state, let i = next.items.firstIndex(where: { $0.id == id && $0.openedAt != nil }) else { return nil }
         next.items[i].muted = true
@@ -444,8 +546,13 @@ public final class AlertMonitor {
     /// Looks an item up again in the live process table. Nil when it is over.
     public func current(_ id: String) -> AlertItem? {
         guard let item = state?.items.first(where: { $0.id == id && $0.openedAt != nil }) else { return nil }
-        guard item.kind == .leftProcesses else { return item }
-        return leftProcesses(baseline: false)?.contains { $0.id == id } == true ? item : nil
+        let table = probe.table()
+        switch item.kind {
+        case .memoryPressure: return item
+        case .simulatorLowCPU: return table?.contains { SimulatorReader.id($0, probe.usage) == id } == true ? item : nil
+        case .leftProcesses: break
+        }
+        return leftProcesses(baseline: false, table: table)?.contains { $0.id == id } == true ? item : nil
     }
 
     /// Ends the reviews, keeps the marks and mutes of this boot for a later start, and says so in the file.
@@ -462,27 +569,43 @@ public final class AlertMonitor {
         readings = [:]
         readAt = nil
         memory = PressureWindow()
+        simulators = SimulatorReader()
+        asked = nil
         return events
     }
 
     private func observe() -> AlertObservation {
         let now = probe.now(), awake = probe.awake()
-        let groups = leftProcesses(baseline: true)
-        readAt = groups == nil ? nil : (awake, now)
-        return AlertObservation(now: now, awake: awake, groups: groups, memory: memory)
+        let table = probe.table(), step = step(awake, now)
+        let devices = table.map { simulators.read($0, probe, since: readAt?.awake ?? awake, step: step) }
+        let groups = leftProcesses(baseline: true, table: table)
+        readAt = table == nil ? nil : (awake, now)
+        return AlertObservation(now: now, awake: awake, groups: groups, simulators: devices, memory: memory)
+    }
+
+    /// Awake time since the check before. Nil after a gap or sleep: awake and wall time drift apart while the Mac sleeps.
+    private func step(_ awake: UInt64, _ now: Date) -> UInt64? {
+        readAt.flatMap { last in
+            guard awake > last.awake, awake - last.awake <= Alerts.gapNs,
+                  abs(now.timeIntervalSince(last.wall) - Double(awake - last.awake) / 1e9) < 5 else { return nil }
+            return awake - last.awake
+        }
     }
 
     /// Reads the processes of ended sessions, grouped by the ended agent process and by role. Nil when a source is unreadable.
-    private func leftProcesses(baseline: Bool) -> [AlertObservation.Group]? {
+    private func leftProcesses(baseline: Bool, table: [Proc.Entry]?) -> [AlertObservation.Group]? {
         let now = probe.now(), awake = probe.awake()
-        guard let table = probe.table() else { return nil }
+        guard let table else { return nil }
         var usage: [Int32: Proc.Usage] = [:]
         let report = OrphanReport.collect(home: home, presences: probe.presences(home), table: table, usage: { pid in
             let value = self.probe.usage(pid)
             usage[pid] = value
             return value
         }, name: probe.name, now: now, limit: nil)
-        guard report.reason == nil else { return nil }
+        guard report.reason == nil else {
+            if baseline { readings = [:] }
+            return nil
+        }
         let entries = Lineage.index(table)
         let rows = Dictionary(report.processes.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
         /// A process below a service or a tool belongs to it.
@@ -502,12 +625,7 @@ public final class AlertMonitor {
             let suffix = switch role { case .ordinary: ""; case .service(let program): ".\(program)"; case .tool: ".tool" }
             members["left.\(row.agent.pid).\(row.agent.startToken)\(suffix)", default: (role, [])].rows.append(row)
         }
-        // Awake and wall time drift apart while the Mac sleeps.
-        let step = readAt.flatMap { last -> UInt64? in
-            guard awake > last.awake, awake - last.awake <= Alerts.gapNs,
-                  abs(now.timeIntervalSince(last.wall) - Double(awake - last.awake) / 1e9) < 5 else { return nil }
-            return awake - last.awake
-        }
+        let step = step(awake, now)
         var next: [String: [Proc.Key: CPUReading]] = [:]
         let groups = members.map { id, group -> AlertObservation.Group in
             var reading: [Proc.Key: CPUReading] = [:]
@@ -570,9 +688,11 @@ public struct AlertReport: Encodable, Sendable {
     }
 
     public struct Relation: Encodable, Sendable, Equatable {
-        public var what = "started_by_ended_session"
-        public var session: String
-        public var source = "lineage"
+        public var what: String
+        public var process: String?
+        public var program: String?
+        public var session: String?
+        public var source: String
     }
 
     public struct Alert: Encodable, Sendable, Equatable {
@@ -581,6 +701,8 @@ public struct AlertReport: Encodable, Sendable {
         public var quietChecks: Int?
         public var validChecks: Int?
         public var name: String?
+        public var udid: String?
+        public var bootedAt: Date?
         public var count: Int?
         public var memoryBytes: UInt64?
         public var highSharePercent: Int?
@@ -593,10 +715,12 @@ public struct AlertReport: Encodable, Sendable {
 
         init(_ i: AlertItem) {
             kind = i.kind; since = i.since; name = i.name; count = i.count; memoryBytes = i.memoryBytes
-            if i.kind == .leftProcesses { quietChecks = i.quietChecks; validChecks = i.validChecks }
+            udid = i.udid; bootedAt = i.bootedAt
+            if i.kind != .memoryPressure { quietChecks = i.quietChecks; validChecks = i.validChecks }
             highSharePercent = i.highShare.map { Int(($0 * 100).rounded()) }
             level = i.level; swapUsedBytes = i.swapBytes
-            relation = i.session.map { Relation(session: $0) }
+            relation = i.session.map { Relation(what: "started_by_ended_session", session: $0, source: "lineage") }
+                ?? i.relation.map { Relation(what: "related_process", process: $0.process, program: $0.program, source: "process_parent") }
             notified = i.notifiedAt != nil; listedOnly = i.listedOnly; muted = i.muted ? true : nil
         }
     }
@@ -693,7 +817,7 @@ extension AlertReport {
         guard reason == nil, !alerts.isEmpty else { return summaryLine }
         return ([summaryLine] + alerts.map { a in
             let facts: [String?] = [a.kind.rawValue, a.name, a.count.map { "\($0) processes" }, a.memoryBytes.map(Format.bytes),
-                                    a.relation.map { "session \($0.session)" }, a.highSharePercent.map { "high \($0) %" }, a.level,
+                                    a.relation?.session.map { "session \($0)" }, a.relation?.process.map { "\($0) under \(a.relation?.program ?? "?")" }, a.highSharePercent.map { "high \($0) %" }, a.level,
                                     a.swapUsedBytes.map { "swap " + Format.bytes($0) }, a.quietChecks.map { "\($0)/\(a.validChecks ?? 0) quiet checks" },
                                     a.listedOnly.map { "listed only: \($0.rawValue)" }, a.muted == true ? "muted" : nil]
             return "  " + facts.compactMap { $0 }.joined(separator: " · ")

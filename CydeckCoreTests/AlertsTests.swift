@@ -5,6 +5,8 @@ import Testing
 
 private typealias Object = [String: Any]
 
+private let udid = "5E1D7A34-0C1B-4E55-9B1E-0A5C0A2B7D11"
+
 /// A process table with counters, a lineage store and two clocks. One step is one minute.
 private final class Mac {
     struct Process { var ppid: Int32; var name: String; var start: UInt64; var own: UInt64 = 0; var reaped: UInt64 = 0; var memory: UInt64 }
@@ -12,6 +14,8 @@ private final class Mac {
     let home = TestTemp.dir()
     var processes: [Int32: Process] = [:]
     var paths: [Int32: String] = [:]
+    var arguments: [Int32: [String]] = [:]
+    var traced: Set<Int32> = []
     var now = Date(timeIntervalSince1970: 1_800_000_000)
     var awake: UInt64 = 100_000_000_000_000
     var boot = "boot-1"
@@ -50,13 +54,22 @@ private final class Mac {
 
     func monitor() -> AlertMonitor {
         AlertMonitor(home: home, probe: .init(
-            table: { self.readable ? self.processes.map { Proc.Entry(pid: $0, ppid: $1.ppid, comm: $1.name, startSec: Int($1.start / 1_000_000_000), startUsec: 0) } : nil },
+            table: { self.readable ? self.processes.map { Proc.Entry(pid: $0, ppid: $1.ppid, comm: $1.name, startSec: Int($1.start / 1_000_000_000), startUsec: 0, traced: self.traced.contains($0)) } : nil },
             usage: { pid in self.processes[pid].map { Proc.Usage(start: $0.start, cpuNs: $0.own, footprint: $0.memory, lifetimeMaxFootprint: 0, reapedNs: $0.reaped) } },
-            name: { $0.comm }, path: { self.paths[$0] }, presences: { _ in [] }, now: { self.now }, awake: { self.awake }, boot: boot, writer: writer))
+            name: { $0.comm }, path: { self.paths[$0] }, arguments: { self.arguments[$0] },
+            deviceName: { $0.hasSuffix("/Devices/" + udid) ? "iPhone 18 Pro" : nil }, presences: { _ in [] }, now: { self.now }, awake: { self.awake }, boot: boot, writer: writer))
     }
 
     func read(writerAlive: Bool = true) -> AlertReport {
         AlertReport.read(home: home, boot: boot, awake: awake) { pid in writerAlive && pid == self.writer.pid ? self.writer.startToken : nil }
+    }
+
+    /// A booted device: the root and two processes, 1.9 GB.
+    func simulator(set: String = "/x/CoreSimulator/Devices/") {
+        add(300, "launchd_sim", megabytes: 20)
+        arguments[300] = [set + udid + "/data/var/run/launchd_bootstrap.plist"]
+        add(301, parent: 300, "SpringBoard", megabytes: 380)
+        add(302, parent: 300, "diagnosticd", megabytes: 1500)
     }
 
     /// Case 3: the headless Chrome of 24 December, five processes with 149 MB.
@@ -189,6 +202,104 @@ private func run(_ mac: Mac, _ monitor: AlertMonitor, minutes: Int, _ percent: (
     _ = monitor.check()
     _ = run(mac, monitor, minutes: 30)
     #expect(mac.read().items.first?.count == 20)
+}
+
+// MARK: - Simulators
+
+@Test func idleSimulatorIsReportedOnceAfterTwoHoursAndTheAnswerOfGestureHub() throws {
+    let mac = Mac()
+    mac.simulator()
+    // Case 1: the helper of an ended tool call still runs under claude.
+    mac.add(310, "2.1.210")
+    mac.paths[310] = "/x/.local/share/claude/versions/2.1.210"
+    mac.add(311, parent: 310, "gesturectl")
+    mac.add(312, parent: 311, "simctl")
+    mac.arguments[312] = ["spawn", udid.lowercased(), "hidserve"]
+    let monitor = mac.monitor()
+    _ = monitor.check()
+    // Six bursts in two hours.
+    #expect(run(mac, monitor, minutes: 119) { [301: 1, 302: $0 % 20 == 3 ? 40 : 2] }.isEmpty)
+    #expect(!monitor.asksForHolds, "the first check has no reading, so one more is needed")
+    #expect(run(mac, monitor, minutes: 4) { _ in [301: 1] }.isEmpty && monitor.asksForHolds)
+    #expect(mac.read().matched == 0, "nothing is shown before GestureHub answered")
+    #expect(notified(monitor.add(.held([]))) == [monitor.state!.items[0].id])
+    let item = try #require(mac.read().items.first)
+    #expect(item.name == "iPhone 18 Pro" && item.udid == udid && item.count == 3 && item.memoryBytes == 1_900_000_000)
+    #expect(item.relation == SimulatorRelation(process: "simctl", program: "claude") && item.appOpen == false && item.listedOnly == nil)
+    #expect(mac.now.timeIntervalSince(item.since) == 7200)
+    #expect(!monitor.asksForHolds)
+    #expect(run(mac, monitor, minutes: 5).isEmpty && monitor.asksForHolds, "asked again every five minutes")
+    #expect(monitor.add(.held([])).isEmpty)
+
+    // Somebody uses it for five minutes: over. After two more quiet hours it is a new review.
+    let used = run(mac, monitor, minutes: 5) { _ in [301: 60] }
+    #expect(used.count == 1 && mac.read().matched == 0)
+    _ = run(mac, monitor, minutes: 125)
+    #expect(notified(monitor.add(.notInstalled)).count == 1)
+    #expect(monitor.current(item.id) != nil)
+    for pid in [300, 301, 302] as [Int32] { mac.processes[pid] = nil }
+    #expect(monitor.current(item.id) == nil)
+    #expect(run(mac, monitor, minutes: 1).count == 1 && mac.read().matched == 0)
+}
+
+@Test func heldSimulatorIsSilentAndAnUnknownLeaseIsOnlyListed() throws {
+    let mac = Mac()
+    mac.simulator()
+    let monitor = mac.monitor()
+    _ = monitor.check()
+    _ = run(mac, monitor, minutes: 125)
+    #expect(monitor.add(.held([udid])).isEmpty && mac.read().matched == 0)
+    #expect(run(mac, monitor, minutes: 4).isEmpty && !monitor.asksForHolds)
+    _ = run(mac, monitor, minutes: 1)
+    #expect(monitor.asksForHolds)
+    #expect(notified(monitor.add(.failed)).isEmpty)
+    #expect(mac.read().alerts.first?.listedOnly == .leaseUnknown && mac.read().reviewCount == 0)
+    #expect(notified(monitor.add(.held([]))).count == 1 && mac.read().reviewCount == 1)
+    // A new lease withdraws the review.
+    #expect(monitor.add(.held([udid])).count == 1 && mac.read().matched == 0)
+}
+
+@Test func simulatorInATestADebuggerOrPreviewsIsSilent() throws {
+    let cases: [(String, (Mac) -> Void)] = [
+        ("debugger", { $0.traced = [302] }),
+        ("test runner", { $0.paths[302] = "/x/AppUITests-Runner.app/AppUITests-Runner" }),
+        ("xcodebuild", { $0.add(320, "xcodebuild"); $0.arguments[320] = ["test", "-destination", "id=" + udid] }),
+        ("previews", { $0.arguments[300] = ["/x/Xcode/UserData/Previews/Simulator Devices/" + udid + "/data/var/run/launchd_bootstrap.plist"] }),
+    ]
+    for (name, change) in cases {
+        let mac = Mac()
+        mac.simulator()
+        change(mac)
+        let monitor = mac.monitor()
+        _ = monitor.check()
+        _ = run(mac, monitor, minutes: 130)
+        #expect(!monitor.asksForHolds && mac.read().matched == 0, "\(name)")
+    }
+}
+
+@Test func restartedDaemonsOfAnIdleSimulatorDoNotCountAsUse() throws {
+    let mac = Mac()
+    mac.simulator()
+    let monitor = mac.monitor()
+    _ = monitor.check()
+    for _ in 0..<125 {
+        mac.minute([301: 1])
+        // Daemons that started and ended since the last check used 20 % of a core.
+        mac.processes[300]!.reaped += 12_000_000_000
+        _ = monitor.check()
+    }
+    #expect(monitor.asksForHolds)
+}
+
+@Test func budgetOutputNamesTheHeldDevices() {
+    func holds(_ owners: String, failed: Bool = false, unreadable: Int = 0) -> SimulatorHolds {
+        SimulatorHolds(budget: Data(#"{"booted":[{"name":"iPhone 18 Pro","owners":[\#(owners)],"udid":"\#(udid)"}],"processScanFailed":\#(failed),"unreadableClaims":\#(unreadable)}"#.utf8))
+    }
+    #expect(holds("") == .held([]))
+    #expect(holds(#""process:simctl""#) == .held([]), "a leftover helper does not hold the device")
+    for owner in ["lease:Claude Code", "protection:x", "testRunner:x", "agentDevice:x"] { #expect(holds("\"process:simctl\",\"\(owner)\"") == .held([udid])) }
+    #expect(holds("", failed: true) == .failed && holds("", unreadable: 1) == .failed, "a damaged registry is not \"no leases\"")
+    #expect(SimulatorHolds(budget: Data("{}".utf8)) == .failed)
 }
 
 // MARK: - Restart, sleep, boot, damaged file, reused pid

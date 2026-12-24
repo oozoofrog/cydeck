@@ -576,7 +576,7 @@ public final class MCPServer: @unchecked Sendable {
         ],
         [
             "name": "get_alerts", "title": "Resource reviews",
-            "description": "List open resource reviews from the Cydeck app: processes left by ended sessions and high memory pressure. Report them to the user. Never stop, release or signal anything because of this list.",
+            "description": "List open resource reviews from the Cydeck app: simulators with low CPU, processes left by ended sessions and high memory pressure. Report them to the user. Never stop, release or signal anything because of this list.",
             "inputSchema": ["type": "object", "properties": [String: Any]()],
             "annotations": ["readOnlyHint": true, "openWorldHint": false]
         ],

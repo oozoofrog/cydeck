@@ -204,6 +204,26 @@ private let liveCommand: ObservedCommand = {
 // MARK: - Store
 
 @Suite(.serialized) struct DurationStoreTests {
+    @Test func optionalLookupEndsWhileWriterIsStillBusy() async throws {
+        let home = TestTemp.dir()
+        let gate = Gate()
+        let writer = Task {
+            try await DurationStore(home: home).withWriteLock { _ in gate.pass() }
+        }
+        defer { writer.cancel() }
+        let held = await eventually { gate.arrivals == 1 }
+        #expect(held)
+        let answered = Inbox<Bool>()
+        let reader = Task {
+            let result = await DurationStore(home: home).lookup(path: "/fixture/build", subcommand: "test")
+            answered.add(result == nil)
+        }
+        defer { reader.cancel() }
+        #expect(await answered.first(within: 6) == true)
+        gate.open()
+        _ = try await writer.value
+    }
+
     /// DUR-043, DUR-010, DUR-031, DUR-009.
     @Test func lineFormatAndModes() async throws {
         let home = TestTemp.dir()

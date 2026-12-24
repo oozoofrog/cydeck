@@ -467,13 +467,17 @@ public actor DurationStore {
 
     // MARK: Lookup
 
+    static var lookupDeadline: ContinuousClock.Instant { .now + .seconds(4) }
+
     /// The Baseline of an executable path and Subcommand, or nil without a matching Run. Takes only the shared lock.
-    func lookup(path: String, subcommand: String) async -> Baseline? {
+    func lookup(path: String, subcommand: String, until deadline: ContinuousClock.Instant = lookupDeadline) async -> Baseline? {
+        guard ContinuousClock.now < deadline else { return nil }
         let fd = open(lockURL.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         while flock(fd, LOCK_SH | LOCK_NB) != 0 {
-            guard errno == EWOULDBLOCK || errno == EINTR, (try? await Task.sleep(for: .milliseconds(5))) != nil else { return nil }
+            guard ContinuousClock.now < deadline, errno == EWOULDBLOCK || errno == EINTR,
+                  (try? await Task.sleep(for: .milliseconds(5))) != nil else { return nil }
         }
         defer { flock(fd, LOCK_UN) }
         let ids = [fileID(runsURL), fileID(keyURL)]

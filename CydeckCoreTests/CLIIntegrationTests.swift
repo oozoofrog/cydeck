@@ -59,16 +59,24 @@ import Testing
 }
 
 @Test(.timeLimit(.minutes(10))) func preflightHooksBoundLatencyAndSuppressRepeatedSessionSignals() async throws {
-    // PRE-005 measures every launch on a quiet host. A free executor alone does not mean the
-    // parallel tests have stopped saturating the machine. Wait for this test process to use
-    // less than half a core and the host to have idle capacity before writing fresh history.
+    // This test chooses a quiet window to isolate launch latency from parallel test load.
+    // PRE-005 itself has no host-idle condition.
+    let settleDeadline = ContinuousClock.now + .seconds(180)
     while true {
         let start = clock()
         let before = try #require(SystemSampler.readCPUTicks())
         try await Task.sleep(for: .seconds(1))
         let after = try #require(SystemSampler.readCPUTicks())
         let busy = (after.user &- before.user) + (after.system &- before.system) + (after.nice &- before.nice)
-        if clock() - start < CLOCKS_PER_SEC / 2 && (after.idle &- before.idle) * 3 > busy { break }
+        let idle = after.idle &- before.idle
+        let used = clock() - start
+        if used < CLOCKS_PER_SEC / 2 && idle * 3 > busy { break }
+        if ContinuousClock.now >= settleDeadline {
+            let share = 100 * Double(idle) / max(1, Double(idle) + Double(busy))
+            let cpu = 100 * Double(used) / Double(CLOCKS_PER_SEC)
+            Issue.record("not measured, host busy (host idle \(share)%, test CPU \(cpu)% of one core over 1 s)")
+            return
+        }
     }
     let fixture = try IntegrationFixture()
     let row: [String: Any] = ["t": ISO8601DateFormatter().string(from: Date()),

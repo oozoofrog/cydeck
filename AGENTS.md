@@ -34,11 +34,28 @@ Cydeck (`Cydeck.app`, `CydeckMenu`, `cydeck`, `CydeckCore`) is a pure-Swift macO
 
 ## Release Trigger (`ship`)
 
-When the user says **`ship`** (optionally with a version like `ship v0.12.0`), execute the full release pipeline end-to-end without re-asking:
+When the owner says **`ship`** (optionally with a version such as `ship v0.12.0`), execute that release end-to-end without re-asking.
 
-1. **Pre-flight**: Verify clean target diff (leave pre-existing unrelated untracked/dirty files untouched) and pass Core (`ToolCatalogTests|ExternalDevicesTests|ResponseBudgetTests`) + Menu regression tests.
-2. **Version bump**: Increment version (default next patch for fixes, next minor for features) and `CFBundleVersion` (+1) across `Cydeck/Info.plist`, `CydeckCore/MCPServer.swift` (`CydeckVersion.current`), `README.md`, `docs/index.html`, and `server.json`, then commit locally.
-3. **Push & tag**: `git push origin main`, create annotated tag `v<ver>`, and `git push origin v<ver>`.
-4. **Universal signed & double-notarized DMG**: Run `scripts/release-dmg.sh v<ver> /Volumes/InternalFast/build/cydeck/release-v<ver>` (arm64 + x86_64 Universal build, Developer ID inside-out sign, notarize+staple `.app`, package/sign/notarize+staple `.dmg`, `spctl` + `syspolicy_check` verification, record SHA-256).
-5. **GitHub Release**: Run `scripts/publish-release.sh v<ver> /Volumes/InternalFast/build/cydeck/release-v<ver> <notes-file>` to publish the DMG, MCPB and `cydeck-update.json` together and notify the local release server.
-6. **Homebrew Tap & local verify**: Update `oozoofrog/homebrew-tap` `Casks/cydeck.rb` (`version` + `sha256`), push tap, run `brew update && brew upgrade --cask oozoofrog/tap/cydeck` (or `reinstall`), launch `/Applications/Cydeck.app`, and verify running PID + `cydeck version`.
+1. **Choose the release.** Release the macOS 14 bridge first from `oozoofrog/cydeck-bridge`, based on `v1.19.0`. Keep its 14.0 deployment target and unset `CYDECK_BRIDGE_TAG`. Use `main` for macOS 26+ releases. The first 26-only version must be a minor release above the bridge. Otherwise use the requested version, defaulting to the next patch for fixes or the next minor for features.
+2. **Prepare the release branch.** Check the target diff and preserve unrelated local files. Pass Core (`ToolCatalogTests`, `ExternalDevicesTests`, `ResponseBudgetTests`), Menu regressions, updater suites and server checks. Bump the version and increment `CFBundleVersion` in `Cydeck/Info.plist`. Update `CydeckVersion.current` in `CydeckCore/MCPServer.swift` and align `README.md`, `docs/index.html` and `server.json` with the release. Commit locally.
+3. **Before pushing either branch or tag**, for every 26+ release verify that the lower bridge tag is public with a standalone macOS 14 feed. Deploy `scripts/release-server.py` and `scripts/release_feed.py` together to `~/Library/Application Support/Cydeck/ReleaseServer/`. Restart the user launchd job `com.oozoofrog.cydeck.release-server` with the two-file server running under `python3 -I -B`. Verify that `curl -fsS -H 'Accept: application/json' http://127.0.0.1:48562/v1/releases` returns the current feed with the bridge minimum. If the service must stay offline, keep it stopped with the connection refused. A 503 blocks publication. Export `CYDECK_BRIDGE_TAG=v<bridge>` and keep it set through both release scripts. For either release run `python3 -B scripts/release-manifest.py --preflight Cydeck/Info.plist` before pushing. Never replace a live dual feed with a standalone bridge.
+4. **Publish the selected release.** Push the chosen branch to origin, create the annotated tag `v<ver>` on the release commit and push that tag. Run `scripts/release-dmg.sh v<ver> /Volumes/InternalFast/build/cydeck/release-v<ver>` for the arm64 and x86_64 build, inside-out Developer ID signing, notarization and stapling of both app and DMG, `spctl`, `syspolicy_check` and SHA-256. Run `scripts/publish-release.sh v<ver> /Volumes/InternalFast/build/cydeck/release-v<ver> <notes-file>` to publish the DMG, MCPB and JSON together and notify the server.
+5. **Verify the public artifacts.** Check the downloadable DMG and MCPB against the staged checksums. From the repository root, set `ver` to the numeric release version without the leading `v` and run the check below. It validates the public JSON and image metadata, including the published outer bridge when `next` is present. Compare the refreshed fallback JSON with the same public JSON if enabled.
+
+   ```sh
+   PYTHONPATH=scripts python3 -B - "/Volumes/InternalFast/build/cydeck/release-v${ver}/cydeck-update.json" <<'PY'
+   import json, os, sys
+   from pathlib import Path
+   from release_feed import published
+   feed = published()
+   assert feed == json.loads(Path(sys.argv[1]).read_bytes())
+   bridge = os.getenv("CYDECK_BRIDGE_TAG")
+   assert ("next" in feed) == bool(bridge)
+   if bridge:
+       assert feed["tag_name"] == bridge
+   print(feed["tag_name"], feed.get("next", {}).get("tag_name"))
+   PY
+   ```
+
+   After verifying the bridge, commit its version and DMG and MCPB links on `main`. Update `README.md` and `docs/index.html` with the tagged links and `server.json` with the bridge version. Keep macOS 14+ and push `main`. Leave the app version and build number on `main` unchanged in that commit.
+6. **Homebrew and local verification.** Update `Casks/cydeck.rb` in `oozoofrog/homebrew-tap` with the version and SHA-256. Keep macOS 14 for the bridge. Set the cask minimum to macOS 26 for the first 26-only release. Push the tap, run `brew update && brew upgrade --cask oozoofrog/tap/cydeck` (or reinstall the cask), launch `/Applications/Cydeck.app`, then verify the running CydeckMenu PID and `cydeck version`.

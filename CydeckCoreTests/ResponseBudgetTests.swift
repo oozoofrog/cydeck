@@ -67,6 +67,31 @@ import Testing
     #expect(atTheLimit > 0)
 }
 
+/// The session list gives up calls, then lower ranks, then other sessions: the busiest process and the caller stay together.
+@Test func theSessionListKeepsTheBusiestProcessAndTheCaller() throws {
+    let h = MCPHarness()
+    defer { h.close() }
+    let now = Date()
+    var report = AgentSessions(
+        observedAt: now, caller: "probe-7",
+        sessions: (0..<8).map { .init(name: "probe-\($0)", serverPid: Int32($0 + 100), client: "probe", connectedAt: now, lastSeen: now,
+                                      agentPid: 50, agentStartToken: "1798069821750000", agentName: "agent") },
+        recentCalls: (0..<20).map { .init(date: now.addingTimeInterval(-Double($0)), agent: "probe-7", tool: "get_agent_sessions") },
+        busy: (1...15).map { .init(pid: Int32($0), startToken: "1798069821750000", name: String(repeating: "n", count: 32),
+                                   cpuPercent: 100.1 - Double($0), memoryBytes: 1 << 30, agentPid: 50) })
+    let calls = report.recentCalls.map(\.date)
+    try report.fit { step in
+        #expect(step.recentCalls.map(\.date) == Array(calls.prefix(step.recentCalls.count)), "the oldest call goes first")
+        #expect(step.busyOmitted == nil || step.recentCalls.isEmpty, "calls go before processes")
+        #expect(step.sessionsOmitted == nil || step.busy?.count == 1, "processes go before sessions")
+        let answer: [String: Any] = try ["jsonrpc": "2.0", "id": 1, "result": h.server.leanResult("Agent sessions and recent calls.", step)]
+        return MCPServer.encodeLine(answer).count <= MCPServer.maxResponseBytes
+    }
+    #expect(report.busy?.map(\.pid) == [1] && report.busyOmitted == 14)
+    #expect(report.sessions.contains { $0.name == "probe-7" } && report.sessions.count + (report.sessionsOmitted ?? 0) == 8)
+    #expect(report.recentCalls.isEmpty && report.recentCallsOmitted == 20 && report.truncated)
+}
+
 @Test func worstCaseToolPayloadsRetainTheirFactsAndRankOrder() async throws {
     typealias Object = [String: Any]
     let h = MCPHarness()

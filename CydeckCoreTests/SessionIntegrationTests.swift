@@ -11,6 +11,7 @@ struct SessionIntegrationTests {
         for i in 0..<8 { servers.append(try await ProbeSession(fixture, client: "probe", name: "probe-\(i)")) }
         let caller = servers[7]
         let expectedPIDs = Set(servers.map { $0.child.pid })
+        try await waitForFreeThreads()
         for _ in 0..<10 {
             let start = ContinuousClock.now
             let report = try await caller.content("get_agent_sessions", ["attribute": false])
@@ -27,9 +28,17 @@ struct SessionIntegrationTests {
         #expect(caller.lastWireBytes <= 4096)
         #expect(try ranked.field("sessions", [ProbeObject].self).contains { $0["name"] as? String == "probe-7" })
         let rows = try ranked.field("busy", [ProbeObject].self)
-        let workerRow = try #require(rows.first { $0["pid"] as? Int32 == worker.pid })
-        #expect(workerRow["agentPid"] as? Int32 == getpid())
-        #expect(!(try workerRow.field("startToken", String.self)).isEmpty)
+        #expect(!rows.isEmpty)
+        for row in rows {
+            #expect(!(try row.field("startToken", String.self)).isEmpty)
+            #expect((row["agentPid"] == nil) != (row["unattributed"] == nil), "\(row)")
+        }
+        // Only the busiest processes of the whole Mac fit above. The whole ranking holds the worker at any load.
+        let all = try #require(await AgentSessions.collect(store: ActivityStore(directory: fixture.home), limit: .max).busy)
+        let workerRow = try #require(all.first { $0.pid == worker.pid })
+        #expect(workerRow.agentPid == getpid())
+        #expect(workerRow.startToken == Proc.usage(worker.pid).map { String($0.start) })
+        #expect(zip(all, all.dropFirst()).allSatisfy { $0.cpuPercent >= $1.cpuPercent })
         worker.signal(SIGTERM)
         try await worker.wait(3)
         for server in servers { try await server.close() }

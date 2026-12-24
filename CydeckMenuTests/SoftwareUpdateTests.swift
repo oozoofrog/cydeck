@@ -137,6 +137,27 @@ struct SoftwareUpdateTests {
         }
     }
 
+    @MainActor @Test func minimumSystemNoticeFitsTheNarrowHUDInEveryLanguage() {
+        for language in L10n.Language.allCases {
+            L10n.withLocale(language.rawValue) {
+                let phase = UpdatePhase.requiresSystem(version: "1.20.0", minimum: "26.0")
+                let notice = UpdateNotice(phase: phase, release: nil)
+                let status = UpdateStatus(notice: notice, width: 56, language: language, perform: {})
+                let size = Size2D(width: 56, height: UpdateStatus.height)
+                let scene = SwiftalEngine(root: status, viewport: size).buildSceneSync()
+                let lines = scene.textRuns.map(\.text)
+                #expect(lines == ["v1.20.0", "macOS 26+"], "\(language)")
+                #expect(!lines.joined().contains("…"))
+                for run in scene.textRuns {
+                    let measured = CoreTextMeasurer.shared.measure(run.text, font: run.font).width
+                    #expect(measured <= run.frame.width && run.frame.maxY <= size.height, "\(language)")
+                }
+                #expect(notice.spokenStatus.hasPrefix(phase.title))
+                #expect(scene.accessibilityNodes.contains { $0.identifier == "update.status" && $0.label == notice.spokenStatus })
+            }
+        }
+    }
+
     @MainActor @Test func inlineUpdatesFitAndHeaderKeepsBodyHeight() throws {
         for width: Float in [320, 380] {
             for lang in L10n.Language.allCases {

@@ -71,6 +71,8 @@ struct UpdateStatus: SwiftalView {
                 return
             }
             text = retry
+        } else if case .requiresSystem = phase {
+            text = phase.title
         } else {
             let full = short + " · " + phase.title
             text = phase != .checking && CoreTextMeasurer.shared.measure(full, font: FontSpec(size: 11, weight: .bold)).width <= width - 8
@@ -94,16 +96,29 @@ struct UpdateStatus: SwiftalView {
             let chars = Array(label)
             let gaps = chars.indices.filter { chars[$0].isWhitespace }
             let candidates = gaps.isEmpty ? Array(chars.indices.dropFirst()) : gaps
-            if let cut = candidates.min(by: { abs($0 * 2 - chars.count) < abs($1 * 2 - chars.count) }) {
-                let lines = [String(chars[..<cut]), String(chars[cut...].drop(while: { $0.isWhitespace }))]
-                for (index, line) in lines.enumerated() {
-                    var row = box
-                    row.height /= 2
-                    row.y += Float(index) * row.height
-                    drawFitted(&out, line, row, small, ink)
-                }
-                return
+            func nearerMiddle(_ lhs: Int, _ rhs: Int) -> Bool {
+                abs(lhs * 2 - chars.count) < abs(rhs * 2 - chars.count)
             }
+            func split(at cut: Int) -> [String] {
+                [String(chars[..<cut]), String(chars[cut...].drop(while: { $0.isWhitespace }))]
+            }
+            let lines: [String]
+            if case .requiresSystem(let version, var minimum) = notice.phase {
+                let face = FontSpec(size: 8, weight: .bold)
+                while minimum.hasSuffix(".0") { minimum.removeLast(2) }
+                lines = candidates.sorted(by: nearerMiddle).lazy.map(split).first { pair in
+                    pair.allSatisfy { measurer.measure($0, font: face).width <= box.width }
+                } ?? ["v" + version, "macOS " + minimum + "+"]
+            } else {
+                lines = candidates.min(by: nearerMiddle).map(split) ?? [label]
+            }
+            for (index, line) in lines.enumerated() {
+                var row = box
+                row.height /= Float(lines.count)
+                row.y += Float(index) * row.height
+                drawFitted(&out, line, row, small, ink)
+            }
+            return
         }
         drawFitted(&out, label, box, font, ink)
     }

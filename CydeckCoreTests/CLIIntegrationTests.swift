@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Testing
+@testable import CydeckCore
 
 @Test func interruptingStandaloneWaitExits130WithoutOutput() async throws {
     let fixture = try IntegrationFixture()
@@ -57,7 +58,18 @@ import Testing
     #expect(try runCount() == 3)
 }
 
-@Test func preflightHooksBoundLatencyAndSuppressRepeatedSessionSignals() async throws {
+@Test(.timeLimit(.minutes(10))) func preflightHooksBoundLatencyAndSuppressRepeatedSessionSignals() async throws {
+    // PRE-005 measures every launch on a quiet host. A free executor alone does not mean the
+    // parallel tests have stopped saturating the machine. Wait for this test process to use
+    // less than half a core and the host to have idle capacity before writing fresh history.
+    while true {
+        let start = clock()
+        let before = try #require(SystemSampler.readCPUTicks())
+        try await Task.sleep(for: .seconds(1))
+        let after = try #require(SystemSampler.readCPUTicks())
+        let busy = (after.user &- before.user) + (after.system &- before.system) + (after.nice &- before.nice)
+        if clock() - start < CLOCKS_PER_SEC / 2 && (after.idle &- before.idle) * 3 > busy { break }
+    }
     let fixture = try IntegrationFixture()
     let row: [String: Any] = ["t": ISO8601DateFormatter().string(from: Date()),
                               "cpuPercent": 99, "memoryPressure": "normal"]
@@ -66,17 +78,22 @@ import Testing
     try history.write(to: fixture.home.appendingPathComponent("history.jsonl"))
 
     func hook(_ agent: String, input: String?, deadline: TimeInterval = 2) async throws -> Data {
-        let clock = ContinuousClock()
-        let start = clock.now
-        let child = try ProbeChild(fixture.cli, ["preflight", "--agent", agent], home: fixture.home)
+        // End the wall measurement at process termination. Resuming the test task and
+        // decoding its captured output can be delayed by other tests on this executor.
+        let (times, exit) = AsyncStream<ContinuousClock.Instant>.makeStream()
+        let start = ContinuousClock.now
+        let child = try ProbeChild(fixture.cli, ["preflight", "--agent", agent], home: fixture.home) {
+            exit.yield(.now)
+            exit.finish()
+        }
         if let input {
             try child.send(Data(input.utf8))
             child.closeInput()
         }
         #expect(try await child.wait(deadline) == 0)
-        let output = try child.remainingOutput()
-        #expect(start.duration(to: clock.now) < .seconds(deadline))
-        return output
+        let end = try #require(await times.first(where: { _ in true }))
+        #expect(start.duration(to: end) < .seconds(deadline))
+        return try child.remainingOutput()
     }
     func checkOutput(_ data: Data) throws {
         let result = try probeObject(data)

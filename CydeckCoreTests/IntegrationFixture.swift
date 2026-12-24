@@ -64,7 +64,8 @@ final class ProbeChild {
     private let exit: Task<Void, Never>
     var pid: Int32 { process.processIdentifier }
 
-    init(_ executable: URL, _ arguments: [String], home: URL? = nil, discardOutput: Bool = false) throws {
+    init(_ executable: URL, _ arguments: [String], home: URL? = nil, discardOutput: Bool = false,
+         onExit: @escaping @Sendable () -> Void = {}) throws {
         process.executableURL = executable
         process.arguments = arguments
         if let home {
@@ -77,7 +78,7 @@ final class ProbeChild {
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         let (running, end) = AsyncStream<Void>.makeStream()
         exit = Task { for await _ in running {} }
-        process.terminationHandler = { _ in end.finish() }
+        process.terminationHandler = { _ in onExit(); end.finish() }
         do { try process.run() } catch { end.finish(); throw error }
     }
 

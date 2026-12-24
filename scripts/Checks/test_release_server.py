@@ -28,6 +28,11 @@ server = load("release-server")
 
 
 class ServerTests(unittest.IsolatedAsyncioTestCase):
+    def test_registry_description_fits_the_limit(self):
+        path = Path(__file__).resolve().parents[2] / "server.json"
+        description = json.loads(path.read_text(encoding="utf-8"))["description"]
+        self.assertLessEqual(len(description), 100)
+
     def test_isolated_deployment(self):
         with tempfile.TemporaryDirectory() as root:
             scripts = Path(__file__).resolve().parents[1]

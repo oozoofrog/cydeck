@@ -606,11 +606,8 @@ public final class MCPServer: @unchecked Sendable {
                 let limit = try Args.int(args, "limit", default: 10, in: 1...15)
                 let (origin, metric, filter) = try Args.originOptions(args, attribute: attribute)
                 record(name)
-                var report = await AgentSessions.collect(store: activity, caller: agentName, calls: calls, attribute: attribute, limit: limit,
-                                                   origin: origin, sort: metric, filter: filter)
-                let line = "Agent sessions and recent calls."
-                try report.fit { try fits(toolResult(text: line, json: $0), id: id) }
-                return result(id: id, try toolResult(text: line, json: report))
+                return try sessionsResponse(await AgentSessions.collect(store: activity, caller: agentName, calls: calls, attribute: attribute, limit: limit,
+                                                                        origin: origin, sort: metric, filter: filter), id: id)
 
             case "get_system_stats":
                 record(name)
@@ -733,6 +730,13 @@ public final class MCPServer: @unchecked Sendable {
             if fits(body, id: id) { return result(id: id, body) }
         } while report.trim()
         throw ToolError("Simulator usage exceeds response budget")
+    }
+
+    func sessionsResponse(_ sessions: AgentSessions, id: Any) throws -> [String: Any] {
+        var report = sessions
+        let line = "Agent sessions and recent calls."
+        try report.fit { try fits(toolResult(text: line, json: $0), id: id) }
+        return result(id: id, try toolResult(text: line, json: report))
     }
 
     func orphanResponse(_ orphans: OrphanReport, id: Any) throws -> [String: Any] {

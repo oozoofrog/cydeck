@@ -114,9 +114,11 @@ Live observations on one development Mac (not repeated for this document):
 | ID | Requirement | Acceptance check |
 | --- | --- | --- |
 | AGT-050 | `structuredContent` MUST fit the response budget of [SDD 0005](0005-response-size-budget.md). | Stdio probe with 8 fixture Sessions, `calls: 20`, and `limit: 15`. Measure the `structuredContent` bytes. |
-| AGT-051 | To fit the budget, the server MUST remove oldest calls first, then the last-ranked `busy` rows. | Same probe. Verify the removal order and `truncated: true`. |
+| AGT-051 | To fit the budget, the server MUST remove oldest calls first, then the last-ranked `busy` rows down to one, then sessions. | Same probe. Verify the removal order and `truncated: true`. |
 | AGT-052 | The summary text MUST NOT contain a fact that is absent from `structuredContent`. | Apply the check of [SDD 0004](0004-summary-facts-in-json.md) to this tool. |
 | AGT-053 | The activity log MUST record each `get_agent_sessions` call with the tool name. | Call the tool. Read the newest activity log row. |
+| AGT-054 | When sessions do not fit, the server MUST keep them in this order and give the rest in `sessionsOmitted`: the caller, the sessions whose Agent Process owns a `busy` row, the sessions that started a `wait_for` in the last 55 s, then the latest `lastSeen`. A list that fits MUST keep the order of connection. | Fixture with 24 Sessions, one owner of a `busy` row and one Session in a `wait_for` call. Verify the order with and without `busy`. |
+| AGT-055 | The number of Sessions and the length of their names MUST NOT cause an error result. The server MUST shorten a name only when one session and at most one `busy` row are left, and MUST mark it with `…`. | Fixture with 1 to 100 Sessions and long ASCII, Korean and quoted names and paths. Verify the answer at 4,096 bytes and at 4,097 bytes. |
 
 ### CLI
 

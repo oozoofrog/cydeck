@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import CydeckCore
@@ -90,6 +91,151 @@ import Testing
     #expect(report.busy?.map(\.pid) == [1] && report.busyOmitted == 14)
     #expect(report.sessions.contains { $0.name == "probe-7" } && report.sessions.count + (report.sessionsOmitted ?? 0) == 8)
     #expect(report.recentCalls.isEmpty && report.recentCallsOmitted == 20 && report.truncated)
+}
+
+/// The answer that a client receives for `report`. An error in place of the list is a failure.
+private func sessionAnswer(_ server: MCPServer, _ report: AgentSessions, id: Int = 1) throws -> (line: Data, body: [String: Any]) {
+    let line = MCPServer.line(try server.sessionsResponse(report, id: id), toolCall: true)
+    let result = try #require((JSONSerialization.jsonObject(with: line) as? [String: Any])?["result"] as? [String: Any])
+    #expect(result["isError"] as? Bool == false)
+    return (line, try #require(result["structuredContent"] as? [String: Any], "\(String(decoding: line, as: UTF8.self))"))
+}
+
+/// `count` sessions, oldest first. Session i has server pid 100 + i and agent pid 1000 + i, and nothing called Cydeck since it connected.
+private func sessionReport(_ count: Int, caller: Int, title: (Int) -> String, path: String = "agent") -> AgentSessions {
+    let start = Date(timeIntervalSince1970: 1_798_000_000)
+    return AgentSessions(observedAt: start.addingTimeInterval(90_000), caller: title(caller), sessions: (0..<count).map { i in
+        let date = start.addingTimeInterval(Double(i))
+        return .init(name: title(i), serverPid: Int32(100 + i), client: title(i), connectedAt: date, lastSeen: date,
+                     agentPid: Int32(1000 + i), agentStartToken: "1974864634992", agentName: path)
+    }, recentCalls: [])
+}
+
+@Test(arguments: [1, 2, 8, 24, 100]) func aSessionListOfAnyLengthIsAnAnswerWithCounts(count: Int) throws {
+    let h = MCPHarness()
+    defer { h.close() }
+    let korean = "세션 제목이 아주 길어서 한 줄에 다 들어가지 않는 경우를 확인합니다"
+    let names = [("s", "agent"), (String(repeating: "t", count: 120), "/Users/someone/개발/" + String(repeating: "p", count: 220)),
+                 (korean, String(repeating: "가", count: 85)), (korean.decomposedStringWithCanonicalMapping, "agent"),
+                 (String(repeating: "\"\\", count: 60), String(repeating: "\"", count: 255))]
+    let caller = count / 2
+    for (title, path) in names {
+        for shape in ["list", "busy", "origin"] {
+            var report = sessionReport(count, caller: caller, title: { "\($0) \(title)" }, path: path)
+            report.recentCalls = (0..<20).map { .init(date: report.observedAt.addingTimeInterval(-Double($0)), agent: title, tool: "wait_for") }
+            let node = OriginSnapshot.Node(pid: 1, startToken: "1974864634992", name: path)
+            if shape != "list" {
+                report.busy = (1...15).map { .init(chain: shape == "origin" ? Array(repeating: node, count: 9) : nil, pid: Int32($0), startToken: "1974864634992",
+                                                   name: path, cpuPercent: 34.7, memoryBytes: 1 << 34, unattributed: "no_agent_ancestor") }
+            }
+            let label: Comment = "\(count) \(shape) \(title.prefix(8)) \(path.prefix(8))"
+            let (line, body) = try sessionAnswer(h.server, report)
+            #expect(line.count <= MCPServer.maxResponseBytes, label)
+            func shown(_ key: String) -> Int { (body[key] as? [Any])?.count ?? 0 }
+            func omitted(_ key: String) -> Int { body[key + "Omitted"] as? Int ?? 0 }
+            #expect(shown("sessions") + omitted("sessions") == count, label)
+            #expect(shown("recentCalls") + omitted("recentCalls") == 20, label)
+            #expect(shown("busy") + omitted("busy") == (report.busy?.count ?? 0), label)
+            let rows = try #require(body["sessions"] as? [[String: Any]])
+            let own = try #require(rows.first { $0["serverPid"] as? Int == 100 + caller }, label)
+            var uncut = body
+            uncut["truncated"] = false
+            let whole = try JSONSerialization.jsonObject(with: MCPServer.encoder.encode(report)) as? NSDictionary
+            #expect(body["truncated"] as? Bool == (whole != uncut as NSDictionary), label)
+            if shape == "origin" {
+                #expect(body["omittedRows"] as? Int == body["busyOmitted"] as? Int, label)
+                for row in try #require(body["busy"] as? [[String: Any]]) {
+                    #expect(try #require(row["chain"] as? [Any]).count + (row["omittedNodes"] as? Int ?? 0) == 9, label)
+                }
+            }
+            #expect(own["name"] as? String == body["caller"] as? String, label)
+            if shape != "list" { #expect(((body["busy"] as? [[String: Any]])?.first?["pid"] as? Int) == 1, label) }
+            // Only a name that is still too long beside the last session and process is cut, and "…" marks the cut.
+            let last = rows.count == 1 && shown("busy") <= 1
+            for row in body["busy"] as? [[String: Any]] ?? [] {
+                let text = try #require(row["name"] as? String)
+                #expect(text == path || (last && text.hasSuffix("…") && path.hasPrefix(text.dropLast())), label)
+            }
+            for (key, whole) in [("name", "\(caller) \(title)"), ("client", "\(caller) \(title)"), ("agentName", path)] {
+                let text = try #require(own[key] as? String)
+                #expect(text == whole || (last && text.hasSuffix("…") && whole.hasPrefix(text.dropLast())), label)
+            }
+        }
+    }
+}
+
+@Test(arguments: [true, false]) func theSessionListIsWholeAtTheLimitAndLosesOneItemOneByteAbove(calls: Bool) throws {
+    let h = MCPHarness()
+    defer { h.close() }
+    var report = sessionReport(5, caller: 0, title: { "\($0) 한국어 세션 제목" })
+    if calls { report.recentCalls = (0..<2).map { .init(date: report.observedAt.addingTimeInterval(-Double($0)), agent: "한국어", tool: "wait_for") } }
+    var found: Set<Int> = []
+    // One more byte in a name adds two to the line, one more digit in the id adds one.
+    for width in 0..<2000 where found.count < 2 {
+        report.sessions[0].client = String(repeating: "c", count: width)
+        for id in [1, 10, 100] {
+            let whole = MCPServer.encodeLine(["jsonrpc": "2.0", "id": id, "result": try h.server.leanResult("Result details follow.", report)])
+            guard whole.count == 4096 || whole.count == 4097, found.insert(whole.count).inserted else { continue }
+            let (line, body) = try sessionAnswer(h.server, report, id: id)
+            if whole.count == 4096 {
+                #expect(line == whole)
+                #expect(body["truncated"] as? Bool == false)
+            } else {
+                #expect(line.count <= 4096 && body["truncated"] as? Bool == true)
+                #expect(body["recentCallsOmitted"] as? Int == (calls ? 1 : nil))
+                #expect(body["sessionsOmitted"] as? Int == (calls ? nil : 1))
+            }
+        }
+    }
+    #expect(found == [4096, 4097])
+}
+
+@Test func theCallerAndTheSessionsThatWorkOrWaitKeepTheirPlace() throws {
+    let h = MCPHarness()
+    defer { h.close() }
+    var report = sessionReport(24, caller: 23, title: { "session-\($0)" })
+    report.sessions[22].lastSeen = report.observedAt
+    report.waiting = ["session-9"]
+    func names(_ report: AgentSessions) throws -> [String] {
+        try #require(sessionAnswer(h.server, report).body["sessions"] as? [[String: Any]]).compactMap { $0["name"] as? String }
+    }
+    #expect(try names(report).starts(with: ["session-23", "session-9", "session-22", "session-21"]))
+    report.busy = [(1, nil), (2, 1004), (3, 1002), (4, 1004)].map { pid, agent in
+        .init(pid: pid, startToken: "1", name: "worker", cpuPercent: 100 - Double(pid), memoryBytes: 1, agentPid: agent,
+              unattributed: agent == nil ? "no_agent_ancestor" : nil)
+    }
+    #expect(try names(report).starts(with: ["session-23", "session-4", "session-2", "session-9", "session-22"]))
+    // A list that fits keeps the order of connection.
+    report.sessions = Array(report.sessions.suffix(3))
+    #expect(try names(report) == ["session-21", "session-22", "session-23"])
+}
+
+@Test func aCallWithSixtyLiveSessionsReturnsTheCallerAndTheSessionThatWaits() async throws {
+    let dir = TestTemp.dir()
+    let store = ActivityStore(directory: dir)
+    let token = try #require(Proc.usage(getpid())).start
+    for i in 0..<60 {
+        store.updatePresence(.init(name: "\(i) 한국어로 쓴 긴 세션 제목", pid: getpid(), client: "client", connectedAt: Date(),
+                                   lastSeen: Date().addingTimeInterval(i < 3 ? -50 : 60), startToken: String(token)))
+    }
+    // Session 0 can still wait, and so can session 1, where a subagent made the later call. The wait of session 2 is over.
+    for (i, tool, age) in [(2, "wait_for", 70.0), (0, "wait_for", 40), (1, "wait_for", 40), (1, "get_system_stats", 30)] {
+        store.record(.init(date: Date().addingTimeInterval(-age), agent: "\(i) 한국어로 쓴 긴 세션 제목", tool: tool))
+    }
+    let harness = MCPHarness(home: dir)
+    defer { harness.close() }
+    await harness.initialize()
+    for (id, attribute) in [(10, false), (11, true)] {
+        harness.call(id, "get_agent_sessions", ["attribute": attribute])
+        let result = try #require(await harness.response(id)?["result"] as? [String: Any])
+        let body = try #require(result["structuredContent"] as? [String: Any], "\(result)")
+        let rows = try #require(body["sessions"] as? [[String: Any]])
+        #expect(rows.first?["name"] as? String == body["caller"] as? String && body["caller"] != nil)
+        #expect(Set(rows.dropFirst().prefix(2).compactMap { ($0["name"] as? String)?.prefix(2) }) == ["0 ", "1 "])
+        #expect(!rows.contains { ($0["name"] as? String)?.hasPrefix("2 ") == true } && body["waiting"] == nil)
+        #expect(rows.count + (body["sessionsOmitted"] as? Int ?? 0) == 61)
+        #expect((await harness.line(id)?.utf8.count ?? .max) <= MCPServer.maxResponseBytes)
+    }
 }
 
 @Test func worstCaseToolPayloadsRetainTheirFactsAndRankOrder() async throws {

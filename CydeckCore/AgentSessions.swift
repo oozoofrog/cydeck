@@ -40,6 +40,11 @@ public struct AgentSessions: Encodable {
     public var sessionsOmitted: Int?
     public var omittedRows: Int?
     public var diskUnavailable: String?
+    /// Names of the sessions with a `wait_for` call that can still run. It only ranks sessions, so it is not a coding key.
+    var waiting: Set<String> = []
+    private enum CodingKeys: CodingKey {
+        case observedAt, caller, sessions, recentCalls, busy, truncated, recentCallsOmitted, busyOmitted, sessionsOmitted, omittedRows, diskUnavailable
+    }
     private var originMode: Bool { busy?.contains { $0.chain != nil } == true || omittedRows != nil }
 
     public static func collect(store: ActivityStore, caller: String? = nil, calls: Int = 5,
@@ -52,10 +57,14 @@ public struct AgentSessions: Encodable {
             Session(name: p.name, serverStartToken: origin && p.startToken.flatMap(UInt64.init).map { Proc.isAlive(.init(pid: p.pid, start: $0)) } == true ? p.startToken : nil, serverPid: p.pid, client: p.client, connectedAt: p.connectedAt,
                     lastSeen: p.lastSeen, agentPid: p.agentPid, agentStartToken: p.agentStartToken, agentName: p.agentName)
         }
-        let recent = store.recentCalls(limit: ActivityStore.logCapacity).reversed()
+        let log = store.recentCalls(limit: ActivityStore.logCapacity)
+        let recent = log.reversed()
             .sorted { $0.date > $1.date }.prefix(calls)
             .map { ActivityStore.Call(date: $0.date, agent: $0.agent, tool: $0.tool) }
         var report = AgentSessions(observedAt: Date(), caller: caller, sessions: sessions, recentCalls: recent)
+        // The log has the start of a wait, cut to a whole second, and not its end. A wait lasts at most 55 seconds.
+        // Later calls prove nothing: subagents share a server, which answers them while the wait runs.
+        report.waiting = Set(log.filter { $0.tool == "wait_for" && report.observedAt.timeIntervalSince($0.date) < 56 }.map(\.agent))
         if let snapshot {
             let origins = OriginSnapshot(processes: snapshot.topProcesses ?? [], entries: Proc.currentUserTable() ?? [], sessions: presences)
             report.busy = origins.ranking(sort, limit: limit, filter: filter, details: origin)
@@ -82,7 +91,46 @@ public struct AgentSessions: Encodable {
         return (nil, "walk_limit")
     }
 
+    /// The order in which sessions keep their place in a list that is too long: the caller, the owners of the
+    /// busy processes, the sessions that wait, then the latest Cydeck call.
+    private var sessionsByPriority: [Session] {
+        var owners: [Int32: Int] = [:]
+        for (rank, row) in (busy ?? []).enumerated() { if let agent = row.agentPid, owners[agent] == nil { owners[agent] = rank } }
+        func rank(_ s: Session) -> Int {
+            s.name == caller ? -1 : s.agentPid.flatMap { owners[$0] } ?? (waiting.contains(s.name) ? .max - 1 : .max)
+        }
+        return sessions.enumerated().sorted { a, b in
+            let (x, y) = (rank(a.element), rank(b.element))
+            if x != y { return x < y }
+            if a.element.lastSeen != b.element.lastSeen { return a.element.lastSeen > b.element.lastSeen }
+            return a.offset < b.offset
+        }.map(\.element)
+    }
+
+    private mutating func shorten(to width: Int) {
+        func short(_ text: String) -> String { text.count > width ? text.prefix(width) + "…" : text }
+        caller = caller.map(short)
+        for i in sessions.indices {
+            sessions[i].name = short(sessions[i].name)
+            sessions[i].client = sessions[i].client.map(short)
+            sessions[i].agentName = sessions[i].agentName.map(short)
+        }
+        for i in (busy ?? []).indices {
+            busy![i].name = short(busy![i].name)
+            busy![i].agentName = busy![i].agentName.map(short)
+            for j in (busy![i].chain ?? []).indices { busy![i].chain![j].name = short(busy![i].chain![j].name) }
+        }
+    }
+
+    private mutating func removeLastBusyRow() {
+        if originMode { omittedRows = (omittedRows ?? 0) + 1 }
+        busy?.removeLast()
+        busyOmitted = (busyOmitted ?? 0) + 1
+    }
+
     package mutating func fit(measure: (AgentSessions) throws -> Bool) rethrows {
+        let ranked = sessionsByPriority
+        var width = 64
         while try !measure(self) {
             truncated = true
             if !recentCalls.isEmpty {
@@ -92,14 +140,18 @@ public struct AgentSessions: Encodable {
                 let omitted = busy?[i].omittedNodes ?? 0
                 busy?[i].chain?.removeLast()
                 busy?[i].omittedNodes = omitted + 1
-            } else if busy?.count == 1, let index = sessions.lastIndex(where: { $0.name != caller }) {
+            } else if let rows = busy?.count, rows > 1 {
+                removeLastBusyRow()
+            } else if sessions.count > 1 {
                 // Keep the top process and the calling session together under the wire limit.
-                sessions.remove(at: index)
+                sessions = Array(ranked.prefix(sessions.count - 1))
                 sessionsOmitted = (sessionsOmitted ?? 0) + 1
+            } else if width > 0 {
+                // One process and one session are left: only their names can still be too long.
+                shorten(to: width)
+                width /= 2
             } else if busy?.isEmpty == false {
-                if originMode { omittedRows = (omittedRows ?? 0) + 1 }
-                busy?.removeLast()
-                busyOmitted = (busyOmitted ?? 0) + 1
+                removeLastBusyRow()
             } else if !sessions.isEmpty {
                 sessions.removeLast()
                 sessionsOmitted = (sessionsOmitted ?? 0) + 1

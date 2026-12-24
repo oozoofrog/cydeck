@@ -129,6 +129,7 @@ private func checkInitialSession(_ h: Harness) async throws {
         ["jsonrpc": "2.0", "id": String(repeating: "y", count: 300), "method": "ping"],
         ["jsonrpc": "2.0", "id": 11, "method": "ping", "result": Object()],
         tool(12, "get_simulator_usage"), tool(13, "get_developer_storage"), tool(14, "get_orphan_processes"), tool(15, "get_external_devices"),
+        tool(16, "get_alerts"),
     ]))
 
     try await checkedSession(h, requests) { r in
@@ -139,7 +140,7 @@ private func checkInitialSession(_ h: Harness) async throws {
         try require(names == [
             "get_system_stats", "get_top_processes", "get_stats_history", "diagnose_system", "find_processes",
             "track_processes", "wait_for", "get_environment", "get_process_tree", "get_simulator_usage",
-            "get_developer_storage", "get_agent_sessions", "get_orphan_processes", "get_external_devices",
+            "get_developer_storage", "get_agent_sessions", "get_orphan_processes", "get_external_devices", "get_alerts",
         ], "Unexpected tool list: \(names)")
         let stats = try r.content(3)
         let cpu = try stats.object("cpu")
@@ -156,6 +157,9 @@ private func checkInitialSession(_ h: Harness) async throws {
         try require(r.errorCode(9) == -32600 && r.replies[10] == nil, "Unsupported protocol version and batch")
 
         try require(r.result(15)["isError"] as? Bool == false && r.wireSize(15) <= 4096, "External devices response")
+        let alerts = try r.content(16)
+        try require(r.result(16)["isError"] as? Bool == false && alerts["state"] as? String == "unavailable" && alerts["reason"] as? String == "off"
+                    && !FileManager.default.fileExists(atPath: h.home.appendingPathComponent("alerts.json").path), "Resource reviews without the app")
         let sim = try r.content(12), storage = try r.content(13), orphans = try r.content(14)
         let privateKeys: Set<String> = ["udid", "name", "runtime", "owner"]
         let devices = try sim.objects("devices")

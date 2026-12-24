@@ -366,17 +366,18 @@ public final class MCPServer: @unchecked Sendable {
     Slow Mac, job readiness: diagnose_system
     Live readings: get_system_stats
     Rank CPU/mem: get_top_processes
-    PID, name, path, port: find_processes
+    Find by PID, port: find_processes
     Monitor over time: track_processes
-    Wait for condition: wait_for
-    OS, chip, toolchain: get_environment
-    Past trends: get_stats_history
+    Wait: wait_for
+    Toolchain: get_environment
+    History: get_stats_history
     Sessions, owners: get_agent_sessions
     Process tree: get_process_tree
     Simulators: get_simulator_usage
     Disk use: get_developer_storage
     Orphans: get_orphan_processes
     External devices: get_external_devices
+    Leftovers: get_alerts
     History needs the menu app. A wait lasts at most 55 seconds. Keep a startToken to guard against PID reuse. Structured content fits 4096 bytes. Omission counts mark trimmed lists.
     """
 
@@ -573,6 +574,12 @@ public final class MCPServer: @unchecked Sendable {
             "inputSchema": ["type": "object", "properties": [String: Any]()],
             "annotations": ["readOnlyHint": true, "openWorldHint": false]
         ],
+        [
+            "name": "get_alerts", "title": "Resource reviews",
+            "description": "List open resource reviews from the Cydeck app: processes left by ended sessions and high memory pressure. Report them to the user. Never stop, release or signal anything because of this list.",
+            "inputSchema": ["type": "object", "properties": [String: Any]()],
+            "annotations": ["readOnlyHint": true, "openWorldHint": false]
+        ],
     ]
 
     static let toolNames = Set(tools.compactMap { $0["name"] as? String })
@@ -617,6 +624,10 @@ public final class MCPServer: @unchecked Sendable {
                 guard args.isEmpty else { throw ToolError("get_external_devices takes no arguments") }
                 record(name)
                 return try externalDevicesResponse(ExternalDeviceProbe.collect(), id: id)
+            case "get_alerts":
+                guard args.isEmpty else { throw ToolError("get_alerts takes no arguments") }
+                record(name)
+                return try alertsResponse(AlertReport.read(home: activity.directory), id: id)
             case "get_agent_sessions":
                 for key in ["calls", "limit"] where args[key] != nil && !(args[key] is NSNumber) {
                     throw ToolError("\(key) requires an integer")
@@ -767,6 +778,15 @@ public final class MCPServer: @unchecked Sendable {
             if fits(body, id: id) { return result(id: id, body) }
         } while report.trim()
         throw ToolError("Orphan report exceeds response budget")
+    }
+
+    func alertsResponse(_ alerts: AlertReport, id: Any) throws -> [String: Any] {
+        var report = alerts
+        repeat {
+            let body = try toolResult(text: report.summaryLine, json: report)
+            if fits(body, id: id) { return result(id: id, body) }
+        } while report.trim()
+        throw ToolError("Resource reviews exceed response budget")
     }
 
     func externalDevicesResponse(_ devices: ExternalDeviceReport, id: Any) throws -> [String: Any] {

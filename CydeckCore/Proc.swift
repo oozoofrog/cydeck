@@ -37,6 +37,8 @@ public enum Proc {
         public var footprint: UInt64
         /// `ri_lifetime_max_phys_footprint` (rusage_info v4+).
         public var lifetimeMaxFootprint: UInt64
+        /// User + system CPU time in nanoseconds of the children that ended and that this process reaped.
+        public var reapedNs: UInt64 = 0
         public var key: Key { .init(pid: 0, start: start) }
         /// Process start as uptime nanoseconds.
         public var startNs: UInt64 { Proc.ns(start) }
@@ -54,7 +56,8 @@ public enum Proc {
         return Usage(start: info.ri_proc_start_abstime,
                      cpuNs: ns(info.ri_user_time &+ info.ri_system_time),
                      footprint: info.ri_phys_footprint,
-                     lifetimeMaxFootprint: info.ri_lifetime_max_phys_footprint)
+                     lifetimeMaxFootprint: info.ri_lifetime_max_phys_footprint,
+                     reapedNs: ns(info.ri_child_user_time &+ info.ri_child_system_time))
     }
 
     public static func path(_ pid: Int32) -> String? {

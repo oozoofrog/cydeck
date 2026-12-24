@@ -211,6 +211,7 @@ Restart your client if needed and ask which process is using the most CPU. See t
 | `get_developer_storage` | none | Disk headroom → capacity and free space of the boot data volume and Finder-visible volumes, recent disk drain rate and cached developer folder sizes on qualified volumes |
 | `get_agent_sessions` | `origin`, `sort` (`cpu`, `memory`, `disk`), `calls`, `attribute`, `limit` | Live sessions → recent calls and CPU leaders by nearest agent process; `origin: true` adds CPU, memory or disk rankings and launch chains |
 | `get_orphan_processes` | none | Leftovers → live processes an ended agent session left behind, such as a dev server started by a tool call. Never signals; terminate from the app UI after explicit confirmation |
+| `get_alerts` | none | Open resource reviews of the menu bar app → processes left by ended sessions and high memory pressure, or `unavailable` with the reason. Needs **Resource Alerts** in the status item menu. Never signals |
 | `get_stats_history` | `minutes`, `maxPoints` | Recent trend → last hour, recording state and recovery hints (recorded by the menu bar app) |
 | `get_external_devices` | none | Connected hardware → 6 canonical implant slots (`dock`, `optics`, `audio`, `storage`, `link`, `uplink`) via zero-TCC IOKit, CoreGraphics, CoreAudio, and FileManager APIs |
 

@@ -11,7 +11,9 @@ public struct Preflight: Encodable {
     public static func measure() -> Preflight {
         let start = Proc.nowNs()
         let now = Date()
-        let snapshot = SystemSampler().sample()
+        // A fresh sampler still reads disk capacity and battery. Signals use neither disk rates,
+        // hardware sensors, external ports nor per-core counters. CPU usage comes from history.
+        let snapshot = SystemSampler(slowMetricsInterval: .greatestFiniteMagnitude).sample()
         let cpu = HistoryStore().recentCPU(now: now)
         return assess(snapshot, cpu: cpu, at: now, start: start)
     }

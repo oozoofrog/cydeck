@@ -82,21 +82,25 @@ struct SimulatorReader {
             known[id] = device
             // Xcode shuts its preview devices down by itself.
             guard !device.isPreview else { return nil }
-            var reading: [Proc.Key: CPUReading] = [:], memory: UInt64 = 0, inUse = false
+            var reading: [Proc.Key: CPUReading] = [:], memory: UInt64 = 0, traced = false, tested = false
             var pending = [root]
             while let e = pending.popLast() {
                 pending += children[e.pid] ?? []
                 guard let use = probe.usage(e.pid) else { continue }
                 reading[Proc.Key(pid: e.pid, start: use.start)] = CPUReading(ppid: e.ppid, use)
                 memory += use.footprint
-                inUse = inUse || e.traced || probe.path(e.pid)?.contains("-Runner.app/") == true
+                traced = traced || e.traced
+                tested = tested || probe.path(e.pid)?.contains("-Runner.app/") == true
             }
             next[id] = reading
             let users = naming.filter { _, arguments in device.udid.map { udid in arguments.contains { $0.contains(udid) } } ?? false }
-            inUse = inUse || users.contains { $0.0.comm == "xcodebuild" }
             var check = AlertCheck.missing
-            if inUse {
-                check = .busy
+            if traced {
+                check = .debugger
+            } else if tested {
+                check = .testRunner
+            } else if users.contains(where: { $0.0.comm == "xcodebuild" }) {
+                check = .xcodebuild
             } else if let step, let old = readings[id] {
                 check = Double(CPUReading.living(from: old, at: last, to: reading)) / Double(step) < Alerts.simulatorQuietShare ? .quiet : .busy
             }

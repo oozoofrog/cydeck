@@ -64,6 +64,18 @@ private final class Mac {
         AlertReport.read(home: home, boot: boot, awake: awake) { pid in writerAlive && pid == self.writer.pid ? self.writer.startToken : nil }
     }
 
+    /// Minutes with a memory reading every 2 s and one check at the end of each.
+    func pressure(_ level: String, minutes: Int, _ monitor: AlertMonitor) -> [AlertEvent] {
+        (0..<minutes).flatMap { _ in
+            for _ in 0..<30 {
+                now += 2
+                awake += 2_000_000_000
+                monitor.addMemory(level: level, swapBytes: 5 << 30)
+            }
+            return monitor.check()
+        }
+    }
+
     /// A booted device: the root and two processes, 1.9 GB.
     func simulator(set: String = "/x/CoreSimulator/Devices/") {
         add(300, "launchd_sim", megabytes: 20)
@@ -226,10 +238,13 @@ private func run(_ mac: Mac, _ monitor: AlertMonitor, minutes: Int, _ percent: (
     let item = try #require(mac.read().items.first)
     #expect(item.name == "iPhone 18 Pro" && item.udid == udid && item.count == 3 && item.memoryBytes == 1_900_000_000)
     #expect(item.relation == SimulatorRelation(process: "simctl", program: "claude") && item.appOpen == false && item.listedOnly == nil)
-    #expect(mac.now.timeIntervalSince(item.since) == 7200)
+    #expect(item.awakeSeconds == 7200)
     #expect(!monitor.asksForHolds)
     #expect(run(mac, monitor, minutes: 5).isEmpty && monitor.asksForHolds, "asked again every five minutes")
     #expect(monitor.add(.held([])).isEmpty)
+    // Eight hours of sleep are not eight hours of low use.
+    mac.now += 8 * 3600
+    #expect(run(mac, monitor, minutes: 1).isEmpty && mac.read().alerts.first?.awakeSeconds == 7200 + 6 * 60 && mac.read().alerts.first?.since == nil)
 
     // Somebody uses it for five minutes: over. After two more quiet hours it is a new review.
     let used = run(mac, monitor, minutes: 5) { _ in [301: 60] }
@@ -249,7 +264,9 @@ private func run(_ mac: Mac, _ monitor: AlertMonitor, minutes: Int, _ percent: (
     _ = monitor.check()
     _ = run(mac, monitor, minutes: 125)
     #expect(monitor.add(.held([udid])).isEmpty && mac.read().matched == 0)
+    #expect(monitor.state?.items.first?.busyReasons.isEmpty == true)
     #expect(run(mac, monitor, minutes: 4).isEmpty && !monitor.asksForHolds)
+    #expect(monitor.state?.items.first?.busyReasons == ["held": 4])
     _ = run(mac, monitor, minutes: 1)
     #expect(monitor.asksForHolds)
     #expect(notified(monitor.add(.failed)).isEmpty)
@@ -260,11 +277,11 @@ private func run(_ mac: Mac, _ monitor: AlertMonitor, minutes: Int, _ percent: (
 }
 
 @Test func simulatorInATestADebuggerOrPreviewsIsSilent() throws {
-    let cases: [(String, (Mac) -> Void)] = [
+    let cases: [(String?, (Mac) -> Void)] = [
         ("debugger", { $0.traced = [302] }),
         ("test runner", { $0.paths[302] = "/x/AppUITests-Runner.app/AppUITests-Runner" }),
         ("xcodebuild", { $0.add(320, "xcodebuild"); $0.arguments[320] = ["test", "-destination", "id=" + udid] }),
-        ("previews", { $0.arguments[300] = ["/x/Xcode/UserData/Previews/Simulator Devices/" + udid + "/data/var/run/launchd_bootstrap.plist"] }),
+        (nil, { $0.arguments[300] = ["/x/Xcode/UserData/Previews/Simulator Devices/" + udid + "/data/var/run/launchd_bootstrap.plist"] }),
     ]
     for (name, change) in cases {
         let mac = Mac()
@@ -273,7 +290,8 @@ private func run(_ mac: Mac, _ monitor: AlertMonitor, minutes: Int, _ percent: (
         let monitor = mac.monitor()
         _ = monitor.check()
         _ = run(mac, monitor, minutes: 130)
-        #expect(!monitor.asksForHolds && mac.read().matched == 0, "\(name)")
+        #expect(!monitor.asksForHolds && mac.read().matched == 0, "\(name ?? "previews")")
+        #expect(monitor.state?.items.first?.busyReasons == name.map { [$0: 60] })
     }
 }
 
@@ -410,6 +428,44 @@ private let idleDevice: [Double] = [
     mac.readable = false
     #expect(run(mac, monitor, minutes: 2).isEmpty)
     #expect(mac.read().items.first?.history.hasSuffix("--") == true)
+    #expect(monitor.current("left.40.1") != nil, "it is not known to be over")
+}
+
+@Test func checkThatCannotReadEverythingIsNeverAnEmptyList() throws {
+    func hook(_ mac: Mac) -> String { mac.read().hookOutput(for: .claudeCode) ?? "" }
+    // No process table.
+    let blind = Mac()
+    blind.readable = false
+    let first = blind.monitor()
+    _ = first.check()
+    #expect(blind.read().state == "incomplete" && blind.read().reason == .checkFailed && !first.isComplete)
+    #expect(blind.read().text().contains("does not mean that nothing is left over") && hook(blind).contains("not known now (check_failed)"))
+    blind.readable = true
+    _ = run(blind, first, minutes: 1)
+    #expect(blind.read().state == "ok" && first.isComplete && hook(blind).isEmpty)
+
+    // A lineage store of a later version: devices are still judged, left processes are not known.
+    let later = Mac()
+    later.simulator()
+    let directory = LineageStore(home: later.home).directory
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    try Data("{}".utf8).write(to: directory.appendingPathComponent("v9.jsonl"))
+    let second = later.monitor()
+    _ = second.check()
+    _ = run(later, second, minutes: 125)
+    #expect(notified(second.add(.held([]))).count == 1)
+    let report = later.read()
+    #expect(report.state == "incomplete" && report.matched == 1 && report.reviewCount == 1)
+    #expect(report.text().contains("there may be more") && report.text().contains("simulator_low_cpu") && hook(later).contains("there may be more"))
+
+    // The result cannot be written: the file gets old.
+    let full = Mac()
+    let third = full.monitor()
+    _ = third.check()
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: full.home.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: full.home.path) }
+    _ = run(full, third, minutes: 4)
+    #expect(!third.isComplete && full.read().reason == .oldData && hook(full).contains("not known now (old_data)"))
 }
 
 @Test func markIsWrittenBeforeTheNotificationAndNoFileMeansNoNotification() throws {
@@ -470,7 +526,7 @@ private let idleDevice: [Double] = [
     _ = monitor.turnOff()
     mac.awake += 3_600_000_000_000
     #expect(mac.read().reason == .off)
-    for reason in [AlertReport.Reason.appNotRunning, .off, .oldData, .unreadable] {
+    for reason in [AlertReport.Reason.appNotRunning, .off, .oldData, .unreadable, .checkFailed] {
         #expect(AlertReport(unavailable: reason).summaryLine.contains("does not mean that nothing is left over"))
     }
 }
@@ -482,7 +538,7 @@ private struct Pressure {
     var at: UInt64 = 6_000_000_000_000
 
     mutating func add(_ level: String, seconds: Int, every step: Int = 2) {
-        for _ in 0..<(seconds / step) { window.add(level: level, swapBytes: 5 << 30, at: at); at += UInt64(step) * 1_000_000_000 }
+        for _ in 0..<(seconds / step) { window.add(level: level, swapBytes: 5 << 30, at: at, wall: Date(timeIntervalSince1970: Double(at) / 1e9)); at += UInt64(step) * 1_000_000_000 }
     }
     var share: Double? { window.share(at: at) }
 }
@@ -539,7 +595,63 @@ private struct Pressure {
     #expect(notified(minutes(30) { _ in "warning" }) == ["memory"])
 }
 
+@Test func openMemoryReviewEndsWithTheReadingsThatOpenedIt() throws {
+    func opened(_ mac: Mac) throws -> AlertMonitor {
+        let monitor = mac.monitor()
+        _ = monitor.check()
+        #expect(notified(mac.pressure("warning", minutes: 12, monitor)) == ["memory"])
+        #expect(mac.read().alerts.first?.since == nil && (600...720).contains(mac.read().alerts.first?.awakeSeconds ?? 0))
+        return monitor
+    }
+    // A new start of the app has no readings, so it cannot say that the pressure is still high.
+    let restarted = Mac()
+    _ = try opened(restarted)
+    let next = restarted.monitor()
+    #expect(next.check().count == 1 && restarted.read().matched == 0)
+    let again = restarted.pressure("critical", minutes: 12, next)
+    #expect(again.count == 1 && notified(again).isEmpty && restarted.read().matched == 1, "at most one notification per hour, also after a new start")
+
+    // Sleep ends it, and the readings before the sleep do not count after it.
+    let slept = Mac()
+    let monitor = try opened(slept)
+    slept.now += 8 * 3600
+    #expect(slept.pressure("warning", minutes: 9, monitor).count == 1 && slept.read().matched == 0)
+    _ = slept.pressure("warning", minutes: 3, monitor)
+    #expect((600...720).contains(slept.read().alerts.first?.awakeSeconds ?? 0))
+    #expect(slept.read().summaryLine.contains("Memory pressure high for 1"))
+
+    // A changed clock too, and a level that nobody can read for ten minutes. One stall does not.
+    let changed = Mac()
+    let other = try opened(changed)
+    changed.now -= 3600
+    #expect(changed.pressure("warning", minutes: 1, other).count == 1)
+    let unread = Mac()
+    let last = try opened(unread)
+    unread.now += 20
+    unread.awake += 20_000_000_000
+    #expect(unread.pressure("warning", minutes: 1, last).isEmpty && unread.read().matched == 1)
+    #expect(unread.pressure("unknown", minutes: 12, last).count == 1 && unread.read().matched == 0)
+}
+
 // MARK: - Agents
+
+@Test func alertToolTakesNoArgumentsAndSaysWhenItCannotAnswer() async throws {
+    let mac = Mac()
+    let h = MCPHarness(home: mac.home)
+    await h.initialize()
+    h.call(1, "get_alerts", ["limit": 3])
+    let refused = try #require(await h.response(1)?["result"] as? Object)
+    #expect(refused["isError"] as? Bool == true && refused["structuredContent"] == nil)
+    h.call(2, "get_alerts", [:])
+    let off = try #require(await h.response(2)?["result"] as? Object), content = off["structuredContent"] as? Object
+    #expect(off["isError"] as? Bool == false && content?["state"] as? String == "unavailable" && content?["reason"] as? String == "off")
+    try Data("{".utf8).write(to: Alerts.fileURL(home: mac.home))
+    h.call(3, "get_alerts", [:])
+    let damaged = (await h.response(3)?["result"] as? Object)?["structuredContent"] as? Object
+    #expect(damaged?["reason"] as? String == "unreadable" && (damaged?["alerts"] as? [Any])?.isEmpty == true)
+    h.close()
+    #expect(await h.ended(within: 5))
+}
 
 @Test func alertToolFitsTheResponseBudgetAndCountsTheRest() throws {
     let now = Date()
@@ -554,7 +666,8 @@ private struct Pressure {
         item.history = String(repeating: "q", count: 120)
         state.items.append(item)
     }
-    var pressure = AlertItem(id: "memory", kind: .memoryPressure, since: now - 1200)
+    var pressure = AlertItem(id: "memory", kind: .memoryPressure, since: now)
+    pressure.awakeSeconds = 1200
     pressure.openedAt = Date()
     pressure.highShare = 0.83
     pressure.level = "warning"
@@ -576,7 +689,7 @@ private struct Pressure {
     var state = AlertState(boot: "b", writer: .init(pid: 1, startToken: "1"), checkedAt: Date(), checkedAwake: 0)
     for agent in AlertReport.HookAgent.allCases {
         #expect(AlertReport(state).hookOutput(for: agent) == nil)
-        #expect(AlertReport(unavailable: .oldData).hookOutput(for: agent) == nil)
+        for reason in [AlertReport.Reason.off, .appNotRunning] { #expect(AlertReport(unavailable: reason).hookOutput(for: agent) == nil) }
     }
     var item = AlertItem(id: "left.1.1", kind: .leftProcesses, since: Date())
     item.openedAt = Date()

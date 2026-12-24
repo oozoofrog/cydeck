@@ -47,6 +47,11 @@ public enum Alerts {
     static let reuse = (busy: 3, of: 5)
     static let memoryNotificationNs: UInt64 = 3_600_000_000_000
 
+    /// Sleep or a changed clock: wall time and awake time drifted apart by 5 s or more between two readings.
+    static func jumped(from old: (awake: UInt64, wall: Date), to awake: UInt64, _ wall: Date) -> Bool {
+        abs(wall.timeIntervalSince(old.wall) - (Double(awake) - Double(old.awake)) / 1e9) >= 5
+    }
+
     public static func fileURL(home: URL) -> URL { home.appendingPathComponent("alerts.json") }
 
     /// Identity of the current boot. Pids and Start Tokens of another boot mean nothing.
@@ -63,9 +68,30 @@ public enum Alerts {
 public enum AlertCheck: Character, Sendable {
     /// Below `Alerts.quietShare` of one core since the check before.
     case quiet = "q"
+    /// Quiet, and GestureHub said that somebody holds the device.
+    case held = "h"
+    /// Busy because of its CPU use.
     case busy = "b"
+    /// Busy whatever the CPU use is, because a device with one of these is in use.
+    case debugger = "d", testRunner = "t", xcodebuild = "x"
     /// No complete reading: a gap, sleep, a new writer, or a process whose CPU time is not known.
     case missing = "-"
+
+    var isQuiet: Bool { self == .quiet || self == .held }
+    var isBusy: Bool { !isQuiet && self != .missing }
+    /// The name in the trial log.
+    var reason: String? {
+        switch self {
+        case .busy: "cpu"
+        case .debugger: "debugger"
+        case .testRunner: "test runner"
+        case .xcodebuild: "xcodebuild"
+        case .held: "held"
+        case .quiet, .missing: nil
+        }
+    }
+
+    static func list(_ history: some Sequence<Character>) -> [AlertCheck] { history.map { AlertCheck(rawValue: $0) ?? .missing } }
 }
 
 /// A share of quiet checks plus a quiet end. One burst costs one check, and a missing check is not quiet.
@@ -77,15 +103,14 @@ struct QuietRule {
     static let simulator = QuietRule(window: 120, quiet: 114, run: 15)
 
     func holds(_ history: String) -> Bool {
-        let last = history.suffix(window)
-        return last.count == window && last.count { $0 == AlertCheck.quiet.rawValue } >= quiet
-            && last.suffix(run).allSatisfy { $0 == AlertCheck.quiet.rawValue }
+        let last = AlertCheck.list(history.suffix(window))
+        return last.count == window && last.count(where: \.isQuiet) >= quiet && last.suffix(run).allSatisfy(\.isQuiet)
     }
 
     /// Too much CPU use, not missing checks, keeps the rule from holding.
     func isBusy(_ history: String) -> Bool {
-        let last = history.suffix(window)
-        return last.count == window && last.count { $0 == AlertCheck.busy.rawValue } > window - quiet
+        let last = AlertCheck.list(history.suffix(window))
+        return last.count == window && last.count(where: \.isBusy) > window - quiet
     }
 }
 
@@ -126,7 +151,7 @@ struct CPUReading: Equatable {
 }
 
 /// Share of high memory pressure over the last ten minutes, by time and not by the number of readings. A reading holds
-/// until the next one, at most `hold`. A bin with a gap makes the window incomplete.
+/// until the next one, at most `hold`. A bin with a gap makes the window incomplete. Sleep and a clock jump start a new window.
 public struct PressureWindow: Sendable {
     static let binNs: UInt64 = 30_000_000_000
     static let bins = 20
@@ -138,13 +163,26 @@ public struct PressureWindow: Sendable {
     private struct Bin { var covered: UInt64 = 0; var high: UInt64 = 0 }
     private var table: [UInt64: Bin] = [:]
     private var last: (at: UInt64, high: Bool?)?
+    private var clock: (awake: UInt64, wall: Date)?
+    /// Awake time at which this window started. An item that began before it has lost its readings.
+    private(set) var startedAt: UInt64?
     public private(set) var level = "unknown"
     public private(set) var swapBytes: UInt64?
 
     public init() {}
 
+    /// Compares the two clocks, also without a reading.
+    mutating func note(at now: UInt64, wall: Date) {
+        if clock.map({ Alerts.jumped(from: $0, to: now, wall) }) ?? true { (table, last, startedAt) = ([:], nil, now) }
+        clock = (now, wall)
+    }
+
+    /// False when no reading of the last ten minutes says anything.
+    func hasReadings(at now: UInt64) -> Bool { table.contains { $0.key + UInt64(Self.bins) >= now / Self.binNs && $0.value.covered > 0 } }
+
     /// `level` is `Snapshot.Memory.pressure`. An unknown level covers no time.
-    public mutating func add(level: String, swapBytes: UInt64?, at now: UInt64) {
+    public mutating func add(level: String, swapBytes: UInt64?, at now: UInt64, wall: Date) {
+        note(at: now, wall: wall)
         self.level = level
         self.swapBytes = swapBytes
         let high: Bool? = ["warning", "critical"].contains(level) ? true : level == "normal" ? false : nil
@@ -202,8 +240,12 @@ enum AlertRole: Hashable {
 public struct AlertItem: Codable, Sendable, Equatable, Identifiable {
     public var id: String
     public var kind: Alerts.Kind
-    /// Start of the condition.
+    /// Left processes: the end of the session. Otherwise the time of the first check.
     public var since: Date
+    /// Awake time at which the quiet use of a device or the high memory pressure began, while the item is in the list.
+    public var sinceAwake: UInt64?
+    /// Awake time from then to the last check. The wall clock also counts sleep, so no duration uses it.
+    public var awakeSeconds: Int?
     /// One `AlertCheck` per minute, the latest last.
     public var history = ""
     public var openedAt: Date?
@@ -238,9 +280,11 @@ public struct AlertItem: Codable, Sendable, Equatable, Identifiable {
 
     public init(id: String, kind: Alerts.Kind, since: Date) { self.id = id; self.kind = kind; self.since = since }
 
-    public var quietChecks: Int { history.count { $0 == AlertCheck.quiet.rawValue } }
-    public var validChecks: Int { history.count { $0 != AlertCheck.missing.rawValue } }
-    public var longestQuietRun: Int { history.split { $0 != AlertCheck.quiet.rawValue }.map(\.count).max() ?? 0 }
+    public var quietChecks: Int { AlertCheck.list(history).count(where: \.isQuiet) }
+    public var validChecks: Int { AlertCheck.list(history).count { $0 != .missing } }
+    public var longestQuietRun: Int { AlertCheck.list(history).split { !$0.isQuiet }.map(\.count).max() ?? 0 }
+    /// Number of checks of the last hour per reason: why they were busy, or that somebody held the device.
+    public var busyReasons: [String: Int] { AlertCheck.list(history.suffix(60)).reduce(into: [:]) { if let r = $1.reason { $0[r, default: 0] += 1 } } }
     /// Open and worth a look: not only listed, and not muted. The tooltip and the session hook count these.
     public var needsReview: Bool { openedAt != nil && listedOnly == nil && !muted }
 }
@@ -254,6 +298,8 @@ public struct AlertState: Codable, Sendable, Equatable {
     public var checkedAt: Date
     /// Awake nanoseconds of the last check. The age of the file and gaps use this clock, so sleep is not a gap in the file.
     public var checkedAwake: UInt64
+    /// The last check could not read the process table or the lineage store. The list can lack items.
+    public var incomplete: Bool?
     public var items: [AlertItem] = []
     /// Awake time of the last memory notification. Counts between episodes.
     public var memoryNotifiedAwake: UInt64?
@@ -312,6 +358,7 @@ extension AlertState {
         let before = items
         checkedAt = o.now
         checkedAwake = o.awake
+        incomplete = o.groups == nil || o.simulators == nil ? true : nil
         advanceSimulators(o, missed: missed)
         advanceGroups(o, missed: missed)
         advanceMemory(o)
@@ -321,7 +368,7 @@ extension AlertState {
     /// Applies a new answer of GestureHub. Only this opens the review of a device, so nobody took it since the last check.
     mutating func settle(_ holds: SimulatorHolds, now: Date, awake: UInt64, delivery: Alerts.Delivery = .send) -> [AlertEvent] {
         let before = items
-        for i in items.indices where items[i].kind == .simulatorLowCPU && items[i].isCandidate { items[i].judge(holds, now: now) }
+        for i in items.indices where items[i].kind == .simulatorLowCPU && items[i].isCandidate { items[i].judge(holds, now: now, awake: awake) }
         return report(since: before, now: now, awake: awake, delivery)
     }
 
@@ -329,6 +376,7 @@ extension AlertState {
     var candidates: Set<String> { Set(items.filter { $0.kind == .simulatorLowCPU && $0.isCandidate }.map(\.id)) }
 
     private mutating func report(since before: [AlertItem], now: Date, awake: UInt64, _ delivery: Alerts.Delivery) -> [AlertEvent] {
+        for i in items.indices { items[i].awakeSeconds = items[i].sinceAwake.map { Int((awake - min($0, awake)) / 1_000_000_000) } }
         var events: [AlertEvent] = []
         for old in before where old.openedAt != nil && !items.contains(where: { $0.id == old.id && $0.openedAt != nil }) { events.append(.closed(old)) }
         for item in items where item.openedAt != nil && !before.contains(where: { $0.id == item.id && $0.openedAt != nil }) { events.append(.opened(item)) }
@@ -365,7 +413,7 @@ extension AlertState {
             item.memoryBytes = d.memoryBytes
             item.relation = d.relation
             item.appOpen = d.appOpen
-            item.add((known == nil ? "" : missed) + String(d.check.rawValue))
+            item.add((known == nil ? "" : missed) + String((d.check == .quiet && item.held == true ? .held : d.check).rawValue))
             item.endAfterUse()
             if let known { items[known] = item } else { items.append(item) }
         }
@@ -393,11 +441,15 @@ extension AlertState {
     }
 
     private mutating func advanceMemory(_ o: AlertObservation) {
+        // Without the readings since its start an item says nothing about the present: a new start of the app, sleep, a clock
+        // jump, or no reading for ten minutes.
+        items.removeAll { $0.kind == .memoryPressure && ($0.sinceAwake ?? 0 < o.memory.startedAt ?? .max || !o.memory.hasReadings(at: o.awake)) }
         let index = items.firstIndex { $0.kind == .memoryPressure }
         guard let share = o.memory.share(at: o.awake) else { return }
         if let index, share <= PressureWindow.end { items.remove(at: index); return }
         guard index != nil || share >= PressureWindow.start else { return }
-        var item = index.map { items[$0] } ?? AlertItem(id: "memory", kind: .memoryPressure, since: o.now.addingTimeInterval(-PressureWindow.length))
+        var item = index.map { items[$0] } ?? AlertItem(id: "memory", kind: .memoryPressure, since: o.now)
+        item.sinceAwake = item.sinceAwake ?? max(o.awake - UInt64(PressureWindow.bins) * PressureWindow.binNs, o.memory.startedAt ?? 0)
         item.openedAt = item.openedAt ?? o.now
         item.highShare = share
         item.level = o.memory.level
@@ -410,20 +462,23 @@ extension AlertItem {
     mutating func add(_ checks: String) { history = String((history + checks).suffix(Alerts.historyLength)) }
 
     /// At least three of the last five checks were busy.
-    private var isInUseAgain: Bool { history.suffix(Alerts.reuse.of).count { $0 == AlertCheck.busy.rawValue } >= Alerts.reuse.busy }
+    private var isInUseAgain: Bool { AlertCheck.list(history.suffix(Alerts.reuse.of)).count(where: \.isBusy) >= Alerts.reuse.busy }
     fileprivate var isCandidate: Bool { openedAt != nil ? !isInUseAgain : QuietRule.simulator.holds(history) }
 
     /// A use ends the review of a device, and a later quiet time is a new one.
     fileprivate mutating func endAfterUse() {
-        if openedAt != nil, !isCandidate { (openedAt, listedOnly, notifiedAt, trialAt) = (nil, nil, nil, nil) }
+        guard !isCandidate else { return }
+        // GestureHub is no longer asked about it.
+        held = nil
+        if openedAt != nil { (openedAt, listedOnly, notifiedAt, trialAt, sinceAwake) = (nil, nil, nil, nil, nil) }
     }
 
-    fileprivate mutating func judge(_ holds: SimulatorHolds, now: Date) {
+    fileprivate mutating func judge(_ holds: SimulatorHolds, now: Date, awake: UInt64) {
         held = nil
         switch holds {
         case .held(let devices) where udid.map { devices.contains($0.uppercased()) } == true:
             held = true
-            (openedAt, listedOnly) = (nil, nil)
+            (openedAt, listedOnly, sinceAwake) = (nil, nil, nil)
             return
         case .failed: listedOnly = .leaseUnknown
         case .held: listedOnly = udid == nil ? .leaseUnknown : nil
@@ -431,7 +486,8 @@ extension AlertItem {
         }
         guard openedAt == nil else { return }
         openedAt = now
-        since = now.addingTimeInterval(-Double(QuietRule.simulator.window) * Alerts.interval)
+        let window = UInt64(QuietRule.simulator.window) * UInt64(Alerts.interval) * 1_000_000_000
+        sinceAwake = awake - min(window, awake)
     }
 
     fileprivate mutating func judge(_ role: AlertRole, now: Date) {
@@ -481,6 +537,8 @@ public final class AlertMonitor {
     private let home: URL
     private let probe: Probe
     public private(set) var state: AlertState?
+    /// False after a check whose result could not be written. The state is then older than the check.
+    public private(set) var isWritten = true
     private var memory = PressureWindow()
     private var readings: [String: [Proc.Key: CPUReading]] = [:]
     private var readAt: (awake: UInt64, wall: Date)?
@@ -506,15 +564,22 @@ public final class AlertMonitor {
         return next
     }
 
-    public func addMemory(level: String, swapBytes: UInt64?) { memory.add(level: level, swapBytes: swapBytes, at: probe.awake()) }
+    public func addMemory(level: String, swapBytes: UInt64?) { memory.add(level: level, swapBytes: swapBytes, at: probe.awake(), wall: probe.now()) }
+
+    /// Everything that the last check should have seen is in the list.
+    public var isComplete: Bool { isWritten && state?.incomplete != true }
+
+    private func save(_ next: AlertState) -> Bool {
+        isWritten = (try? AlertFile.replace(next, home: home)) != nil
+        if isWritten { state = next }
+        return isWritten
+    }
 
     /// One check. No event when the file could not be written: the same check then counts as missing.
     public func check(delivery: Alerts.Delivery = .send) -> [AlertEvent] {
         var next = resume()
         let events = next.advance(observe(), delivery: delivery)
-        guard (try? AlertFile.replace(next, home: home)) != nil else { return [] }
-        state = next
-        return events
+        return save(next) ? events : []
     }
 
     /// GestureHub is asked before a device is reported, and every five minutes while a quiet device is there.
@@ -529,30 +594,26 @@ public final class AlertMonitor {
         guard var next = state else { return [] }
         asked = (next.candidates, probe.awake())
         let events = next.settle(holds, now: probe.now(), awake: probe.awake(), delivery: delivery)
-        guard next != state, (try? AlertFile.replace(next, home: home)) != nil else { return [] }
-        state = next
-        return events
+        return next != state && save(next) ? events : []
     }
 
     /// Mutes an item until its group ends or its device shuts down. Returns the item, or nil when it is over.
     public func mute(_ id: String) -> AlertItem? {
         guard var next = state, let i = next.items.firstIndex(where: { $0.id == id && $0.openedAt != nil }) else { return nil }
         next.items[i].muted = true
-        guard (try? AlertFile.replace(next, home: home)) != nil else { return nil }
-        state = next
-        return next.items[i]
+        return save(next) ? next.items[i] : nil
     }
 
     /// Looks an item up again in the live process table. Nil when it is over.
     public func current(_ id: String) -> AlertItem? {
-        guard let item = state?.items.first(where: { $0.id == id && $0.openedAt != nil }) else { return nil }
-        let table = probe.table()
-        switch item.kind {
-        case .memoryPressure: return item
-        case .simulatorLowCPU: return table?.contains { SimulatorReader.id($0, probe.usage) == id } == true ? item : nil
-        case .leftProcesses: break
-        }
-        return leftProcesses(baseline: false, table: table)?.contains { $0.id == id } == true ? item : nil
+        state?.items.first { $0.id == id && $0.openedAt != nil }.flatMap { isOver($0) ? nil : $0 }
+    }
+
+    /// The device or the last process of the item is gone. False when that cannot be read. Also for an item of another copy's file.
+    public func isOver(_ item: AlertItem) -> Bool {
+        guard item.kind != .memoryPressure, let table = probe.table() else { return false }
+        if item.kind == .simulatorLowCPU { return !table.contains { SimulatorReader.id($0, probe.usage) == item.id } }
+        return leftProcesses(baseline: false, table: table).map { !$0.contains { $0.id == item.id } } ?? false
     }
 
     /// Ends the reviews, keeps the marks and mutes of this boot for a later start, and says so in the file.
@@ -560,12 +621,14 @@ public final class AlertMonitor {
         var next = resume()
         let events = next.items.filter { $0.openedAt != nil }.map(AlertEvent.closed)
         next.enabled = false
+        next.incomplete = nil
         next.checkedAt = probe.now()
         next.checkedAwake = probe.awake()
-        for i in next.items.indices { next.items[i].openedAt = nil; next.items[i].listedOnly = nil; next.items[i].history = "" }
+        for i in next.items.indices { next.items[i].openedAt = nil; next.items[i].listedOnly = nil; next.items[i].sinceAwake = nil; next.items[i].history = "" }
         next.items.removeAll { $0.kind == .memoryPressure }
         try? AlertFile.replace(next, home: home)
         state = nil
+        isWritten = true
         readings = [:]
         readAt = nil
         memory = PressureWindow()
@@ -576,6 +639,7 @@ public final class AlertMonitor {
 
     private func observe() -> AlertObservation {
         let now = probe.now(), awake = probe.awake()
+        memory.note(at: awake, wall: now)
         let table = probe.table(), step = step(awake, now)
         let devices = table.map { simulators.read($0, probe, since: readAt?.awake ?? awake, step: step) }
         let groups = leftProcesses(baseline: true, table: table)
@@ -586,8 +650,7 @@ public final class AlertMonitor {
     /// Awake time since the check before. Nil after a gap or sleep: awake and wall time drift apart while the Mac sleeps.
     private func step(_ awake: UInt64, _ now: Date) -> UInt64? {
         readAt.flatMap { last in
-            guard awake > last.awake, awake - last.awake <= Alerts.gapNs,
-                  abs(now.timeIntervalSince(last.wall) - Double(awake - last.awake) / 1e9) < 5 else { return nil }
+            guard awake > last.awake, awake - last.awake <= Alerts.gapNs, !Alerts.jumped(from: last, to: awake, now) else { return nil }
             return awake - last.awake
         }
     }
@@ -681,10 +744,11 @@ public enum AlertFile {
     }
 }
 
-/// What a reader may say. Everything but a fresh file of a live writer in this boot is unavailable, never "no alerts".
+/// What a reader may say. Everything but a fresh file of a live writer in this boot is unavailable, never "no alerts". A check
+/// that could not read everything is `incomplete`: its items are true, but there may be more.
 public struct AlertReport: Encodable, Sendable {
     public enum Reason: String, Encodable, Sendable {
-        case appNotRunning = "app_not_running", off, oldData = "old_data", unreadable
+        case appNotRunning = "app_not_running", off, oldData = "old_data", unreadable, checkFailed = "check_failed"
     }
 
     public struct Relation: Encodable, Sendable, Equatable {
@@ -697,7 +761,10 @@ public struct AlertReport: Encodable, Sendable {
 
     public struct Alert: Encodable, Sendable, Equatable {
         public var kind: Alerts.Kind
-        public var since: Date
+        /// Left processes only: the end of the session.
+        public var since: Date?
+        /// How long the other conditions last, without sleep.
+        public var awakeSeconds: Int?
         public var quietChecks: Int?
         public var validChecks: Int?
         public var name: String?
@@ -714,7 +781,7 @@ public struct AlertReport: Encodable, Sendable {
         public var muted: Bool?
 
         init(_ i: AlertItem) {
-            kind = i.kind; since = i.since; name = i.name; count = i.count; memoryBytes = i.memoryBytes
+            kind = i.kind; since = i.kind == .leftProcesses ? i.since : nil; awakeSeconds = i.awakeSeconds; name = i.name; count = i.count; memoryBytes = i.memoryBytes
             udid = i.udid; bootedAt = i.bootedAt
             if i.kind != .memoryPressure { quietChecks = i.quietChecks; validChecks = i.validChecks }
             highSharePercent = i.highShare.map { Int(($0 * 100).rounded()) }
@@ -741,6 +808,7 @@ public struct AlertReport: Encodable, Sendable {
         items = state.open
         alerts = items.map(Alert.init)
         matched = alerts.count
+        if state.incomplete == true { (self.state, reason) = ("incomplete", .checkFailed) }
     }
 
     public init(unavailable reason: Reason, observedAt: Date? = nil) {
@@ -779,32 +847,37 @@ public struct AlertReport: Encodable, Sendable {
     }
 
     var pressureLine: String? {
-        items.first { $0.kind == .memoryPressure }.map { item in
-            let minutes = max(0, Int((observedAt ?? item.since).timeIntervalSince(item.since) / 60))
-            return "Memory pressure high for \(minutes) min. Heavy work will be slow."
-        }
+        items.first { $0.kind == .memoryPressure }.map { "Memory pressure high for \(($0.awakeSeconds ?? 0) / 60) min. Heavy work will be slow." }
     }
 
     public var summaryLine: String {
-        if let reason { return "Resource reviews are unavailable (\(reason.rawValue)). This does not mean that nothing is left over." }
+        if let reason, matched == 0 { return "Resource reviews are unavailable (\(reason.rawValue)). This does not mean that nothing is left over." }
         guard matched > 0 else { return "No open resource reviews at \(observedAt.map { $0.ISO8601Format() } ?? "?")." }
         let head = "\(matched) open resource review\(matched == 1 ? "" : "s"). Report them to the user. Do not stop, release or signal anything."
-        return pressureLine.map { "\(head) \($0)" } ?? head
+        return [head, reason == nil ? nil : Self.more, pressureLine].compactMap { $0 }.joined(separator: " ")
     }
+
+    private static let more = "The last check was not complete, so there may be more."
 }
 
 extension AlertReport {
     /// Agents whose `SessionStart` hook may run `cydeck alerts --hook`.
     public enum HookAgent: String, CaseIterable, Sendable { case claudeCode = "claude-code", codex, antigravity }
 
-    /// The line for the start of a session, or nil when nothing needs a review or the check is unavailable. It holds no name,
-    /// path or session.
+    /// The line for the start of a session, or nil when nothing needs a review. It holds no name, path or session. A check that
+    /// should work and does not is told, because silence would mean "nothing". Without the app or with the switch off it is silent.
     public func hookOutput(for agent: HookAgent) -> String? {
         let count = reviewCount
-        guard reason == nil, count > 0 else { return nil }
-        var text = "Cydeck: \(count) resource review\(count == 1 ? " is" : "s are") open on this Mac. Use get_alerts for details if they matter "
-            + "to the task, and report them to the user. Do not stop, release or signal anything."
-        if let pressureLine { text += " " + pressureLine }
+        let text: String
+        if count > 0 {
+            text = ["Cydeck: \(count) resource review\(count == 1 ? " is" : "s are") open on this Mac. Use get_alerts for details if they matter "
+                + "to the task, and report them to the user. Do not stop, release or signal anything.", reason == nil ? nil : Self.more, pressureLine]
+                .compactMap { $0 }.joined(separator: " ")
+        } else if let reason, [.checkFailed, .oldData, .unreadable].contains(reason) {
+            text = "Cydeck: the resource reviews of this Mac are not known now (\(reason.rawValue)). This does not mean that nothing is left over."
+        } else {
+            return nil
+        }
         let output: [String: Any] = switch agent {
         case .claudeCode, .codex: ["hookSpecificOutput": ["hookEventName": "SessionStart", "additionalContext": text]]
         // Antigravity rejects the whole output when it holds an unknown key.
@@ -814,7 +887,7 @@ extension AlertReport {
     }
 
     public func text() -> String {
-        guard reason == nil, !alerts.isEmpty else { return summaryLine }
+        guard !alerts.isEmpty else { return summaryLine }
         return ([summaryLine] + alerts.map { a in
             let facts: [String?] = [a.kind.rawValue, a.name, a.count.map { "\($0) processes" }, a.memoryBytes.map(Format.bytes),
                                     a.relation?.session.map { "session \($0)" }, a.relation?.process.map { "\($0) under \(a.relation?.program ?? "?")" }, a.highSharePercent.map { "high \($0) %" }, a.level,

@@ -67,7 +67,7 @@ private func mutateSample(
 @Suite(.serialized)
 struct NumericStreamHUDTests {
     @MainActor @Test func lowPowerHUDNumericUpdatesCostZeroLayoutsAndZeroShaping() async throws {
-        guard MTLCreateSystemDefaultDevice() != nil else { return }
+        guard let device = MTLCreateSystemDefaultDevice() else { return }
         _ = NSApplication.shared
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -92,11 +92,12 @@ struct NumericStreamHUDTests {
         let model = AppModel(
             directory: directory,
             defaults: defaults,
-            lanes: .init(fast: { screen.sample! }, processes: { _ in .init() }),
+            lanes: .init(fast: { [screen] in screen.sample! }, processes: { _ in .init() }),
             activityLease: ActivityLease(acquire: { NSObject() }, release: { _ in })
         )
         let theme = Theme(options: DisplayOptions(reduceMotion: true, lowPower: true))
-        let panelHost = PanelHost(id: "lp-hud-test", model: model, theme: theme, standalone: true, confirm: { _, _ in })
+        let panelHost = PanelHost(id: "lp-hud-test", model: model, theme: theme, standalone: true,
+                                  context: try SwiftalMetalContext(device: device), confirm: { _, _ in })
         panelHost.lowPower = true
         defer { panelHost.retireSurface() }
 
@@ -156,7 +157,7 @@ struct NumericStreamHUDTests {
     }
 
     @MainActor @Test func compactStripHUDNumericUpdatesCostZeroLayoutsAndZeroShaping() async throws {
-        guard MTLCreateSystemDefaultDevice() != nil else { return }
+        guard let device = MTLCreateSystemDefaultDevice() else { return }
         _ = NSApplication.shared
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -181,11 +182,12 @@ struct NumericStreamHUDTests {
         let model = AppModel(
             directory: directory,
             defaults: defaults,
-            lanes: .init(fast: { screen.sample! }, processes: { _ in .init() }),
+            lanes: .init(fast: { [screen] in screen.sample! }, processes: { _ in .init() }),
             activityLease: ActivityLease(acquire: { NSObject() }, release: { _ in })
         )
         let theme = Theme(options: DisplayOptions(reduceMotion: true, lowPower: false))
-        let panelHost = PanelHost(id: "compact-hud-test", model: model, theme: theme, standalone: true, confirm: { _, _ in })
+        let panelHost = PanelHost(id: "compact-hud-test", model: model, theme: theme, standalone: true,
+                                  context: try SwiftalMetalContext(device: device), confirm: { _, _ in })
         defer { panelHost.retireSurface() }
 
         let host = try #require(panelHost.attachCompactSurface())
@@ -228,7 +230,7 @@ struct NumericStreamHUDTests {
     }
 
     @MainActor @Test func lowPowerMainPanelNumericUpdatesCostZeroLayoutsAndZeroShaping() async throws {
-        guard MTLCreateSystemDefaultDevice() != nil else { return }
+        guard let device = MTLCreateSystemDefaultDevice() else { return }
         _ = NSApplication.shared
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -252,11 +254,12 @@ struct NumericStreamHUDTests {
         let model = AppModel(
             directory: directory,
             defaults: defaults,
-            lanes: .init(fast: { screen1.sample! }, processes: { _ in .init() }),
+            lanes: .init(fast: { [screen1] in screen1.sample! }, processes: { _ in .init() }),
             activityLease: ActivityLease(acquire: { NSObject() }, release: { _ in })
         )
         let theme = Theme(options: DisplayOptions(reduceMotion: true, lowPower: true))
-        let panelHost = PanelHost(id: "lp-panel-test", model: model, theme: theme, standalone: true, confirm: { _, _ in })
+        let panelHost = PanelHost(id: "lp-panel-test", model: model, theme: theme, standalone: true,
+                                  context: try SwiftalMetalContext(device: device), confirm: { _, _ in })
         panelHost.lowPower = true
         defer { panelHost.retireSurface() }
 

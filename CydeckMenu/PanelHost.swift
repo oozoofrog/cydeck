@@ -313,6 +313,8 @@ final class PanelHost {
     private(set) var tierScrambleEpoch: Double?
     private var orphanCardShown = false
     private let clock: () -> Double
+    /// nil means the shared context. A test that counts atlas work or bytes needs its own, because every host shares the atlas.
+    private let context: SwiftalMetalContext?
     private(set) var gitHubStarState: GitHubStarState
 
     weak var window: NSWindow? {
@@ -374,9 +376,11 @@ final class PanelHost {
          starRepository: @escaping (@escaping @MainActor @Sendable (GitHubStarOutcome) -> Void) -> Void = { GitHubStarService.live.star(completion: $0) },
          starDefaults: UserDefaults = .standard,
          clock: @escaping () -> Double = { GPUMotionClock.now() },
+         context: SwiftalMetalContext? = nil,
          confirm: @escaping (PanelHost, AgentTarget) -> Void,
          terminate: @escaping (PanelHost, OrphanReport.Row) -> Void = { _, _ in }) {
         self.clock = clock
+        self.context = context
         self.standalone = standalone
         self.bezelless = standalone || bezelless
         viewModel = PanelViewModel(model: model)
@@ -829,7 +833,7 @@ final class PanelHost {
         let host: SwiftalHostView
         do {
             host = try SwiftalHostView(clearColor: .clear,
-                                       context: SwiftalMetalContext.shared()) {
+                                       context: context ?? SwiftalMetalContext.shared()) {
                 let view = SwiftalDeckView(layer: deck.value, panel: panel.value, numericStreams: numeric,
                                            onOpenPanel: open, onUpdate: activateUpdate)
                 if let strip = bar.value {

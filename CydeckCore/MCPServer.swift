@@ -37,6 +37,8 @@ public final class MCPServer: @unchecked Sendable {
     private var agentIdentity: (pid: Int32, token: String, name: String?)?
     private var clientName: String?
     private let connectedAt = Date()
+    private var lastSeen = Date()
+    private var waitDeadlines: [Int: Date] = [:]
 
     private let work = TaskLane(priority: .userInitiated)
     private let requests = Requests()
@@ -57,16 +59,24 @@ public final class MCPServer: @unchecked Sendable {
         }
         private var pending: [String: Entry] = [:]
         private var queuedCalls = 0
+        // Keep a bounded reservation until the lane has consumed the wait's last job.
+        // Cancellation frees the live slot immediately, but cannot grow the lane.
+        private var waitJobs: [Int: Bool] = [:]
+
+        func shouldRecord(_ ticket: Ticket) -> Bool { waitJobs[ticket.number] == true }
+        func retired(_ ticket: Ticket) { waitJobs[ticket.number] = nil }
+
         private var next = 0
         private var closing: Task<Void, Never>?
 
         func admit(_ key: String, isWait: Bool) -> Admission {
             guard pending[key] == nil else { return .duplicate }
             let waits = pending.values.filter(\.isWait).count
-            guard isWait ? waits < MCPServer.maxPendingWaits : queuedCalls < MCPServer.maxQueuedCalls else { return .full }
+            guard isWait ? (waits < MCPServer.maxPendingWaits && waitJobs.count < MCPServer.maxQueuedCalls)
+                         : queuedCalls < MCPServer.maxQueuedCalls else { return .full }
             next += 1
             pending[key] = Entry(number: next, isWait: isWait)
-            if !isWait { queuedCalls += 1 }
+            if isWait { waitJobs[next] = true } else { queuedCalls += 1 }
             return .admitted(Ticket(key: key, number: next))
         }
 
@@ -97,7 +107,7 @@ public final class MCPServer: @unchecked Sendable {
         /// `notifications/cancelled`: the request's response is suppressed; a pending wait stops at once.
         func cancel(_ key: String) {
             guard let entry = pending[key] else { return }
-            if entry.isWait { pending[key] = nil } else { pending[key]!.cancelled = true }
+            if entry.isWait { waitJobs[entry.number] = false; pending[key] = nil } else { pending[key]!.cancelled = true }
             entry.stop?()
         }
 
@@ -106,7 +116,7 @@ public final class MCPServer: @unchecked Sendable {
         func stopForShutdown() {
             for (key, entry) in pending {
                 guard let stop = entry.stop else { continue }
-                if entry.isWait { pending[key] = nil }
+                if entry.isWait { waitJobs[entry.number] = false; pending[key] = nil }
                 stop()
             }
         }
@@ -203,7 +213,10 @@ public final class MCPServer: @unchecked Sendable {
             await work.run {}
             await tracks.stopAll(reason: "session_ended")
             await tracks.durations.drain()
-            await work.run { [self] in activity.removePresence(name: agentName, pid: pid) }
+            await work.run { [self] in
+                waitDeadlines.removeAll()
+                activity.removePresence(name: agentName, pid: pid)
+            }
             await output.flush()
         }
     }
@@ -366,10 +379,12 @@ public final class MCPServer: @unchecked Sendable {
     History needs the menu app. A wait lasts at most 55 seconds. Keep a startToken to guard against PID reuse. Structured content fits 4096 bytes. Omission counts mark trimmed lists.
     """
 
-    private func touchPresence() {
+    private func touchPresence(at date: Date = Date()) {
+        lastSeen = max(lastSeen, date)
         var presence = ActivityStore.Presence(name: agentName, pid: pid, client: clientName,
-                                              connectedAt: connectedAt, lastSeen: Date(),
+                                              connectedAt: connectedAt, lastSeen: lastSeen,
                                               startToken: Proc.usage(pid).map { String($0.start) })
+        presence.waitUntil = waitDeadlines.values.max() ?? Date(timeIntervalSince1970: 0)
         presence.agentPid = agentIdentity?.pid
         presence.agentStartToken = agentIdentity?.token
         presence.agentName = agentIdentity?.name
@@ -851,11 +866,13 @@ public final class MCPServer: @unchecked Sendable {
     // MARK: wait_for
 
     private func startWait(id: Any, ticket: Requests.Ticket, params: [String: Any]) async {
+        let arrived = Date()
         // A cancelled wait gets no response.
         @Sendable func finish(_ response: [String: Any]) async {
             if await requests.finish(ticket) { await send(response, toolCall: true) }
         }
         if let a = params["arguments"], !(a is [String: Any]) {
+            await requests.retired(ticket)
             return await finish(errorResponse(id: id, code: -32602, message: "Invalid params: arguments must be an object"))
         }
         let args = params["arguments"] as? [String: Any] ?? [:]
@@ -866,16 +883,28 @@ public final class MCPServer: @unchecked Sendable {
             timeout = try Args.waitTimeout(args, condition: condition)
         } catch {
             let message = "\(error)"
-            work.add { [self] in await finish(result(id: id, errorToolResult(message))) }
+            work.add { [self] in
+                await finish(result(id: id, errorToolResult(message)))
+                await requests.retired(ticket)
+            }
             return
         }
         work.add { [self] in
-            touchPresence()
+            guard await requests.shouldRecord(ticket) else { return }
+            waitDeadlines[ticket.number] = arrived.addingTimeInterval(timeout)
+            touchPresence(at: arrived)
             var note = ""
             if case .cpuIdle(.selector(let selector), _) = condition { note = Self.argsNote(selector) }
-            record("wait_for", condition.name + note)
+            activity.record(.init(date: arrived, agent: agentName, tool: "wait_for", detail: condition.name + note))
         }
         _ = await requests.start(ticket) { [self] in
+            defer {
+                work.add { [self] in
+                    if waitDeadlines.removeValue(forKey: ticket.number) != nil { touchPresence(at: lastSeen) }
+                    await requests.retired(ticket)
+                }
+            }
+            guard !Task.isCancelled else { return }
             let waiter = Waiter(condition: condition, timeout: timeout, tracks: tracks, durations: tracks.durations)
             guard var r = try? await waiter.run() else { return }
             while let count = r.processes?.count, count > 0,

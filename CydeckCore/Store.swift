@@ -501,6 +501,8 @@ public final class ActivityStore: @unchecked Sendable {
         public var client: String?
         public var connectedAt: Date
         public var lastSeen: Date
+        /// Latest live wait deadline, epoch when idle, absent in older presence files.
+        var waitUntil: Date?
         /// The session process's start time, so a record isn't kept alive by a reused pid.
         public var startToken: String?
         public var agentPid: Int32?

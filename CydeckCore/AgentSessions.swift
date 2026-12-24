@@ -62,9 +62,11 @@ public struct AgentSessions: Encodable {
             .sorted { $0.date > $1.date }.prefix(calls)
             .map { ActivityStore.Call(date: $0.date, agent: $0.agent, tool: $0.tool) }
         var report = AgentSessions(observedAt: Date(), caller: caller, sessions: sessions, recentCalls: recent)
-        // The log has the start of a wait, cut to a whole second, and not its end. A wait lasts at most 55 seconds.
-        // Later calls prove nothing: subagents share a server, which answers them while the wait runs.
-        report.waiting = Set(log.filter { $0.tool == "wait_for" && report.observedAt.timeIntervalSince($0.date) < 56 }.map(\.agent))
+        // Only legacy sessions lack an explicit wait lifetime.
+        let legacy = Set(log.filter { $0.tool == "wait_for" && report.observedAt.timeIntervalSince($0.date) < 56 }.map(\.agent))
+        report.waiting = Set(presences.filter { presence in
+            presence.waitUntil.map { $0 > report.observedAt } ?? legacy.contains(presence.name)
+        }.map(\.name))
         if let snapshot {
             let origins = OriginSnapshot(processes: snapshot.topProcesses ?? [], entries: Proc.currentUserTable() ?? [], sessions: presences)
             report.busy = origins.ranking(sort, limit: limit, filter: filter, details: origin)

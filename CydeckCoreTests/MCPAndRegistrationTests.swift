@@ -100,6 +100,35 @@ private func structured(_ r: [String: Any]?) -> [String: Any]? {
         #expect(answer["toolchain"] == nil)
     }
 
+    @Test func cancelledWaitDoesNotRefreshActivityBehindSlowCall() async throws {
+        let home = tempDir()
+        let h = MCPHarness(home: home)
+        await h.initialize()
+        h.call(1, "get_agent_sessions", ["attribute": true])
+        h.call(2, "wait_for", ["condition": "process_exit", "pid": Int(getpid()), "timeoutSeconds": 50])
+        h.cancel(2)
+        h.close()
+        #expect(await h.ended(within: 30))
+        let calls = ActivityStore(directory: home).recentCalls(limit: 200)
+        #expect(calls.contains { $0.tool == "get_agent_sessions" })
+        #expect(!calls.contains { $0.tool == "wait_for" })
+    }
+
+    @Test func cancellingALoggedWaitClearsItsSessionRank() async throws {
+        let home = tempDir(), h = MCPHarness(home: home)
+        defer { h.close() }
+        await h.initialize()
+        let activity = ActivityStore(directory: home)
+        func waiting() async -> Bool {
+            await AgentSessions.collect(store: activity, attribute: false).waiting.contains("test-agent")
+        }
+        h.call(1, "wait_for", ["condition": "process_exit", "pid": Int(getpid()), "timeoutSeconds": 50])
+        try #require(await eventually { await waiting() })
+        h.cancel(1)
+        #expect(await eventually { await !waiting() })
+        #expect(activity.recentCalls(limit: 200).contains { $0.tool == "wait_for" })
+    }
+
     @Test func listsAllToolsAndAnswersCompactly() async throws {
         let h = MCPHarness()
         await h.initialize()

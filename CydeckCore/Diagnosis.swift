@@ -196,7 +196,10 @@ public enum EnvironmentProbe {
 
         var errors: [String] = []
         var t = EnvironmentReport.Toolchain(checkedAt: Date())
-        guard !Task.isCancelled else { return t }
+        guard !Task.isCancelled else {
+            t.errors = errors + ["toolchain probe cancelled"]
+            return t
+        }
         t.toolchains = env["TOOLCHAINS"].flatMap { $0.isEmpty ? nil : $0 }
         if let dir = env["DEVELOPER_DIR"], !dir.isEmpty {
             t.developerDir = dir; t.developerDirSource = "DEVELOPER_DIR"
@@ -215,7 +218,10 @@ public enum EnvironmentProbe {
         }
         let clt = "/Library/Developer/CommandLineTools"
         if FileManager.default.fileExists(atPath: clt) { t.commandLineToolsPath = clt }
-        guard !Task.isCancelled else { return t }
+        guard !Task.isCancelled else {
+            t.errors = errors + ["toolchain probe cancelled"]
+            return t
+        }
         do {
             let r = try await Subprocess.run("/usr/bin/xcrun", ["swift", "--version"], environment: env, timeout: 15)
             let text = r.stdout + "\n" + r.stderr

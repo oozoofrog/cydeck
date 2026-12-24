@@ -125,6 +125,15 @@ private func structured(_ r: [String: Any]?) -> [String: Any]? {
         #expect(structured(await h.response(34))?["state"] as? String == "timed_out")
     }
 
+    @Test func cancelledToolchainReportsTheInterruptedProbe() async {
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await EnvironmentProbe.toolchain(environment: ["DEVELOPER_DIR": "/fixture/" + UUID().uuidString])
+        }
+        let result = await task.value
+        #expect(result.errors?.contains("toolchain probe cancelled") == true)
+    }
+
     @Test func eofSkipsQueuedToolchainProbe() async throws {
         let h = MCPHarness()
         await h.initialize()

@@ -6,10 +6,18 @@ import Testing
 
 private let bootOnly = [StorageMount(path: "/", local: true)]
 
-/// A fixture folder with no symbolic link in its path, on the external scratch volume when one is set.
-private func fixture() throws -> URL {
-    var base = FileManager.default.temporaryDirectory
-    if let t = ProcessInfo.processInfo.environment["TMPDIR"], t.hasPrefix("/Volumes/") { base = URL(fileURLWithPath: t, isDirectory: true) }
+/// ADR 0010 excludes /private and /Users outside the simulated home. A test bundle built on
+/// a scratch volume can use its products directory even if the system temp folder is excluded.
+private final class StorageTestBundle {}
+private let customBase: URL? = {
+    let fm = FileManager.default
+    let products = Bundle(for: StorageTestBundle.self).bundleURL.deletingLastPathComponent()
+    return [fm.temporaryDirectory, products].map { $0.resolvingSymlinksInPath() }.first {
+        $0.path.hasPrefix("/Volumes/") && fm.isWritableFile(atPath: $0.path)
+    }
+}()
+
+private func fixture(in base: URL = FileManager.default.temporaryDirectory) throws -> URL {
     let url = base.appendingPathComponent("cydeck-storage-\(UUID().uuidString.prefix(12))", isDirectory: true)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return URL(fileURLWithPath: try #require(realpath(url.path, nil).map { p in defer { free(p) }; return String(cString: p) }), isDirectory: true)
@@ -186,15 +194,27 @@ private final class AppRun {
     #expect(!encoded(missing).contains("Archives") && missing.directories.count == 12, "STO-025")
 }
 
+@Test(.enabled(if: customBase != nil, "STO-023 needs writable TMPDIR or build products under /Volumes outside protected locations"))
+func customXcodeSettingOutsideHomeStaysAbsolute() async throws {
+    let root = try fixture(in: #require(customBase))
+    defer { try? FileManager.default.removeItem(at: root) }
+    let outside = root.appendingPathComponent("outside/DD")
+    try file(outside.appendingPathComponent("obj"), 20_000)
+    let report = try await run(environment(home: root.appendingPathComponent("home"),
+                                           cydeck: root.appendingPathComponent("cydeck"), preference: outside.path))
+    #expect(report.derivedDataLocation == "custom", "STO-045")
+    let custom = try #require(report.directories.first { $0.source == "xcode_setting" })
+    #expect(custom.path == outside.path, "STO-023: a path outside the home stays absolute")
+    #expect(!encoded(report).contains("relative") && !encoded(report).contains(".."))
+}
+
 @Test func xcodeSettingValuesMapToTheReportedLocation() async throws {
     let root = try fixture()
     defer { try? FileManager.default.removeItem(at: root) }
     let home = root.appendingPathComponent("home"), cydeck = root.appendingPathComponent("cydeck")
-    let outside = root.appendingPathComponent("outside/DD")
-    try file(outside.appendingPathComponent("obj"), 20_000)
     try file(home.appendingPathComponent("Library/Developer/Xcode/DerivedData/x"), 20_000)
     let values: [(Any?, String)] = [(nil, "default"), (home.path + "/Library/Developer/Xcode/DerivedData/", "default"),
-                                    (outside.path, "custom"), ("relative/DD", "unresolved"), (5, "unresolved"),
+                                    ("relative/DD", "unresolved"), (5, "unresolved"),
                                     (root.path + "/a/../DD", "unresolved")]
     for (value, expected) in values {
         let report = try await run(environment(home: home, cydeck: cydeck, preference: value))
@@ -202,9 +222,6 @@ private final class AppRun {
         let text = encoded(report)
         #expect(!text.contains("relative") && !text.contains(".."))
         switch expected {
-        case "custom":
-            let custom = try #require(report.directories.first { $0.source == "xcode_setting" })
-            #expect(custom.path == outside.path, "STO-023: a path outside the home stays absolute")
         case "unresolved":
             let item = try #require(report.notMeasured.first)
             #expect(item.reason == "unresolved_setting" && item.path == nil && item.source == "xcode_setting", "STO-046")

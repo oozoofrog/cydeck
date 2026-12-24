@@ -63,7 +63,8 @@ def check_fallback(feed):
             return
         response = server.getresponse()
         if response.status == 503:
-            return
+            raise ValueError("The local release server has no current feed. "
+                             "Update it, refresh it with SIGUSR1 or stop it, then publish again.")
         if response.status != 200:
             raise ValueError(f"Unexpected local release server response: {response.status}")
         data = response.read(LIMIT + 1)

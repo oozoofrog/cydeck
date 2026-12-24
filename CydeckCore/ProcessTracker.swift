@@ -453,6 +453,11 @@ final class ProcWatcher {
         return true
     }
 
+    /// Recover slots after a lost exit. Keep the generation for events still in the queue.
+    func releaseDead() {
+        for (pid, watch) in registered where !Proc.isAlive(watch.key) { end(pid) }
+    }
+
     func unwatch(_ key: Proc.Key) {
         guard registered[key.pid]?.key == key else { return }
         end(key.pid)
@@ -463,8 +468,8 @@ final class ProcWatcher {
     var source: AnyObject { events.source }
 }
 
-/// FileHandle delivers at most 128 events per batch. Count overflow synchronously so
-/// overload cannot create a second unbounded queue of tasks just to count losses.
+/// Capacity counts batches. A kqueue read usually delivers just one event.
+/// Count dropped events synchronously so reporting a loss never queues another task.
 final class TrackEvents: Sendable {
     struct Event: Sendable {
         let pid: Int32
@@ -483,7 +488,7 @@ final class TrackEvents: Sendable {
     private let lost = Atomic<Int>(0)
     var dropped: Int { lost.load(ordering: .relaxed) }
 
-    init(capacity: Int = 32) {
+    init(capacity: Int = 4096) {
         (batches, sink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(capacity))
     }
 
@@ -568,6 +573,7 @@ final class ProcessTrack {
     let home: URL
     let sampleExecutable: String
     private let incoming = TrackEvents()
+    private var dropsAtLastTick = 0
     private let summaries: TrackWriter<TrackReport>
     private var ticks: TrackWriter<TrackTickRow>?
     private var tickRowsDropped = 0
@@ -730,6 +736,11 @@ final class ProcessTrack {
             // Late (the Mac was busy): readings from after the end don't belong to this track.
             finish(state: "ended", reason: "duration_elapsed")
             return
+        }
+        let dropped = incoming.dropped
+        if dropped > dropsAtLastTick {
+            watcher?.releaseDead()
+            dropsAtLastTick = dropped
         }
         discover(now: now)
 

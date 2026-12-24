@@ -322,6 +322,23 @@ private func manager(_ home: URL = tempDir()) async -> TrackManager {
         #expect(await eventually(5) { left.allSatisfy { kill($0, 0) != 0 } })
     }
 
+    @Test func lostExitReleasesSlotAndKeepsQueuedGeneration() async throws {
+        let incoming = TrackEvents()
+        let watcher = try #require(ProcWatcher { incoming.receive($0) })
+        let child = try Child("/bin/sleep", ["60"])
+        let key = Proc.Key(pid: child.pid, start: try #require(Proc.usage(child.pid)).start)
+        try #require(watcher.watch(key, forks: true))
+        child.kill()
+        var iterator = incoming.batches.makeAsyncIterator()
+        let retained = try #require(await iterator.next())
+        // Simulate a lost batch by withholding it from decode until after the sweep.
+        #expect(watcher.count == 1)
+        watcher.releaseDead()
+        #expect(watcher.count == 0)
+        let events = watcher.decode(retained)
+        #expect(events.contains { $0.key == key && $0.flags & UInt32(NOTE_EXIT) != 0 })
+    }
+
     @Test func eventsReceivedBeforeUnwatchStillCount() async throws {
         let incoming = TrackEvents()
         let watcher = try #require(ProcWatcher { incoming.receive($0) })

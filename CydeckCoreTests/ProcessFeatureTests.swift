@@ -121,6 +121,12 @@ func uniqueSleeper(in dir: URL) async throws -> URL {
 // MARK: - track_processes
 
 @Suite(.serialized) struct TrackTests {
+    @Test func defaultEventBufferAbsorbsAThousandSingleEventReads() {
+        let events = TrackEvents()
+        for _ in 0..<1_000 { events.receive([Darwin.kevent()]) }
+        #expect(events.dropped == 0)
+    }
+
     @Test func eventOverflowCountsEventsRatherThanBatches() async {
         let events = TrackEvents(capacity: 2)
         for count in [3, 4, 1, 2] {

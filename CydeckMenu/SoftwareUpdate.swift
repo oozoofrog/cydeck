@@ -5,6 +5,7 @@ import Swiftal
 
 enum UpdatePhase: Equatable, Sendable, Codable {
     case checking, current, unavailable, available, downloading(Int), offline, verifying, ready, installing, restarting, complete
+    case requiresSystem(version: String, minimum: String)
     case failed(UpdateFailure)
 
     var title: String {
@@ -12,6 +13,7 @@ enum UpdatePhase: Equatable, Sendable, Codable {
         switch self {
         case .checking: key = "checking"
         case .current: key = "current"
+        case .requiresSystem(let version, let minimum): return L10n.text("update.requiresSystem", version, minimum)
         case .unavailable: key = "unavailable"
         case .available: key = "available"
         case .downloading: key = "download"
@@ -437,7 +439,7 @@ final class SoftwareUpdate {
             return nil
         }
         switch saved.phase {
-        case .current, .complete, .unavailable:
+        case .current, .requiresSystem, .complete, .unavailable:
             if deadline > time { show(saved.phase, deadline: deadline) }
             else { try? storage.save(nil) }
             return nil
@@ -557,7 +559,15 @@ final class SoftwareUpdate {
         guard !Task.isCancelled else { return }
         lastLookup = now()
         do {
-            let latest = try await operations.latest()
+            let latest: UpdateRelease?
+            let noOffer: UpdatePhase
+            do {
+                latest = try await operations.latest()
+                noOffer = .current
+            } catch let requirement as UpdateRelease.SystemRequirement {
+                latest = nil
+                noOffer = .requiresSystem(version: requirement.version, minimum: requirement.minimum)
+            }
             try Task.checkCancellation()
             let manual = !automaticPreparation
             if let prepared, prepared.release == latest {
@@ -576,7 +586,7 @@ final class SoftwareUpdate {
             manualOffer = manual
             handoff = nil
             guard let latest else {
-                show(manual ? .current : nil)
+                show(manual ? noOffer : nil)
                 await obsolete?.discard()
                 return
             }
@@ -701,7 +711,7 @@ final class SoftwareUpdate {
                 do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
                 guard let self, self.notice == notice else { return }
                 switch notice.phase {
-                case .current, .complete, .unavailable: self.show(nil)
+                case .current, .requiresSystem, .complete, .unavailable: self.show(nil)
                 default: break
                 }
             }

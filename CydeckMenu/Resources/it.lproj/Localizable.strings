@@ -348,6 +348,7 @@
 "update.retry" = "Riprova";
 "update.check" = "Cerca aggiornamenti…";
 "update.checking" = "Ricerca aggiornamenti";
+"update.requiresSystem" = "Cydeck %@ richiede macOS %@";
 "update.current" = "Versione aggiornata";
 "update.unavailable" = "Connessione non riuscita";
 "update.available" = "Nuova versione";

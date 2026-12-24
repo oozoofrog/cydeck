@@ -348,6 +348,7 @@
 "update.retry" = "Ponów";
 "update.check" = "Sprawdź uaktualnienia…";
 "update.checking" = "Sprawdzanie uaktualnień";
+"update.requiresSystem" = "Cydeck %@ wymaga macOS %@";
 "update.current" = "Wersja aktualna";
 "update.unavailable" = "Błąd połączenia";
 "update.available" = "Nowa wersja";

@@ -2,6 +2,12 @@ import Foundation
 import Testing
 @testable import CydeckCore
 
+@Test func preflightSkipsSensorsButReadsDiskCapacity() {
+    let snapshot = Preflight.snapshot()
+    #expect(snapshot.sensors == nil)
+    #expect(snapshot.disk != nil)
+}
+
 @Test func preflightDistinguishesEveryThresholdAndMissingReading() throws {
     var healthy = SystemSampler().sample()
     healthy.cpu.logicalCores = 4

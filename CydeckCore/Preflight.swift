@@ -11,11 +11,15 @@ public struct Preflight: Encodable {
     public static func measure() -> Preflight {
         let start = Proc.nowNs()
         let now = Date()
-        // A fresh sampler still reads disk capacity and battery. Signals use neither disk rates,
-        // hardware sensors, external ports nor per-core counters. CPU usage comes from history.
-        let snapshot = SystemSampler(slowMetricsInterval: .greatestFiniteMagnitude).sample()
+        let snapshot = snapshot()
         let cpu = HistoryStore().recentCPU(now: now)
         return assess(snapshot, cpu: cpu, at: now, start: start)
+    }
+
+    static func snapshot() -> Snapshot {
+        // A fresh sampler still reads disk capacity and battery. Signals use neither disk rates,
+        // hardware sensors, external ports nor per-core counters. CPU usage comes from history.
+        return SystemSampler(slowMetricsInterval: .greatestFiniteMagnitude).sample()
     }
 
     static func assess(_ reading: Snapshot, cpu: Double?, at now: Date, start: UInt64) -> Preflight {

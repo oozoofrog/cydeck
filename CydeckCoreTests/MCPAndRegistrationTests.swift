@@ -105,6 +105,26 @@ private func structured(_ r: [String: Any]?) -> [String: Any]? {
         h.cancel(4)
     }
 
+    @Test func exhaustedWaitReservationsReportWorkBackpressureUntilDrain() async throws {
+        let h = MCPHarness()
+        defer { h.close() }
+        await h.initialize()
+        h.call(100, "get_agent_sessions", ["attribute": true])
+        let wait: [String: Any] = ["condition": "process_exit", "pid": Int(getpid()), "timeoutSeconds": 1]
+        for id in 1...32 {
+            h.call(id, "wait_for", wait)
+            h.cancel(id)
+        }
+        h.call(33, "wait_for", wait)
+        let refusal = try #require(await h.response(33)?["error"] as? [String: Any])
+        #expect(refusal["code"] as? Int == -32000)
+        #expect(refusal["message"] as? String == "too many requests in progress (32); retry later")
+        h.call(101, "get_environment", ["includeToolchain": false])
+        try #require(await h.response(101) != nil)
+        h.call(34, "wait_for", wait)
+        #expect(structured(await h.response(34))?["state"] as? String == "timed_out")
+    }
+
     @Test func eofSkipsQueuedToolchainProbe() async throws {
         let h = MCPHarness()
         await h.initialize()

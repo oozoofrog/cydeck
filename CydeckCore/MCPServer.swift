@@ -47,7 +47,7 @@ public final class MCPServer: @unchecked Sendable {
     /// The requests that have not been answered yet.
     private actor Requests {
         struct Ticket: Sendable { let key: String; let number: Int }
-        enum Admission { case admitted(Ticket), duplicate, full }
+        enum Admission { case admitted(Ticket), duplicate, full, waitsFull }
 
         private struct Entry {
             let number: Int
@@ -71,9 +71,8 @@ public final class MCPServer: @unchecked Sendable {
 
         func admit(_ key: String, isWait: Bool) -> Admission {
             guard pending[key] == nil else { return .duplicate }
-            let waits = pending.values.filter(\.isWait).count
-            guard isWait ? (waits < MCPServer.maxPendingWaits && waitJobs.count < MCPServer.maxQueuedCalls)
-                         : queuedCalls < MCPServer.maxQueuedCalls else { return .full }
+            guard (isWait ? waitJobs.count : queuedCalls) < MCPServer.maxQueuedCalls else { return .full }
+            if isWait && pending.values.filter(\.isWait).count >= MCPServer.maxPendingWaits { return .waitsFull }
             next += 1
             pending[key] = Entry(number: next, isWait: isWait)
             if isWait { waitJobs[next] = true } else { queuedCalls += 1 }
@@ -283,10 +282,12 @@ public final class MCPServer: @unchecked Sendable {
         case .admitted(let admitted): ticket = admitted
         case .duplicate:
             return await send(errorResponse(id: id, code: -32600, message: "Invalid Request: id \(id) is already in use by a pending request"))
+        case .waitsFull:
+            return await send(errorResponse(id: id, code: -32000,
+                message: "too many pending wait_for calls (\(Self.maxPendingWaits)); cancel one or wait for it to finish"))
         case .full:
-            return await send(errorResponse(id: id, code: -32000, message: isWait
-                ? "too many pending wait_for calls (\(Self.maxPendingWaits)); cancel one or wait for it to finish"
-                : "too many requests in progress (\(Self.maxQueuedCalls)); retry later"))
+            return await send(errorResponse(id: id, code: -32000,
+                message: "too many requests in progress (\(Self.maxQueuedCalls)); retry later"))
         }
 
         if isWait { return await startWait(id: id, ticket: ticket, params: params) }

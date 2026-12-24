@@ -1164,7 +1164,8 @@ final class DeckHost: NSObject, NSWindowDelegate {
         reconcileHoverMonitor()
     }
 
-    /// HUD off: open the full deck anchored under the status item (`expansion = 1`, outside click closes).
+    /// HUD off: open the full deck anchored under the status item (`expansion = 1`). An outside click closes CYDECK,
+    /// not the DEM board.
     func openFromMenuBar(under buttonFrame: CGRect, screen: NSScreen?) {
         guard !suspended, mode == .hidden else { return }
         let screen = screen ?? NSScreen.main
@@ -1442,8 +1443,8 @@ final class DeckHost: NSObject, NSWindowDelegate {
         }
     }
 
-    private func outsideClick(at point: CGPoint, window other: NSWindow?) {
-        guard origin == .menuBar, mode == .expanded, !updateOwnsInput,
+    func outsideClick(at point: CGPoint, window other: NSWindow?) {
+        guard panel.appearance.closesOnOutsideClick, origin == .menuBar, mode == .expanded, !updateOwnsInput,
               !suspended, window.isVisible, !window.frame.contains(point) else { return }
         // The status item toggles on its own (mouse-up); a dismiss here would reopen it.
         if let button = statusItemFrame(), button.contains(point) { return }

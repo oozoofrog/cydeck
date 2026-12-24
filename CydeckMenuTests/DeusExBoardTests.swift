@@ -334,6 +334,38 @@ struct DeusExBoardTests {
         #expect(window.frame == board)
     }
 
+    /// Work in another window leaves the board on top. CYDECK still closes like a menu.
+    @Test(arguments: PanelAppearance.allCases)
+    func onlyTheBoardStaysOpenAfterAnOutsideClick(_ appearance: PanelAppearance) async throws {
+        let fixture = try ThemeHostFixture(appearance)
+        defer { fixture.tearDown() }
+        try await waitUntil { fixture.model.screen.sample != nil }
+        let window = ExposedDeckPanel()
+        let deck = DeckHost(model: fixture.model, theme: Theme(options: .init(reduceMotion: true)), window: window)
+        defer { deck.hide(); window.orderOut(nil) }
+        deck.open(statusItemFrame: nil, screen: NSScreen.main)
+        try #require(deck.mode == .expanded && deck.origin == .menuBar)
+        #expect(window.level == .floating && !window.hidesOnDeactivate)
+        let outside = CGPoint(x: window.frame.minX - 40, y: window.frame.minY - 40)
+
+        deck.outsideClick(at: outside, window: nil)
+        #expect(deck.mode == (appearance == .dem ? .expanded : .hidden))
+        guard appearance == .dem else { return }
+
+        // The click rule follows the theme of the open panel.
+        fixture.model.setPanelAppearance(.cydeck)
+        try await waitUntil { deck.panel.appearance == .cydeck }
+        deck.outsideClick(at: CGPoint(x: window.frame.minX - 40, y: window.frame.minY - 40), window: nil)
+        #expect(deck.mode == .hidden)
+
+        // The user can still close the board.
+        fixture.model.setPanelAppearance(.dem)
+        deck.open(statusItemFrame: nil, screen: NSScreen.main)
+        try #require(deck.mode == .expanded)
+        window.performClose(nil)
+        #expect(deck.mode == .hidden)
+    }
+
     // MARK: - Updates
 
     @Test func updatesStayOutOfThePanelAndReachTheStatusMenu() async throws {

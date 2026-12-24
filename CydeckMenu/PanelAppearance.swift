@@ -7,6 +7,8 @@ enum PanelAppearance: String, Codable, CaseIterable, Sendable {
     var usesAltUpdates: Bool { self == .cydeck }
     /// DEM is one panel under the status item. It never floats a HUD, whatever the saved HUD option says.
     var allowsHUD: Bool { self == .cydeck }
+    /// The DEM board stays above the other windows until the user closes it. CYDECK has the HUD for that.
+    var closesOnOutsideClick: Bool { self == .cydeck }
 
     init?(persistedValue: String) {
         switch persistedValue {

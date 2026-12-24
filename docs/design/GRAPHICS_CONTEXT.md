@@ -78,6 +78,7 @@ Run `UpdateSignalTests` with `CYDECK_SIGNAL_SHOTS` set to an existing directory 
 
 - The theme shows one board: `B1` and `B2`. `CFG` replaces it while open. Add no header, tabs, footer, strain gauge, grid, chart or device silhouette.
 - The theme has no HUD. `PanelAppearance.allowsHUD` decides this at runtime. Never write to the saved HUD options, so CYDECK finds them unchanged.
+- The board stays above the other windows. A click outside does not close it (`PanelAppearance.closesOnOutsideClick`). The status item, `Esc` and `⌘W` close it.
 - The window fits the board (`HistoryBoard.panelHeight`). `CFG` grows it to the full panel from the same top-left corner. The background stays transparent.
 - The board has no controls. Each tile is one spoken text. ⌘, opens `CFG` and ⌘D shows the zone labels. The status item menu also opens `CFG`, so the user can always return to CYDECK.
 - Every reading comes from the live sample. A missing reading prints `—` and moves nothing.

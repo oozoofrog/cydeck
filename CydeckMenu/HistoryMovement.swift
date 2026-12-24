@@ -189,13 +189,13 @@ struct HistoryMovement: Equatable, Sendable {
     /// The layer swings the balance ahead of this counter-rotation, and the difference of both is its beat.
     private func drawBalance(_ out: inout PrimitiveEmitter) {
         let c = point(balance), r = balance.r
-        let rate: Float = switch gait {
-        case .still: 0
-        case .calm: -HistoryMovementDrive.balanceTurns / HistoryMovementDrive.beat
-        case .runaway: 2
+        let rotor = switch gait {
+        case .still: GPURotor()
+        case .calm: trains.balance
+        case .runaway: GPURotor(rate: 2)
         }
         out.circle(.disk(c, r - 1.2), fill: F.brassBright, ringWidth: 1.5)
-        out.rotating(about: c, rate: rate) { out in
+        out.rotating(about: c, rotor: rotor) { out in
             for i in 0..<10 {
                 let screw = Point2D.polar(c, r - 0.8, 0.5 + Float(i) * .pi / 5)
                 out.line(from: screw, to: screw, color: F.brassBright, width: 1.9, glow: 0)

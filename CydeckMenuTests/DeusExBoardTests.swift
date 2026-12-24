@@ -246,6 +246,41 @@ struct DeusExBoardTests {
         #expect(identifiers(try #require(host.engine.latestScene)).contains("cydeck.theme.cydeck"))
     }
 
+    /// ANI-008. The gear train stops where the panel covered it and goes on from there.
+    @Test func aCoveredBoardResumesItsTrain() async throws {
+        let fixture = try ThemeHostFixture(.dem)
+        defer { fixture.tearDown() }
+        var screen = try PanelFixtures.screen(formFactor: .macBookPro)
+        screen.panelAppearance = .dem
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(screen)
+        let panel = PanelHost(id: "dem-cover", model: fixture.model, theme: Theme(), confirm: { _, _ in })
+        panel.open(on: nil)
+        defer { panel.close() }
+        // The quickest wheel of the slow trains and the counter-rotation of a balance.
+        func wheels() async throws -> [PrimitiveMotion] {
+            let host = try #require(panel.swiftalHostView)
+            await host.engine.waitUntilIdle()
+            let all = try #require(host.engine.latestScene).primitives.map(\.motion), motions = all.filter { $0.rate > 0 && $0.rate < 0.2 }
+            let top = try #require(motions.map(\.rate).max())
+            return [try #require(motions.first { $0.rate == top }), try #require(all.first { $0.rate == HistoryTrains().balance.rate })]
+        }
+        func turn(_ motion: PrimitiveMotion, _ time: Double) -> Double { GPURotor(rate: motion.rate, phase: motion.phase).cycles(at: time) }
+
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        let before = try await wheels(), covered = GPUMotionClock.now()
+        panel.setApplicationHidden(true)
+        try await Task.sleep(for: .milliseconds(600))
+        let shown = GPUMotionClock.now()
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        let after = try await wheels()
+        for (old, new) in zip(before, after) {
+            #expect(old.pivot == new.pivot && old.rate == new.rate)
+            // The clock is read just outside the panel, which may cost up to 60 ms.
+            let gone = turn(new, shown) - turn(old, covered)
+            #expect(abs(gone.remainder(dividingBy: 1)) < abs(Double(old.rate)) * 0.06)
+        }
+    }
+
     // MARK: - The window
 
     @Test func demNeverShowsTheHUDAndKeepsItsSavedOptions() async throws {

@@ -22,7 +22,8 @@ struct HistoryPace: Equatable, Sendable {
     }
 
     init(_ state: SwiftalPanelState) {
-        let cpu = state.data.screen.sample?.cpu
+        // Only a core that the board shows can run away.
+        let sample = state.data.screen.sample, cpu = HistoryBoard(sample).clusters.isEmpty ? nil : sample?.cpu
         self.init(p: cpu?.pCorePercent, e: cpu?.eCorePercent, options: state.theme.options)
     }
 
@@ -35,8 +36,9 @@ struct HistoryPace: Equatable, Sendable {
     }
 }
 
-/// Phase-continuous rotation of every wheel on the DEM board. A train has one speed in teeth per second, so meshing
-/// wheels keep step, and a change of speed never moves a wheel. Swiftal turns the wheels on the GPU.
+/// Phase-continuous rotation of every wheel on the DEM board. A train has one nominal speed in teeth per
+/// second, and a change of speed never moves a wheel. Swiftal turns the wheels on the GPU and rounds each to a multiple
+/// of 1/256 turn per second, so at the idle pace the teeth of two wheels slowly drift against each other.
 struct HistoryTrains: Equatable, Sendable {
     enum Train: Int, CaseIterable, Sendable { case p, e, rear }
 
@@ -47,9 +49,22 @@ struct HistoryTrains: Equatable, Sendable {
     /// One rotor per number of teeth in each train.
     private var rotors = Train.allCases.map { _ in teeth.map { _ in GPURotor() } }
 
+    /// Turns the balance wheels back against their eased layers. `HistoryMovementDrive` explains the beat.
+    private(set) var balance = GPURotor(rate: -HistoryMovementDrive.balanceTurns / HistoryMovementDrive.beat)
+
+    /// Puts the balance wheels at rest in the middle of their swing at `epoch`, where a beat starts.
+    mutating func startBeat(at epoch: Double) {
+        balance = GPURotor().rebased(rate: Double(balance.rate), at: epoch)
+    }
+
     func rotor(_ train: Train, teeth: Int, forward: Bool = true) -> GPURotor {
         let rotor = rotors[train.rawValue][min(Self.teeth.upperBound, max(Self.teeth.lowerBound, teeth)) - Self.teeth.lowerBound]
         return forward ? rotor : GPURotor(rate: -rotor.rate, phase: -rotor.phase)
+    }
+
+    /// Holds every wheel at the angle it shows, so a covered panel resumes there.
+    mutating func freeze(at now: Double = GPUMotionClock.now()) {
+        rotors = rotors.map { $0.map { $0.frozen(at: now) } }
     }
 
     mutating func update(_ pace: HistoryPace, level: Int, at now: Double = GPUMotionClock.now()) {

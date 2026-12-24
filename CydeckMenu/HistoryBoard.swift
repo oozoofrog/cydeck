@@ -19,8 +19,8 @@ struct HistoryBoard: Equatable, Sendable {
 
     init(_ sample: Snapshot?) {
         let fans = sample?.sensors?.fans.count ?? 0
-        let measured = sample?.isAvailable("cpu") == true && sample?.cpu.pCorePercent != nil
-            && sample?.cpu.eCorePercent != nil && fans <= 2
+        let measured = sample?.isAvailable("cpu") == true && HistoryCoreDial.Reading(percent: sample?.cpu.pCorePercent) != nil
+            && HistoryCoreDial.Reading(percent: sample?.cpu.eCorePercent) != nil && fans <= 2
         let bounds = CGRect(x: 11, y: 11, width: CGFloat(Self.size.width) - 22, height: CGFloat(Self.size.height) - 22)
         func place(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) -> CGRect {
             CGRect(x: bounds.minX + x * bounds.width, y: bounds.minY + y * bounds.height,

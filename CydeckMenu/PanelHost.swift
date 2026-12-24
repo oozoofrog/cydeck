@@ -227,6 +227,8 @@ final class PanelHost {
     private var trains = HistoryTrains()
     /// A core of the DEM board stands at `100 %` and its movement runs away, also in Low Power Mode.
     private var runsAway = false
+    /// Start of a beat of the DEM escapements while they show, and how far the beat had gone when they were covered.
+    private var beatEpoch = 0.0, heldBeat = 0.0
     private var allowsCRT: Bool { appearance == .cydeck && !lowPower }
     private var transitionID: UInt64 = 0
     private var transition: CRTTransitionKind?
@@ -793,6 +795,11 @@ final class PanelHost {
                       readings: state.readings, allowMotion: state.animated,
                       blades: dem ? HistoryBoard.bladeCount : SwiftalMacSchematic.bladeCount)
         state.fanRotors = rotors.rotors
+        if swiftalHostView == nil {
+            // This render makes a new surface, which takes up the beat that the last one had reached.
+            beatEpoch = GPUMotionClock.now() - heldBeat
+            trains.startBeat(at: beatEpoch)
+        }
         if dem {
             let pace = HistoryPace(state)
             runsAway = pace.rear == .runaway && !state.showSettingsSheet
@@ -859,7 +866,7 @@ final class PanelHost {
         }
         host.frame = controller.view.bounds
         host.autoresizingMask = [.width, .height]
-        let needles = HistoryNeedleDrive(), movements = HistoryMovementDrive()
+        let needles = HistoryNeedleDrive(), movements = HistoryMovementDrive(epoch: beatEpoch)
         host.engine.onScenePublished = { [weak engine = host.engine] scene in
             guard let engine else { return }
             let now = GPUMotionClock.now()
@@ -1846,7 +1853,12 @@ final class PanelHost {
         updates = nil
         exposure?.invalidate()
         exposure = nil
-        if retireSurface { rotors.freeze(at: GPUMotionClock.now()) }
+        if retireSurface {
+            let now = GPUMotionClock.now()
+            rotors.freeze(at: now)
+            trains.freeze(at: now)
+            if swiftalHostView != nil { heldBeat = (now - beatEpoch).truncatingRemainder(dividingBy: Double(HistoryMovementDrive.beat)) }
+        }
         parallaxOffset = .zero
         if swiftalHostView != nil { rememberScroll() }
         if retireSurface {

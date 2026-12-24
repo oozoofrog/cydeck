@@ -25,6 +25,7 @@
 
 - 프레임 정책은 두 가지뿐이다. 움직임을 허용하면 `.capped(60)`, 허용하지 않으면 `.onDemand`다. 메인 패널의 Transformer 비행 중에는 기존대로 `.capped(120)`을 쓴다.
 - Stasis 씬은 무한 애니메이션(회전 중인 로터, `duration <= 0`인 진행형 효과, 반복 `SpatialTransition`)을 담아서는 안 된다 (MUST NOT).
+- 예외가 하나 있다. Deus Ex 보드에서 코어가 `100 %`이면 저전력 모드에서도 그 코어의 무브먼트와 뒤쪽 기어열이 돈다. 멈춘 링에는 `100 %`를 나타낼 숫자가 없기 때문이다. 호스트는 그동안 `.capped(60)`을 쓴다. Reduce Motion에서는 이 예외가 없다.
 - 씬은 `DisplayOptions.load`와 `DisplayOptions.pace`만 읽는다. 연속 루프는 `options.loops`(Active이고 Reduce Motion이 아님)로, 잠금 자세는 `options.still`(Stasis 또는 Reduce Motion)로 가른다.
 
 ## 3. 부하가 줄면 속도가 줄어든다
@@ -61,6 +62,7 @@ Deus Ex의 연속 기구는 시스템 스트레인 점수(CPU·GPU·메모리 �
 
 - 호스트는 포인터 유무, 휴지 시간, 팬 정지를 이유로 프레임 정책을 바꿔서는 안 된다 (MUST NOT).
 - 구현은 Active에서 연속 기구에 유한 비행(틱, 비트)을 써서는 안 된다 (MUST NOT). Active의 연속 기구는 선형 반복 비행만 쓴다.
+- Deus Ex 코어의 탈진기(밸런스 휠, 앵커, 이스케이프 휠)는 가감속하는 반복 비행을 쓴다. 이 비행은 끝나지 않고 이음매가 없다. 실제 시계처럼 박자는 부하와 상관없이 `0.75초`다.
 
 ## 5. Stasis는 잠긴 이유를 보여 준다
 

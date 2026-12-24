@@ -81,10 +81,11 @@ Run `UpdateSignalTests` with `CYDECK_SIGNAL_SHOTS` set to an existing directory 
 - The window fits the board (`HistoryBoard.panelHeight`). `CFG` grows it to the full panel from the same top-left corner. The background stays transparent.
 - The board has no controls. Each tile is one spoken text. ⌘, opens `CFG` and ⌘D shows the zone labels. The status item menu also opens `CFG`, so the user can always return to CYDECK.
 - Every reading comes from the live sample. A missing reading prints `—` and moves nothing.
-- Under Low Power Mode and Reduce Motion the board keeps its pose and its readings continue to update.
+- The board is one watch movement (`docs/design/DEUS_EX_B1_CPU_VISUAL_LANGUAGE.md`). Wheels are line primitives inside `PrimitiveEmitter.rotating`, with phases from `HistoryTrains`. Only the escapement and the two dial rings have layers, and `HistoryMovementDrive` declares their flights. Never redraw a wheel per frame.
+- Under Low Power Mode and Reduce Motion the board keeps its pose and its readings continue to update. One exception: a core at `100 %` runs away in Low Power Mode too, because its locked rings have no numeral for it. Under Reduce Motion the window prints `100`.
 - Swiftal uses downward screen Y. Apply negative rotor rates for counterclockwise fan motion in both themes, including the CYDECK HUD, flights and static fixture steps. Keep the RPM magnitude and continuous phase when speed changes.
 - Only Settings changes the persisted theme. Never store a theme in a navigation breadcrumb or motion snapshot.
-- Run `DeusExBoardTests`, `HistoryDieTilesTests`, `OverlayHUDTests` and `StrataNavigationTests` with the graphics suite. `Cydeck --render-unified <dir>` writes `dem_board.png` and `dem_cfg.png`. Set `CYDECK_HISTORY_SNAPSHOTS` to an existing directory to write the board under overload, Low Power Mode, Increase Contrast, no fan and missing readings.
+- Run `DeusExBoardTests`, `HistoryDieTilesTests`, `HistoryCoreDialTests`, `HistoryMovementTests`, `OverlayHUDTests` and `StrataNavigationTests` with the graphics suite. `Cydeck --render-unified <dir>` writes `dem_board.png` and `dem_cfg.png`. Set `CYDECK_HISTORY_SNAPSHOTS` to an existing directory to write the board under overload, Low Power Mode, Increase Contrast, no fan and missing readings.
 
 ### Standard panel and HUD
 

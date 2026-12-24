@@ -33,8 +33,10 @@ private struct DeckFixture {
         defaults.set(false, forKey: CyberSoundPlayer.defaultsKey)
         options.save(to: defaults)
         let sample = try #require((screen ?? PanelFixtures.screen()).sample)
-        model = AppModel(directory: directory, processGate: gate, defaults: defaults,
-                         lanes: .init(fast: { sample }, processes: { _ in .init() }), activityLease: lease, ticks: ticks)
+        let devices = PanelFixtures.fixtureExternalDevices(at: sample.timestamp)
+        model = AppModel(directory: directory, registration: fixtureRegistration(directory), processGate: gate, defaults: defaults,
+                         lanes: .init(fast: { sample }, processes: { _ in .init() }, externalDevices: { devices }),
+                         activityLease: lease, ticks: ticks)
     }
 
     func tearDown() {

@@ -9,7 +9,7 @@ private func temporaryDirectory() throws -> URL {
     return url
 }
 
-private func fixtureRegistration(_ home: URL) -> AppModel.RegistrationOperations {
+func fixtureRegistration(_ home: URL) -> AppModel.RegistrationOperations {
     let environment = RegistrationEnvironment(home: home, variables: [:], cliSearchPaths: [], appSearchPaths: [])
     return .init(AgentRegistrar(binaryPath: "/fixtures/cydeck", environment: environment))
 }

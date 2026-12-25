@@ -37,6 +37,8 @@ public enum Proc {
         public var footprint: UInt64
         /// `ri_lifetime_max_phys_footprint` (rusage_info v4+).
         public var lifetimeMaxFootprint: UInt64
+        /// User + system CPU time in nanoseconds of the children that ended and that this process reaped.
+        public var reapedNs: UInt64 = 0
         public var key: Key { .init(pid: 0, start: start) }
         /// Process start as uptime nanoseconds.
         public var startNs: UInt64 { Proc.ns(start) }
@@ -54,7 +56,8 @@ public enum Proc {
         return Usage(start: info.ri_proc_start_abstime,
                      cpuNs: ns(info.ri_user_time &+ info.ri_system_time),
                      footprint: info.ri_phys_footprint,
-                     lifetimeMaxFootprint: info.ri_lifetime_max_phys_footprint)
+                     lifetimeMaxFootprint: info.ri_lifetime_max_phys_footprint,
+                     reapedNs: ns(info.ri_child_user_time &+ info.ri_child_system_time))
     }
 
     public static func path(_ pid: Int32) -> String? {
@@ -157,6 +160,8 @@ public enum Proc {
         public var comm: String
         public var startSec: Int
         public var startUsec: Int32
+        /// A debugger is attached (`P_TRACED`).
+        public var traced = false
     }
 
     /// Processes whose effective user is the current user, in one sysctl call. Nil if the call failed.
@@ -182,7 +187,8 @@ public enum Proc {
                 }
                 return Entry(pid: pid, ppid: k.kp_eproc.e_ppid, comm: comm,
                              startSec: k.kp_proc.p_un.__p_starttime.tv_sec,
-                             startUsec: k.kp_proc.p_un.__p_starttime.tv_usec)
+                             startUsec: k.kp_proc.p_un.__p_starttime.tv_usec,
+                             traced: k.kp_proc.p_flag & P_TRACED != 0)
             }
         }
         return nil

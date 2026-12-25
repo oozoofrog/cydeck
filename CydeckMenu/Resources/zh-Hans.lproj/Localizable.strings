@@ -338,6 +338,43 @@
 "action.unpin" = "取消固定面板";
 "action.pinHelp" = "保持主面板打开，不自动缩回 HUD";
 
+/* Resource alerts */
+"calls.alerts" = "资源待查看列表";
+"review.checks" = "Cydeck 每分钟检查一次，并在关闭面板后继续记录进程历史。";
+"review.heading" = "待查看：%@";
+"review.incomplete" = "上次检查未完成。可能还有其他需要查看的项目。";
+"review.keep" = "这可能是你想保留的工作。";
+"review.largest" = "%@ · 最大进程：%@";
+"review.lease" = "无法确认 GestureHub 是否正在使用它。";
+"review.level.critical" = "严重";
+"review.level.normal" = "正常";
+"review.level.unknown" = "未知";
+"review.level.warning" = "高";
+"review.muteDevice" = "静音直到关机";
+"review.muteGroup" = "将此组静音";
+"review.muted" = "已静音";
+"review.none" = "没有待查看的项目";
+"review.notAllowed" = "Cydeck 的通知已关闭。此列表仍然可用。";
+"review.otherCopy" = "另一个 Cydeck 正在检查。这里只显示它的列表。";
+"review.otherUnknown" = "此 Cydeck 无法检查。可能是因为另一个 Cydeck 正在运行。";
+"review.over" = "该项目已解决。Cydeck 未执行任何操作。";
+"review.pressure" = "最近 %2$@内 %1$@ 的读数显示内存压力高 · 当前：%3$@ · 交换：%4$@";
+"review.row" = "孤儿进程：%@ · 会话：%@ · %@";
+"review.service" = "%@ 的后台服务";
+"review.session" = "会话：%@ · %@";
+"review.show" = "显示";
+"review.sim" = "%@ 模拟器 · CPU 使用率低已持续 %@";
+"review.simBooted" = "%@前启动 · %@";
+"review.simNoSession" = "未找到相关会话";
+"review.simOpen" = "Simulator 应用已打开。你可能仍在使用此设备。";
+"review.simRelated" = "相关进程仍在运行：%@（由 %@ 启动）";
+"review.simShutdown" = "如果不再需要，请将其关闭。";
+"review.simUnnamed" = "模拟器 · CPU 使用率低已持续 %@";
+"review.switch" = "资源提醒";
+"review.tool" = "已知的后台工具";
+"review.tooltip" = "待查看：%@";
+"review.usesCPU" = "仍在使用 CPU";
+
 /* Software updates */
 "update.installAction" = "安装并重启应用";
 "update.ready" = "已准备好安装";

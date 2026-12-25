@@ -21,6 +21,9 @@ USAGE
   cydeck sims [--json]                           CPU and memory per booted simulator device
   cydeck storage [--json]                        volume free space, developer folder sizes, drain rate
   cydeck orphans [--json]                        live processes left by ended agent sessions (read-only)
+  cydeck alerts [--json]                         open resource reviews of the menu app (read-only)
+  cydeck alerts --hook AGENT                     one line for the SessionStart hook of claude-code, codex or antigravity;
+                                                  silent when nothing is open
   cydeck devices [--json]                        connected external hardware grouped into six implant slots
   cydeck agents [--json] [--calls N] [--no-attribute]  connected agents and their recent calls
   cydeck mcp [--name NAME]                       run the MCP server on stdio
@@ -106,6 +109,10 @@ func run() async throws {
     }
     if command == "preflight" {
         try preflight(Array(all.dropFirst(2)))
+        return
+    }
+    if command == "alerts" {
+        try alerts(Array(all.dropFirst(2)))
         return
     }
     if command == "baselines" {

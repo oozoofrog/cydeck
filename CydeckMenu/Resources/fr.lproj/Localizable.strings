@@ -338,6 +338,43 @@
 "action.unpin" = "Désépingler";
 "action.pinHelp" = "Garder le panneau principal ouvert au lieu de revenir au HUD";
 
+/* Resource alerts */
+"calls.alerts" = "Ressources à vérifier";
+"review.checks" = "Cydeck vérifie une fois par minute et continue d’enregistrer l’historique des processus panneau fermé.";
+"review.heading" = "À vérifier : %@";
+"review.incomplete" = "La dernière vérification est incomplète. Il peut y avoir d’autres éléments à examiner.";
+"review.keep" = "Il peut s’agir d’un travail à conserver.";
+"review.largest" = "%@ · Le plus gros : %@";
+"review.lease" = "Impossible de vérifier si GestureHub l’utilise.";
+"review.level.critical" = "critique";
+"review.level.normal" = "normale";
+"review.level.unknown" = "inconnue";
+"review.level.warning" = "élevée";
+"review.muteDevice" = "Ignorer jusqu’à l’extinction";
+"review.muteGroup" = "Ignorer ce groupe";
+"review.muted" = "Ignoré";
+"review.none" = "Rien à vérifier";
+"review.notAllowed" = "Les notifications de Cydeck sont désactivées. Cette liste reste disponible.";
+"review.otherCopy" = "Une autre copie de Cydeck effectue les vérifications. Celle-ci affiche seulement sa liste.";
+"review.otherUnknown" = "Cette copie de Cydeck ne peut pas vérifier. Une autre copie ouverte peut en être la cause.";
+"review.over" = "Déjà résolu. Cydeck n’a rien fait.";
+"review.pressure" = "Élevée dans %1$@ des mesures sur les dernières %2$@ · Actuellement : %3$@ · Swap : %4$@";
+"review.row" = "Processus orphelins : %@ · Session : %@ · %@";
+"review.service" = "Service en arrière-plan de %@";
+"review.session" = "Session : %@ · %@";
+"review.show" = "Afficher";
+"review.sim" = "Simulateur %@ · Processeur peu utilisé depuis %@";
+"review.simBooted" = "Démarré il y a %@ · %@";
+"review.simNoSession" = "Aucune session associée trouvée";
+"review.simOpen" = "L’app Simulator est ouverte. Vous utilisez peut-être encore cet appareil.";
+"review.simRelated" = "Processus associé encore actif : %@, lancé sous %@";
+"review.simShutdown" = "Éteignez-le si vous n’en avez plus besoin.";
+"review.simUnnamed" = "Simulateur · Processeur peu utilisé depuis %@";
+"review.switch" = "Alertes de ressources";
+"review.tool" = "Outil d’arrière-plan connu";
+"review.tooltip" = "À vérifier : %@";
+"review.usesCPU" = "Utilise encore le processeur";
+
 /* Software updates */
 "update.installAction" = "Installer et relancer";
 "update.ready" = "Prêt à installer";

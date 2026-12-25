@@ -326,6 +326,9 @@ public final class LineageRecorder {
         self.probe = probe
     }
 
+    /// Takes the writer lock of this app instance, or confirms it (ADR 0015). False while another instance holds it.
+    public func claimWriter() -> Bool { store.claimWriter() }
+
     /// Starts a coverage interval: writer lock, one table read, a compaction, the start line and a first pass.
     /// False without the writer lock or a table, so nothing is written. After a failed compaction or start line, the next
     /// attempt waits `Lineage.compactRetry` without a table read.
@@ -546,9 +549,10 @@ public struct OrphanReport: Encodable, Sendable {
 
     /// One table read and one store read. `presences` and `table` default to live reads.
     /// A row takes its name from the live process, because an exec keeps the pid and Start Token but changes the name.
+    /// `limit` is the largest number of rows. The resource alerts pass nil, because they group every row by its agent.
     public static func collect(home: URL = CydeckPaths.home, presences: [ActivityStore.Presence]? = nil, table: [Proc.Entry]? = nil,
                                usage: (Int32) -> Proc.Usage? = Proc.usage, name: (Proc.Entry) -> String = Lineage.executableName,
-                               now: Date = Date()) -> OrphanReport {
+                               now: Date = Date(), limit: Int? = maxRows) -> OrphanReport {
         let (state, reason) = LineageStore(home: home).read()
         var report = OrphanReport(observedAt: now, reason: reason)
         let intervals = state.orderedIntervals
@@ -588,8 +592,8 @@ public struct OrphanReport: Encodable, Sendable {
         }
         rows.sort { $0.memoryBytes == $1.memoryBytes ? $0.pid < $1.pid : $0.memoryBytes > $1.memoryBytes }
         report.matched = rows.count
-        report.processes = Array(rows.prefix(maxRows))
-        report.truncated = rows.count > maxRows
+        report.processes = Array(rows.prefix(limit ?? rows.count))
+        report.truncated = report.processes.count < rows.count
         return report
     }
 

@@ -90,6 +90,7 @@ enum PanelView {
             }
         case "get_environment": return L10n.text("calls.environment")
         case "get_external_devices": return L10n.text("calls.externalDevices")
+        case "get_alerts": return L10n.text("calls.alerts")
         default: return call.tool
         }
     }

@@ -338,6 +338,43 @@
 "action.unpin" = "Panel lösen";
 "action.pinHelp" = "Hauptpanel offen halten, statt zum HUD zurückzukehren";
 
+/* Resource alerts */
+"calls.alerts" = "Ressourcenprüfungen";
+"review.checks" = "Cydeck prüft einmal pro Minute und zeichnet den Prozessverlauf auch bei geschlossenem Panel auf.";
+"review.heading" = "Zu prüfen: %@";
+"review.incomplete" = "Die letzte Prüfung war nicht vollständig. Es kann weitere Einträge geben.";
+"review.keep" = "Es kann Arbeit sein, die du behalten willst.";
+"review.largest" = "%@ · Größter Prozess: %@";
+"review.lease" = "Es ließ sich nicht prüfen, ob GestureHub es verwendet.";
+"review.level.critical" = "kritisch";
+"review.level.normal" = "normal";
+"review.level.unknown" = "unbekannt";
+"review.level.warning" = "hoch";
+"review.muteDevice" = "Bis zum Ausschalten stummschalten";
+"review.muteGroup" = "Diese Gruppe stummschalten";
+"review.muted" = "Stumm";
+"review.none" = "Nichts zu prüfen";
+"review.notAllowed" = "Mitteilungen für Cydeck sind aus. Diese Liste funktioniert weiterhin.";
+"review.otherCopy" = "Eine andere Kopie von Cydeck prüft. Diese Kopie zeigt nur deren Liste.";
+"review.otherUnknown" = "Diese Kopie von Cydeck kann nicht prüfen. Der Grund kann eine andere geöffnete Kopie sein.";
+"review.over" = "Bereits erledigt. Cydeck hat nichts getan.";
+"review.pressure" = "Hoch in %1$@ der Messwerte der letzten %2$@ · Jetzt: %3$@ · Swap: %4$@";
+"review.row" = "Verwaiste Prozesse: %@ · Sitzung: %@ · %@";
+"review.service" = "Hintergrunddienst von %@";
+"review.session" = "Sitzung: %@ · %@";
+"review.show" = "Anzeigen";
+"review.sim" = "%@-Simulator · Geringe CPU-Last seit %@";
+"review.simBooted" = "Gestartet vor %@ · %@";
+"review.simNoSession" = "Keine zugehörige Sitzung gefunden";
+"review.simOpen" = "Die Simulator-App ist geöffnet. Vielleicht verwendest du dieses Gerät noch.";
+"review.simRelated" = "Zugehöriger Prozess läuft noch: %@, gestartet unter %@";
+"review.simShutdown" = "Schalte ihn aus, wenn du ihn nicht mehr brauchst.";
+"review.simUnnamed" = "Simulator · Geringe CPU-Last seit %@";
+"review.switch" = "Ressourcenmeldungen";
+"review.tool" = "Bekanntes Hintergrundwerkzeug";
+"review.tooltip" = "Zu prüfen: %@";
+"review.usesCPU" = "Nutzt noch CPU";
+
 /* Software updates */
 "update.installAction" = "Installieren & öffnen";
 "update.ready" = "Bereit zur Installation";

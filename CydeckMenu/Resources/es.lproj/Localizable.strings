@@ -338,6 +338,43 @@
 "action.unpin" = "Soltar panel";
 "action.pinHelp" = "Mantén abierto el panel principal en lugar de volver al HUD";
 
+/* Resource alerts */
+"calls.alerts" = "Recursos por revisar";
+"review.checks" = "Cydeck comprueba una vez por minuto y sigue registrando el historial de procesos con el panel cerrado.";
+"review.heading" = "Por revisar: %@";
+"review.incomplete" = "La última comprobación no se completó. Puede haber más elementos por revisar.";
+"review.keep" = "Puede ser un trabajo que quieras conservar.";
+"review.largest" = "%@ · El mayor: %@";
+"review.lease" = "No se pudo comprobar si GestureHub lo está usando.";
+"review.level.critical" = "crítica";
+"review.level.normal" = "normal";
+"review.level.unknown" = "desconocida";
+"review.level.warning" = "alta";
+"review.muteDevice" = "Silenciar hasta que se apague";
+"review.muteGroup" = "Silenciar este grupo";
+"review.muted" = "Silenciado";
+"review.none" = "Nada por revisar";
+"review.notAllowed" = "Las notificaciones de Cydeck están desactivadas. Esta lista sigue funcionando.";
+"review.otherCopy" = "Otra copia de Cydeck está comprobando. Esta copia solo muestra su lista.";
+"review.otherUnknown" = "Esta copia de Cydeck no puede comprobar. Puede deberse a otra copia abierta.";
+"review.over" = "Ya está resuelto. Cydeck no hizo nada.";
+"review.pressure" = "Alta en el %1$@ de las lecturas de los últimos %2$@ · Ahora: %3$@ · Swap: %4$@";
+"review.row" = "Procesos huérfanos: %@ · Sesión: %@ · %@";
+"review.service" = "Servicio en segundo plano de %@";
+"review.session" = "Sesión: %@ · %@";
+"review.show" = "Mostrar";
+"review.sim" = "Simulador %@ · Poco uso de CPU desde hace %@";
+"review.simBooted" = "Iniciado hace %@ · %@";
+"review.simNoSession" = "No se encontró ninguna sesión relacionada";
+"review.simOpen" = "La app Simulator está abierta. Puede que aún uses este dispositivo.";
+"review.simRelated" = "Proceso relacionado aún en ejecución: %@, iniciado con %@";
+"review.simShutdown" = "Apágalo si ya no lo necesitas.";
+"review.simUnnamed" = "Simulador · Poco uso de CPU desde hace %@";
+"review.switch" = "Alertas de recursos";
+"review.tool" = "Herramienta en segundo plano conocida";
+"review.tooltip" = "Por revisar: %@";
+"review.usesCPU" = "Aún usa la CPU";
+
 /* Software updates */
 "update.installAction" = "Instalar y reiniciar";
 "update.ready" = "Listo para instalar";

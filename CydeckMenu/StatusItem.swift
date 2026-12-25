@@ -158,15 +158,16 @@ struct StatusPresentation: Equatable {
     }
 
     @MainActor
-    init(model: AppModel, increaseContrast: Bool = false, isDarkAppearance: Bool = true) {
+    init(model: AppModel, increaseContrast: Bool = false, isDarkAppearance: Bool = true, reviewCount: Int = 0) {
         self.init(sample: model.screen.sample, options: model.menuBarOptions,
                   glyphs: StatusGlyphs(activity: model.agentActiveRecently, warning: model.hasWarning),
                   increaseContrast: increaseContrast, isDarkAppearance: isDarkAppearance,
-                  agentCount: model.screen.agents.count)
+                  agentCount: model.screen.agents.count, reviewCount: reviewCount)
     }
 
     init(sample: Snapshot?, options: MenuBarOptions, glyphs: StatusGlyphs = .init(activity: false, warning: false),
-         increaseContrast: Bool = false, isDarkAppearance: Bool = true, agentCount: Int = 0) {
+         increaseContrast: Bool = false, isDarkAppearance: Bool = true, agentCount: Int = 0,
+         reviewCount: Int = 0) {
         let options = options.normalized()
         self.options = options
         let strain = SystemStrain(sample)
@@ -220,6 +221,7 @@ struct StatusPresentation: Equatable {
             tooltipParts += hiddenAlerts.map(\.spoken)
         }
         if agentCount > 0 { tooltipParts.append(L10n.text("status.agents", agentCount)) }
+        if reviewCount > 0 { tooltipParts.append(L10n.text("review.tooltip", reviewCount)) }
         tooltip = tooltipParts.joined(separator: " · ")
     }
 

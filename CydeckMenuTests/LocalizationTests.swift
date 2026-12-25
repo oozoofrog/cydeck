@@ -37,7 +37,7 @@ struct LocalizationTests {
 
     @Test func bundledTranslationsMatch() throws {
         let en = try table("en")
-        #expect(en.count == 368)
+        #expect(en.count == 403)
         #expect(en["update.requiresSystem"] == "Cydeck %@ needs macOS %@")
         #expect(en["update.cubeHint"] != nil)
         en.values.forEach(expectEnglish)
@@ -52,7 +52,10 @@ struct LocalizationTests {
             for (key, value) in en {
                 let localized = try #require(values[key], "\(language) is missing \(key)")
                 #expect(!localized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "\(language) \(key)")
-                #expect(Self.formats(value) == Self.formats(localized), "\(language) \(key)")
+                // Numbered values may change their order. The others may not.
+                let numbered = value.contains("$")
+                #expect(numbered ? Self.formats(value).sorted() == Self.formats(localized).sorted() : Self.formats(value) == Self.formats(localized),
+                        "\(language) \(key)")
                 #expect(L10n.withLocale(language.rawValue) { L10n.text(key) } == localized, "\(language) \(key)")
             }
         }
@@ -110,6 +113,7 @@ struct LocalizationTests {
         "Cydeck", "cydeck", "macOS", "CPU", "GPU", "MEM", "RAM", "DRAM", "SSD", "PID", "HUD", "CRT", "ICE", "Ray", "MCP", "CLI", "API",
         "GitHub", "Claude", "Desktop", "launchd", "SIGTERM", "SIGKILL", "TCC", "SCAN", "TRACE", "PROC", "AGT", "SYS",
         "Tab", "Shift", "Mac", "MiB", "GiB", "proc", "pid", "rusage", "phys", "footprint", "Applications", "backups", "DISK", "NET", "TOP",
+        "GestureHub", "Simulator", "App",
     ]
 
     /// Keys whose value is spelled the same as English in a language's own vocabulary: code names and SI symbols
@@ -117,15 +121,15 @@ struct LocalizationTests {
     static let cognates: [L10n.Language: Set<String>] = {
         let symbols: Set = ["orphan.badge", "process.traceShort", "inspector.trace", "time.seconds", "lock.auto"]
         return [
-            .de: symbols.union(["agent.name", "fault.normal", "ice.standard", "implant.audio", "implant.bus", "implant.optics",
+            .de: symbols.union(["agent.name", "fault.normal", "review.level.normal", "ice.standard", "implant.audio", "implant.bus", "implant.optics",
                                 "lock.panel", "memory.swap", "section.system", "stratum.system", "style.minimal", "tree.filter"]),
             .fr: symbols.union(["agent.name", "anatomy.implants", "fault.normal", "ice.standard", "implant.audio", "implant.bus",
                                 "memory.swap", "metric.total", "section.agents", "stratum.agents", "style.minimal",
                                 "tree.total", "tree.totalValue"]),
-            .es: symbols.union(["fault.normal", "implant.audio", "implant.bus", "lock.panel", "metric.total", "time.days",
+            .es: symbols.union(["fault.normal", "review.level.normal", "implant.audio", "implant.bus", "lock.panel", "metric.total", "time.days",
                                 "tree.total", "tree.totalValue", "unit.mib"]),
             .pl: symbols.union(["agent.name", "ice.standard", "lock.panel", "section.system", "stratum.system", "time.days"]),
-            .ptBR: symbols.union(["fault.normal", "memory.swap", "metric.total", "time.days", "tree.total", "tree.totalValue",
+            .ptBR: symbols.union(["fault.normal", "review.level.normal", "memory.swap", "metric.total", "time.days", "tree.total", "tree.totalValue",
                                   "unit.mib"]),
             .it: symbols.union(["agent.backup", "ice.standard", "implant.audio", "implant.bus", "memory.swap", "orphan.cpu"]),
         ]

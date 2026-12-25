@@ -72,14 +72,18 @@ struct HistoryTachometerTests {
         #expect(try self.state(2000, limit: rpm).readings.fans[0].limit.isFinite)
     }
 
-    @Test(arguments: [5, 6, 7])
-    func thePointerClearsTheFigureAboveANarrowRotor(fans: Int) throws {
-        let state = try state(2450, fans: fans), slot = try #require(HistoryBoard(state.data.screen.sample).rotors.first)
-        let dial = HistoryTachometer(index: 0, fan: state.readings.fans[0], slot: slot, turn: nil, contrast: false)
-        var out = PrimitiveEmitter(bounds: Rect2D(width: HistoryBoard.size.width, height: HistoryBoard.size.height))
-        try #require(dial.parts.first).draw(&out)
-        let tip = out.primitives.map(\.frame.y).min() ?? 0, window = try #require(dial.register.window)
-        #expect(dial.hub != nil || tip >= window.maxY, "\(fans) fans: \(tip) and \(window.maxY)")
+    /// A narrow rotor carries its figure in the gap of the scale. Neighbors never touch.
+    @Test(arguments: [5, 6, 7, 8])
+    func theFigureOfANarrowRotorHangsInTheGapOfTheScale(fans: Int) throws {
+        let state = try state(2450, fans: fans), board = HistoryBoard(state.data.screen.sample)
+        let dials = board.rotors.enumerated().map { HistoryTachometer(index: $0, fan: state.readings.fans[$0], slot: $1, turn: nil, contrast: false) }
+        for (a, b) in zip(dials, dials.dropFirst()) { #expect(a.register.frame.maxX < b.register.frame.x, "\(fans) fans") }
+        let dial = dials[0], frame = dial.register.frame
+        #expect(dial.hub == nil && frame.maxY + 6 < Float(board.tiles.minY))
+        // The blades and the ends of the scale stay free.
+        #expect(frame.y > dial.center.y + dial.radius * HistoryTachometer.band.lowerBound - 1)
+        let end = Point2D.polar(dial.center, dial.radius, HistoryTachometer.sweep(0) - .pi / 2)
+        #expect(end.x < frame.x || end.y < frame.y)
     }
 
     @Test(arguments: 1...4)
@@ -87,7 +91,7 @@ struct HistoryTachometerTests {
         let state = try state(2275, fans: fans)
         for (index, slot) in HistoryBoard(state.data.screen.sample).rotors.enumerated() {
             let dial = HistoryTachometer(index: index, fan: state.readings.fans[index], slot: slot, turn: nil, contrast: false)
-            let hub = try #require(dial.hub), window = try #require(dial.register.window)
+            let hub = try #require(dial.hub), window = dial.register.frame
             #expect(hub.width / 2 < dial.radius * HistoryTachometer.band.lowerBound)
             // The window lies inside the round dial.
             for x in [window.x, window.maxX] {

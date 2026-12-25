@@ -79,7 +79,7 @@ struct HistoryCaliber: Equatable, Sendable {
 
     /// `B1`: large wheels around the rotors and the center train between P and E.
     private static func upper(_ board: HistoryBoard) -> ([Wheel], [Bridge]) {
-        guard board.clusters.count == 2 else { return ([], []) }
+        guard board.clusters.count == 2 else { return bank(board.rotors.map(Rect2D.init), tiles: Float(board.tiles.minY)) }
         let mid = HistoryBoard.size.width / 2
         let y = HistoryCoreDial.center(in: board.clusters[0], isP: true, rotor: board.rotors.first).y
         func at(_ x: Float, _ dy: Float) -> Point2D { Point2D(x: mid + x, y: y + dy) }
@@ -112,6 +112,38 @@ struct HistoryCaliber: Equatable, Sendable {
                             screws: [at(-fan - 18, -37.2), at(-14, -40.5), at(14, -40.5), at(fan + 18, -37.2)]),
                      Bridge(points: [at(0, -41), at(0, -27)], width: 3.6)])
         }
+    }
+
+    /// `B1` without core movements: one large wheel behind each rotor, small ones in the notches, and an arch on two posts.
+    private static func bank(_ rotors: [Rect2D], tiles: Float) -> ([Wheel], [Bridge]) {
+        guard rotors.count > 1 else { return ([], []) }
+        let mid = HistoryBoard.size.width / 2, y = rotors[0].midY, pitch = rotors[1].midX - rotors[0].midX
+        let radius = min(rotors[0].width, rotors[0].height) / 2, half = mid - rotors[0].midX + radius
+        func color(_ i: Int) -> ColorRGBA { i.isMultiple(of: 2) ? warm : cool }
+        // Neighbors turn against each other, and the wheels in a notch against the one on their left.
+        let large = rotors.enumerated().map { i, r in
+            Wheel(x: r.midX, y: y, r: pitch / 2 + 3.6, color: color(i), forward: i.isMultiple(of: 2), spokes: 0, holes: 24)
+        }
+        let notches = rotors.dropLast().map { $0.midX + pitch / 2 }
+        let rise = pitch * 0.42, small = max(5, pitch * 0.17)
+        let between = notches.enumerated().flatMap { i, x in
+            [-rise, rise].map { Wheel(x: x, y: y + $0, r: small, color: i.isMultiple(of: 2) ? red : color(i), forward: !i.isMultiple(of: 2)) }
+        }
+        let ends: [Wheel] = [-1, 1].flatMap { (side: Float) in
+            [(-0.62, Float(8)), (0.62, 7)].map { (dy: Float, r: Float) in
+                Wheel(x: mid + side * (half + 2), y: y + dy * radius - 2, r: r, color: dy < 0 ? (side < 0 ? warm : cool) : red, forward: (side < 0) == (dy < 0))
+            }
+        }
+        // The arch clears the rotors, and the clock hangs on it.
+        let top = radius + 12, foot = min(half + 7, mid - 6)
+        let arch = (0...8).map { i in
+            let u = Float(i) / 4 - 1
+            return Point2D(x: mid + u * foot, y: y - top + 7 * u * u)
+        }
+        return (large + between + ends,
+                notches.map { Bridge(points: [Point2D(x: $0, y: y - top + 1), Point2D(x: $0, y: y - rise)], width: 3.4) }
+                    + [arch[0], arch[8]].map { Bridge(points: [$0, Point2D(x: $0.x, y: tiles + 4)], width: 4.2) }
+                    + [Bridge(points: arch, width: 4.6, screws: [arch[1], arch[3], arch[5], arch[7]])])
     }
 
     // MARK: - Open-worked tiles

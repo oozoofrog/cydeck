@@ -14,8 +14,7 @@ struct HistoryFigures: Equatable, Sendable {
 
     struct Turn: Equatable, Sendable {
         fileprivate(set) var figure: Figure
-        /// `nil` until the figure changes. Also `nil` when a text has no digit or the unit changes: the old digits never
-        /// stood beside the new unit.
+        /// `nil` until the figure changes. Also `nil` when a text has no digit.
         fileprivate(set) var previous: String?
         fileprivate(set) var forward = true
         /// Counts the changes. Two pairs of layers take turns, so a change is always a pair that was not on the board.
@@ -29,16 +28,13 @@ struct HistoryFigures: Equatable, Sendable {
             guard var turn = turns[key] else { turns[key] = Turn(figure: figure); continue }
             guard turn.figure.text != figure.text else { continue }
             let old = turn.figure
-            let rolls = [old.text, figure.text].allSatisfy { $0.contains(where: \.isNumber) } && Self.unit(old.text) == Self.unit(figure.text)
+            let rolls = [old.text, figure.text].allSatisfy { $0.contains(where: \.isNumber) }
             turn.previous = rolls ? old.text : nil
             (turn.forward, turn.serial, turn.figure) = (figure.value >= old.value, turn.serial + 1, figure)
             turns[key] = turn
         }
         turns = turns.filter { figures[$0.key] != nil }
     }
-
-    /// Everything that is engraved beside the wheels.
-    private static func unit(_ text: String) -> String { text.filter { !HistoryRegister.isWheel($0) } }
 
     /// Key of the register of a metric. The network has one for each direction.
     static func key(_ id: MetricID, _ row: Int = 0) -> String { id.rawValue + (row == 0 ? "" : ".\(row)") }
@@ -68,8 +64,43 @@ struct HistoryFigures: Equatable, Sendable {
     }
 }
 
-/// A figure on number wheels, one digit on each wheel. The unit is engraved beside the window.
+/// A figure on number wheels in one brass frame. Each digit has its own wheel and window, and so has the unit. A sign in
+/// front of the digits never changes, so it is engraved in the frame.
 struct HistoryRegister: Sendable {
+    /// The three groups of characters of a figure.
+    struct Parts: Equatable, Sendable {
+        var sign = "", digits = "", unit = ""
+
+        init(_ text: String) {
+            let wheels = text.indices.filter { text[$0].isNumber || text[$0] == "." }
+            // A dash stands on one wheel.
+            guard let first = wheels.first, let last = wheels.last else { digits = text; return }
+            (sign, digits, unit) = (String(text[..<first]), String(text[first...last]), String(text[text.index(after: last)...]))
+        }
+    }
+
+    /// Places of the groups in the frame.
+    private struct Layout {
+        let parts: Parts
+        let font: FontSpec, small: FontSpec
+        let step: Float, sign: Float, unit: Float
+
+        static let rim: Float = 1.1, bar: Float = 0.8
+
+        init(_ text: String, size: Float) {
+            func width(_ text: String, _ font: FontSpec) -> Float { text.isEmpty ? 0 : CoreTextMeasurer.shared.measure(text, font: font).width }
+            parts = Parts(text)
+            font = F.instrumentFont(size)
+            small = F.instrumentFont(max(5, size * 0.8))
+            step = width(parts.digits, font) / Float(max(1, parts.digits.count))
+            sign = width(parts.sign, small)
+            unit = parts.unit.isEmpty ? 0 : width(parts.unit, small) + 1
+        }
+
+        var digits: Float { step * Float(parts.digits.count) }
+        var width: Float { 2 * Self.rim + sign + digits + (unit > 0 ? Self.bar + unit : 0) }
+    }
+
     let key: String
     let text: String
     let box: Rect2D
@@ -77,11 +108,8 @@ struct HistoryRegister: Sendable {
     /// The change that the wheels show. `nil` prints the figure.
     let turn: HistoryFigures.Turn?
 
-    private let font: FontSpec
-    private let left: Float
-    private let step: Float
+    private let layout: Layout
     private let alignment: TextAlignment
-    private var width: Float { step * Float(text.count) }
 
     /// The layers of the wheels stand just above the plate.
     static let height: Float = 0.8
@@ -89,74 +117,107 @@ struct HistoryRegister: Sendable {
     init(_ key: String, _ text: String, _ box: Rect2D, size: Float, color: ColorRGBA, alignment: TextAlignment = .center, turn: HistoryFigures.Turn? = nil) {
         (self.key, self.text, self.box, self.color, self.alignment) = (key, text, box, color, alignment)
         self.turn = turn?.previous != nil && turn?.figure.text == text ? turn : nil
-        var font = F.instrumentFont(size)
-        while font.size > 5.5, CoreTextMeasurer.shared.measure(text, font: font).width > box.width - 2 { font.size -= 0.5 }
-        let width = CoreTextMeasurer.shared.measure(text, font: font).width
-        self.font = font
-        step = width / Float(max(1, text.count))
-        left = alignment == .trailing ? box.maxX - width : alignment == .leading ? box.x : box.midX - width / 2
+        var size = size, layout = Layout(text, size: size)
+        while size > 5.5, layout.width > box.width {
+            size -= 0.5
+            layout = Layout(text, size: size)
+        }
+        self.layout = layout
     }
 
-    fileprivate static func isWheel(_ c: Character) -> Bool { c.isNumber || c == "." }
+    // MARK: - Layout
 
-    /// Window over the wheels. `nil` for a text without digits.
-    var window: Rect2D? {
-        let wheels = Array(text).indices.filter { Self.isWheel(Array(text)[$0]) }, height = min(box.height, font.size * 1.06)
-        guard let first = wheels.first, let last = wheels.last else { return nil }
-        return Rect2D(x: left + Float(first) * step, y: box.midY - height / 2, width: Float(last - first + 1) * step, height: height)
+    private func left(_ layout: Layout) -> Float {
+        alignment == .trailing ? box.maxX - layout.width : alignment == .leading ? box.x : box.midX - layout.width / 2
     }
 
-    /// Places of the wheels that turn. Another number of characters moves every wheel.
-    private var turning: Set<Int> {
-        guard let old = turn?.previous.map(Array.init) else { return [] }
-        let new = Array(text)
-        return Set(new.indices.filter { Self.isWheel(new[$0]) && (old.count != new.count || old[$0] != new[$0]) })
+    /// Room of the digits and of the unit in a layout of this register. Both share the height of the frame.
+    private func windows(_ layout: Layout) -> (digits: Rect2D, unit: Rect2D) {
+        let height = min(box.height - 1.4, self.layout.font.size * 1.06), y = box.midY - height / 2
+        let x = left(layout) + Layout.rim + layout.sign
+        return (Rect2D(x: x, y: y, width: layout.digits, height: height),
+                Rect2D(x: x + layout.digits + Layout.bar, y: y, width: layout.unit, height: height))
     }
 
-    /// The window, the wheels and every character that stands still.
+    /// The brass frame.
+    var frame: Rect2D {
+        let window = windows(layout).digits
+        return Rect2D(x: left(layout), y: window.y - 0.9, width: layout.width, height: window.height + 1.8)
+    }
+
+    /// The wheels that turn. Another number of digits or another unit moves all of them.
+    private var turning: (digits: Set<Int>, unit: Bool) {
+        guard let previous = turn?.previous else { return ([], false) }
+        let old = Parts(previous), new = layout.parts, a = Array(old.digits), b = Array(new.digits)
+        let all = old.unit != new.unit || a.count != b.count
+        return (Set(b.indices.filter { all || a[$0] != b[$0] }), old.unit != new.unit)
+    }
+
+    // MARK: - Drawing
+
+    /// The frame, its windows and every wheel that stands still.
     func draw(_ out: inout PrimitiveEmitter) {
-        if let window {
-            out.roundedRect(window.expanded(0.9), fill: F.brass, cornerRadius: 1.4, gradient: F.lit(F.brass, 0.4))
-            out.roundedRect(window.expanded(0.2), fill: F.rivetShadow, cornerRadius: 0.8)
-            // The rim of a wheel turns away from the eye at the top and at the bottom.
-            let face = F.mix(F.castIron, F.walnut, 0.25), half = window.height / 2
-            for i in 0..<Int((window.width / step).rounded()) {
-                let x = window.x + Float(i) * step + 0.35
-                out.linearGradient(Rect2D(x: x, y: window.y, width: step - 0.7, height: half), startColor: F.rivetShadow, endColor: face, angleRadians: .pi / 2)
-                out.linearGradient(Rect2D(x: x, y: window.y + half, width: step - 0.7, height: half), startColor: face, endColor: F.rivetShadow, angleRadians: .pi / 2)
-            }
+        let (digits, unit) = windows(layout), frame = frame
+        F.cast(&out, frame, cornerRadius: 1.4, height: 1.4)
+        out.roundedRect(frame.expanded(0.4), fill: F.rivetShadow, cornerRadius: 1.8)
+        out.roundedRect(frame, fill: F.brass, cornerRadius: 1.4, gradient: F.lit(F.brass, 0.4, 0.35))
+        for i in 0..<layout.parts.digits.count {
+            window(&out, Rect2D(x: digits.x + Float(i) * layout.step + 0.25, y: digits.y, width: layout.step - 0.5, height: digits.height))
+        }
+        if layout.unit > 0 { window(&out, unit) }
+        if layout.sign > 0 {
+            text(&out, layout.parts.sign, layout.small, F.rivetShadow, Rect2D(x: digits.x - layout.sign, y: digits.y, width: layout.sign, height: digits.height))
         }
         let turning = turning
-        guard !turning.isEmpty else {
-            return out.emit(TextRun(text: text, frame: box, font: font, color: color, alignment: alignment, lineLimit: 1))
-        }
-        print(&out, text, left: left) { !turning.contains($0) }
+        print(&out, layout) { !turning.digits.contains($0) }
+        if !turning.unit { printUnit(&out, layout) }
     }
 
-    /// Prints some characters in their places. The others leave a gap of one character.
-    private func print(_ out: inout PrimitiveEmitter, _ text: String, left: Float, _ shows: (Int) -> Bool) {
-        let shown = String(text.enumerated().map { shows($0.offset) ? $0.element : " " })
+    /// The rim of a wheel turns away from the eye at the top and at the bottom.
+    private func window(_ out: inout PrimitiveEmitter, _ r: Rect2D) {
+        let face = F.mix(F.castIron, F.walnut, 0.25), half = r.height / 2
+        out.roundedRect(r.expanded(0.2), fill: F.rivetShadow, cornerRadius: 0.6)
+        out.linearGradient(Rect2D(x: r.x, y: r.y, width: r.width, height: half), startColor: F.rivetShadow, endColor: face, angleRadians: .pi / 2)
+        out.linearGradient(Rect2D(x: r.x, y: r.y + half, width: r.width, height: half), startColor: face, endColor: F.rivetShadow, angleRadians: .pi / 2)
+    }
+
+    private func text(_ out: inout PrimitiveEmitter, _ text: String, _ font: FontSpec, _ color: ColorRGBA, _ r: Rect2D) {
+        // Spare room keeps rounding from cutting the text.
+        out.emit(TextRun(text: text, frame: Rect2D(x: r.x - 0.5, y: r.y, width: r.width + 1, height: r.height), font: font, color: color, alignment: .center, lineLimit: 1))
+    }
+
+    /// Prints some digits in their places. The others leave a gap of one character.
+    private func print(_ out: inout PrimitiveEmitter, _ layout: Layout, _ shows: (Int) -> Bool) {
+        let shown = String(layout.parts.digits.enumerated().map { shows($0.offset) ? $0.element : " " }), r = windows(layout).digits
         guard shown.contains(where: { $0 != " " }) else { return }
-        out.emit(TextRun(text: shown, frame: Rect2D(x: left, y: box.y, width: step * Float(text.count) + 1, height: box.height), font: font, color: color,
+        out.emit(TextRun(text: shown, frame: Rect2D(x: r.x, y: r.y, width: r.width + 1, height: r.height), font: layout.font, color: color,
                          alignment: .leading, lineLimit: 1))
     }
 
-    /// The digits that come up and the digits that leave. Each layer turns about the axle behind the window.
+    private func printUnit(_ out: inout PrimitiveEmitter, _ layout: Layout) {
+        if layout.unit > 0 { text(&out, layout.parts.unit, layout.small, color, windows(layout).unit) }
+    }
+
+    /// The wheels that come up and the wheels that leave. Each layer turns about the axle behind the windows.
     var parts: [HistoryPart] {
-        guard let turn, let previous = turn.previous, let window, !turning.isEmpty else { return [] }
-        let turning = turning, old = Array(previous), sameLength = previous.count == text.count
-        let oldLeft = left + (alignment == .leading ? 0 : alignment == .trailing ? 1 : 0.5) * step * Float(text.count - previous.count)
-        let name = "\(key).\(turn.serial % 2)", axle = Point2D(x: window.midX, y: window.midY), quarter: Float = turn.forward ? .pi / 2 : -.pi / 2
+        guard let turn, let previous = turn.previous else { return [] }
+        let turning = turning, new = windows(layout).digits, now = layout, inside = frame
+        guard !turning.digits.isEmpty || turning.unit else { return [] }
+        let old = Layout(previous, size: layout.font.size), sameLength = old.parts.digits.count == now.parts.digits.count
+        let name = "\(key).\(turn.serial % 2)", axle = Point2D(x: inside.midX, y: new.midY), quarter: Float = turn.forward ? .pi / 2 : -.pi / 2
         return [
-            HistoryPart(name + HistoryGlideDrive.leaves, height: Self.height, tilt: quarter, about: axle, depth: window.height / 2, opacity: 0, rolls: true) {
-                print(&$0, previous, left: oldLeft) { i in
+            HistoryPart(name + HistoryGlideDrive.leaves, height: Self.height, tilt: quarter, about: axle, depth: new.height / 2, opacity: 0, rolls: true) { out in
+                let place = windows(old)
+                print(&out, old) { i in
                     // A wheel that the shorter window no longer shows is gone at once.
-                    let x = oldLeft + (Float(i) + 0.5) * step
-                    return sameLength ? turning.contains(i) : Self.isWheel(old[i]) && x > window.x && x < window.maxX
+                    let x = place.digits.x + (Float(i) + 0.5) * old.step
+                    return sameLength ? turning.digits.contains(i) : x > new.x && x < new.maxX
                 }
+                if turning.unit, place.unit.x > inside.x, place.unit.maxX < inside.maxX { printUnit(&out, old) }
             },
-            HistoryPart(name + HistoryGlideDrive.comes, height: Self.height, about: axle, depth: window.height / 2, rolls: true) {
-                print(&$0, text, left: left) { turning.contains($0) }
+            HistoryPart(name + HistoryGlideDrive.comes, height: Self.height, about: axle, depth: new.height / 2, rolls: true) { out in
+                print(&out, now) { turning.digits.contains($0) }
+                if turning.unit { printUnit(&out, now) }
             }
         ]
     }

@@ -52,10 +52,10 @@ struct HistoryDieTilesTests {
         for id in MetricID.allCases {
             let runs = try labels(tiles, id), texts = runs.map(\.text)
             switch id {
-            case .cpu: #expect(texts == ["CPU", "23%"])
-            case .network: #expect(texts.filter { !["K", "M"].contains($0) } == ["NET"] + (networkAvailable ? ["↓99.5MB/s", "↑11.5KB/s"] : ["—"]))
-            case .disk: #expect(texts.first == "SSD" && texts.last == "99.0GB")
-            case .battery: #expect(texts == ["PWR", "125W"])
+            case .cpu: #expect(texts == ["CPU", "23", "%"])
+            case .network: #expect(texts.filter { !["K", "M"].contains($0) } == ["NET"] + (networkAvailable ? ["↓", "99.5", "MB/s", "↑", "11.5", "KB/s"] : ["—"]))
+            case .disk: #expect(texts.first == "SSD" && texts.suffix(2) == ["99.0", "GB"])
+            case .battery: #expect(texts == ["PWR", "125", "W"])
             default: #expect(texts.count >= 2)
             }
             let tile = Rect2D(try #require(tiles.board.packages[id]))
@@ -154,14 +154,14 @@ struct HistoryDieTilesTests {
         }
         func wheels(_ scene: RenderScene) -> [String] { scene.spatialLayers.map(\.id).filter { $0.hasPrefix(HistoryGlideDrive.roll) } }
         let drive = HistoryGlideDrive(), first = try board(23)
-        #expect(wheels(first).isEmpty && first.textRuns.contains { $0.text == "23%" })
+        #expect(wheels(first).isEmpty && first.textRuns.contains { $0.text == "23" })
         _ = drive.advance(first, at: 0)
 
         // Only the last digit turns. The wheel shows one old and one new digit, and nothing between them.
         let up = try board(28), out = "history.roll.cpu.1.out", into = "history.roll.cpu.1.in"
         #expect(Set(wheels(up)) == [out, into])
         let texts = up.textRuns.map(\.text)
-        #expect(texts.contains("2 %") && texts.contains(" 3 ") && texts.contains(" 8 ") && !texts.contains("28%"))
+        #expect(texts.contains("2 ") && texts.contains(" 3") && texts.contains(" 8") && !texts.contains("28"))
         let turn = drive.advance(up, at: 1).filter { $0.id.hasPrefix(HistoryGlideDrive.roll) }
         let leaves = try #require(turn.first { $0.id == out }), comes = try #require(turn.first { $0.id == into })
         #expect(leaves.from.rotationEuler.x == 0 && leaves.to.rotationEuler.x == .pi / 2 && leaves.to.opacity == 0)
@@ -174,7 +174,7 @@ struct HistoryDieTilesTests {
         #expect(try #require(down.first { $0.id == "history.roll.cpu.0.out" }).to.rotationEuler.x == -.pi / 2)
         // Another length turns every wheel, and the unit stands still.
         let full = try board(100)
-        #expect(full.textRuns.contains { $0.text == "100 " } && full.textRuns.contains { $0.text == "   %" })
+        #expect(full.textRuns.contains { $0.text == "100" } && full.textRuns.contains { $0.text == "%" })
         // A board that comes back shows its figures at rest.
         #expect(HistoryGlideDrive().advance(full, at: 5).allSatisfy { $0.timeline.duration == 0 && $0.from == $0.to })
     }
@@ -222,17 +222,41 @@ struct HistoryDieTilesTests {
         #expect(back.count == 2 && back.allSatisfy { $0.timeline.duration == 0 })
     }
 
-    @Test func oldDigitsNeverStandBesideANewUnit() {
-        for (old, new) in [("↓11.5KB/s", "↓99.5MB/s"), ("85%", "16W")] {
-            var figures = HistoryFigures()
-            figures.update(["a": .init(text: old, value: 1)])
-            figures.update(["a": .init(text: new, value: 2)])
-            #expect(figures.turns["a"]?.previous == nil, "\(old) and \(new)")
-        }
+    /// The unit has its own wheel. It turns together with all its digits, so an old digit never stands beside a new unit.
+    @Test(arguments: [("↓11.5KB/s", "↓99.5MB/s", true), ("999MB", "1.2GB", true), ("↓9.5KB/s", "↓9.7KB/s", false), ("9%", "11%", false)])
+    func theUnitTurnsWithAllItsDigits(old: String, new: String, turns: Bool) throws {
         var figures = HistoryFigures()
-        figures.update(["a": .init(text: "↓9.5KB/s", value: 1)])
-        figures.update(["a": .init(text: "↓11.5KB/s", value: 2)])
-        #expect(figures.turns["a"]?.previous == "↓9.5KB/s")
+        figures.update(["a": .init(text: old, value: 1)])
+        figures.update(["a": .init(text: new, value: 2)])
+        #expect(figures.turns["a"]?.previous == old)
+        let register = HistoryRegister("a", new, Rect2D(width: 40, height: 9), size: 7, color: .text, turn: figures.turns["a"])
+        func texts(_ draw: (inout PrimitiveEmitter) -> Void) -> [String] {
+            var out = PrimitiveEmitter(bounds: Rect2D(width: 40, height: 9))
+            draw(&out)
+            return out.textRuns.map(\.text)
+        }
+        let a = HistoryRegister.Parts(old), b = HistoryRegister.Parts(new), still = texts { register.draw(&$0) }
+        let leaves = texts(register.parts[0].draw), comes = texts(register.parts[1].draw)
+        #expect(still.contains(b.unit) != turns && leaves.contains(a.unit) == turns && comes.contains(b.unit) == turns)
+        if turns { #expect(still == [b.sign].filter { !$0.isEmpty } && comes.contains(b.digits)) }
+    }
+
+    /// Every figure stands inside its frame with its sign and its unit, and the frame inside its box.
+    @Test func aFrameHoldsTheWholeFigure() {
+        for text in ["8%", "100%", "104GB", "1.25TB", "↓1.1MB/s", "↑82.0KB/s", "60W", "—"] {
+            for alignment in [TextAlignment.leading, .center, .trailing] {
+                let box = Rect2D(x: 10, y: 10, width: 38, height: 9), register = HistoryRegister("a", text, box, size: 7, color: .text, alignment: alignment)
+                #expect(register.frame.x >= box.x - 0.01 && register.frame.maxX <= box.maxX + 0.01, "\(text)")
+                var out = PrimitiveEmitter(bounds: box)
+                register.draw(&out)
+                for run in out.textRuns {
+                    let width = CoreTextMeasurer.shared.measure(run.text, font: run.font).width
+                    let x = run.alignment == .center ? run.frame.midX - width / 2 : run.frame.x
+                    #expect(x >= register.frame.x && x + width <= register.frame.maxX, "\(text): \(run.text)")
+                }
+                #expect(out.textRuns.map(\.text).joined() == text)
+            }
+        }
     }
 
     /// Without a fan the tiles grow. The spring, the cam and the finger must move as one.

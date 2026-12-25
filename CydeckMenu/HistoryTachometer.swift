@@ -13,7 +13,7 @@ struct HistoryTachometer: Sendable {
     let fan: CutawayReadings.FanReading
     let center: Point2D
     let radius: Float
-    /// Dial in the hub. `nil` on a narrow bank, which has its figure on a rail above or below the rotor.
+    /// Dial in the hub. `nil` on a narrow bank, which has its figure below the rotor.
     let hub: Rect2D?
     let register: HistoryRegister
     private let unit: Rect2D
@@ -31,20 +31,15 @@ struct HistoryTachometer: Sendable {
             self.hub = Rect2D(hub)
             number = CGRect(x: hub.minX + 2, y: hub.midY - 6, width: d - 4, height: 7.6)
             unit = CGRect(x: hub.minX + 4, y: hub.midY + 2, width: d - 8, height: 6)
-        } else if box.width >= 22 {
-            hub = nil
-            // A narrow fan bank has spare height above and below each rotor.
-            number = CGRect(x: box.minX - 2, y: box.minY - 1, width: box.width + 4, height: 12)
-            unit = CGRect(x: box.minX - 2, y: box.maxY - 9, width: box.width + 4, height: 10)
         } else {
             hub = nil
-            // Alternate whole labels between the two rails so their columns cannot collide.
-            let w = min(32, 2 * (box.width + 4))
-            number = CGRect(x: box.midX - w / 2, y: index.isMultiple(of: 2) ? box.minY - 1 : box.maxY - 19, width: w, height: 10)
-            unit = number.offsetBy(dx: 0, dy: 10)
+            // The scale is open at the bottom. The frame hangs there on the shroud of a narrow rotor.
+            let w = min(30, box.width + 5)
+            number = CGRect(x: box.midX - w / 2, y: box.midY + diameter * 0.42 + 0.2, width: w, height: 9)
+            unit = CGRect(x: box.midX - 8, y: number.maxY - 0.4, width: 16, height: 5.6)
         }
         self.unit = Rect2D(unit)
-        register = HistoryRegister(HistoryFigures.key(fan: index), fan.isKnown ? String(fan.rpm) : "—", Rect2D(number), size: hub == nil ? 8 : 7,
+        register = HistoryRegister(HistoryFigures.key(fan: index), fan.isKnown ? String(fan.rpm) : "—", Rect2D(number), size: 7,
                                    color: contrast ? F.ivory : F.parchment, turn: turn)
     }
 
@@ -83,14 +78,18 @@ struct HistoryTachometer: Sendable {
             out.circle(.disk(center, r), fill: F.sootCharcoal, gradient: F.lit(F.sootCharcoal, 0.1, 0.5))
             out.circle(.disk(center, r), fill: F.brass, ringWidth: 1.6, gradient: F.lit(F.brass, 0.5))
         }
+        if hub == nil {
+            // A small plate under the frame holds the unit.
+            out.chamferRect(unit.expanded(0.5), cut: 1.6, fill: F.rivetShadow)
+            out.chamferRect(unit, cut: 1.3, fill: F.sootCharcoal, border: contrast ? F.ivory : F.brass, borderWidth: 0.6)
+        }
         register.draw(&out)
-        out.sheetText("RPM", Rect2D(x: unit.x - 0.5, y: unit.y, width: unit.width + 1, height: unit.height), F.instrumentFont(hub == nil ? 7 : 5, weight: .bold), F.parchment, alignment: .center)
+        out.emit(TextRun(text: "RPM", frame: Rect2D(x: unit.x - 0.5, y: unit.y + 0.4, width: unit.width + 1, height: unit.height - 0.4), font: F.instrumentFont(hub == nil ? 4.6 : 5), color: F.parchment, alignment: .center, lineLimit: 1))
     }
 
     var parts: [HistoryPart] {
         let c = center, r = radius, width = max(1.1, r * 0.075), hot = fan.fraction >= 0.8
-        // Without a hub the figure stands close above the rotor.
-        let reach: Float = hub == nil ? 0.94 : 1.06
+        let reach: Float = 1.06
         return [HistoryPart("fan.pointer.\(index)", height: 2, turn: Self.sweep(fan.fraction), about: c, glides: true) { out in
             // Drawn at 12 o'clock.
             for (color, width, from, to) in [(F.rivetShadow, width + 1.3, Float(0.76), reach), (hot ? F.rustBright : F.ivory, width, 0.79, reach - 0.03)] {

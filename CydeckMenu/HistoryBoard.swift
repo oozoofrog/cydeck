@@ -58,18 +58,18 @@ struct HistoryBoard: Equatable, Sendable {
         ]
     }
 
-    /// The clock stands in the notch between two round instruments, as low as it can. A narrow bank has its figures
-    /// there, and a Mac without `B1` has its tiles there, so a smaller clock stands above them.
+    /// The clock stands in the notch between two round instruments, as low as it can. A Mac without `B1` has its tiles
+    /// there, so a smaller clock stands above them.
     private static func clock(_ rotors: [CGRect], dials: Bool) -> (center: Point2D, radius: Float) {
         let mid = size.width / 2, large: Float = 16
         switch rotors.count {
-        case 0 where dials: return (Point2D(x: mid, y: 22), large)
+        case 0 where !dials: return (Point2D(x: mid, y: 17.5), 13)
+        case 0: return (Point2D(x: mid, y: 22), large)
         case 1: return (Point2D(x: mid - 30, y: 24), large)
-        case 2...4:
-            let pitch = Float(rotors[1].midX - rotors[0].midX), reach = Float(rotors[0].width) / 2 + large + 3
+        default:
+            let pitch = Float(rotors[1].midX - rotors[0].midX), reach = Float(min(rotors[0].width, rotors[0].height)) / 2 + large + 3
             let x = rotors.count.isMultiple(of: 2) ? mid : mid - pitch / 2
             return (Point2D(x: x, y: Float(rotors[0].midY) - (reach * reach - pitch * pitch / 4).squareRoot()), large)
-        default: return (Point2D(x: mid, y: 17.5), 13)
         }
     }
 

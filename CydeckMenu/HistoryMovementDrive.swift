@@ -14,6 +14,8 @@ final class HistoryMovementDrive: @unchecked Sendable {
     /// constant speed. Whole turns make the repeat seamless, and what remains is a swing of about 104° to each side.
     static let balanceTurns: Float = 3
     static let turnDuration: Float = 0.42
+    /// Maximum units numeral steps per second during a multi-decade mechanical carry (2.4 rev/s < 3.0 rev/s Nyquist at 60 fps).
+    static let maxUnitsStepsPerSecond: Float = 24
     private static let catchDuration: Float = 0.6, liftDuration: Float = 0.18
 
     private struct Core {
@@ -39,6 +41,13 @@ final class HistoryMovementDrive: @unchecked Sendable {
     /// Empty pre-panel scenes emit no layers, primitives or text. Keep saved runaway angles until real content arrives.
     static func hasContent(_ scene: RenderScene) -> Bool {
         !scene.spatialLayers.isEmpty || !scene.primitives.isEmpty || !scene.textRuns.isEmpty
+    }
+
+    /// Analytical inverse of cubic smoothstep `3t^2 - 2t^3` so the tens carry starts at the exact instant
+    /// the easeInOut units disc crosses `9 <-> 0` and disengages when the crossing finishes.
+    static func inverseSmoothstep(_ progress: Float) -> Float {
+        let clamped = max(0, min(1, progress))
+        return 0.5 - sin(asin(max(-1, min(1, 1 - 2 * clamped))) / 3)
     }
 
     func advance(_ scene: RenderScene, at now: Double) -> [SpatialTransition] {
@@ -123,13 +132,24 @@ final class HistoryMovementDrive: @unchecked Sendable {
                 }
             } else if let old = core.value, old != value {
                 let turn = HistoryCoreDial.Turn(from: old, to: value)
-                for (part, layer, steps, wait) in [(HistoryMovement.Part.units, units, turn.units, Float(0)), (.tens, tens, turn.tens, turn.tensStart)] {
-                    // A ring that keeps its digit also keeps its flight, so quick changes cannot hold back a carry.
-                    guard steps != 0 else { continue }
-                    // An interrupted turn continues from the pose on the screen.
-                    let rest = layer.rest.rotationEuler.z, lag = core.flights[part].map { $0.transform(at: now).rotationEuler.z - $0.to.rotationEuler.z } ?? 0
-                    let from = rest + Float(steps) * HistoryCoreDial.pitch + lag
-                    play(part, turned(part, from), layer.rest, start: now + Double(wait * Self.turnDuration), Self.turnDuration, .easeInOut)
+                let totalDuration = max(Self.turnDuration, Float(abs(turn.units)) / Self.maxUnitsStepsPerSecond)
+                // Units disc turns the exact mechanical delta (`new - old`).
+                if turn.units != 0 {
+                    let rest = units.rest.rotationEuler.z
+                    let lag = core.flights[.units].map { $0.transform(at: now).rotationEuler.z - $0.to.rotationEuler.z } ?? 0
+                    let from = rest + Float(turn.units) * HistoryCoreDial.pitch + lag
+                    play(.units, turned(.units, from), units.rest, start: now, totalDuration, .easeInOut)
+                }
+                // Tens ring engages strictly during the units `9 <-> 0` crossing(s) and finishes no later than `units`.
+                if turn.tens != 0 {
+                    let rest = tens.rest.rotationEuler.z
+                    let lag = core.flights[.tens].map { $0.transform(at: now).rotationEuler.z - $0.to.rotationEuler.z } ?? 0
+                    let from = rest + Float(turn.tens) * HistoryCoreDial.pitch + lag
+                    let startFrac = Self.inverseSmoothstep(turn.tensStart)
+                    let endFrac = Self.inverseSmoothstep(turn.tensEnd)
+                    let carryStart = now + Double(startFrac * totalDuration)
+                    let carryDuration = max(0.05, (endFrac - startFrac) * totalDuration)
+                    play(.tens, turned(.tens, from), tens.rest, start: carryStart, carryDuration, .easeInOut)
                 }
             } else if core.value == nil {
                 // A layer that returns may still hold its last flight.

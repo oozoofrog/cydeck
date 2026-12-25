@@ -29,7 +29,7 @@ struct HistoryTachometer: Sendable {
             let d = CGFloat(Self.hubDiameter(Float(diameter)))
             let hub = CGRect(x: box.midX - d / 2, y: box.midY - d / 2, width: d, height: d)
             self.hub = Rect2D(hub)
-            number = CGRect(x: hub.minX + 2, y: hub.midY - 6, width: d - 4, height: 7.6)
+            number = CGRect(x: hub.minX + 2.4, y: hub.midY - 5.6, width: d - 4.8, height: 7.4)
             unit = CGRect(x: hub.minX + 4, y: hub.midY + 2, width: d - 8, height: 6)
         } else {
             hub = nil
@@ -39,8 +39,10 @@ struct HistoryTachometer: Sendable {
             unit = CGRect(x: box.midX - 8, y: number.maxY - 0.4, width: 16, height: 5.6)
         }
         self.unit = Rect2D(unit)
-        register = HistoryRegister(HistoryFigures.key(fan: index), fan.isKnown ? String(fan.rpm) : "—", Rect2D(number), size: 7,
-                                   color: contrast ? F.ivory : F.parchment, turn: turn)
+        // Fixed 4-wheel counter on standard Macs; 5 wheels only if the fan limit or reading reaches 10,000 RPM.
+        let slotCount = max(fan.limit, Double(fan.rpm)) >= 10_000 ? 5 : 4
+        register = HistoryRegister(HistoryFigures.key(fan: index), fan.isKnown ? String(fan.rpm) : "—", Rect2D(number), size: 6.5,
+                                   color: contrast ? F.ivory : F.parchment, spec: .fan(digits: slotCount), turn: turn)
     }
 
     /// The dial stays small, so the blades show their speed.
@@ -69,8 +71,8 @@ struct HistoryTachometer: Sendable {
         }
     }
 
-    /// The dial, the wheels that stand still and the unit.
-    func drawFigure(_ out: inout PrimitiveEmitter) {
+    /// Layer 1 (`z = 0`): dial housing and dark recessed wheel wells.
+    func drawHousing(_ out: inout PrimitiveEmitter) {
         if let hub {
             let r = hub.width / 2
             F.cast(&out, center, r, height: 5, 0.85)
@@ -78,13 +80,26 @@ struct HistoryTachometer: Sendable {
             out.circle(.disk(center, r), fill: F.sootCharcoal, gradient: F.lit(F.sootCharcoal, 0.1, 0.5))
             out.circle(.disk(center, r), fill: F.brass, ringWidth: 1.6, gradient: F.lit(F.brass, 0.5))
         }
+        register.drawWells(&out)
+    }
+
+    /// Layer 3 (`z = bezelHeight`, painted AFTER rolling wheels): cut-out brass bezel and fixed `RPM` plate.
+    func drawBezel(_ out: inout PrimitiveEmitter) {
+        register.drawBezel(&out, contrast: contrast)
         if hub == nil {
             // A small plate under the frame holds the unit.
             out.chamferRect(unit.expanded(0.5), cut: 1.6, fill: F.rivetShadow)
             out.chamferRect(unit, cut: 1.3, fill: F.sootCharcoal, border: contrast ? F.ivory : F.brass, borderWidth: 0.6)
         }
-        register.draw(&out)
-        out.emit(TextRun(text: "RPM", frame: Rect2D(x: unit.x - 0.5, y: unit.y + 0.4, width: unit.width + 1, height: unit.height - 0.4), font: F.instrumentFont(hub == nil ? 4.6 : 5), color: F.parchment, alignment: .center, lineLimit: 1))
+        out.emit(TextRun(text: "RPM", frame: Rect2D(x: unit.x - 0.5, y: unit.y + 0.4, width: unit.width + 1, height: unit.height - 0.4),
+                         font: F.instrumentFont(hub == nil ? 4.6 : 5), color: F.parchment, alignment: .center, lineLimit: 1))
+    }
+
+    /// Convenience combined draw (housing + digits + bezel) for standalone tests.
+    func drawFigure(_ out: inout PrimitiveEmitter) {
+        drawHousing(&out)
+        register.drawDigits(&out)
+        drawBezel(&out)
     }
 
     var parts: [HistoryPart] {

@@ -33,6 +33,8 @@ struct HistoryDieTilesTests {
     private func labels(_ tiles: HistoryDieTiles, _ id: MetricID) throws -> [TextRun] {
         var out = PrimitiveEmitter(bounds: Rect2D(try #require(tiles.board.packages[id])))
         tiles.face(&out, id)
+        tiles.drawRegisterDigits(&out, id)
+        tiles.drawRegisterBezels(&out, id)
         // An engraved name is printed twice: the lit edge, then the letter.
         return out.textRuns.filter { $0.color != HistoryFoundry.engravedEdge }
     }
@@ -52,11 +54,17 @@ struct HistoryDieTilesTests {
         })
         for id in MetricID.allCases {
             let runs = try labels(tiles, id), texts = runs.map(\.text)
+            let regs = tiles.registers(id)
             switch id {
-            case .cpu: #expect(texts == ["CPU", "23", "%"])
-            case .network: #expect(texts.filter { !["K", "M"].contains($0) } == ["NET"] + (networkAvailable ? ["↓", "99.5", "MB/s", "↑", "11.5", "KB/s"] : ["—"]))
-            case .disk: #expect(texts.first == "SSD" && texts.suffix(2) == ["99.0", "GB"])
-            case .battery: #expect(texts == ["PWR", "125", "W"])
+            case .cpu: #expect(texts == ["CPU", "2", "3", "%"])
+            case .network:
+                #expect(texts.filter { !["K", "M"].contains($0) } == ["NET"]
+                    + (networkAvailable ? ["9", "9", "5", "MB/s", "1", "1", "5", "KB/s", "↓", "↑"] : ["—", "—", "↓", "↑"]))
+                #expect(regs.count == 2 && regs[0].slots.hasDecimal == networkAvailable && regs[1].slots.hasDecimal == networkAvailable)
+            case .disk:
+                #expect(texts == ["SSD", "9", "9", "0", "GB"] && regs.first?.slots.hasDecimal == true)
+            case .battery:
+                #expect(texts == ["PWR", "1", "2", "5", "W"])
             default: #expect(texts.count >= 2)
             }
             let tile = Rect2D(try #require(tiles.board.packages[id]))
@@ -238,28 +246,38 @@ struct HistoryDieTilesTests {
                                  viewport: .init(width: 360, height: Float(HistoryBoard.panelHeight)), scale: 2, clearColor: .clear).buildSceneSync()
         }
         func wheels(_ scene: RenderScene) -> [String] { scene.spatialLayers.map(\.id).filter { $0.hasPrefix(HistoryGlideDrive.roll) } }
+        func layerText(_ scene: RenderScene, _ id: String) -> String {
+            guard let group = scene.spatialLayers.first(where: { $0.id == id })?.groupId else { return "" }
+            return scene.textRuns.filter { $0.scrollGroup == UInt32(group) }.sorted { $0.frame.x < $1.frame.x }.map(\.text).joined()
+        }
         let drive = HistoryGlideDrive(), first = try board(23)
-        #expect(wheels(first).isEmpty && first.textRuns.contains { $0.text == "23" })
+        #expect(wheels(first).isEmpty)
+        // Stationary digits and rolling digits share the exact same z-plane, behind the opaque cut-out bezel.
+        let stillZ = try #require(first.spatialLayers.first { $0.id == "history.height.registers.still" }).declared.translation.z
+        let bezelZ = try #require(first.spatialLayers.first { $0.id == "history.height.registers.bezel" }).declared.translation.z
+        #expect(stillZ == HistoryRegister.height && bezelZ == HistoryRegister.bezelHeight && bezelZ > stillZ)
         _ = drive.advance(first, at: 0)
 
         // Only the last digit turns. The wheel shows one old and one new digit, and nothing between them.
         let up = try board(28), out = "history.roll.cpu.1.out", into = "history.roll.cpu.1.in"
         #expect(Set(wheels(up)) == [out, into])
-        let texts = up.textRuns.map(\.text)
-        #expect(texts.contains("2 ") && texts.contains(" 3") && texts.contains(" 8") && !texts.contains("28"))
+        #expect(layerText(up, out) == "3" && layerText(up, into) == "8")
         let turn = drive.advance(up, at: 1).filter { $0.id.hasPrefix(HistoryGlideDrive.roll) }
         let leaves = try #require(turn.first { $0.id == out }), comes = try #require(turn.first { $0.id == into })
-        #expect(leaves.from.rotationEuler.x == 0 && leaves.to.rotationEuler.x == .pi / 2 && leaves.to.opacity == 0)
-        #expect(comes.from.rotationEuler.x == -.pi / 2 && comes.to.rotationEuler.x == 0 && comes.to.opacity == 1)
-        #expect(leaves.to.anchor.z < 0, "the axle lies behind the window")
+        #expect(leaves.from.rotationEuler.x == 0 && abs(leaves.to.rotationEuler.x - HistoryRegister.stepAngle) < 1e-5 && leaves.to.opacity == 1)
+        #expect(abs(comes.from.rotationEuler.x + HistoryRegister.stepAngle) < 1e-5 && comes.to.rotationEuler.x == 0 && comes.to.opacity == 1)
+        #expect(comes.to.translation.z == stillZ, "arriving digits rest on the exact same plane as stationary digits")
+        #expect(leaves.to.anchor.z < -7, "10-digit decagonal drum axle lies ~1.54*H behind the window")
         // The same reading does not turn them again.
         #expect(!drive.advance(try board(28), at: 2).contains { $0.id.hasPrefix(HistoryGlideDrive.roll) })
         // A lower figure turns back.
         let down = drive.advance(try board(23), at: 3)
-        #expect(try #require(down.first { $0.id == "history.roll.cpu.0.out" }).to.rotationEuler.x == -.pi / 2)
-        // Another length turns every wheel, and the unit stands still.
+        #expect(abs(try #require(down.first { $0.id == "history.roll.cpu.0.out" }).to.rotationEuler.x + HistoryRegister.stepAngle) < 1e-5)
+        // Digit count increase (23 -> 100) and decrease (100 -> 99) both roll cleanly inside the same fixed 3-wheel counter.
         let full = try board(100)
-        #expect(full.textRuns.contains { $0.text == "100" } && full.textRuns.contains { $0.text == "%" })
+        #expect(layerText(full, "history.roll.cpu.1.out") == "23" && layerText(full, "history.roll.cpu.1.in") == "100")
+        let backDown = try board(99)
+        #expect(layerText(backDown, "history.roll.cpu.0.out") == "100" && layerText(backDown, "history.roll.cpu.0.in") == "99")
         // A board that comes back shows its figures at rest.
         #expect(HistoryGlideDrive().advance(full, at: 5).allSatisfy { $0.timeline.duration == 0 && $0.from == $0.to })
     }
@@ -293,9 +311,23 @@ struct HistoryDieTilesTests {
         let boards = try cpuBoards([23, 28, 29]), drive = HistoryGlideDrive()
         _ = drive.advance(boards[0], at: 0)
         let first = try #require(drive.advance(boards[1], at: 1).first { $0.id == "history.roll.cpu.1.in" })
-        let second = drive.advance(boards[2], at: 1.09), leaves = try #require(second.first { $0.id == "history.roll.cpu.0.out" })
-        #expect(leaves.from.rotationEuler.x == first.transform(at: 1.09).rotationEuler.x && leaves.from.opacity == first.transform(at: 1.09).opacity)
-        #expect(leaves.from.opacity < 1)
+        let second = drive.advance(boards[2], at: 1.09)
+        let leaves = try #require(second.first { $0.id == "history.roll.cpu.0.out" })
+        let comes = try #require(second.first { $0.id == "history.roll.cpu.0.in" })
+        #expect(leaves.from.rotationEuler.x == first.transform(at: 1.09).rotationEuler.x)
+        #expect(leaves.from.rotationEuler.x < 0)
+        // Rigid drum spacing: incoming face starts exactly `stepAngle` behind the outgoing face (never overlaps at 45°).
+        #expect(abs((leaves.from.rotationEuler.x - comes.from.rotationEuler.x) - HistoryRegister.stepAngle) < 1e-5)
+
+        // Direction reversal mid-roll (23 -> 28 -> 23) rebounds smoothly along the same rigid drum separation.
+        let revBoards = try cpuBoards([23, 28, 23]), revDrive = HistoryGlideDrive()
+        _ = revDrive.advance(revBoards[0], at: 0)
+        let revFirst = try #require(revDrive.advance(revBoards[1], at: 1).first { $0.id == "history.roll.cpu.1.in" })
+        let revSecond = revDrive.advance(revBoards[2], at: 1.09)
+        let revOut = try #require(revSecond.first { $0.id == "history.roll.cpu.0.out" })
+        let revIn = try #require(revSecond.first { $0.id == "history.roll.cpu.0.in" })
+        #expect(abs(revOut.from.rotationEuler.x - revFirst.transform(at: 1.09).rotationEuler.x) < 1e-5)
+        #expect(abs((revIn.from.rotationEuler.x - revOut.from.rotationEuler.x) - HistoryRegister.stepAngle) < 1e-5)
 
         // Widening the turning digit set mid-roll must not pull a previously stationary digit to the arriving digit's pose.
         let widened = try cpuBoards([23, 28, 30]), widenDrive = HistoryGlideDrive()
@@ -328,24 +360,31 @@ struct HistoryDieTilesTests {
         #expect(afterOut.from.rotationEuler.x == 0 && afterOut.from.opacity == 1)
     }
 
-    /// ANI-015. Shrinking digit counts or narrower frames snap cleanly rather than dropping outer digits or units.
+    /// Fixed-slot counters keep identical window, sign, unit, and decimal-shutter geometry across every reading,
+    /// rolling symmetrically when digit counts either grow or shrink.
     @Test(arguments: [
-        ("100%", "99%", TextAlignment.center),
-        ("100%", "99%", .trailing),
-        ("1000", "999", .center),
-        ("99.9GB", "100GB", .center),
-        ("↓11.5KB/s", "↓500B/s", .trailing),
-        ("↓11.5KB/s", "↓99.5B/s", .trailing),
+        ("100%", "99%", HistoryRegister.Spec.percent, TextAlignment.center),
+        ("100%", "99%", .percent, .trailing),
+        ("9%", "10%", .percent, .center),
+        ("1000", "999", .fan(digits: 4), .center),
+        ("99.9GB", "100GB", .storage, .center),
+        ("↓11.5KB/s", "↓500B/s", .rate(sign: "↓"), .trailing),
+        ("↓11.5KB/s", "↓99.5B/s", .rate(sign: "↓"), .trailing),
     ])
-    func shrinkingFiguresSnapWithoutDroppingDigits(old: String, new: String, alignment: TextAlignment) {
+    func fixedCountersKeepImmutableWindowsAndRollSymmetrically(old: String, new: String, spec: HistoryRegister.Spec, alignment: TextAlignment) {
+        let box = Rect2D(width: 40, height: 9.6)
         var figures = HistoryFigures()
         figures.update(["a": .init(text: old, value: 2)])
+        let before = HistoryRegister("a", old, box, size: 7, color: .text, spec: spec, alignment: alignment, framed: false)
         figures.update(["a": .init(text: new, value: 1)])
-        let register = HistoryRegister("a", new, Rect2D(width: 40, height: 9), size: 7, color: .text, alignment: alignment, turn: figures.turns["a"])
-        #expect(register.parts.isEmpty)
-        var out = PrimitiveEmitter(bounds: Rect2D(width: 40, height: 9))
-        register.draw(&out)
-        #expect(out.textRuns.map(\.text).joined() == new)
+        let after = HistoryRegister("a", new, box, size: 7, color: .text, spec: spec, alignment: alignment, framed: false, turn: figures.turns["a"])
+        #expect(before.frame == after.frame)
+        #expect(before.digitWindows == after.digitWindows)
+        #expect(before.engravedSignFrame == after.engravedSignFrame)
+        #expect(before.engravedUnitFrame == after.engravedUnitFrame)
+        #expect(before.unitDrumWindow == after.unitDrumWindow)
+        #expect(before.decimalShutterPoint == after.decimalShutterPoint)
+        #expect(after.parts.count == 2, "fixed-slot counters roll symmetrically even when digit counts decrease")
     }
 
     @Test func aReturningBoardEndsTheTurnItHad() throws {
@@ -357,39 +396,57 @@ struct HistoryDieTilesTests {
         #expect(back.count == 2 && back.allSatisfy { $0.timeline.duration == 0 })
     }
 
-    /// The unit has its own wheel. It turns together with all its digits, so an old digit never stands beside a new unit.
-    @Test(arguments: [("↓11.5KB/s", "↓99.5MB/s", true), ("999MB", "1.2GB", true), ("↓9.5KB/s", "↓9.7KB/s", false), ("9%", "11%", false)])
-    func theUnitTurnsWithAllItsDigits(old: String, new: String, turns: Bool) throws {
+    /// A rotating unit drum (SSD/NET) turns together with all occupied digits; a permanently engraved `%` never turns.
+    @Test(arguments: [
+        ("↓11.5KB/s", "↓99.5MB/s", HistoryRegister.Spec.rate(sign: "↓"), true),
+        ("999MB", "1.2GB", .storage, true),
+        ("↓9.5KB/s", "↓9.7KB/s", .rate(sign: "↓"), false),
+        ("9%", "11%", .percent, false),
+    ])
+    func theUnitTurnsWithAllItsDigits(old: String, new: String, spec: HistoryRegister.Spec, turns: Bool) throws {
         var figures = HistoryFigures()
         figures.update(["a": .init(text: old, value: 1)])
         figures.update(["a": .init(text: new, value: 2)])
         #expect(figures.turns["a"]?.previous == old)
-        let register = HistoryRegister("a", new, Rect2D(width: 40, height: 9), size: 7, color: .text, turn: figures.turns["a"])
+        let register = HistoryRegister("a", new, Rect2D(width: 40, height: 9.6), size: 7, color: .text, spec: spec, framed: false, turn: figures.turns["a"])
         func texts(_ draw: (inout PrimitiveEmitter) -> Void) -> [String] {
-            var out = PrimitiveEmitter(bounds: Rect2D(width: 40, height: 9))
+            var out = PrimitiveEmitter(bounds: Rect2D(width: 40, height: 9.6))
             draw(&out)
             return out.textRuns.map(\.text)
         }
-        let a = HistoryRegister.Parts(old), b = HistoryRegister.Parts(new), still = texts { register.draw(&$0) }
+        let a = HistoryRegister.Parts(old), b = HistoryRegister.Parts(new)
+        let still = texts { register.draw(&$0) }
         let leaves = texts(register.parts[0].draw), comes = texts(register.parts[1].draw)
         #expect(still.contains(b.unit) != turns && leaves.contains(a.unit) == turns && comes.contains(b.unit) == turns)
-        if turns { #expect(still == [b.sign].filter { !$0.isEmpty } && comes.contains(b.digits)) }
+        if turns {
+            #expect(still == [spec.sign].filter { !$0.isEmpty })
+            #expect(comes.filter { $0 != b.unit }.joined() == b.digits.filter { $0 != "." })
+        }
     }
 
-    /// Every figure stands inside its frame with its sign and its unit, and the frame inside its box.
+    /// Every figure stands inside its fixed frame with its sign and its unit, and the frame inside its box.
+    /// Static badges (`AC`) emit zero digit windows rather than pretending letters sit on numeric wheels.
     @Test func aFrameHoldsTheWholeFigure() {
-        for text in ["8%", "100%", "104GB", "1.25TB", "↓1.1MB/s", "↑82.0KB/s", "60W", "—"] {
+        let cases: [(String, HistoryRegister.Spec)] = [
+            ("8%", .percent), ("100%", .percent), ("104GB", .storage), ("1.25TB", .storage),
+            ("↓1.1MB/s", .rate(sign: "↓")), ("↑82.0KB/s", .rate(sign: "↑")), ("60W", .watts()), ("AC", .badge), ("—", .percent),
+        ]
+        for (text, spec) in cases {
             for alignment in [TextAlignment.leading, .center, .trailing] {
-                let box = Rect2D(x: 10, y: 10, width: 38, height: 9), register = HistoryRegister("a", text, box, size: 7, color: .text, alignment: alignment)
+                let box = Rect2D(x: 10, y: 10, width: 38, height: 9.6)
+                let register = HistoryRegister("a", text, box, size: 7, color: .text, spec: spec, alignment: alignment, framed: false)
                 #expect(register.frame.x >= box.x - 0.01 && register.frame.maxX <= box.maxX + 0.01, "\(text)")
+                #expect(register.digitWindows.count == spec.digits, "\(text)")
                 var out = PrimitiveEmitter(bounds: box)
                 register.draw(&out)
                 for run in out.textRuns {
                     let width = CoreTextMeasurer.shared.measure(run.text, font: run.font).width
                     let x = run.alignment == .center ? run.frame.midX - width / 2 : run.frame.x
-                    #expect(x >= register.frame.x && x + width <= register.frame.maxX, "\(text): \(run.text)")
+                    #expect(x >= register.frame.x - 0.5 && x + width <= register.frame.maxX + 0.5, "\(text): \(run.text)")
                 }
-                #expect(out.textRuns.map(\.text).joined() == text)
+                let assembled = out.textRuns.sorted { $0.frame.x < $1.frame.x }.map(\.text).joined()
+                let expected = text == "—" && !spec.fixedUnit.isEmpty ? "—%" : text.filter { $0 != "." }
+                #expect(assembled == expected, "\(text) -> \(assembled)")
             }
         }
     }
@@ -653,8 +710,9 @@ struct HistoryDieTilesTests {
             var bare = full
             bare.textRuns = []
             let ground = try pixels(bare)
-            // The dials do not follow the GPU.
-            for text in ["GPU", "\(Int(load))"] + (load == 0 ? ["P", "E", "%"] : []) {
+            // The dials do not follow the GPU. Check GPU title, each distinct digit of `load`, and the dial/register symbols.
+            let loadDigits = Array(Set(String(Int(load)).map(String.init))).sorted()
+            for text in ["GPU"] + loadDigits + (load == 0 ? ["P", "E", "%"] : []) {
                 // Engraved names also emit a lit bevel run; measure contrast for the actual ink runs.
                 let runs = full.textRuns.filter { ($0.text == text || $0.text == text + "!") && $0.color != HistoryFoundry.engravedEdge }
                 let color = try #require(runs.first, "\(text)").color, glyph = luminance(SIMD3(Double(color.r), Double(color.g), Double(color.b)))

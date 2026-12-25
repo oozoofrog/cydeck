@@ -37,7 +37,7 @@ struct HistoryCoreDialTests {
         for missing in [nil, Double.nan, .infinity] { #expect(Dial.Reading(percent: missing) == nil) }
     }
 
-    @Test func everyChangeLandsOnItsNumeralInTheDirectionOfTheValue() {
+    @Test func everyChangeObeysTenToOneGenevaCarryKinematics() {
         func lands(_ old: Int, _ steps: Int, _ new: Int) -> Bool {
             let error = (Dial.rest(old) + Dial.rest(steps) - Dial.rest(new)) / (2 * .pi)
             return abs(error - error.rounded()) < 1e-4
@@ -45,15 +45,29 @@ struct HistoryCoreDialTests {
         for old in 0..<100 {
             for new in 0..<100 {
                 let turn = Dial.Turn(from: old, to: new), sign = (new - old).signum()
+                #expect(turn.units == new - old, "\(old) -> \(new)")
                 #expect(lands(old % 10, turn.units, new % 10) && lands(old / 10, turn.tens, new / 10), "\(old) \(new)")
-                #expect(turn.units * sign >= 0 && turn.tens * sign >= 0 && abs(turn.units) < 10 && abs(turn.tens) < 10, "\(old) \(new)")
-                if old / 10 == new / 10 { #expect(turn.tens == 0) }
+                #expect(turn.units * sign >= 0 && turn.tens * sign >= 0 && abs(turn.tens) < 10, "\(old) \(new)")
+                if old / 10 == new / 10 {
+                    #expect(turn.tens == 0 && turn.tensStart == 0 && turn.tensEnd == 0)
+                } else {
+                    #expect(turn.tensStart >= 0 && turn.tensStart < turn.tensEnd && turn.tensEnd <= 1, "\(old) -> \(new)")
+                }
             }
         }
         #expect(Dial.Turn(from: 74, to: 78) == Dial.Turn(from: 14, to: 18))
+        // 78 -> 82: units crosses 9->0 during step [1, 2] of 4 -> tens engages strictly over [0.25, 0.50].
         let carry = Dial.Turn(from: 78, to: 82)
-        #expect(carry.units == 4 && carry.tens == 1 && carry.tensStart == 0.75)
-        #expect(Dial.Turn(from: 40, to: 50).tensStart == 0)
+        #expect(carry.units == 4 && carry.tens == 1 && abs(carry.tensStart - 0.25) < 1e-6 && abs(carry.tensEnd - 0.50) < 1e-6)
+        // 40 -> 50: units makes one full revolution (+10), carrying tens on the final tenth [0.9, 1.0].
+        let decade = Dial.Turn(from: 40, to: 50)
+        #expect(decade.units == 10 && decade.tens == 1 && abs(decade.tensStart - 0.9) < 1e-6 && abs(decade.tensEnd - 1.0) < 1e-6)
+        // 12 -> 72: units makes six full revolutions (+60), engaging tens from first carry (7/60) to last (58/60).
+        let multi = Dial.Turn(from: 12, to: 72)
+        #expect(multi.units == 60 && multi.tens == 6 && abs(multi.tensStart - 7.0 / 60) < 1e-6 && abs(multi.tensEnd - 58.0 / 60) < 1e-6)
+        // 21 -> 19: borrow on [0.5, 1.0].
+        let borrow = Dial.Turn(from: 21, to: 19)
+        #expect(borrow.units == -2 && borrow.tens == -1 && abs(borrow.tensStart - 0.5) < 1e-6 && abs(borrow.tensEnd - 1.0) < 1e-6)
     }
 
     @Test func theWindowHoldsTheWholeNumeralAndNoNeighbour() {
@@ -110,12 +124,15 @@ struct HistoryCoreDialTests {
         }
     }
 
-    @Test func theUnitsDiscReadsThroughTheHoleAndHidesUnderTheRim() {
+    @Test func theUnitsDiscReadsThroughTheHoleAndClearsTheOuterRimWithTenToOneRunaway() {
         let reach = Dial.unitsRadius + Dial.glyph.x / 2
         #expect(reach - Dial.eccentricity <= Dial.holeRadius - 0.8)
-        #expect(reach + Dial.eccentricity <= Dial.rimRadius + 0.001)
+        // Strict positive mechanical clearance at 3 o'clock for both the numeral ink and the solid ivory units disc.
+        #expect(Dial.unitsOuterRadius + Dial.eccentricity < Dial.rimRadius - 0.1)
         #expect(Dial.tensRadius + Dial.glyph.x / 2 <= Dial.ringRadius - 0.5 && Dial.tensRadius - Dial.glyph.x / 2 >= Dial.holeRadius + 0.5)
         #expect(Dial.rimTeeth.isMultiple(of: Dial.sectors))
+        // Exact 10:1 mechanical gear ratio at 100 % runaway while staying below Nyquist aliasing at 60 fps.
+        #expect(abs(Dial.freeRunUnits - Dial.freeRunTens * 10) < 1e-9)
         for rate in [Dial.freeRunTens, Dial.freeRunUnits] { #expect(rate / Motion.loopFPS < 0.5 / Double(Dial.sectors)) }
     }
 

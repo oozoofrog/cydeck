@@ -92,8 +92,8 @@ struct HistoryMovement: Equatable, Sendable {
             guard gait == .runaway else { return Pose(id: id, pivot: point(fork), shift: SIMD3(0, 0, 3.5)) }
             let away = simd_normalize(SIMD2(fork.x - escape.x, fork.y - escape.y)) * 3.6
             return Pose(id: id, pivot: point(fork), shift: SIMD3(away, 3.5))
-        case .units: return Pose(id: id, pivot: unitsAxle, angle: D.rest(digits.units), shift: SIMD3(0, 0, 7))
-        case .tens: return Pose(id: id, pivot: axle, angle: D.rest(digits.tens), shift: SIMD3(0, 0, 7.5))
+        case .units: return Pose(id: id, pivot: unitsAxle, angle: D.rest(digits.units), shift: SIMD3(0, 0, 7.8))
+        case .tens: return Pose(id: id, pivot: axle, angle: D.rest(digits.tens), shift: SIMD3(0, 0, 8.3))
         }
     }
 
@@ -274,16 +274,16 @@ struct HistoryMovement: Equatable, Sendable {
         out.circle(.disk(b, 1.8), fill: F.brassBright)
         out.roundedRect(Rect2D(x: b.x - 0.7, y: b.y - 0.7, width: 1.4, height: 1.4), fill: F.rivetShadow, cornerRadius: 0.2)
 
+        // Stationary recessed dial well and outer case flange (holds the bridge feet and outer pawl lug).
         F.cast(&out, axle, D.toothRadius, height: 6, 0.8)
-        out.circle(.disk(axle, D.toothRadius), fill: alloy, ringWidth: 1.6, gradient: F.lit(alloy, 0.45))
-        out.circle(.disk(axle, D.rimRadius), fill: F.castIron)
-        out.circle(.disk(axle, D.holeRadius + 0.5), fill: F.ivory, gradient: Self.enamel)
-        out.circle(.disk(unitsAxle, D.openWork), fill: F.rivetShadow, gradient: F.hollow(F.rivetShadow, 0.5))
+        out.circle(.disk(axle, D.toothRadius + 0.7), fill: F.rivetShadow)
+        out.circle(.disk(axle, D.toothRadius + 0.1), fill: F.castIron)
+        out.circle(.disk(axle, D.rimRadius), fill: F.rivetShadow, gradient: F.hollow(F.rivetShadow, 0.5))
     }
 
     // MARK: - Dial
 
-    /// Printed in full ink. A veil outside the window turns the other numerals into a faint engraving.
+    /// Printed in full ink directly on each rigid rotating ivory wheel.
     private func numerals(_ out: inout PrimitiveEmitter, axle: Point2D, radius: Float, dot: Bool) {
         // A running wheel smears its numerals.
         let copies: [(Float, Float)] = gait == .runaway ? [(-0.11, 0.35), (0, 0.55), (0.11, 0.35)] : [(0, 1)]
@@ -303,45 +303,56 @@ struct HistoryMovement: Equatable, Sendable {
         }
     }
 
+    /// Rigid eccentric units disc: ivory annulus, inner brass rim, 5 alloy spokes and engraved numerals rotate as one piece.
     private func drawUnits(_ out: inout PrimitiveEmitter) {
         for i in 0..<5 { out.line(from: unitsAxle, to: .polar(unitsAxle, D.openWork, Float(i) * 0.4 * .pi), color: alloy, width: 2, glow: 0) }
+        out.circle(.disk(unitsAxle, D.unitsOuterRadius), fill: F.ivory, ringWidth: D.unitsOuterRadius - D.openWork)
+        out.circle(.disk(unitsAxle, D.openWork + 0.4), fill: F.brass, ringWidth: 0.7)
         numerals(&out, axle: unitsAxle, radius: D.unitsRadius, dot: false)
     }
 
-    /// The tens ring lies over the edge of the units disc.
-    func drawRing(_ out: inout PrimitiveEmitter) {
-        veil(&out) { $0.circle(.disk(unitsAxle, D.unitsRadius + D.glyph.x / 2 + 1), fill: tinted(Self.discVeil), ringWidth: D.unitsRadius + D.glyph.x / 2 + 1 - D.openWork) }
-        out.circle(.disk(unitsAxle, D.openWork + 0.4), fill: F.brass, ringWidth: 0.7)
-        out.circle(.disk(axle, D.rimRadius), fill: F.castIron, ringWidth: D.rimRadius - D.ringRadius + 0.3)
-        // The tens ring stands above the units disc and shades its edge.
-        veil(&out) { out in
-            for (width, alpha) in [(Float(3.4), Float(0.22)), (1.8, 0.3)] {
-                out.circle(.disk(Point2D(x: axle.x + 0.6, y: axle.y + 1), D.holeRadius), fill: ColorRGBA.black.opacity(alpha), ringWidth: width)
+    /// Rigid tens gear ring: 40 brass gear teeth (blurred band at 100 %), cast-iron shoulder, ivory ring, inner brass lip
+    /// and engraved numerals rotate as one piece.
+    private func drawTens(_ out: inout PrimitiveEmitter) {
+        if gait == .runaway {
+            out.circle(.disk(axle, D.toothRadius), fill: alloy.opacity(0.45), ringWidth: D.toothRadius - D.rimRadius + 0.5)
+        } else {
+            for i in 0..<D.rimTeeth {
+                let a = Float(i) * 2 * .pi / Float(D.rimTeeth)
+                out.line(from: .polar(axle, D.rimRadius - 0.5, a), to: .polar(axle, D.toothRadius - 0.1, a), color: alloy, width: 1.7, glow: 0)
             }
         }
-        out.circle(.disk(axle, D.ringRadius), fill: F.ivory, ringWidth: D.ringRadius - D.holeRadius, gradient: Self.enamel)
+        out.circle(.disk(axle, D.rimRadius), fill: F.castIron, ringWidth: D.rimRadius - D.ringRadius + 0.4)
+        out.circle(.disk(axle, D.ringRadius), fill: F.ivory, ringWidth: D.ringRadius - D.holeRadius)
         out.circle(.disk(axle, D.holeRadius + 0.8), fill: F.rivetShadow.opacity(0.55), ringWidth: 0.9)
         out.circle(.disk(axle, D.holeRadius + 0.4), fill: F.brass, ringWidth: 0.5)
+        numerals(&out, axle: axle, radius: D.tensRadius, dot: true)
     }
 
-    private func drawTens(_ out: inout PrimitiveEmitter) {
-        numerals(&out, axle: axle, radius: D.tensRadius, dot: true)
-        guard gait != .runaway else { return }
-        for i in 0..<D.rimTeeth {
-            let a = (Float(i) + 0.5) * 2 * .pi / Float(D.rimTeeth)
-            out.line(from: .polar(axle, D.rimRadius - 0.3, a), to: .polar(axle, D.toothRadius - 0.7, a), color: F.rivetShadow, width: 1.2, glow: 0)
+    /// Subtle smoked-mineral tint over the non-reading sector of the dial. Keeps the open aperture clear ivory
+    /// and leaves the central openwork cavity crystal clear.
+    private func frostedCover(_ rest: ColorRGBA) -> ColorRGBA {
+        F.mix(rest, F.glow(load), 0.35 * load).opacity(0.76)
+    }
+
+    private static let ringCoverTint = RGB(hex: 0xC5AD87).rgba
+    private static let discCoverTint = RGB(hex: 0xAF966F).rgba
+
+    /// Smoked cover over the non-reading arc of the units disc, painted between `units` (`z = 7.8`) and `tens` (`z = 8.3`)
+    /// so the tens ring cleanly occludes its 3 o'clock overlap while the central openwork cavity stays crisp and open.
+    func drawUnitsCover(_ out: inout PrimitiveEmitter) {
+        veil(&out) { out in
+            out.circle(.disk(unitsAxle, D.unitsOuterRadius), fill: frostedCover(Self.discCoverTint),
+                       ringWidth: D.unitsOuterRadius - D.openWork)
+            for (width, alpha) in [(Float(3.0), Float(0.22)), (1.6, 0.28)] {
+                out.circle(.disk(Point2D(x: axle.x + 0.5, y: axle.y + 0.8), D.holeRadius),
+                           fill: ColorRGBA.black.opacity(alpha), ringWidth: width)
+            }
         }
     }
 
-    private static let enamel = F.lit(F.ivory, 0, 0.3)
-    /// The rings glow with the load of their core.
-    private func tinted(_ rest: ColorRGBA) -> ColorRGBA {
-        F.mix(rest, F.glow(load), 0.75 * load).opacity(0.8)
-    }
-
-    private static let ringVeil = RGB(hex: 0xC5AD87).rgba.opacity(0.8), discVeil = RGB(hex: 0xAF966F).rgba.opacity(0.8)
-
-    /// Draws `body` everywhere but in the bridge, whose window must stay clear.
+    /// Draws `body` everywhere outside the cut bridge aperture. The clip boundary sits 1.4 pt behind the 2 pt bridge rail,
+    /// so even at 7° tilt the cover never enters the open reading windows.
     private func veil(_ out: inout PrimitiveEmitter, _ body: (inout PrimitiveEmitter) -> Void) {
         var local = PrimitiveEmitter(bounds: out.bounds)
         body(&local)
@@ -356,14 +367,41 @@ struct HistoryMovement: Equatable, Sendable {
         }
     }
 
-    /// Veil, cut bridge with its window, unit, collar and pawl.
+    /// Framed frosted mineral chapter cover, anchored bridge with left/right bezel feet and screws, outer-case pawl,
+    /// and hinged overflow shutter for Reduce Motion `100 %`.
     func drawFace(_ out: inout PrimitiveEmitter) {
-        veil(&out) { $0.circle(.disk(axle, D.ringRadius), fill: tinted(Self.ringVeil), ringWidth: D.ringRadius - D.holeRadius - 0.4) }
-        let c = axle, half = D.slitHeight / 2, bar = D.bridgeHalf - half, left = c.x - D.ringRadius - 0.3, right = c.x + 8.6
+        let c = axle, half = D.slitHeight / 2, bar = D.bridgeHalf - half
+        // Framed smoked mineral crystal ring covering the non-reading tens numerals (`z = 9.3`, flush with bridge).
+        veil(&out) { out in
+            out.circle(.disk(c, D.ringRadius), fill: frostedCover(Self.ringCoverTint), ringWidth: D.ringRadius - D.holeRadius - 0.3)
+            out.circle(.disk(c, D.ringRadius), fill: F.brass.opacity(0.85), ringWidth: 0.7)
+            let arc = (0...8).map { Point2D.polar(c, D.ringRadius - 1.4, -.pi * 0.88 + Float($0) * .pi * 0.06) }
+            out.path(arc, color: F.ivory.opacity(0.24), width: 0.75)
+        }
+
+        // Left and right structural bridge feet bolted to stationary outer bezel lugs outside `toothRadius`.
+        // Rectangular lugs stop strictly outside `cells[0]` / `collar` so no round line cap ever intrudes into the reading window.
+        let leftFoot = Point2D(x: c.x - D.toothRadius - 1.3, y: c.y)
+        let rightFoot = Point2D(x: c.x + D.toothRadius + 1.3, y: c.y)
+        let left = c.x - D.ringRadius - 0.3, right = c.x + 8.6
         let cells = D.cells.map { Rect2D(x: c.x + $0.x, y: c.y + $0.y, width: $0.width, height: $0.height) }
         let frame = Rect2D(x: left, y: c.y - D.bridgeHalf, width: right - left, height: 2 * D.bridgeHalf), collar = Point2D(x: right, y: c.y)
+
+        let leftArm = Rect2D(x: leftFoot.x, y: c.y - 2.1, width: left - leftFoot.x + 0.5, height: 4.2)
+        let rightArm = Rect2D(x: collar.x + D.bridgeHalf - 1.0, y: c.y - 1.9, width: rightFoot.x - (collar.x + D.bridgeHalf - 1.0), height: 3.8)
+        for arm in [leftArm, rightArm] {
+            F.cast(&out, arm, cornerRadius: 0.8, height: 3.2, 0.55)
+            out.roundedRect(arm.expanded(0.5), fill: F.rivetShadow, cornerRadius: 1.0)
+            out.roundedRect(arm, fill: F.castIron, cornerRadius: 0.7, border: F.brass, borderWidth: 0.55)
+        }
+        for foot in [leftFoot, rightFoot] {
+            out.circle(.disk(foot, 2.4), fill: F.rivetShadow)
+            out.circle(.disk(foot, 2.0), fill: F.brass, gradient: F.lit(F.brass, 0.45))
+            F.screw(&out, at: foot, slot: foot.x < c.x ? 0.4 : -0.5)
+        }
+
         veil(&out) { F.cast(&$0, frame, cornerRadius: bar, height: 3.5, 0.6) }
-        // The bridge is cut from pieces around the window, because the rings turn below it.
+        // The bridge is cut from pieces around the open reading windows.
         for piece in [Rect2D(x: frame.x + 0.5, y: frame.y, width: frame.width, height: bar), Rect2D(x: frame.x + 0.5, y: c.y + half, width: frame.width, height: bar),
                       Rect2D(x: frame.x, y: frame.y + 1, width: cells[0].x - frame.x, height: frame.height - 2),
                       Rect2D(x: cells[0].maxX, y: c.y - half, width: cells[1].x - cells[0].maxX, height: D.slitHeight),
@@ -391,23 +429,35 @@ struct HistoryMovement: Equatable, Sendable {
             out.circle(.disk(ruby, 1.25), fill: F.brassBright)
             out.circle(.disk(ruby, 0.85), fill: isHot ? F.rustBright : F.rustRed)
         }
-        // The pawl holds the tens ring. It lifts when the ring runs away.
+        // Stationary outer-case pawl lug outside `toothRadius` (`r = 24.8 > 23.0`). The pawl spring never intersects
+        // the rotating tens ring and lifts cleanly outside `toothRadius` when running away.
         let temper = isHot ? HistoryPhysicalLoad.temperColor(heat: 0.85) : F.brass, lift: Float = gait == .runaway ? 1.8 : 0
-        let foot = Point2D.polar(c, 18.5, .pi * 0.2)
-        let spring = [foot] + (0...4).map { Point2D.polar(c, D.toothRadius + 1 + lift * Float($0) / 4, .pi * (0.13 - 0.06 * Float($0))) }
-            + [.polar(c, D.toothRadius - 1.4 + lift, -.pi * 0.15)]
+        let foot = Point2D.polar(c, D.toothRadius + 1.8, .pi * 0.17)
+        let lugBase = Point2D.polar(c, D.toothRadius + 0.5, .pi * 0.17)
+        F.bridge(&out, [lugBase, foot], width: 3.2)
+        out.circle(.disk(foot, 2.2), fill: F.rivetShadow)
+        out.circle(.disk(foot, 1.8), fill: F.castIron)
+        let spring = [foot] + (0...4).map { Point2D.polar(c, D.toothRadius + 1.4 + lift * Float($0) / 4, .pi * (0.14 - 0.065 * Float($0))) }
+            + [.polar(c, D.toothRadius - 1.2 + lift, -.pi * 0.15)]
         out.path(spring, color: F.rivetShadow, width: 2)
         out.path(spring, color: temper, width: 1.15)
-        F.rivet(&out, at: foot, radius: 1.4, cap: temper)
+        F.rivet(&out, at: foot, radius: 1.3, cap: temper)
     }
 
-    /// Locked rings cannot run, so the window prints the number itself.
+    /// Physical hinged brass-framed overflow shutter flag dropped over the window under Reduce Motion (`100 %`).
     private func printFull(_ out: inout PrimitiveEmitter, in cells: [Rect2D]) {
-        let window = Rect2D(x: cells[0].x, y: cells[0].y, width: cells[1].maxX - cells[0].x, height: D.slitHeight)
-        out.roundedRect(window, fill: F.ivory, cornerRadius: 0.6)
-        for (digit, x, width) in [(1, Float(-4.6), Float(2.6)), (0, -0.6, 4.2), (0, 4.2, 4.2)] {
-            for path in D.paths(digit, size: SIMD2(width, D.glyph.y)) {
-                out.path(path.map { Point2D(x: window.midX + x + $0.x, y: window.midY + $0.y) }, color: F.sootCharcoal, width: D.stroke)
+        let plate = Rect2D(x: cells[0].x - 0.4, y: cells[0].y - 0.3, width: cells[1].maxX - cells[0].x + 0.8, height: D.slitHeight + 0.6)
+        F.cast(&out, plate, cornerRadius: 0.9, height: 1.4, 0.65)
+        out.chamferRect(plate, cut: 1.0, fill: F.brass, gradient: F.lit(F.brass, 0.35, 0.35))
+        let face = plate.expanded(-0.7)
+        out.roundedRect(face, fill: F.ivory, cornerRadius: 0.4)
+        // Top hinge pins anchoring the drop shutter to the upper bridge rail.
+        for hx in [plate.x + 2.2, plate.maxX - 2.2] {
+            F.rivet(&out, at: Point2D(x: hx, y: plate.y + 0.1), radius: 0.75, cap: F.brassBright)
+        }
+        for (digit, x, width) in [(1, Float(-4.3), Float(2.4)), (0, -0.5, 3.8), (0, 3.9, 3.8)] {
+            for path in D.paths(digit, size: SIMD2(width, D.glyph.y - 0.6)) {
+                out.path(path.map { Point2D(x: face.midX + x + $0.x, y: face.midY + $0.y) }, color: F.sootCharcoal, width: D.stroke)
             }
         }
     }

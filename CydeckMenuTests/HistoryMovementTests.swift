@@ -263,7 +263,13 @@ struct HistoryMovementTests {
         #expect(change.count == 2 && !units.timeline.repeats && !tens.timeline.repeats)
         #expect(abs(units.from.rotationEuler.z - units.to.rotationEuler.z - 4 * pitch) < 1e-4)
         #expect(abs(tens.from.rotationEuler.z - tens.to.rotationEuler.z - pitch) < 1e-4)
-        #expect(units.timeline.startTime == 5 && abs(tens.timeline.startTime - 5 - 0.75 * Double(HistoryMovementDrive.turnDuration)) < 1e-6)
+        let startFrac = HistoryMovementDrive.inverseSmoothstep(0.25), endFrac = HistoryMovementDrive.inverseSmoothstep(0.50)
+        let expectedStart = 5 + Double(startFrac * HistoryMovementDrive.turnDuration)
+        let expectedDuration = (endFrac - startFrac) * HistoryMovementDrive.turnDuration
+        #expect(units.timeline.startTime == 5 && abs(tens.timeline.startTime - expectedStart) < 1e-5)
+        #expect(abs(tens.timeline.duration - expectedDuration) < 1e-5)
+        // Tens carry finishes strictly before or at the instant units stops.
+        #expect(tens.timeline.startTime + Double(tens.timeline.duration) <= units.timeline.startTime + Double(units.timeline.duration) + 1e-5)
         // An interrupted turn goes on from the pose on the screen.
         let time = 5.2, shown = (angle(units, time), angle(tens, time))
         let next = try flights(drive, 61, at: time)
@@ -271,6 +277,35 @@ struct HistoryMovementTests {
             let jump = try (angle(#require(next[part]), time) - pose).remainder(dividingBy: 2 * .pi)
             #expect(abs(jump) < 1e-4, "\(part)")
         }
+
+        // Large multi-decade jump (12 -> 72): units completes 6 real revolutions at <= Nyquist speed and tens finishes inside it.
+        let multiDrive = HistoryMovementDrive()
+        _ = try flights(multiDrive, 12, at: 0)
+        let multi = try flights(multiDrive, 72, at: 10)
+        let mUnits = try #require(multi[.units]), mTens = try #require(multi[.tens])
+        #expect(abs(mUnits.from.rotationEuler.z - mUnits.to.rotationEuler.z - 60 * pitch) < 1e-3)
+        #expect(abs(mTens.from.rotationEuler.z - mTens.to.rotationEuler.z - 6 * pitch) < 1e-3)
+        #expect(mUnits.timeline.duration >= 60 / HistoryMovementDrive.maxUnitsStepsPerSecond - 1e-4)
+        #expect(mTens.timeline.startTime + Double(mTens.timeline.duration) <= mUnits.timeline.startTime + Double(mUnits.timeline.duration) + 1e-5)
+    }
+
+    @Test func coreWheelsAreRigidAndPawlStandsOutsideTheRotatingTeeth() throws {
+        let live = scene(try state(p: 42, e: 17))
+        // No detached static `.ring` layer: each wheel carries its own solid ivory disc/ring and teeth.
+        #expect(!live.spatialLayers.contains { $0.id.hasSuffix(".ring") })
+        // Runaway tens ring preserves a blurred tooth band rather than dropping its 40 teeth.
+        let fullCore = try #require(HistoryBoardView(state: try state(p: 100)).cores.first)
+        var tensOut = PrimitiveEmitter(bounds: Rect2D(width: HistoryBoard.size.width, height: HistoryBoard.size.height))
+        fullCore.draw(.tens, &tensOut)
+        let hasToothBlur = tensOut.primitives.contains { $0.kind == .circle && abs($0.frame.width - 2 * HistoryCoreDial.toothRadius) < 0.2 }
+        #expect(hasToothBlur)
+        // Pawl lug and left/right bridge mounting screws lie outside `toothRadius` (`23 pt`), never nailed into the rotating tens ring.
+        var faceOut = PrimitiveEmitter(bounds: Rect2D(width: HistoryBoard.size.width, height: HistoryBoard.size.height))
+        fullCore.drawFace(&faceOut)
+        let outerScrews = faceOut.primitives.filter {
+            $0.kind == .circle && $0.frame.width < 5 && hypot($0.frame.midX - fullCore.axle.x, $0.frame.midY - fullCore.axle.y) > HistoryCoreDial.toothRadius
+        }
+        #expect(outerScrews.count >= 3, "left bridge foot, right bridge foot, and outer pawl lug outside toothRadius")
     }
 
     @Test func aFullCoreRunsAwayAndIsCaughtAtItsNextReading() throws {

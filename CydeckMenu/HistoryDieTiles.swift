@@ -178,7 +178,17 @@ struct HistoryDieTiles {
         F.nameplate(&out, title, label.name, alignment: label.alignment, metal: fault(id) != .none ? F.rustBright : hot ? F.copper : F.brass, contrast: contrast)
         // The mercury alone shows the temperature.
         if let box = label.heat, let temperature { F.thermometer(&out, box, celsius: temperature) }
-        for register in registers(id) { register.draw(&out) }
+        for register in registers(id) { register.drawWells(&out) }
+    }
+
+    /// Layer 2 (`z = HistoryRegister.height`): stationary wheel faces of one tile.
+    func drawRegisterDigits(_ out: inout PrimitiveEmitter, _ id: MetricID) {
+        for register in registers(id) { register.drawDigits(&out) }
+    }
+
+    /// Layer 3 (`z = HistoryRegister.bezelHeight`): cut-out opaque faceplate masks and engraved signs/units of one tile.
+    func drawRegisterBezels(_ out: inout PrimitiveEmitter, _ id: MetricID) {
+        for register in registers(id) { register.drawBezel(&out, contrast: options.increaseContrast) }
     }
 
     /// The name of a tile and its number wheels on one iron plate.
@@ -200,8 +210,8 @@ struct HistoryDieTiles {
 
         /// The name above the wheels.
         static func column(_ plate: Rect2D, size: Float = 7.5) -> Label {
-            Label(plates: [plate], name: Rect2D(x: plate.x + 0.9, y: plate.y + 1.4, width: plate.width - 1.8, height: 8.6), alignment: .center,
-                  wheels: [Rect2D(x: plate.x + 1, y: plate.maxY - 10, width: plate.width - 2, height: 9)], size: size)
+            Label(plates: [plate], name: Rect2D(x: plate.x + 0.9, y: plate.y + 1.2, width: plate.width - 1.8, height: 8.4), alignment: .center,
+                  wheels: [Rect2D(x: plate.x + 1, y: plate.maxY - 10.2, width: plate.width - 2, height: 9.6)], size: size)
         }
         static let columnHeight: Float = 20.4
     }
@@ -240,7 +250,19 @@ struct HistoryDieTiles {
         }
     }
 
-    /// The figures of one tile on their number wheels. A still board prints them.
+    private func registerSpec(_ id: MetricID, row: Int, text: String) -> HistoryRegister.Spec {
+        switch id {
+        case .cpu, .gpu, .memory: return .percent
+        case .disk: return .storage
+        case .network: return .rate(sign: row == 0 ? "↓" : "↑")
+        case .battery:
+            if readings.hasBattery { return .percent }
+            if text == "AC" { return .badge }
+            return .watts(digits: max(3, text.count(where: \.isNumber)))
+        }
+    }
+
+    /// The figures of one tile on their fixed number wheels. A still board prints them without rolling layers.
     func registers(_ id: MetricID) -> [HistoryRegister] {
         guard let work = work(id) else { return [] }
         let label = label(work)
@@ -248,7 +270,8 @@ struct HistoryDieTiles {
             let key = HistoryFigures.key(id, row)
             guard let figure = figures[key] else { return nil }
             let color = options.increaseContrast ? F.ivory : id == .network && row == 0 ? F.steamBright : F.parchment
-            return HistoryRegister(key, figure.text, box, size: label.size, color: color, alignment: label.alignment == .center && id != .network ? .center : .trailing,
+            return HistoryRegister(key, figure.text, box, size: label.size, color: color, spec: registerSpec(id, row: row, text: figure.text),
+                                   alignment: label.alignment == .center && id != .network ? .center : .trailing,
                                    framed: false, turn: options.still ? nil : turns.turns[key])
         }
     }

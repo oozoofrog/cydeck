@@ -50,15 +50,20 @@ struct HistoryTachometerTests {
         _ = drive.advance(try board(2275), at: 0)
         let next = try board(2310), flights = drive.advance(next, at: 1)
         #expect(Set(flights.map(\.id)) == ["history.glide.fan.pointer.0", "history.roll.fan.0.1.out", "history.roll.fan.0.1.in"])
-        let texts = next.textRuns.map(\.text)
-        #expect(texts.contains("23  ") == false && texts.contains("2   ") && texts.contains(" 275") && texts.contains(" 310"))
-        #expect(texts.filter { $0 == "RPM" }.count == 1)
+        func layerText(_ id: String) -> String {
+            guard let group = next.spatialLayers.first(where: { $0.id == id })?.groupId else { return "" }
+            return next.textRuns.filter { $0.scrollGroup == UInt32(group) }.sorted { $0.frame.x < $1.frame.x }.map(\.text).joined()
+        }
+        #expect(layerText("history.roll.fan.0.1.out") == "275" && layerText("history.roll.fan.0.1.in") == "310")
+        #expect(next.textRuns.filter { $0.text == "RPM" }.count == 1)
     }
 
     @Test(arguments: [DisplayOptions(reduceMotion: true), DisplayOptions(increaseContrast: true)])
     func theFigureAndTheScaleStayWithOtherDisplayOptions(_ options: DisplayOptions) throws {
         let scene = scene(try state(2275, options: options))
-        #expect(scene.textRuns.contains { $0.text == "2275" })
+        let fanDigits = scene.textRuns.filter { $0.frame.y < 90 && $0.text.count == 1 && $0.text.first?.isNumber == true }
+            .sorted { $0.frame.x < $1.frame.x }.map(\.text).joined()
+        #expect(fanDigits == "2275")
         #expect(scene.spatialLayers.contains { $0.id.hasSuffix("fan.pointer.0") })
         #expect(!options.reduceMotion || !scene.spatialLayers.contains { $0.id.hasPrefix(HistoryGlideDrive.prefix) })
     }
@@ -67,8 +72,12 @@ struct HistoryTachometerTests {
     func aSensorWithoutANumberShowsADash(_ rpm: Double) throws {
         let state = try state(rpm), fan = state.readings.fans[0]
         #expect(!fan.isKnown && fan.rpm == 0 && fan.fraction == 0)
-        let scene = scene(state)
-        #expect(scene.textRuns.contains { $0.text == "—" } && !scene.textRuns.contains { $0.text == "0" })
+        let scene = scene(state), tacho = try dial(state)
+        let originX = (360 - HistoryBoard.size.width) / 2, originY = (Float(HistoryBoard.panelHeight) - HistoryBoard.size.height) / 2
+        let shifted = Rect2D(x: tacho.register.frame.x + originX - 1, y: tacho.register.frame.y + originY - 1,
+                             width: tacho.register.frame.width + 2, height: tacho.register.frame.height + 2)
+        let fanRuns = scene.textRuns.filter { shifted.contains(Point2D(x: $0.frame.midX, y: $0.frame.midY)) }
+        #expect(fanRuns.map(\.text) == ["—"])
         #expect(try self.state(2000, limit: rpm).readings.fans[0].limit.isFinite)
     }
 
@@ -96,6 +105,12 @@ struct HistoryTachometerTests {
             // The window lies inside the round dial.
             for x in [window.x, window.maxX] {
                 for y in [window.y, window.maxY] { #expect(hypot(x - dial.center.x, y - dial.center.y) < hub.width / 2) }
+            }
+            // Fixed brass housing never expands or shrinks between 0, 800, 2275, 5500, and unknown readings.
+            for rpm in [0.0, 800, 5500, .nan] {
+                let otherState = try self.state(rpm, fans: fans)
+                let other = HistoryTachometer(index: index, fan: otherState.readings.fans[index], slot: slot, turn: nil, contrast: false)
+                #expect(other.register.frame == dial.register.frame && other.register.digitWindows == dial.register.digitWindows)
             }
         }
     }

@@ -10,14 +10,14 @@ final class HistoryGlideDrive: @unchecked Sendable {
     static let roll = "history.roll."
     /// The two layers of one turn of a register.
     static let comes = ".in", leaves = ".out"
-    static let rollDuration: Float = 0.38
+    static let rollDuration: Float = 0.36
 
     private var rests: [String: Transform3D] = [:]
     private var flights: [String: SpatialTransition] = [:]
     private struct Arrival {
         let flight: SpatialTransition
-        /// Text runs placed on the incoming layer: frame and non-space character mask.
-        let slots: [(frame: Rect2D, mask: [Bool])]
+        /// Text run frames placed on the incoming layer.
+        let slots: [Rect2D]
     }
 
     /// Layers of the turns that have been played, and the last flight of the digits that came, for each register.
@@ -70,15 +70,13 @@ final class HistoryGlideDrive: @unchecked Sendable {
         let activeRegisters = Set(layers.keys.compactMap(register(of:)))
         arrivals = arrivals.filter { activeRegisters.contains($0.key) }
 
-        func slots(of groupId: UInt16) -> [(frame: Rect2D, mask: [Bool])] {
-            scene.textRuns.filter { $0.scrollGroup == UInt32(groupId) }.map { ($0.frame, $0.text.map { $0 != " " }) }
+        func slots(of groupId: UInt16) -> [Rect2D] {
+            scene.textRuns.filter { $0.scrollGroup == UInt32(groupId) }.map(\.frame)
         }
-        func wasArriving(_ outgoing: [(frame: Rect2D, mask: [Bool])], in previous: [(frame: Rect2D, mask: [Bool])]) -> Bool {
+        func wasArriving(_ outgoing: [Rect2D], in previous: [Rect2D]) -> Bool {
             !outgoing.isEmpty && outgoing.allSatisfy { out in
                 previous.contains { prev in
-                    abs(out.frame.x - prev.frame.x) < 0.1 && abs(out.frame.y - prev.frame.y) < 0.1
-                        && abs(out.frame.width - prev.frame.width) < 0.1 && out.mask.count == prev.mask.count
-                        && zip(out.mask, prev.mask).allSatisfy { !$0 || $1 }
+                    abs(out.x - prev.x) < 0.1 && abs(out.y - prev.y) < 0.1 && abs(out.width - prev.width) < 0.1
                 }
             }
         }
@@ -94,10 +92,16 @@ final class HistoryGlideDrive: @unchecked Sendable {
             let key = String(id.dropFirst(Self.roll.count).dropLast(Self.leaves.count + 2))
             if let prior = arrivals[key], wasArriving(slots(of: goneLayer.groupId), in: prior.slots) {
                 let seen = prior.flight.transform(at: now)
-                (front.rotationEuler.x, front.opacity) = (seen.rotationEuler.x, seen.opacity)
+                front.rotationEuler.x = seen.rotationEuler.x
             }
-            (behind.rotationEuler.x, behind.opacity) = (-gone.rotationEuler.x, 0)
-            let timeline = GPUTimeline(startTime: now, duration: Self.rollDuration, curve: .easeInOut)
+            // Rigid drum spacing: incoming face stays exactly `stepAngle` behind the outgoing face (zero overlap on
+            // consecutive forward ticks, exact reverse rebound on direction reversal).
+            behind.rotationEuler.x = front.rotationEuler.x - gone.rotationEuler.x
+            behind.opacity = 1
+            let step = max(0.001, abs(gone.rotationEuler.x))
+            let travel = abs(gone.rotationEuler.x - front.rotationEuler.x)
+            let duration = min(0.4, max(0.08, Self.rollDuration * travel / step))
+            let timeline = GPUTimeline(startTime: now, duration: duration, curve: .easeInOut)
             let arrival = SpatialTransition(id: other, from: behind, to: rest, timeline: timeline)
             arrivals[key] = Arrival(flight: arrival, slots: slots(of: restLayer.groupId))
             return [SpatialTransition(id: id, from: front, to: gone, timeline: timeline), arrival]

@@ -155,7 +155,13 @@ enum HistoryFoundry {
     /// A name that is cut into a metal plate. The plate is as wide as its name and stands where `alignment` puts it in
     /// `box`. The lamp stands above, so it lights the lower wall of each cut.
     static func nameplate(_ out: inout PrimitiveEmitter, _ text: String, _ box: Rect2D, alignment: TextAlignment, metal: ColorRGBA, contrast: Bool) {
-        let font = displayFont(8), width = min(box.width, CoreTextMeasurer.shared.measure(text, font: font).width + 4)
+        var size: Float = 8
+        var font = displayFont(size)
+        while size > 6, CoreTextMeasurer.shared.measure(text, font: font).width > box.width - 1.2 {
+            size -= 0.5
+            font = displayFont(size)
+        }
+        let width = min(box.width, CoreTextMeasurer.shared.measure(text, font: font).width + 4)
         let plate = Rect2D(x: alignment == .center ? box.midX - width / 2 : box.x, y: box.y, width: width, height: box.height)
         if contrast {
             out.chamferRect(plate, cut: 1.4, fill: rivetShadow, border: ivory, borderWidth: 0.6)

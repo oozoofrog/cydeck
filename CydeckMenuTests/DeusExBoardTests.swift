@@ -171,16 +171,29 @@ struct DeusExBoardTests {
             return entry
         }
         state.data = PanelData(screen)
+        let board = HistoryBoard(screen.sample)
         let runs = scene(state).textRuns
-        for i in 0..<count { #expect(runs.filter { $0.text == String(i == 0 ? 0 : 10000 + i) }.count == 1) }
-        let dials = runs.filter { $0.text == "RPM" || Int($0.text).map { $0 == 0 || $0 > 10000 } == true }
-        #expect(dials.count == count * 2)
-        for (index, run) in dials.enumerated() {
-            #expect(CoreTextMeasurer.shared.measure(run.text, font: run.font).width <= run.frame.width + 0.1)
-            for other in dials.prefix(index) {
-                let common = run.frame.intersected(with: other.frame)
-                #expect(common.width <= 0.01 || common.height <= 0.01, "\(run.text) \(other.text)")
+        let rpmRuns = runs.filter { $0.text == "RPM" }
+        #expect(rpmRuns.count == count)
+        let originX = (320 - HistoryBoard.size.width) / 2
+        let originY = (Float(HistoryBoard.panelHeight) - HistoryBoard.size.height) / 2
+        var fanFrames: [Rect2D] = []
+        for (i, slot) in board.rotors.enumerated() {
+            let tacho = HistoryTachometer(index: i, fan: state.readings.fans[i], slot: slot, turn: nil, contrast: false)
+            let expected = String(i == 0 ? 0 : 10000 + i)
+            let shifted = Rect2D(x: tacho.register.frame.x + originX - 1, y: tacho.register.frame.y + originY - 1,
+                                 width: tacho.register.frame.width + 2, height: tacho.register.frame.height + 2)
+            let digits = runs.filter { shifted.contains(Point2D(x: $0.frame.midX, y: $0.frame.midY)) }
+                .sorted { $0.frame.x < $1.frame.x }
+            #expect(digits.map(\.text).joined() == expected)
+            for run in digits {
+                #expect(CoreTextMeasurer.shared.measure(run.text, font: run.font).width <= run.frame.width + 0.1)
             }
+            for other in fanFrames {
+                let common = tacho.register.frame.intersected(with: other)
+                #expect(common.width <= 0.01 || common.height <= 0.01, "fan \(i)")
+            }
+            fanFrames.append(tacho.register.frame)
         }
     }
 
@@ -227,7 +240,12 @@ struct DeusExBoardTests {
         let fan = try #require(screen.sample?.sensors?.fans.first)
         screen.sample?.sensors?.fans = [fan].map { var next = $0; next.rpm = 3210; return next }
         source.send(screen)
-        try await waitUntil { host.engine.latestScene?.textRuns.contains { $0.text.contains("3210") || $0.text.contains("3,210") } == true }
+        try await waitUntil {
+            guard let runs = host.engine.latestScene?.textRuns else { return false }
+            let joined = runs.filter { $0.frame.y < 110 && $0.text.count == 1 && $0.text.first?.isNumber == true }
+                .sorted { $0.frame.x < $1.frame.x }.map(\.text).joined()
+            return joined == "3210"
+        }
         #expect(host.engine.latestScene?.primitives.contains { $0.motion.isAnimated } == false)
 
         // A locked ring cannot say 100 %, so a full core runs away here too, until its load falls.

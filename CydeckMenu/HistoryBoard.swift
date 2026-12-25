@@ -239,8 +239,16 @@ struct HistoryBoardView: SwiftalView {
                         for (i, frame) in board.rotors.enumerated() { rotor(&out, frame, index: i) }
                         for id in MetricID.allCases { tiles.face(&out, id) }
                     }
+                    raised("registers.still", HistoryRegister.height) { out in
+                        for id in MetricID.allCases { tiles.drawRegisterDigits(&out, id) }
+                        for i in board.rotors.indices { tachometer(i).register.drawDigits(&out) }
+                    }
                     tiles.works
                     HistoryPartLayers(parts: board.rotors.indices.flatMap { tachometer($0).parts }, still: options.still)
+                    raised("registers.bezel", HistoryRegister.bezelHeight) { out in
+                        for id in MetricID.allCases { tiles.drawRegisterBezels(&out, id) }
+                        for i in board.rotors.indices { tachometer(i).drawBezel(&out) }
+                    }
                     ForEach(cores, id: \.isP) { movement($0) }
                     raised("clock", 8) { clock.drawCase(&$0) }
                     HistoryPartLayers(parts: clock.parts, still: options.still)
@@ -318,10 +326,10 @@ struct HistoryBoardView: SwiftalView {
             part(.fork, core)
             raised(core.name + ".bridges", 5) { core.drawBridges(&$0) }
             part(.units, core)
-            raised(core.name + ".ring", 7.5) { core.drawRing(&$0) }
+            raised(core.name + ".cover", 8.05) { core.drawUnitsCover(&$0) }
             part(.tens, core)
-            // Close above the units disc: at `maxTilt` a higher window would show the edge of the next numeral.
-            raised(core.name + ".face", 9.5) { core.drawFace(&$0) }
+            // Unified faceplate (frosted mineral cover + anchored bridge + outer pawl) close above the rings (`7°` safe).
+            raised(core.name + ".face", 9.3) { core.drawFace(&$0) }
         }.frame(width: size.width, height: size.height)
     }
 
@@ -365,11 +373,19 @@ struct HistoryBoardView: SwiftalView {
 
     private func solids(at frame: Rect2D) -> Mesh3D {
         var mesh = Mesh3D()
-        for rect in board.rotors {
+        for (i, rect) in board.rotors.enumerated() {
             let d = Float(min(rect.width, rect.height)) - 6
             let mount = Rect2D(x: frame.x + Float(rect.midX) - d / 2, y: frame.y + Float(rect.midY) - d / 2, width: d, height: d)
             mesh.block(mount, cut: d * 0.29, bottom: -36, top: -0.4, face: HistoryFoundry.castIron,
                        wall: HistoryFoundry.rivetShadow, rim: HistoryFoundry.brass)
+            let tacho = tachometer(i)
+            if tacho.hub == nil {
+                // Solid backing block under hanging tachometer registers on narrow fan banks so Pass 1 depth-clips departing digits.
+                let reg = tacho.register.frame.expanded(1.4)
+                let shifted = Rect2D(x: frame.x + reg.x, y: frame.y + reg.y, width: reg.width, height: reg.height)
+                mesh.block(shifted, cut: 1.5, bottom: -16, top: -0.4, face: HistoryFoundry.castIron,
+                           wall: HistoryFoundry.rivetShadow, rim: HistoryFoundry.brass)
+            }
         }
         for core in cores {
             let r = HistoryCoreDial.ringRadius - 1
@@ -415,7 +431,7 @@ struct HistoryBoardView: SwiftalView {
             }
         }
         tachometer(index).drawScale(&out)
-        tachometer(index).drawFigure(&out)
+        tachometer(index).drawHousing(&out)
         HistoryPhysicalLoad.drawBearing(&out, frame: rect, fan: reading, rotor: spin,
                                         rate: readings.rotorRate(at: index), options: options)
     }

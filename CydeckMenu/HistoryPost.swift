@@ -34,8 +34,8 @@ struct HistoryPost: HistoryWork {
 
     /// Row of a rate: its register, and the ruler below it.
     func row(_ tube: Int) -> (register: Rect2D, ruler: Rect2D) {
-        let x = run.from - 1, w = frame.maxX - 4 - x, y = axis(tube) + 8.4, figure: Float = 34
-        return (Rect2D(x: x + w - figure, y: y - 3.8, width: figure, height: 7.6), Rect2D(x: x, y: y - 1.9, width: w - figure - 1, height: 3.8))
+        let x = run.from - 1, w = frame.maxX - 4 - x, y = axis(tube) + 8.4, figure: Float = 38
+        return (Rect2D(x: x + w - figure, y: y - 4.2, width: figure, height: 8.4), Rect2D(x: x, y: y - 1.9, width: w - figure - 1, height: 3.8))
     }
 
     var parts: [HistoryPart] {

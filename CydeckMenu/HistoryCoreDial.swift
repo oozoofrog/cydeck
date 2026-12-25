@@ -35,32 +35,55 @@ enum HistoryCoreDial {
     static let slitHeight: Float = 9.4
     /// Distance of the numerals from the axle of their own wheel.
     static let tensRadius = (ringRadius + holeRadius) / 2
-    static let unitsRadius: Float = 15.9
+    static let unitsRadius: Float = 15.7
+    /// Physical outer radius of the solid ivory units disc (clears `rimRadius` at 3 o'clock by 0.2 pt).
+    static let unitsOuterRadius: Float = unitsRadius + glyph.x / 2 + 0.3
     /// The units disc is cut open inside its numerals.
     static let openWork: Float = 11
     /// The units axle lies this far to the right of the tens axle.
-    static let eccentricity: Float = 4.2
+    static let eccentricity: Float = 3.9
 
     /// Rotation that brings `digit` to the window. Positive turns clockwise on the screen.
     static func rest(_ digit: Int) -> Float { -Float(digit) * pitch }
 
-    /// Wheel speeds at `100 %`, in turns per second. At 60 frames per second no wheel moves half a numeral per frame,
-    /// so neither seems to run backwards.
-    static let freeRunTens = 1.0, freeRunUnits = 2.0
+    /// Wheel speeds at `100 %`, in turns per second: exact 10:1 mechanical gear ratio (`units = 10 * tens`),
+    /// while staying below 0.5 numeral per frame at 60 fps so neither wheel strobes backwards.
+    static let freeRunTens = 0.25, freeRunUnits = 2.5
 
     // MARK: - Change of reading
 
-    /// Signed numeral steps of both wheels. A rising value always turns both wheels forward, a falling one backward.
+    /// Signed numeral steps of both wheels in a real 10:1 intermittent-carry (Geneva) counter.
+    /// `units` turns the exact mechanical delta (`new - old`), and `tens` engages strictly while `units`
+    /// crosses `9 -> 0` (rising) or `0 -> 9` (falling), finishing no later than `units`.
     struct Turn: Equatable, Sendable {
         let units: Int
         let tens: Int
-        /// Share of the units turn after which the tens ring starts.
-        var tensStart: Float { units == 0 ? 0 : 0.75 }
+        /// Share of the units travel (`0...1`) at which the carry pin engages the tens ring.
+        let tensStart: Float
+        /// Share of the units travel (`0...1`) at which the carry pin disengages the tens ring.
+        let tensEnd: Float
 
         init(from old: Int, to new: Int) {
-            let sign = (new - old).signum()
-            units = sign * ((sign * (new % 10 - old % 10) + 10) % 10)
+            let delta = new - old
+            units = delta
             tens = new / 10 - old / 10
+            guard tens != 0, delta != 0 else {
+                (tensStart, tensEnd) = (0, 0)
+                return
+            }
+            let total = Float(abs(delta))
+            let u0 = old % 10
+            let firstCross: Float
+            let lastCross: Float
+            if delta > 0 {
+                firstCross = Float(9 - u0)
+                lastCross = firstCross + Float((tens - 1) * 10 + 1)
+            } else {
+                firstCross = Float(u0)
+                lastCross = firstCross + Float((-tens - 1) * 10 + 1)
+            }
+            tensStart = max(0, min(1, firstCross / total))
+            tensEnd = max(tensStart + 1 / total, min(1, lastCross / total))
         }
     }
 

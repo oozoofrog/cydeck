@@ -15,17 +15,22 @@ struct HistoryPost: HistoryWork {
     static let width: Float = 38
     static let bore: Float = 6
     /// Center line of a tube: `0` receives, `1` sends.
-    func axis(_ tube: Int) -> Float { frame.midY + (tube == 0 ? -10.2 : 10.2) }
+    func axis(_ tube: Int) -> Float { frame.midY + (tube == 0 ? -11.4 : 11.4) }
     /// Run of a capsule between the mouth at the edge of the tile and the flange.
     var run: (from: Float, to: Float) { (frame.x + 4, frame.x + Self.width - 5) }
+
+    /// Place of a rate on the ruler.
+    static func level(_ bytesPerSecond: Double) -> Float {
+        Float(min(1, log1p(max(0, bytesPerSecond) / 1024) / log1p(SystemStrain.saturatedNetworkBytesPerSecond / 1024)))
+    }
 
     static func capsules(_ rate: Float) -> Int { rate <= 0 ? 0 : 1 + Int(min(1, rate) * 2.99) }
     static func pace(_ rate: Float) -> Float { 0.25 + 0.95 * min(1, max(0, rate)) }
 
     /// Row of a rate: its register, and the ruler below it.
     func row(_ tube: Int) -> (register: Rect2D, ruler: Rect2D) {
-        let x = frame.x + Self.width + 2, w = frame.maxX - x - 4, y = frame.midY + (tube == 0 ? -14.8 : 0.8)
-        return (Rect2D(x: x, y: y, width: w, height: 10.4), Rect2D(x: x + 1, y: y + 12.4, width: w - 2, height: 1.4))
+        let x = frame.x + Self.width + 2, w = frame.maxX - x - 4, y = frame.midY + (tube == 0 ? -16.4 : 0.6)
+        return (Rect2D(x: x, y: y, width: w, height: 10.2), Rect2D(x: x + 1, y: y + 11.6, width: w - 2, height: 4.2))
     }
 
     var parts: [HistoryPart] {
@@ -39,18 +44,23 @@ struct HistoryPost: HistoryWork {
     /// Brass rider on the ruler. It stands at the rate.
     private func drawRider(_ out: inout PrimitiveEmitter, _ tube: Int) {
         let r = row(tube).ruler, p = Point2D(x: r.x, y: r.midY)
-        out.roundedRect(Rect2D(x: p.x - 1.7, y: p.y - 1.9, width: 3.4, height: 3.8), fill: F.rivetShadow, cornerRadius: 1)
-        out.roundedRect(Rect2D(x: p.x - 1.2, y: p.y - 1.5, width: 2.4, height: 3), fill: tube == 0 ? F.steamBright : F.amber, cornerRadius: 0.7)
+        out.roundedRect(Rect2D(x: p.x - 2, y: p.y - 3.2, width: 4, height: 6.4), fill: F.rivetShadow, cornerRadius: 1.1)
+        out.roundedRect(Rect2D(x: p.x - 1.4, y: p.y - 2.6, width: 2.8, height: 5.2), fill: tube == 0 ? F.steamBright : F.amber, cornerRadius: 0.8)
+        out.line(from: Point2D(x: p.x, y: p.y - 2), to: Point2D(x: p.x, y: p.y + 2), color: F.rivetShadow, width: 0.6, glow: 0)
     }
 
     func drawBase(_ out: inout PrimitiveEmitter) {
         // Logarithmic rulers from nothing to a saturated link.
         for r in [row(0).ruler, row(1).ruler] {
-            out.roundedRect(r.expanded(0.5), fill: F.rivetShadow, cornerRadius: 1)
-            out.roundedRect(r, fill: F.brassDark, cornerRadius: 0.7)
-            for i in 0...10 {
-                let x = r.x + r.width * Float(i) / 10
-                out.line(from: Point2D(x: x, y: r.y - (i.isMultiple(of: 5) ? 0.5 : 0)), to: Point2D(x: x, y: r.maxY), color: F.parchment, width: 0.45, glow: 0)
+            out.roundedRect(r.expanded(0.6), fill: F.rivetShadow, cornerRadius: 1)
+            out.roundedRect(r, fill: F.parchment, cornerRadius: 0.6, gradient: LinearGradient(startColor: F.ivory, endColor: F.mix(F.parchment, F.walnut, 0.35), angleRadians: .pi / 2))
+            // One mark for each power of ten. The letters stand at 1 KB/s and 1 MB/s.
+            for (kilobytes, letter) in [(Double(1), "K"), (10, ""), (100, ""), (1024, "M"), (10_240, ""), (102_400, "")] {
+                let x = r.x + r.width * Self.level(kilobytes * 1024)
+                out.line(from: Point2D(x: x, y: r.y), to: Point2D(x: x, y: r.y + r.height * (letter.isEmpty ? 0.45 : 1)), color: F.rivetShadow, width: letter.isEmpty ? 0.5 : 0.8, glow: 0)
+                if !letter.isEmpty {
+                    out.emit(TextRun(text: letter, frame: Rect2D(x: x + 0.9, y: r.y - 0.4, width: 6, height: r.height + 0.8), font: F.instrumentFont(5), color: F.rivetShadow, alignment: .leading, lineLimit: 1))
+                }
             }
         }
     }

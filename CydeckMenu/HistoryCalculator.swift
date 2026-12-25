@@ -22,7 +22,7 @@ struct HistoryCalculator: HistoryWork {
     // MARK: - Layout
 
     var labels: (title: Rect2D, temperature: Rect2D, value: Rect2D) {
-        let y = frame.maxY - 14.6, h: Float = 11.4
+        let y = frame.maxY - 15.8, h: Float = 12.6
         return (Rect2D(x: frame.x + 4, y: y, width: 27, height: h), Rect2D(x: frame.midX - 14.5, y: y, width: 29, height: h),
                 Rect2D(x: frame.maxX - 31, y: y, width: 27, height: h))
     }

@@ -3,8 +3,9 @@ import Swiftal
 
 private typealias F = HistoryFoundry
 
-/// The SSD: a cabinet of drawers. Twenty drawers hold a twentieth of the disk each. A full drawer shows its brass front,
-/// an empty one is a dark hole. The drawer in use stands open while the disk reads or writes.
+/// The SSD: a cabinet of drawers. Twenty drawers hold a twentieth of the disk each. The bright brass drawers are the room
+/// that is left, like the figure below them. A used drawer is shut and dark. The drawer in use stands open while the disk
+/// reads or writes.
 struct HistoryCabinet: HistoryWork {
     static let columns = 4, rows = 5
     static var drawers: Int { columns * rows }
@@ -16,7 +17,7 @@ struct HistoryCabinet: HistoryWork {
     let active: Bool
     let still: Bool
 
-    static let textHeight: Float = 36.5
+    static let textHeight: Float = 38
     var body: Rect2D {
         let top = frame.y + 11, bottom = frame.maxY - Self.textHeight - 2, height = min(bottom - top, 62)
         return Rect2D(x: frame.x + 5, y: top + (bottom - top - height) / 2, width: frame.width - 10, height: height)
@@ -46,15 +47,22 @@ struct HistoryCabinet: HistoryWork {
         out.roundedRect(b.expanded(2.2), fill: F.rivetShadow, cornerRadius: 1.6)
         out.roundedRect(b.expanded(1.6), fill: F.walnut, cornerRadius: 1.4, gradient: F.lit(F.walnut, 0.25, 0.5))
         for y in [b.y - 1.4, b.maxY + 1.4] { F.plate(&out, from: b.x - 2.6, to: b.maxX + 2.6, y: y) }
-        let full = level.map { Self.filled($0).full } ?? 0
+        let full = level.map { Self.filled($0).full }
         for i in 0..<Self.drawers {
-            if i < full { front(&out, slot(i)) } else { hole(&out, slot(i)) }
+            guard let full else { hole(&out, slot(i)); continue }
+            if i < full { shut(&out, slot(i)) } else { front(&out, slot(i)) }
         }
     }
 
     private func hole(_ out: inout PrimitiveEmitter, _ r: Rect2D) {
         out.roundedRect(r, fill: F.rivetShadow, cornerRadius: 0.6)
         out.line(from: Point2D(x: r.x + 0.8, y: r.maxY - 0.4), to: Point2D(x: r.maxX - 0.8, y: r.maxY - 0.4), color: F.mix(F.walnut, F.brass, 0.3), width: 0.5, glow: 0)
+    }
+
+    /// A used drawer.
+    private func shut(_ out: inout PrimitiveEmitter, _ r: Rect2D) {
+        out.roundedRect(r, fill: F.walnut, cornerRadius: 0.6, gradient: LinearGradient(startColor: F.mix(F.walnut, F.rivetShadow, 0.35), endColor: F.mix(F.walnut, F.rivetShadow, 0.75), angleRadians: F.lightAngle))
+        out.circle(.disk(Point2D(x: r.midX, y: r.midY), 0.9), fill: F.brassDark)
     }
 
     private func front(_ out: inout PrimitiveEmitter, _ r: Rect2D, bright: Bool = false) {
@@ -84,8 +92,8 @@ struct HistoryCabinet: HistoryWork {
         }
         out.roundedRect(r.expanded(0.5), fill: F.rivetShadow, cornerRadius: 0.8)
         front(&out, r, bright: true)
-        // The bar under the knob is the filled part of this drawer.
-        out.line(from: Point2D(x: r.x + 1, y: r.maxY - 0.6), to: Point2D(x: r.x + 1 + (r.width - 2) * part, y: r.maxY - 0.6),
+        // The bar under the knob is the room left in this drawer.
+        out.line(from: Point2D(x: r.x + 1, y: r.maxY - 0.6), to: Point2D(x: r.x + 1 + (r.width - 2) * (1 - part), y: r.maxY - 0.6),
                  color: hot ? F.amber : F.verdigrisBright, width: 0.8, glow: 0)
     }
 }

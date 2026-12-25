@@ -178,6 +178,7 @@ struct SwiftalPanelState: Equatable, Sendable {
     var fanRotors: [GPURotor] = []
     /// Wheels of the DEM board.
     var trains = HistoryTrains()
+    var figures = HistoryFigures()
     var stratum: PanelStratum = .system
     /// `CFG` utility sheet (`⌘,`). While open it is the only mounted body, so Tab and VoiceOver stay inside it.
     var showSettingsSheet = false
@@ -237,7 +238,7 @@ struct SwiftalPanelState: Equatable, Sendable {
             && lhs.theme == rhs.theme && lhs.size == rhs.size
             && lhs.selectedMetric == rhs.selectedMetric && lhs.anatomyMode == rhs.anatomyMode
             && lhs.selectedImplant == rhs.selectedImplant && lhs.implantBlend == rhs.implantBlend
-            && lhs.fanRotors == rhs.fanRotors && lhs.trains == rhs.trains
+            && lhs.fanRotors == rhs.fanRotors && lhs.trains == rhs.trains && lhs.figures == rhs.figures
             && lhs.stratum == rhs.stratum && lhs.showSettingsSheet == rhs.showSettingsSheet
             && lhs.canGoBack == rhs.canGoBack && lhs.processState == rhs.processState
             && lhs.focusedID == rhs.focusedID && lhs.bootEpoch == rhs.bootEpoch && lhs.pinnedPhase == rhs.pinnedPhase

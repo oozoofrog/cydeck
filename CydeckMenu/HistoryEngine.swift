@@ -19,13 +19,16 @@ struct HistoryEngine: HistoryWork {
     static func speed(_ level: Double) -> Double { 0.12 + 1.2 * min(1, max(0, level)) }
 
     static let width: Float = 62
-    static let crank: Float = 5.2, arm: Float = 9.5
-    var wheel: (center: Point2D, radius: Float) { (Point2D(x: frame.x + 15, y: frame.midY + 0.5), 11.2) }
-    var cylinder: Rect2D { Rect2D(x: frame.x + 31.5, y: wheel.center.y - 4.6, width: 13, height: 9.2) }
+    static let crank: Float = 5.8, arm: Float = 9.5
+    var wheel: (center: Point2D, radius: Float) { (Point2D(x: frame.x + 15, y: frame.midY + 0.3), 12.2) }
+    var cylinder: Rect2D { Rect2D(x: frame.x + 32.5, y: wheel.center.y - 4.6, width: 13, height: 9.2) }
     private var spindle: Point2D { Point2D(x: frame.x + 53.5, y: frame.y + 6) }
 
-    /// Angle between the spindle and the arms of the governor.
-    static func spread(_ level: Float) -> Float { (16 + 50 * min(1, max(0, level))) * .pi / 180 }
+    /// Angle between the spindle and the arms of the governor. The sleeve climbs evenly with the power.
+    static func spread(_ level: Float) -> Float {
+        let shut = cos(16 * Float.pi / 180), open = cos(66 * Float.pi / 180)
+        return acos(shut + (open - shut) * min(1, max(0, level)))
+    }
     /// The bevel gear turns the governor twice for each turn of the flywheel.
     private var governor: GPURotor { GPURotor(rate: rotor.rate * 2, phase: rotor.phase * 2) }
 

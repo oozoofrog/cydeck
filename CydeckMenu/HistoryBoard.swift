@@ -45,8 +45,8 @@ struct HistoryBoard: Equatable, Sendable {
             .gpu: place(0.295, bottom - gpu, 0.41, gpu),
             .memory: place(0.035, top, 0.21, bottom - top),
             .disk: place(0.755, top, 0.21, bottom - top),
-            .network: place(0.055, 0.79, 0.42, 0.16),
-            .battery: place(0.525, 0.79, 0.42, 0.16)
+            .network: place(0.055, 0.771, 0.42, 0.182),
+            .battery: place(0.525, 0.771, 0.42, 0.182)
         ]
     }
 
@@ -155,6 +155,7 @@ struct HistoryBoardView: SwiftalView {
     let rotors: [GPURotor]
     let options: DisplayOptions
     let trains: HistoryTrains
+    let figures: HistoryFigures
     let pace: HistoryPace
     /// P first, then E.
     let cores: [HistoryMovement]
@@ -166,6 +167,7 @@ struct HistoryBoardView: SwiftalView {
         rotors = state.fanRotors
         options = state.theme.options
         trains = state.trains
+        figures = state.figures
         let pace = HistoryPace(state)
         self.pace = pace
         cores = zip(board.clusters, [readings.pCorePercent, readings.eCorePercent]).enumerated().compactMap { [board, trains] index, core in
@@ -226,7 +228,7 @@ struct HistoryBoardView: SwiftalView {
     }
 
     private var tiles: HistoryDieTiles {
-        .init(board: board, readings: readings, sample: data.screen.sample, options: options, trains: trains, gait: pace.rear)
+        .init(board: board, readings: readings, sample: data.screen.sample, options: options, trains: trains, turns: figures, gait: pace.rear)
     }
 
     // MARK: - Movement

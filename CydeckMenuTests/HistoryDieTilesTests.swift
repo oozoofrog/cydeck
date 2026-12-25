@@ -50,9 +50,9 @@ struct HistoryDieTilesTests {
         for id in MetricID.allCases {
             let runs = try labels(tiles, id), texts = runs.map(\.text)
             switch id {
-            case .cpu: #expect(texts == ["CPU", "23%", "101°C"])
-            case .network: #expect(texts == ["NET"] + (networkAvailable ? ["↓99.5MB/s", "↑11.5KB/s"] : ["—"]))
-            case .disk: #expect(texts.first == "SSD" && texts.dropFirst().first == "99.0GB")
+            case .cpu: #expect(texts == ["CPU", "101°C", "23%"])
+            case .network: #expect(texts.filter { !["K", "M"].contains($0) } == ["NET"] + (networkAvailable ? ["↓99.5MB/s", "↑11.5KB/s"] : ["—"]))
+            case .disk: #expect(texts.first == "SSD" && texts.last == "99.0GB")
             case .battery: #expect(texts == ["PWR", "125W"])
             default: #expect(texts.count >= 2)
             }
@@ -138,6 +138,53 @@ struct HistoryDieTilesTests {
             #expect(!still.primitives.contains { $0.motion.isAnimated })
             #expect(still.textRuns.map(\.text) == live.textRuns.map(\.text))
         }
+    }
+
+    @Test func numberWheelsTurnFromTheOldDigitToTheNewOne() throws {
+        var figures = HistoryFigures()
+        func board(_ cpu: Double) throws -> RenderScene {
+            let screen = try screen { $0.sample?.cpu.usagePercent = cpu }
+            var state = SwiftalPanelState(data: PanelData(screen), size: .init(width: 360, height: HistoryBoard.panelHeight), pinnedPhase: 0)
+            figures.update(HistoryFigures.current(state.readings, screen.sample))
+            state.figures = figures
+            return SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
+                                 viewport: .init(width: 360, height: Float(HistoryBoard.panelHeight)), scale: 2, clearColor: .clear).buildSceneSync()
+        }
+        func wheels(_ scene: RenderScene) -> [String] { scene.spatialLayers.map(\.id).filter { $0.hasPrefix(HistoryGlideDrive.roll) } }
+        let drive = HistoryGlideDrive(), first = try board(23)
+        #expect(wheels(first).isEmpty && first.textRuns.contains { $0.text == "23%" })
+        _ = drive.advance(first, at: 0)
+
+        // Only the last digit turns. The wheel shows one old and one new digit, and nothing between them.
+        let up = try board(28), out = "history.roll.cpu.1.out", into = "history.roll.cpu.1.in"
+        #expect(Set(wheels(up)) == [out, into])
+        let texts = up.textRuns.map(\.text)
+        #expect(texts.contains("2 %") && texts.contains(" 3 ") && texts.contains(" 8 ") && !texts.contains("28%"))
+        let turn = drive.advance(up, at: 1).filter { $0.id.hasPrefix(HistoryGlideDrive.roll) }
+        let leaves = try #require(turn.first { $0.id == out }), comes = try #require(turn.first { $0.id == into })
+        #expect(leaves.from.rotationEuler.x == 0 && leaves.to.rotationEuler.x == .pi / 2 && leaves.to.opacity == 0)
+        #expect(comes.from.rotationEuler.x == -.pi / 2 && comes.to.rotationEuler.x == 0 && comes.to.opacity == 1)
+        #expect(leaves.to.anchor.z < 0, "the axle lies behind the window")
+        // The same reading does not turn them again.
+        #expect(!drive.advance(try board(28), at: 2).contains { $0.id.hasPrefix(HistoryGlideDrive.roll) })
+        // A lower figure turns back.
+        let down = drive.advance(try board(23), at: 3)
+        #expect(try #require(down.first { $0.id == "history.roll.cpu.2.out" }).to.rotationEuler.x == -.pi / 2)
+        // Another length turns every wheel, and the unit stands still.
+        let full = try board(100)
+        #expect(full.textRuns.contains { $0.text == "100 " } && full.textRuns.contains { $0.text == "   %" })
+        // A board that comes back shows its figures at rest.
+        #expect(!HistoryGlideDrive().advance(full, at: 5).contains { $0.id.hasPrefix(HistoryGlideDrive.roll) })
+    }
+
+    @Test func aFigureWithoutDigitsDoesNotTurn() {
+        var figures = HistoryFigures()
+        for text in ["—", "12%", "—"] {
+            figures.update(["cpu": .init(text: text, value: 0)])
+            #expect(figures.turns["cpu"]?.previous == nil)
+        }
+        figures.update([:])
+        #expect(figures.turns.isEmpty)
     }
 
     // MARK: - Mechanisms
@@ -226,7 +273,7 @@ struct HistoryDieTilesTests {
         func threads(_ id: MetricID, _ edit: (inout ScreenSnapshot) -> Void = { _ in }) throws -> Int {
             var out = PrimitiveEmitter(bounds: Rect2D(width: HistoryBoard.size.width, height: HistoryBoard.size.height))
             tiles(try screen(edit)).face(&out, id)
-            return out.primitives.count { $0.kind == .lineSegment && $0.fill == HistoryFoundry.amberWarm }
+            return out.primitives.count { $0.kind == .lineSegment && [HistoryFoundry.amberWarm, HistoryFoundry.rustBright].contains($0.fill) && $0.borderWidth > 2 }
         }
         for id in [MetricID.cpu, .gpu, .disk] {
             #expect(try threads(id) == 1, "\(id)")
@@ -244,11 +291,13 @@ struct HistoryDieTilesTests {
         #expect(abs((trains.engine.cycles(at: 20) - slow.cycles(at: 20)).remainder(dividingBy: 1)) < 1e-4)
         trains.update(pace, level: 0, power: nil, at: 30)
         #expect(!trains.engine.isSpinning)
-        #expect(HistoryEngine.spread(0.9) > HistoryEngine.spread(0.1) && HistoryEngine.spread(1) < .pi / 2)
+        // Equal steps of power lift the sleeve by equal steps.
+        #expect(abs(cos(HistoryEngine.spread(0.5)) * 2 - cos(HistoryEngine.spread(0)) - cos(HistoryEngine.spread(1))) < 0.0001)
+        #expect(HistoryEngine.spread(1) > HistoryEngine.spread(0) && HistoryEngine.spread(1) < .pi / 2)
         // The wheel needs three frames or more for one spoke at full power.
         #expect(Motion.loopFPS / (HistoryEngine.speed(1) * 6) >= 3)
         // The rod reaches the cylinder at both ends of its way.
-        let engine = HistoryEngine(frame: Rect2D(width: 99, height: 34), level: 1, hot: false, rotor: .init())
+        let engine = HistoryEngine(frame: Rect2D(width: 99, height: 39), level: 1, hot: false, rotor: .init())
         #expect(engine.wheel.center.x + engine.wheel.radius < engine.cylinder.x)
     }
 

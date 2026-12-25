@@ -5,8 +5,8 @@ private typealias F = HistoryFoundry
 
 /// The GPU: a magic lantern. It makes images, and its iris decides how much light reaches the screen.
 ///
-/// Eight blades turn on eight pins in the housing. Together they open one hole, whose width is the load. The reading
-/// stands on the lit screen.
+/// Eight blades turn on eight pins in the housing. Together they open one hole, whose width is the load. The ring that
+/// turns them carries a pointer over a scale. The reading stands on the lit screen.
 struct HistoryLantern: HistoryWork {
     static let blades = 8
     /// Sizes as parts of the housing radius. With these the closed blades leave no gap in front of the lamp.
@@ -66,7 +66,8 @@ struct HistoryLantern: HistoryWork {
         (0..<Self.blades).map { k in
             let pin = pin(k)
             return HistoryPart("gpu.blade.\(k)", height: 1 + Float(k) * 0.1, turn: Self.turn(level), about: pin, glides: true) { drawBlade(&$0, k) }
-        } + [HistoryPart("gpu.housing", height: 3.5) { drawHousing(&$0) }]
+        } + [HistoryPart("gpu.housing", height: 3.5) { drawHousing(&$0) },
+             HistoryPart("gpu.pointer", height: 4.2, turn: Self.sweep(level), about: center, glides: true) { drawPointer(&$0) }]
     }
 
     private func angle(_ k: Int) -> Float { Float(k) * 2 * .pi / Float(Self.blades) }
@@ -91,6 +92,21 @@ struct HistoryLantern: HistoryWork {
         out.circle(.disk(c, r + 0.7), fill: F.rivetShadow, ringWidth: r * 0.2 + 1.4)
         out.circle(.disk(c, r), fill: F.brass, ringWidth: r * 0.2, gradient: F.lit(F.brass, 0.55, 0.6))
         out.circle(.disk(c, r * 0.83), fill: hot ? F.rustBright : F.brassDark, ringWidth: 0.7)
-        for k in 0..<Self.blades { F.rivet(&out, at: .polar(c, r * 0.9, angle(k)), radius: 0.8, cap: F.parchment) }
+        for i in 0...20 {
+            let a = Self.sweep(Float(i) / 20) - .pi / 2, major = i.isMultiple(of: 2)
+            out.line(from: .polar(c, r * 0.97, a), to: .polar(c, r * (major ? 0.83 : 0.9), a), color: i >= 16 ? F.rustRed : F.rivetShadow, width: major ? 0.9 : 0.5, glow: 0)
+        }
+        F.screw(&out, at: Point2D(x: c.x, y: c.y + r * 0.9), slot: 0.5)
+    }
+
+    /// Angle of the pointer. The scale runs over three quarters of the housing.
+    static func sweep(_ level: Float) -> Float { (min(1, max(0, level)) - 0.5) * 1.5 * .pi }
+
+    /// Drawn at 12 o'clock. The ring of the blades turns it through a gear.
+    private func drawPointer(_ out: inout PrimitiveEmitter) {
+        let c = center, r = radius
+        for (color, width, reach) in [(F.rivetShadow, Float(3), Float(1.06)), (hot ? F.rustBright : F.ivory, 1.7, 1.03)] {
+            out.line(from: Point2D(x: c.x, y: c.y - r * 0.68), to: Point2D(x: c.x, y: c.y - r * reach), color: color, width: width, glow: 0)
+        }
     }
 }

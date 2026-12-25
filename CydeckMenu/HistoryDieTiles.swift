@@ -17,6 +17,9 @@ struct HistoryDieTiles {
     let readings: CutawayReadings
     let options: DisplayOptions
     let trains: HistoryTrains
+    /// Text of each figure, and the change that its wheels show.
+    let figures: [String: HistoryFigures.Figure]
+    let turns: HistoryFigures
     /// Gait of the rear train, which also fills the open-worked tiles.
     let gait: HistoryPace.Gait
     /// Memory pressure and network rates on `0...1`. `nil` when the sample does not carry them.
@@ -25,9 +28,11 @@ struct HistoryDieTiles {
     let outlet: Float?
 
     init(board: HistoryBoard, readings: CutawayReadings, sample: Snapshot?, options: DisplayOptions,
-         trains: HistoryTrains, gait: HistoryPace.Gait) {
+         trains: HistoryTrains, turns: HistoryFigures = .init(), gait: HistoryPace.Gait) {
         self.board = board
         self.trains = trains
+        self.turns = turns
+        figures = HistoryFigures.current(readings, sample)
         self.gait = gait
         self.readings = readings
         self.options = options
@@ -35,7 +40,7 @@ struct HistoryDieTiles {
         pressure = sample.flatMap { $0.isAvailable("memoryPressure") ? levels[$0.memory.pressure] : nil }
         func lift(_ rate: Double?) -> Float? {
             guard let rate, rate.isFinite, rate >= 0 else { return nil }
-            return Float(min(1, log1p(rate / 1024) / log1p(SystemStrain.saturatedNetworkBytesPerSecond / 1024)))
+            return HistoryPost.level(rate)
         }
         let network = sample?.isAvailable("network") == true ? sample?.network : nil
         inlet = lift(network?.receivedBytesPerSecond)
@@ -78,7 +83,8 @@ struct HistoryDieTiles {
             mesh.block(box, cut: 3, bottom: -8, top: -0.35, face: F.sootCharcoal, wall: temper, rim: temper)
             guard load > 0 else { continue }
             let accent = isHot(id) || heat >= 0.65 ? temper : F.verdigrisBright
-            let band = Rect2D(x: box.x + 5, y: box.maxY - 0.6, width: (box.width - 10) * load, height: 1.2)
+            // The SSD tile speaks of the room that is left.
+            let band = Rect2D(x: box.x + 5, y: box.maxY - 0.6, width: (box.width - 10) * (id == .disk ? 1 - load : load), height: 1.2)
             mesh.append(.extrudedDie(rect: band, baseZ: -7, height: 4, topColor: accent, sideColor: accent, emissive: 0.85))
         }
         return mesh.bakedLight()
@@ -119,10 +125,10 @@ struct HistoryDieTiles {
     /// The parts of the mechanisms that stand above the faces. A still board has no gliding layer.
     var works: some SwiftalView {
         let size = HistoryBoard.size, still = options.still
-        let parts = MetricID.allCases.compactMap(work).flatMap(\.parts)
+        let parts = MetricID.allCases.compactMap(work).flatMap(\.parts) + MetricID.allCases.flatMap(registers).flatMap(\.parts)
         return ZStack(alignment: .topLeading) {
             ForEach(parts, id: \.id) { part in
-                Surface3D(id: (part.glides && !still ? HistoryGlideDrive.prefix : "history.part.") + part.id, transform: part.transform) {
+                Surface3D(id: (part.rolls ? HistoryGlideDrive.roll : part.glides && !still ? HistoryGlideDrive.prefix : "history.part.") + part.id, transform: part.transform) {
                     Canvas(size: size) { f, out in
                         var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
                         part.draw(&local)
@@ -136,10 +142,11 @@ struct HistoryDieTiles {
     // MARK: - Faces
 
     func face(_ out: inout PrimitiveEmitter, _ id: MetricID) {
-        guard let r = board.packages[id], let metric = readings.components[id], let work = work(id) else { return }
+        guard let work = work(id) else { return }
+        let r = work.frame
         let hot = isHot(id)
-        F.rivetedPlate(&out, Rect2D(r), cut: 3, rim: hot ? F.rustRed : F.brass, doubleHairline: false, rivets: false)
-        if !options.increaseContrast { opening(&out, id, Rect2D(r)) }
+        F.rivetedPlate(&out, r, cut: 3, rim: hot ? F.rustRed : F.brass, doubleHairline: false, rivets: false)
+        if !options.increaseContrast { opening(&out, id, r) }
         work.drawBase(&out)
 
         let tag: String, temperature: Double?
@@ -152,7 +159,6 @@ struct HistoryDieTiles {
         case .battery: (tag, temperature) = (readings.hasBattery ? "BAT" : "PWR", nil)
         }
         let title = tag + (fault(id) == .none ? "" : "!")
-        let value = metric.available ? (metric.compactReading ?? metric.reading) : "—"
         let temp = temperature.map { String(format: "%.0f°C", $0) }
         let accent = options.increaseContrast ? F.ivory : hot ? F.rustBright : F.verdigrisBright
 
@@ -162,44 +168,55 @@ struct HistoryDieTiles {
         }
 
         /// The temperature stands above its thermometer.
-        func heat(_ box: Rect2D, _ size: Float) {
-            out.sheetText(temp ?? "—", Rect2D(x: box.x, y: box.y - 0.8, width: box.width, height: box.height - 2), F.instrumentFont(size), F.amberWarm, alignment: .center)
-            if let temperature { F.thermometer(&out, Rect2D(x: box.x + 0.6, y: box.maxY - 2, width: box.width - 1.2, height: 1.9), celsius: temperature) }
+        func heat(_ box: Rect2D) {
+            guard let temperature, let temp else { return line("—", box.x, box.y, box.width, box.height, 8.5, F.parchment) }
+            line(temp, box.x, box.y - 0.9, box.width, box.height - 2.6, 8, F.parchment)
+            F.thermometer(&out, Rect2D(x: box.x + 0.4, y: box.maxY - 3.6, width: box.width - 0.8, height: 3.6), celsius: temperature)
         }
 
-        let r2 = Rect2D(r)
         switch work {
         case let work as HistoryCalculator:
-            let labels = work.labels
-            out.sheetText(title, labels.title, F.displayFont(9), F.ivory, alignment: .center)
-            F.register(&out, value, labels.value, size: 10, color: hot ? F.amber : F.ivory)
-            heat(labels.temperature.expanded(-0.8), 8.5)
+            out.sheetText(title, work.labels.title, F.displayFont(9), F.ivory, alignment: .center)
+            heat(work.labels.temperature.expanded(-0.8))
         case let work as HistoryLantern:
             let s = work.screen
             line(title, s.x + 1, s.y + 0.5, 27, 11, 9.5, accent, .leading, serif: true)
-            if temperature != nil { heat(Rect2D(x: s.maxX - 27, y: s.y + 1, width: 25, height: 11), 8.5) }
-            F.register(&out, value, Rect2D(x: s.x + 2, y: s.y + 13, width: s.width - 4, height: s.height - 14), size: 11, color: F.ivory, alignment: .trailing)
-        case let work as HistoryPost:
-            line(title, r2.x + 4, r2.midY - 5.5, HistoryPost.width - 6, 11, 9.5, F.steamBright, serif: true)
-            let rates = metric.available ? metric.reading.split(separator: "\n") : []
-            guard rates.count == 2 else { return F.register(&out, value, work.row(0).register, size: 10, color: F.ivory, alignment: .trailing) }
-            for (i, rate) in rates.enumerated() {
-                F.register(&out, rate.replacingOccurrences(of: " ", with: ""), work.row(i).register, size: 10,
-                           color: i == 0 ? F.steamBright : F.ivory, alignment: .trailing)
-            }
+            if temperature != nil { heat(Rect2D(x: s.maxX - 27.5, y: s.y + 0.8, width: 26, height: 11)) }
+        case is HistoryPost:
+            line(title, r.x + 4, r.midY - 5.5, HistoryPost.width - 6, 11, 9.5, F.steamBright, serif: true)
         case is HistoryCabinet:
-            let y = r2.maxY - HistoryCabinet.textHeight, x = r2.x + 3, w = r2.width - 6
-            line(title, x, y, w, 11, 9.5, accent, serif: true)
-            F.register(&out, value.replacingOccurrences(of: " ", with: ""), Rect2D(x: x, y: y + 10.8, width: w, height: 11.6), size: 10.5, color: F.ivory)
-            if temperature != nil { heat(Rect2D(x: x + 5, y: y + 23.2, width: w - 10, height: 10.8), 8.5) }
+            line(title, r.x + 3, r.maxY - HistoryCabinet.textHeight, r.width - 6, 11, 9.5, accent, serif: true)
+            if temperature != nil { heat(Rect2D(x: r.x + 7, y: r.maxY - 14.6, width: r.width - 14, height: 11.4)) }
         case is HistoryCamStack:
-            let y = r2.maxY - HistoryCamStack.textHeight, x = r2.x + 3, w = r2.width - 6
-            line(title, x, y, w, 12, 9.5, accent, serif: true)
-            F.register(&out, value, Rect2D(x: x, y: y + 12, width: w, height: 15), size: 13.5, color: F.ivory)
+            line(title, r.x + 3, r.maxY - HistoryCamStack.textHeight, r.width - 6, 12, 9.5, accent, serif: true)
         default:
-            let x = r2.x + (readings.hasBattery ? HistoryFusee.width : HistoryEngine.width), w = r2.maxX - x - 3
-            line(title, x, r2.midY - 14, w, 12, 9.5, accent, serif: true)
-            F.register(&out, value, Rect2D(x: x, y: r2.midY - 1, width: w, height: 14), size: 12, color: F.ivory)
+            let x = r.x + (readings.hasBattery ? HistoryFusee.width : HistoryEngine.width)
+            line(title, x, r.midY - 14.5, r.maxX - x - 3, 12, 9.5, accent, serif: true)
+        }
+        for register in registers(id) { register.draw(&out) }
+    }
+
+    /// The figures of one tile on their number wheels. A still board prints them.
+    private func registers(_ id: MetricID) -> [HistoryRegister] {
+        guard let work = work(id) else { return [] }
+        let r = work.frame, hot = isHot(id)
+        func register(_ box: Rect2D, _ size: Float, _ color: ColorRGBA = F.ivory, _ alignment: TextAlignment = .center, row: Int = 0) -> [HistoryRegister] {
+            let key = HistoryFigures.key(id, row)
+            guard let figure = figures[key] else { return [] }
+            return [HistoryRegister(key, figure.text, box, size: size, color: color, alignment: alignment, turn: options.still ? nil : turns.turns[key])]
+        }
+        switch work {
+        case let work as HistoryCalculator: return register(work.labels.value, 10, hot ? F.amber : F.ivory)
+        case let work as HistoryLantern:
+            let s = work.screen
+            return register(Rect2D(x: s.x + 2, y: s.y + 13, width: s.width - 4, height: s.height - 14), 11, F.ivory, .trailing)
+        case let work as HistoryPost:
+            return register(work.row(0).register, 10, F.steamBright, .trailing) + register(work.row(1).register, 10, F.ivory, .trailing, row: 1)
+        case is HistoryCabinet: return register(Rect2D(x: r.x + 3, y: r.maxY - HistoryCabinet.textHeight + 11, width: r.width - 6, height: 11.6), 10.5)
+        case is HistoryCamStack: return register(Rect2D(x: r.x + 3, y: r.maxY - HistoryCamStack.textHeight + 12, width: r.width - 6, height: 15), 13.5)
+        default:
+            let x = r.x + (readings.hasBattery ? HistoryFusee.width : HistoryEngine.width)
+            return register(Rect2D(x: x, y: r.midY - 1, width: r.maxX - x - 3, height: 14), 12)
         }
     }
 

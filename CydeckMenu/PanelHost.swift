@@ -225,6 +225,7 @@ final class PanelHost {
     /// One phase-continuous rotor bank for the HUD, the flight and the panel: fans never jump phase.
     private var rotors = FanRotorBank()
     private var trains = HistoryTrains()
+    private var figures = HistoryFigures()
     /// A core of the DEM board stands at `100 %` and its movement runs away, also in Low Power Mode.
     private var runsAway = false
     /// Start of a beat of the DEM escapements while they show, and how far the beat had gone when they were covered.
@@ -807,6 +808,8 @@ final class PanelHost {
             let power = state.theme.options.still || state.readings.hasBattery ? nil : state.readings.components[.battery]?.fraction
             trains.update(pace, level: paceLevel, power: power)
             state.trains = trains
+            figures.update(HistoryFigures.current(state.readings, state.data.screen.sample))
+            state.figures = figures
         } else {
             runsAway = false
         }

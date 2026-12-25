@@ -3,6 +3,7 @@ import Swiftal
 
 /// One mechanism of a `B2` tile. The metric decides what it is, and its position is the reading.
 protocol HistoryWork: Sendable {
+    var frame: Rect2D { get }
     /// Everything that lies on the face of the tile and does not follow the reading on its own.
     func drawBase(_ out: inout PrimitiveEmitter)
     /// Parts that stand above the face, from low to high.
@@ -13,18 +14,22 @@ protocol HistoryWork: Sendable {
 struct HistoryPart: Sendable {
     let id: String
     /// The transform follows the reading. `HistoryGlideDrive` carries the part to its new place on the GPU.
-    var glides = false
+    let glides: Bool
+    /// The part turns a number wheel once (`HistoryRegister`).
+    let rolls: Bool
     let transform: Transform3D
     let draw: @Sendable (inout PrimitiveEmitter) -> Void
 
     init(_ id: String, height: Float, shift: SIMD2<Float> = .zero, tilt: Float = 0, turn: Float = 0, stretch: Float = 1,
-         about pivot: Point2D = Point2D(x: 0, y: 0), glides: Bool = false, draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) {
+         about pivot: Point2D = Point2D(x: 0, y: 0), depth: Float = 0, opacity: Float = 1,
+         glides: Bool = false, rolls: Bool = false, draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) {
         let size = HistoryBoard.size
         self.id = id
         self.glides = glides
+        self.rolls = rolls
         self.draw = draw
         transform = Transform3D(translation: SIMD3(shift.x, shift.y, height), rotationEuler: SIMD3(tilt, 0, turn),
-                                scale: SIMD3(1, stretch, 1), anchor: SIMD3(pivot.x / size.width, pivot.y / size.height, 0))
+                                scale: SIMD3(1, stretch, 1), anchor: SIMD3(pivot.x / size.width, pivot.y / size.height, -depth), opacity: opacity)
     }
 }
 
@@ -119,38 +124,16 @@ extension HistoryFoundry {
 
     // MARK: - Instruments for numbers
 
-    /// A number stands on the wheels of a register, one digit on each wheel. The unit is engraved beside them.
-    static func register(_ out: inout PrimitiveEmitter, _ text: String, _ box: Rect2D, size: Float, color: ColorRGBA, alignment: TextAlignment = .center) {
-        var font = instrumentFont(size)
-        while font.size > 8, CoreTextMeasurer.shared.measure(text, font: font).width > box.width - 2 { font.size -= 0.5 }
-        let width = CoreTextMeasurer.shared.measure(text, font: font).width, step = width / Float(max(1, text.count))
-        let left = alignment == .trailing ? box.maxX - width : alignment == .leading ? box.x : box.midX - width / 2
-        let height = min(box.height, font.size * 1.06), y = box.midY - height / 2
-        let wheels = text.enumerated().filter { $1.isNumber || $1 == "." }.map { left + Float($0.offset) * step }
-        if let first = wheels.first, let last = wheels.last {
-            let window = Rect2D(x: first, y: y, width: last - first + step, height: height)
-            out.roundedRect(window.expanded(0.9), fill: brass, cornerRadius: 1.4, gradient: lit(brass, 0.4))
-            out.roundedRect(window.expanded(0.2), fill: rivetShadow, cornerRadius: 0.8)
-            for x in wheels {
-                // The rim of a wheel turns away from the eye at the top and at the bottom.
-                let face = mix(castIron, walnut, 0.25)
-                out.linearGradient(Rect2D(x: x + 0.35, y: y, width: step - 0.7, height: height / 2), startColor: rivetShadow, endColor: face, angleRadians: .pi / 2)
-                out.linearGradient(Rect2D(x: x + 0.35, y: y + height / 2, width: step - 0.7, height: height / 2), startColor: face, endColor: rivetShadow, angleRadians: .pi / 2)
-            }
-        }
-        out.emit(TextRun(text: text, frame: box, font: font, color: color, alignment: alignment, lineLimit: 1))
-    }
-
     /// Part of the thermometer that the mercury fills. The scale runs from 20 to 100 °C.
     static func mercury(_ celsius: Double) -> Float { Float(min(1, max(0, (celsius - 20) / 80))) }
 
     /// Lying mercury thermometer with one mark for each 20 degrees.
     static func thermometer(_ out: inout PrimitiveEmitter, _ rect: Rect2D, celsius: Double) {
-        let y = rect.midY, bulb = rect.height * 0.75, from = rect.x + 2 * bulb, to = rect.maxX - 0.6, fill = mercury(celsius)
+        let y = rect.midY, bulb = rect.height * 0.62, from = rect.x + 2 * bulb, to = rect.maxX - 0.6, fill = mercury(celsius)
         let metal = celsius >= 80 ? rustBright : amberWarm
         out.roundedRect(Rect2D(x: rect.x + bulb, y: rect.y, width: rect.maxX - rect.x - bulb, height: rect.height).expanded(0.4), fill: brass, cornerRadius: rect.height / 2 + 0.4)
         out.roundedRect(Rect2D(x: rect.x + bulb, y: rect.y, width: rect.maxX - rect.x - bulb, height: rect.height), fill: rivetShadow, cornerRadius: rect.height / 2)
-        out.line(from: Point2D(x: rect.x + bulb, y: y), to: Point2D(x: from + (to - from) * fill, y: y), color: metal, width: rect.height * 0.55, glow: 0)
+        out.line(from: Point2D(x: rect.x + bulb, y: y), to: Point2D(x: from + (to - from) * fill, y: y), color: metal, width: rect.height * 0.62, glow: 0)
         for i in 0...4 {
             let x = from + (to - from) * Float(i) / 4
             out.line(from: Point2D(x: x, y: rect.y), to: Point2D(x: x, y: rect.y + rect.height * 0.4), color: i >= 3 ? rustBright : parchment, width: 0.45, glow: 0)

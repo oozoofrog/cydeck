@@ -282,7 +282,7 @@ struct HistoryDieTilesTests {
     @Test(arguments: [true, false])
     func everyMetricDrivesItsOwnMechanism(battery: Bool) throws {
         let ids = scene(try screen { if !battery { $0.sample?.battery = nil } }).spatialLayers.map(\.id)
-        for part in ["cpu.pinion", "gpu.blade.0", "memory.finger", "disk.latches", "network.tubes", battery ? "power.chain" : "power.piston"] {
+        for part in ["cpu.pinion", "gpu.blade.0", "gpu.film", "memory.finger", "disk.latches", "network.tubes", battery ? "power.chain" : "power.piston"] {
             #expect(ids.contains { $0.hasSuffix(part) }, "\(part)")
         }
         #expect(ids.contains { $0.hasSuffix("power.chain") } == battery)
@@ -309,7 +309,7 @@ struct HistoryDieTilesTests {
             let a = HistoryFoundry.glow(low), b = HistoryFoundry.glow(high)
             #expect(abs(a.r - b.r) + abs(a.g - b.g) + abs(a.b - b.b) > 0.15, "\(low) and \(high)")
             #expect(HistoryCalculator.speed(Double(high)) > HistoryCalculator.speed(Double(low)) * 1.15)
-            #expect(HistoryLantern.turn(high) < HistoryLantern.turn(low))
+            #expect(HistoryProjector.turn(high) < HistoryProjector.turn(low))
         }
         // The drum needs three frames or more for one tooth at full load.
         #expect(Motion.loopFPS / (HistoryCalculator.speed(1) * Double(HistoryCalculator.pitches)) >= 3)
@@ -323,6 +323,34 @@ struct HistoryDieTilesTests {
         #expect(abs((trains.drum.cycles(at: 20) - slow.cycles(at: 20)).remainder(dividingBy: 1)) < 1e-4)
         trains.update(pace, level: 0, at: 30)
         #expect(!trains.drum.isSpinning)
+    }
+
+    /// More load passes more pictures through the gate, and a calm board can still show each of them.
+    @Test func moreLoadRunsTheFilmFaster() {
+        let speeds = stride(from: 0.0, through: 1, by: 0.1).map(HistoryProjector.speed)
+        #expect(zip(speeds, speeds.dropFirst()).allSatisfy { $1 > $0 * 1.25 } && speeds[0] > 0)
+        #expect(HistoryProjector.speed(1) * HistoryCadence.framesPerTooth <= HistoryCadence.calmFPS)
+        var trains = HistoryTrains()
+        let pace = HistoryPace(p: 20, e: 20, options: .init())
+        trains.update(pace, level: 0, gpu: 0.2, at: 10)
+        let slow = trains
+        trains.update(pace, level: 0, gpu: 0.9, at: 13.7)
+        #expect(trains.film.rate > slow.film.rate && trains.reels.rate > slow.reels.rate)
+        for (old, new) in [(slow.film, trains.film), (slow.reels, trains.reels)] {
+            #expect(abs((new.cycles(at: 13.7) - old.cycles(at: 13.7)).remainder(dividingBy: 1)) < 1e-4)
+        }
+        trains.freeze(at: 15)
+        #expect(!trains.film.isSpinning && !trains.reels.isSpinning)
+        trains.update(pace, level: 0, at: 20)
+        #expect(!trains.film.isSpinning, "no reading, no film")
+    }
+
+    /// The film, its reels and its gate stay on their panel, above the name and the figure.
+    @Test(arguments: [30.7, 41, 57] as [Float])
+    func theFilmStaysAboveTheFigures(height: Float) {
+        let work = HistoryProjector(frame: Rect2D(width: 97, height: height), level: 1, hot: false, contrast: false), s = work.screen, strip = work.strip
+        #expect(strip.x >= s.x && strip.maxX <= s.maxX && strip.y >= s.y && strip.height >= 9)
+        #expect(strip.maxY <= s.maxY - 13.8 && work.gate.x > strip.x + strip.height && work.gate.maxX < strip.maxX - strip.height)
     }
 
     @Test func theFiguresStaySmallerThanTheMachines() throws {
@@ -345,14 +373,14 @@ struct HistoryDieTilesTests {
     }
 
     @Test func theIrisOpensWithTheLoadAndLeaksNoLight() {
-        let q = HistoryLantern.pinRadius, half = HistoryLantern.bladeWidth / 2
+        let q = HistoryProjector.pinRadius, half = HistoryProjector.bladeWidth / 2
         for percent in stride(from: 0, through: 100, by: 20) {
-            let level = Float(percent) / 100, turn = HistoryLantern.turn(level), hole = HistoryLantern.opening * level
+            let level = Float(percent) / 100, turn = HistoryProjector.turn(level), hole = HistoryProjector.opening * level
             // The corners of the blade as it is drawn. A stroke covers everything within half its width.
-            let corners = HistoryLantern.blade.map { SIMD2(q * cos($0), q * sin($0)) }
+            let corners = HistoryProjector.blade.map { SIMD2(q * cos($0), q * sin($0)) }
             func covered(_ x: Float, _ y: Float) -> Bool {
-                (0..<HistoryLantern.blades).contains { k in
-                    let a = Float(k) * 2 * .pi / Float(HistoryLantern.blades), px = q * cos(a), py = q * sin(a)
+                (0..<HistoryProjector.blades).contains { k in
+                    let a = Float(k) * 2 * .pi / Float(HistoryProjector.blades), px = q * cos(a), py = q * sin(a)
                     // Turn the point back into the open pose of the blade.
                     let bx = px + (x - px) * cos(turn) + (y - py) * sin(turn), by = py - (x - px) * sin(turn) + (y - py) * cos(turn)
                     let p = SIMD2(bx * cos(a) + by * sin(a), by * cos(a) - bx * sin(a))
@@ -365,7 +393,7 @@ struct HistoryDieTilesTests {
             for i in 0..<48 {
                 let a = Float(i) * .pi / 24
                 #expect(!(hole > 0.03 && covered((hole - 0.02) * cos(a), (hole - 0.02) * sin(a))), "the hole at \(percent) %")
-                for r in stride(from: hole + 0.03, through: HistoryLantern.opening, by: 0.05) {
+                for r in stride(from: hole + 0.03, through: HistoryProjector.opening, by: 0.05) {
                     #expect(covered(r * cos(a), r * sin(a)), "a gap at \(percent) %")
                 }
             }

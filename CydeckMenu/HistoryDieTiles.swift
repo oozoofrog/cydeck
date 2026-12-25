@@ -7,7 +7,7 @@ private typealias F = HistoryFoundry
 /// `B2`: the six live die tiles below the rotors. They show readings and hold no controls.
 /// Each tile holds the machine that does what its metric does:
 /// - CPU computes: the stepped drum of a calculator (`HistoryCalculator`).
-/// - GPU makes images: a magic lantern (`HistoryLantern`).
+/// - GPU makes images: a film projector (`HistoryProjector`).
 /// - MEM remembers: the cam stack of an automaton (`HistoryCamStack`).
 /// - SSD stores: a crossbar switch (`HistoryCrossbar`).
 /// - NET sends and receives: a pneumatic post (`HistoryPost`).
@@ -122,7 +122,7 @@ struct HistoryDieTiles {
         let blurred = gait == .runaway
         switch id {
         case .cpu: return HistoryCalculator(frame: frame, level: level, hot: hot, rotor: trains.drum, blurred: blurred)
-        case .gpu: return HistoryLantern(frame: frame, level: level, hot: hot, contrast: options.increaseContrast)
+        case .gpu: return HistoryProjector(frame: frame, level: level, hot: hot, contrast: options.increaseContrast, film: trains.film, reels: trains.reels)
         case .memory: return HistoryCamStack(frame: frame, level: level, hot: hot, pressure: pressure, rotor: rear(24))
         case .disk:
             return HistoryCrossbar(frame: frame, level: known, hot: hot, read: readings.diskRead, write: readings.diskWrite,
@@ -178,7 +178,7 @@ struct HistoryDieTiles {
         case let work as HistoryCalculator:
             name(work.labels.title)
             heat(work.labels.temperature)
-        case let work as HistoryLantern:
+        case let work as HistoryProjector:
             let s = work.screen
             name(Rect2D(x: s.x + 2, y: s.maxY - 14.4, width: 28, height: 8.8))
             heat(Rect2D(x: s.x + 2, y: s.maxY - 4.8, width: s.width - 4, height: 5))
@@ -207,7 +207,7 @@ struct HistoryDieTiles {
         }
         switch work {
         case let work as HistoryCalculator: return register(work.labels.value, 7.5, nil, .trailing)
-        case let work as HistoryLantern:
+        case let work as HistoryProjector:
             let s = work.screen
             return register(Rect2D(x: s.maxX - 21, y: s.maxY - 13.4, width: 19, height: 8), 7, nil, .trailing)
         case let work as HistoryPost:

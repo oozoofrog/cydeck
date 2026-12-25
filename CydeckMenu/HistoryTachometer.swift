@@ -47,7 +47,7 @@ struct HistoryTachometer: Sendable {
     static func hubDiameter(_ rotor: Float) -> Float { max(23, rotor * 0.46) }
 
     /// Angle of the pointer. The scale has the same sweep as the iris of the GPU.
-    static func sweep(_ fraction: Double) -> Float { HistoryLantern.sweep(Float(fraction)) }
+    static func sweep(_ fraction: Double) -> Float { HistoryProjector.sweep(Float(fraction)) }
 
     /// The marks from `0` to the highest speed, one for each `500 RPM`.
     var marks: [(fraction: Double, major: Bool)] {

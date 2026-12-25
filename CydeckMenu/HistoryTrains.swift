@@ -78,6 +78,8 @@ struct HistoryTrains: Equatable, Sendable {
     private(set) var engine = GPURotor()
     /// Drum of the calculator (`HistoryCalculator`). Its speed follows the CPU load.
     private(set) var drum = GPURotor()
+    /// Film of the projector (`HistoryProjector`): one cycle is the way between its reels. Then the reels.
+    private(set) var film = GPURotor(), reels = GPURotor()
     /// The two tubes of the pneumatic post (`HistoryPost`): one cycle is the way of a capsule. In, then out.
     private(set) var mail = [GPURotor(), GPURotor()]
 
@@ -104,17 +106,22 @@ struct HistoryTrains: Equatable, Sendable {
         rotors = rotors.map { $0.map { $0.frozen(at: now) } }
         engine = engine.frozen(at: now)
         drum = drum.frozen(at: now)
+        film = film.frozen(at: now)
+        reels = reels.frozen(at: now)
         mail = mail.map { $0.frozen(at: now) }
         bars = bars.map { $0.frozen(at: now) }
         signals = signals.map { $0.frozen(at: now) }
     }
 
-    /// `power` and `cpu` are on `0...1`. Their machines stand while they are `nil`.
+    /// `power`, `cpu` and `gpu` are on `0...1`. Their machines stand while they are `nil`.
     /// `mail` holds the two network rates and `disk` the two disk rates on `0...1`.
-    mutating func update(_ pace: HistoryPace, level: Int, power: Double? = nil, cpu: Double? = nil, mail rates: [Float] = [0, 0],
+    mutating func update(_ pace: HistoryPace, level: Int, power: Double? = nil, cpu: Double? = nil, gpu: Double? = nil, mail rates: [Float] = [0, 0],
                          disk: [Float] = [0, 0], at now: Double = GPUMotionClock.now()) {
         engine = engine.rebased(rate: power.map(HistoryEngine.speed) ?? 0, at: now)
         drum = drum.rebased(rate: cpu.map(HistoryCalculator.speed) ?? 0, at: now)
+        let pictures = gpu.map(HistoryProjector.speed) ?? 0
+        film = film.rebased(rate: pictures / Double(HistoryProjector.frames), at: now)
+        reels = reels.rebased(rate: pictures * HistoryProjector.reelTurn, at: now)
         mail = zip(mail, rates).map { $0.rebased(rate: $1 > 0 ? Double(HistoryPost.pace($1)) : 0, at: now) }
         bars = zip(bars, disk).map { $0.rebased(rate: HistoryCrossbar.swing($1), at: now) }
         signals = zip(signals, disk).map { $0.rebased(rate: Double(HistoryCrossbar.pace($1)), at: now) }

@@ -309,6 +309,10 @@ final class PanelHost {
     private var transitions = SwiftalPanelTransitions.settled
     private var timeline = PanelTransitionTimeline()
     private var transitionTask: Task<Void, Never>?
+    /// The DEM board only turns its slow wheels.
+    private var calmBoard = false
+    private var quickUntil = 0.0
+    private var quickTask: Task<Void, Never>?
     private var telemetryFrom: [MetricID: Float] = [:]
     private var telemetryTo: [MetricID: Float] = [:]
     private var strainFrom: Float = 0
@@ -670,12 +674,31 @@ final class PanelHost {
             effect.vignette *= t
         }
         host.setScreenEffect(effect)
-        let suspended = options.reduceMotion || lowPower && !runsAway
+        updateFrameRate()
+    }
+
+    private func updateFrameRate() {
+        guard let host = swiftalHostView, !deck.isCompact else { return }
+        let suspended = theme.options.reduceMotion || lowPower && !runsAway
         host.animationSuspended = suspended
-        // Never a reduced loop rate: stasis holds no unbounded loop, so the display link wakes only for
-        // its transitions.
+        // Stasis holds no unbounded loop, so the display link wakes only for its transitions. Only a calm DEM board
+        // draws its loops at a reduced rate.
+        let calm = calmBoard && transition == nil && timeline.isIdle && GPUMotionClock.now() >= quickUntil
         host.frameRatePolicy = deck.isFlying ? .capped(120) : suspended ? .onDemand
-            : .capped(Int(Motion.loopFPS))
+            : .capped(Int(calm ? HistoryCadence.calmFPS : Motion.loopFPS))
+    }
+
+    /// Holds the full frame rate of a calm DEM board while a part, a figure or the camera moves.
+    private func quicken(until end: Double) {
+        guard calmBoard, end > max(quickUntil, GPUMotionClock.now()) else { return }
+        quickUntil = end
+        updateFrameRate()
+        quickTask?.cancel()
+        quickTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(end - GPUMotionClock.now()))
+            guard !Task.isCancelled else { return }
+            self?.updateFrameRate()
+        }
     }
 
     func attachExposedContent(from snapshots: AnyPublisher<ScreenSnapshot, Never>? = nil) {
@@ -813,8 +836,9 @@ final class PanelHost {
             state.trains = trains
             figures.update(HistoryFigures.current(state.readings, state.data.screen.sample))
             state.figures = figures
+            calmBoard = !runsAway && !state.showSettingsSheet && HistoryCadence.isCalm(cpu: cpu, level: paceLevel)
         } else {
-            runsAway = false
+            (runsAway, calmBoard) = (false, false)
         }
         if rotors != before { onMotionChange?() }
         numericStreams.update(panel: state)
@@ -875,10 +899,12 @@ final class PanelHost {
         host.frame = controller.view.bounds
         host.autoresizingMask = [.width, .height]
         let glides = HistoryGlideDrive(), movements = HistoryMovementDrive(epoch: beatEpoch)
-        host.engine.onScenePublished = { [weak engine = host.engine] scene in
+        host.engine.onScenePublished = { [weak self, weak engine = host.engine] scene in
             guard let engine else { return }
-            let now = GPUMotionClock.now()
-            for change in glides.advance(scene, at: now) + movements.advance(scene, at: now) { engine.playSpatialTransition(change) }
+            let now = GPUMotionClock.now(), changes = glides.advance(scene, at: now) + movements.advance(scene, at: now)
+            for change in changes { engine.playSpatialTransition(change) }
+            let end = changes.lazy.filter { !$0.timeline.repeats }.map { $0.timeline.startTime + Double($0.timeline.duration) }.max() ?? now
+            if end > now { Task { @MainActor [weak self] in self?.quicken(until: end) } }
         }
         host.allowsKeyboardFocus = true
         if bezelless {
@@ -1446,6 +1472,7 @@ final class PanelHost {
         let cancelReturn = !cameraReturns.isEmpty
         cameraReturns.removeAll(keepingCapacity: true)
         defer { if cancelReturn || !cameraReturns.isEmpty { onMotionChange?() } }
+        if animated { quicken(until: GPUMotionClock.now() + Motion.parallaxReturn) }
         for id in PanelSpatial.parallaxViewports {
             guard let current = host.camera(forViewport: id) else { continue }
             let next = current.withParallax(offset)

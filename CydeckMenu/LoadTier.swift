@@ -2,7 +2,8 @@ import Foundation
 
 /// Low-Load Visual Language v1.1 (`docs/design/LOW_LOAD_VISUAL_LANGUAGE.md`). A surface never plays a
 /// continuous animation at a reduced frame rate, and never steps it. Motion either runs at the full loop rate
-/// or is locked. Lower load shows as lower speed, not as fewer frames.
+/// or is locked. Lower load shows as lower speed, not as fewer frames. A calm Deus Ex
+/// board is the exception (`HistoryCadence`).
 enum LoadTier: Int, Equatable, Comparable, Sendable, Codable {
     /// Continuous 60 fps motion. Its speed follows the measured load.
     case active

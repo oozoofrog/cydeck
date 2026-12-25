@@ -36,6 +36,20 @@ struct HistoryPace: Equatable, Sendable {
     }
 }
 
+/// Frame rate of a DEM board. Most of the cost of the open panel is a fixed price per frame, so a board that only turns
+/// its slow wheels draws half the frames.
+enum HistoryCadence {
+    static let calmFPS = 30.0
+    /// Frames that one tooth needs on its way to the next one. With fewer, a wheel seems to stand or to turn back.
+    static let framesPerTooth = 3.0
+
+    /// `cpu` is on `0...1`, `level` is a `LoadPace` level. The drum of the calculator is the first part that is too fast.
+    static func isCalm(cpu: Double?, level: Int) -> Bool {
+        level < LoadPace.nominal
+            && calmFPS >= framesPerTooth * HistoryCalculator.speed(cpu ?? 0) * Double(HistoryCalculator.pitches)
+    }
+}
+
 /// Phase-continuous rotation of every wheel on the DEM board. A train has one nominal speed in teeth per
 /// second, and a change of speed never moves a wheel. Swiftal turns the wheels on the GPU and rounds each to a multiple
 /// of 1/256 turn per second, so the teeth of two wheels slowly drift against each other.

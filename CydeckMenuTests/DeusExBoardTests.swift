@@ -246,6 +246,54 @@ struct DeusExBoardTests {
         #expect(identifiers(try #require(host.engine.latestScene)).contains("cydeck.theme.cydeck"))
     }
 
+    /// PERF-005. A calm board draws half the frames, and all of them while a part or a figure moves.
+    @Test func aCalmBoardDrawsHalfTheFramesUntilSomethingMoves() async throws {
+        let calm = FrameRatePolicy.capped(Int(HistoryCadence.calmFPS)), full = FrameRatePolicy.capped(Int(Motion.loopFPS))
+        let fixture = try ThemeHostFixture(.dem)
+        defer { fixture.tearDown() }
+        var screen = try PanelFixtures.screen(formFactor: .macBookPro)
+        screen.panelAppearance = .dem
+        func load(_ cpu: Double) {
+            screen.sample?.cpu.usagePercent = cpu
+            screen.sample?.cpu.pCorePercent = cpu
+            screen.sample?.cpu.eCorePercent = cpu
+        }
+        load(12)
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(screen)
+        let panel = PanelHost(id: "dem-cadence", model: fixture.model, theme: Theme(), confirm: { _, _ in })
+        panel.open(on: nil)
+        defer { panel.close() }
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        let host = try #require(panel.swiftalHostView)
+        try await waitUntil { host.frameRatePolicy == calm }
+
+        load(34)
+        source.send(screen)
+        try await waitUntil { host.frameRatePolicy == full }
+        try await waitUntil { host.frameRatePolicy == calm }
+
+        for cpu in [80.0, 100] {
+            load(cpu)
+            source.send(screen)
+            #expect(host.frameRatePolicy == full)
+            try await Task.sleep(for: .seconds(1))
+            #expect(host.frameRatePolicy == full, "\(cpu) % is no calm board")
+        }
+        load(12)
+        source.send(screen)
+        try await waitUntil { host.frameRatePolicy == calm }
+    }
+
+    /// No part of a calm board needs more than 30 frames per second.
+    @Test func everyToothOfACalmBoardGetsThreeFrames() {
+        let frames = HistoryCadence.calmFPS / HistoryCadence.framesPerTooth
+        #expect(HistoryCadence.isCalm(cpu: 0.6, level: 0) && !HistoryCadence.isCalm(cpu: 0.7, level: 0))
+        #expect(!HistoryCadence.isCalm(cpu: 0, level: LoadPace.nominal))
+        #expect(HistoryTrains.calm <= frames)
+        #expect(HistoryEngine.speed(1) * 6 <= frames)
+        #expect(CutawayReadings.fanTurnsPerSecond(rpm: 6000, fraction: 1) * Double(HistoryBoard.bladeCount) <= frames)
+    }
+
     /// ANI-008. The gear train stops where the panel covered it and goes on from there.
     @Test func aCoveredBoardResumesItsTrain() async throws {
         let fixture = try ThemeHostFixture(.dem)

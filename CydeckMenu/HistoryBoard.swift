@@ -7,7 +7,7 @@ import simd
 /// Every rect is in points on one fixed stage, so the instruments keep their size on every panel width.
 struct HistoryBoard: Equatable, Sendable {
     static let viewportID = "history.isometric"
-    static let size = Size2D(width: 258, height: 236)
+    static let size = Size2D(width: 258, height: 248)
     static let bladeCount = 9
     /// Panel height while `CFG` is closed. The spare room holds the steam and the tilt (`maxTilt`).
     static let panelHeight: CGFloat = 280
@@ -16,12 +16,19 @@ struct HistoryBoard: Equatable, Sendable {
     /// P first, then E. Empty when the Mac reports no cluster load.
     let clusters: [CGRect]
     let packages: [MetricID: CGRect]
+    /// Center and radius of the clock.
+    let clock: (center: Point2D, radius: Float)
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.rotors == b.rotors && a.clusters == b.clusters && a.packages == b.packages && a.clock == b.clock
+    }
 
     init(_ sample: Snapshot?) {
         let fans = sample?.sensors?.fans.count ?? 0
         let measured = sample?.isAvailable("cpu") == true && HistoryCoreDial.Reading(percent: sample?.cpu.pCorePercent) != nil
             && HistoryCoreDial.Reading(percent: sample?.cpu.eCorePercent) != nil && fans <= 2
-        let bounds = CGRect(x: 11, y: 11, width: CGFloat(Self.size.width) - 22, height: CGFloat(Self.size.height) - 22)
+        // The clock stands above the instruments, and a layer cannot draw outside the stage.
+        let bounds = CGRect(x: 11, y: 23, width: CGFloat(Self.size.width) - 22, height: CGFloat(Self.size.height) - 34)
         func place(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) -> CGRect {
             CGRect(x: bounds.minX + x * bounds.width, y: bounds.minY + y * bounds.height,
                    width: width * bounds.width, height: height * bounds.height)
@@ -35,6 +42,7 @@ struct HistoryBoard: Equatable, Sendable {
         let (margin, width, y): (CGFloat, CGFloat, CGFloat) = fans == 0 ? (0.07, 0.38, 0.052)
             : fans == 1 ? (0.04, 0.265, 0.09) : (0.025, 0.19, 0.09)
         clusters = measured ? [margin, 1 - margin - width].map { place($0, y, width, 0.16) } : []
+        clock = Self.clock(rotors, dials: measured)
         // The tiles take the room a missing `B1` leaves.
         let top: CGFloat = fans > 0 ? 0.37 : measured ? 0.26 : 0.07
         let bottom: CGFloat = 0.735
@@ -48,6 +56,21 @@ struct HistoryBoard: Equatable, Sendable {
             .network: place(0.055, 0.771, 0.42, 0.182),
             .battery: place(0.525, 0.771, 0.42, 0.182)
         ]
+    }
+
+    /// The clock stands in the notch between two round instruments, as low as it can. A narrow bank has its figures
+    /// there, and a Mac without `B1` has its tiles there, so a smaller clock stands above them.
+    private static func clock(_ rotors: [CGRect], dials: Bool) -> (center: Point2D, radius: Float) {
+        let mid = size.width / 2, large: Float = 16
+        switch rotors.count {
+        case 0 where dials: return (Point2D(x: mid, y: 22), large)
+        case 1: return (Point2D(x: mid - 30, y: 24), large)
+        case 2...4:
+            let pitch = Float(rotors[1].midX - rotors[0].midX), reach = Float(rotors[0].width) / 2 + large + 3
+            let x = rotors.count.isMultiple(of: 2) ? mid : mid - pitch / 2
+            return (Point2D(x: x, y: Float(rotors[0].midY) - (reach * reach - pitch * pitch / 4).squareRoot()), large)
+        default: return (Point2D(x: mid, y: 17.5), 13)
+        }
     }
 
     /// `nil` on a Mac without fans or cluster load.
@@ -159,6 +182,7 @@ struct HistoryBoardView: SwiftalView {
     let pace: HistoryPace
     /// P first, then E.
     let cores: [HistoryMovement]
+    let clock: HistoryClock
 
     init(state: SwiftalPanelState) {
         board = HistoryBoard(state.data.screen.sample)
@@ -168,6 +192,7 @@ struct HistoryBoardView: SwiftalView {
         options = state.theme.options
         trains = state.trains
         figures = state.figures
+        clock = HistoryClock(center: board.clock.center, radius: board.clock.radius, minute: state.minute)
         let pace = HistoryPace(state)
         self.pace = pace
         cores = zip(board.clusters, [readings.pCorePercent, readings.eCorePercent]).enumerated().compactMap { [board, trains] index, core in
@@ -183,7 +208,7 @@ struct HistoryBoardView: SwiftalView {
         let fans = board.rotors.indices.map { readings.fans[$0].isKnown ? "\(readings.fans[$0].rpm) RPM" : L10n.text("metric.unavailable") }
         let cores = board.clusters.isEmpty ? [] : [("P", readings.pCorePercent), ("E", readings.eCorePercent)]
             .compactMap { name, value in value.map { name + " " + Format.percent($0) } }
-        return (fans + cores).joined(separator: ", ")
+        return (fans + cores + [clock.spoken]).joined(separator: ", ")
     }
 
     var body: some SwiftalView {
@@ -217,6 +242,9 @@ struct HistoryBoardView: SwiftalView {
                     tiles.works
                     HistoryPartLayers(parts: board.rotors.indices.flatMap { tachometer($0).parts }, still: options.still)
                     ForEach(cores, id: \.isP) { movement($0) }
+                    raised("clock", 8) { clock.drawCase(&$0) }
+                    HistoryPartLayers(parts: clock.parts, still: options.still)
+                    secondHand
                     layer { HistoryPhysicalLoad.drawTileContacts(&$0, board: board, readings: readings, options: options) }
                     if let box = board.instruments { spoken("history.b1", spokenReading, in: box) }
                     ForEach(MetricID.allCases, id: \.self) { id in
@@ -226,6 +254,20 @@ struct HistoryBoardView: SwiftalView {
             }
         }
         .frame(width: size.width, height: size.height)
+    }
+
+    /// A still board has no second hand, because a hand that stands would show a wrong time.
+    @Swiftal.ViewBuilder
+    private var secondHand: some SwiftalView {
+        let size = HistoryBoard.size, height: Float = 10.6
+        if options.still {
+            raised("clock.pin", height) { clock.drawPin(&$0) }
+        } else {
+            Surface3D(id: HistoryClock.second, transform: Transform3D(translation: SIMD3(0, 0, height),
+                                                                      anchor: SIMD3(clock.center.x / size.width, clock.center.y / size.height, 0))) {
+                layer { clock.drawSecond(&$0) }
+            }.frame(width: size.width, height: size.height)
+        }
     }
 
     private var tiles: HistoryDieTiles {

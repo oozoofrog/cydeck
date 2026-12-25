@@ -124,7 +124,9 @@ struct HistoryDieTiles {
         case .cpu: return HistoryCalculator(frame: frame, level: level, hot: hot, rotor: trains.drum, blurred: blurred)
         case .gpu: return HistoryLantern(frame: frame, level: level, hot: hot, contrast: options.increaseContrast)
         case .memory: return HistoryCamStack(frame: frame, level: level, hot: hot, pressure: pressure, rotor: rear(24))
-        case .disk: return HistoryCabinet(frame: frame, level: known, hot: hot, active: readings.diskThroughputActive, still: options.still)
+        case .disk:
+            return HistoryCabinet(frame: frame, level: known, hot: hot, read: readings.diskRead, write: readings.diskWrite,
+                                  still: options.still, sheets: trains.sheets)
         case .network: return HistoryPost(frame: frame, inlet: inlet, outlet: outlet, still: options.still, belts: trains.mail)
         case .battery:
             return readings.hasBattery
@@ -161,11 +163,9 @@ struct HistoryDieTiles {
         }
         let temperature = temperature(id)
         let title = tag + (fault(id) == .none ? "" : "!")
-        let accent = options.increaseContrast || hot ? F.ivory : F.verdigrisBright
 
-        func line(_ text: String, _ x: Float, _ y: Float, _ w: Float, _ h: Float, _ size: Float,
-                  _ color: ColorRGBA, _ alignment: TextAlignment = .center, serif: Bool = false) {
-            out.sheetText(text, Rect2D(x: x, y: y, width: w, height: h), serif ? F.displayFont(size) : F.instrumentFont(size), color, alignment: alignment)
+        func name(_ box: Rect2D, _ alignment: TextAlignment = .leading) {
+            F.nameplate(&out, title, box, alignment: alignment, metal: fault(id) != .none ? F.rustBright : hot ? F.copper : F.brass, contrast: options.increaseContrast)
         }
 
         /// The mercury alone shows the temperature.
@@ -176,22 +176,22 @@ struct HistoryDieTiles {
 
         switch work {
         case let work as HistoryCalculator:
-            line(title, work.labels.title.x, work.labels.title.y, work.labels.title.width, work.labels.title.height, 8, accent, .leading, serif: true)
+            name(work.labels.title)
             heat(work.labels.temperature)
         case let work as HistoryLantern:
             let s = work.screen
-            line(title, s.x + 1.5, s.maxY - 14, 28, 9, 8, accent, .leading, serif: true)
+            name(Rect2D(x: s.x + 2, y: s.maxY - 14.4, width: 28, height: 8.8))
             heat(Rect2D(x: s.x + 2, y: s.maxY - 4.8, width: s.width - 4, height: 5))
         case is HistoryPost:
-            line(title, r.x + 2.5, r.midY - 5.5, HistoryPost.width - 2, 11, 8, F.steamBright, serif: true)
-        case is HistoryCabinet:
-            line(title, r.x + 4, r.maxY - HistoryCabinet.textHeight, 18, 9, 8, accent, .leading, serif: true)
+            name(Rect2D(x: r.x + 2.5, y: r.midY - 4.6, width: HistoryPost.width - 1, height: 9.2), .center)
+        case let work as HistoryCabinet:
+            name(work.plate, .center)
             heat(Rect2D(x: r.x + 6, y: r.maxY - 8.6, width: r.width - 12, height: 5))
         case is HistoryCamStack:
-            line(title, r.x + 4, r.maxY - HistoryCamStack.textHeight, 23, 10, 8, accent, .leading, serif: true)
+            name(Rect2D(x: r.x + 3, y: r.maxY - HistoryCamStack.textHeight + 0.4, width: 23.4, height: 9.2))
         default:
             let x = r.x + (readings.hasBattery ? HistoryFusee.width : HistoryEngine.width)
-            line(title, x - 1, r.midY - 10, r.maxX - x - 1, 10, 8, accent, serif: true)
+            name(Rect2D(x: x - 1, y: r.midY - 10, width: r.maxX - x - 1, height: 9.4), .center)
         }
         for register in registers(id) { register.draw(&out) }
     }
@@ -212,8 +212,8 @@ struct HistoryDieTiles {
             return register(Rect2D(x: s.maxX - 21, y: s.maxY - 13.4, width: 19, height: 8), 7, nil, .trailing)
         case let work as HistoryPost:
             return register(work.row(0).register, 7, F.steamBright, .trailing) + register(work.row(1).register, 7, nil, .trailing, row: 1)
-        case is HistoryCabinet: return register(Rect2D(x: r.x + 21, y: r.maxY - HistoryCabinet.textHeight + 0.6, width: r.width - 25, height: 8), 7, nil, .trailing)
-        case is HistoryCamStack: return register(Rect2D(x: r.x + 25, y: r.maxY - HistoryCamStack.textHeight + 0.6, width: r.width - 29, height: 9), 7.5, nil, .trailing)
+        case is HistoryCabinet: return register(Rect2D(x: r.x + 4, y: r.maxY - HistoryCabinet.textHeight + 0.6, width: r.width - 8, height: 8), 7)
+        case is HistoryCamStack: return register(Rect2D(x: r.x + 26.4, y: r.maxY - HistoryCamStack.textHeight + 0.6, width: r.width - 29, height: 9), 7.5, nil, .trailing)
         default:
             let x = r.x + (readings.hasBattery ? HistoryFusee.width : HistoryEngine.width)
             return register(Rect2D(x: x - 1, y: r.midY + 1, width: r.maxX - x - 1, height: 9), 7.5)

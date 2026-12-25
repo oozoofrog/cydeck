@@ -157,6 +157,18 @@ struct HistoryMovementTests {
         }
     }
 
+    /// The number of lit wheels is the load of the core.
+    @Test func theWheelsLightUpOneAfterTheOther() throws {
+        for fans in 0...2 {
+            for load in [0.0, 8, 26, 60, 100] {
+                let core = try #require(HistoryBoardView(state: try state(p: load, fans: fans)).cores.first), lights = core.stations.map(core.light)
+                #expect(core.stations.count == core.wheels.count && core.wheels.allSatisfy(core.stations.contains), "\(fans) fans")
+                #expect(abs(lights.reduce(0, +) - Float(load / 100) * Float(lights.count)) < 1e-3)
+                #expect(lights == lights.sorted(by: >) && lights.count { $0 > 0 && $0 < 1 } <= 1)
+            }
+        }
+    }
+
     // MARK: - Layers
 
     @Test func theBoardTurnsItsWheelsOnTheGPU() throws {

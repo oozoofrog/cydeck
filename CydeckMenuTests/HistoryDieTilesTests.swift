@@ -32,7 +32,8 @@ struct HistoryDieTilesTests {
     private func labels(_ tiles: HistoryDieTiles, _ id: MetricID) throws -> [TextRun] {
         var out = PrimitiveEmitter(bounds: Rect2D(try #require(tiles.board.packages[id])))
         tiles.face(&out, id)
-        return out.textRuns
+        // An engraved name is printed twice: the lit edge, then the letter.
+        return out.textRuns.filter { $0.color != HistoryFoundry.engravedEdge }
     }
 
     // MARK: - Readings
@@ -352,7 +353,7 @@ struct HistoryDieTilesTests {
         }
         // Every drawer with room is bright, and a full disk has none.
         for (level, bright) in [(Float(0), 20), (0.5, 10), (0.99, 1), (1, 0)] {
-            let cabinet = HistoryCabinet(frame: Rect2D(width: 49.6, height: 78), level: level, hot: false, active: false, still: false)
+            let cabinet = HistoryCabinet(frame: Rect2D(width: 49.6, height: 78), level: level, hot: false)
             var base = PrimitiveEmitter(bounds: cabinet.frame), drawer = base
             cabinet.drawBase(&base)
             for part in cabinet.parts { part.draw(&drawer) }
@@ -360,12 +361,60 @@ struct HistoryDieTilesTests {
             // The drawer in use covers one of the drawers behind it.
             #expect(knobs(base) == bright && knobs(drawer) == min(1, bright), "\(level)")
         }
-        let cabinet = HistoryCabinet(frame: Rect2D(width: 49.6, height: 78), level: 0.5, hot: false, active: false, still: false)
+        let cabinet = HistoryCabinet(frame: Rect2D(width: 49.6, height: 78), level: 0.5, hot: false)
         for i in 0..<HistoryCabinet.drawers {
             let slot = cabinet.slot(i)
             #expect(slot.x >= cabinet.body.x && slot.maxX <= cabinet.body.maxX && slot.y >= cabinet.body.y && slot.maxY <= cabinet.body.maxY)
             #expect(slot.height > 3)
         }
+    }
+
+    /// The drawers say how much the disk reads and writes.
+    @Test func moreDiskWorkOpensMoreDrawersAndOpensThemWider() {
+        let rates = [0, 999_999, 1e6, 40e6, 400e6, 4e9, 9e9].map(HistoryCabinet.rate)
+        #expect(rates[0] == 0 && rates[1] == 0 && rates[2] > 0 && rates[5] == 1 && rates[6] == 1)
+        #expect(rates.map(HistoryCabinet.opened) == [0, 0, 1, 2, 3, 4, 4])
+        for (low, high) in zip(rates[2...5], rates[3...5]) {
+            #expect(HistoryCabinet.pull(high, drawer: 9) > HistoryCabinet.pull(low, drawer: 9) && HistoryCabinet.pace(high) > HistoryCabinet.pace(low))
+        }
+        for full in 0...HistoryCabinet.drawers {
+            let reached = HistoryCabinet.reached(full: full)
+            #expect(Set(reached).count == min(HistoryCabinet.hands, full) && reached.allSatisfy { (0..<full).contains($0) }, "\(full)")
+        }
+        // An open drawer stays above the figure of the tile.
+        for level: Float in [0, 0.1, 0.5, 0.94] {
+            let cabinet = HistoryCabinet(frame: Rect2D(width: 49.6, height: 78), level: level, hot: false, read: 1, write: 1)
+            for part in cabinet.parts {
+                #expect(cabinet.slot(0).maxY + part.transform.translation.y <= cabinet.frame.maxY - HistoryCabinet.textHeight + 1.6, "\(level) \(part.id)")
+            }
+        }
+        // The sheets go on from the place they had.
+        var trains = HistoryTrains()
+        let pace = HistoryPace(p: 20, e: 20, options: .init())
+        trains.update(pace, level: 0, sheets: [0.2, 0], at: 10)
+        let slow = trains.sheets[0]
+        trains.update(pace, level: 0, sheets: [0.9, 0], at: 13.3)
+        #expect(trains.sheets[0].rate > slow.rate && !trains.sheets[1].isSpinning)
+        #expect(abs((trains.sheets[0].cycles(at: 13.3) - slow.cycles(at: 13.3)).remainder(dividingBy: 1)) < 1e-4)
+    }
+
+    /// A name is dark on metal. The ink must stand out from the darker end of its plate.
+    @Test func engravedNamesStandOutFromTheirPlates() throws {
+        func luminance(_ c: ColorRGBA) -> Double {
+            func linear(_ v: Float) -> Double { v <= 0.04045 ? Double(v) / 12.92 : pow((Double(v) + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+        }
+        for metal in [HistoryFoundry.brass, HistoryFoundry.copper, HistoryFoundry.rustBright] {
+            var out = PrimitiveEmitter(bounds: Rect2D(width: 40, height: 12))
+            HistoryFoundry.nameplate(&out, "MEM", Rect2D(width: 40, height: 9), alignment: .center, metal: metal, contrast: false)
+            let plate = try #require(out.primitives.compactMap(\.gradient).last), ink = try #require(out.textRuns.last).color
+            for end in [plate.startColor, plate.endColor] {
+                #expect((luminance(end) + 0.05) / (luminance(ink) + 0.05) >= 4.5, "\(metal)")
+            }
+        }
+        var plain = PrimitiveEmitter(bounds: Rect2D(width: 40, height: 12))
+        HistoryFoundry.nameplate(&plain, "MEM", Rect2D(width: 40, height: 9), alignment: .center, metal: HistoryFoundry.brass, contrast: true)
+        #expect(plain.textRuns.map(\.color) == [HistoryFoundry.ivory])
     }
 
     @Test func moreTrafficSendsMoreAndFasterCapsules() {

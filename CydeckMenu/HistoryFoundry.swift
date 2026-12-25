@@ -149,6 +149,28 @@ enum HistoryFoundry {
         }
     }
 
+    /// Light on the lower edge of an engraved letter. The same text lies over it in dark ink.
+    static let engravedEdge = mix(ivory, brassBright, 0.25)
+
+    /// A name that is cut into a metal plate. The plate is as wide as its name and stands where `alignment` puts it in
+    /// `box`. The lamp stands above, so it lights the lower wall of each cut.
+    static func nameplate(_ out: inout PrimitiveEmitter, _ text: String, _ box: Rect2D, alignment: TextAlignment, metal: ColorRGBA, contrast: Bool) {
+        let font = displayFont(8), width = min(box.width, CoreTextMeasurer.shared.measure(text, font: font).width + 4)
+        let plate = Rect2D(x: alignment == .center ? box.midX - width / 2 : box.x, y: box.y, width: width, height: box.height)
+        if contrast {
+            out.chamferRect(plate, cut: 1.4, fill: rivetShadow, border: ivory, borderWidth: 0.6)
+            return out.emit(TextRun(text: text, frame: plate, font: font, color: ivory, alignment: .center, lineLimit: 1))
+        }
+        cast(&out, plate, cornerRadius: 1.4, height: 1.6)
+        out.chamferRect(plate.expanded(0.5), cut: 1.7, fill: rivetShadow)
+        out.chamferRect(plate, cut: 1.4, fill: metal, gradient: lit(metal, 0.35, 0.04))
+        out.line(from: Point2D(x: plate.x + 1.6, y: plate.y + 0.35), to: Point2D(x: plate.maxX - 1.6, y: plate.y + 0.35), color: mix(metal, ivory, 0.7), width: 0.5, glow: 0)
+        for (offset, ink) in [(Float(0.45), engravedEdge), (0, rivetShadow)] {
+            let frame = Rect2D(x: plate.x + offset * 0.8, y: plate.y + offset, width: plate.width, height: plate.height)
+            out.emit(TextRun(text: text, frame: frame, font: font, color: ink, alignment: .center, lineLimit: 1))
+        }
+    }
+
     /// Watch jewel in a gold chaton.
     static func jewel(_ out: inout PrimitiveEmitter, at p: Point2D, radius r: Float) {
         out.circle(.disk(p, r + 1), fill: rivetShadow)

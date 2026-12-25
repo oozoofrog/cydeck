@@ -32,6 +32,8 @@ struct CutawayReadings: Equatable {
     let gpuTempCelsius: Double?
     let ssdTempCelsius: Double?
     let diskThroughputActive: Bool
+    /// Read and write rate of the disk on the scale of `HistoryCabinet.rate`.
+    let diskRead: Float, diskWrite: Float
     let activePorts: Int
 
     init(_ screen: ScreenSnapshot, strain: SystemStrain, options: DisplayOptions,
@@ -73,6 +75,8 @@ struct CutawayReadings: Equatable {
         topTempCelsius = [sensors?.cpuTempCelsius, sensors?.gpuTempCelsius].compactMap { $0 }.max()
         let disk = sample?.isAvailable("disk") == true ? sample?.disk : nil
         diskThroughputActive = (disk?.readBytesPerSecond ?? 0) + (disk?.writeBytesPerSecond ?? 0) >= 1_000_000
+        diskRead = HistoryCabinet.rate(disk?.readBytesPerSecond ?? 0)
+        diskWrite = HistoryCabinet.rate(disk?.writeBytesPerSecond ?? 0)
         activePorts = sensors?.activeExternalPorts ?? (sample?.network.interfaces.count ?? 0)
     }
 

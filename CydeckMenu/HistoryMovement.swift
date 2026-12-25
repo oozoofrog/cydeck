@@ -49,6 +49,20 @@ struct HistoryMovement: Equatable, Sendable {
     /// The drive rod to the CPU tile leaves the train here.
     var outlet: Point2D { point(third) }
     var wheels: [Arbor] { [barrel, balance, escape, fourth, third] + extras }
+    /// The way of the load around the dial. It enters at the drive rod.
+    var stations: [Arbor] {
+        wide ? [third, barrel, fourth, extras[0], balance, escape, extras[1], extras[2]]
+            : [third, extras[1], barrel, extras[2], fourth, extras[3], balance, escape, extras[0]]
+    }
+    private var load: Float { Float(min(1, max(0, percent / 100))) }
+    /// Light behind a wheel on `0...1`. The wheels light up one after the other, so their number is the load.
+    func light(_ w: Arbor) -> Float {
+        guard let i = stations.firstIndex(of: w) else { return 0 }
+        return min(1, max(0, load * Float(stations.count) - Float(i)))
+    }
+    private func lit(_ metal: ColorRGBA, _ w: Arbor) -> ColorRGBA { F.mix(F.mix(metal, F.rivetShadow, 0.3 * (1 - light(w))), fire, 0.8 * light(w)) }
+    /// Brass is the color of half load, so the fire starts above it.
+    private var fire: ColorRGBA { F.glow(0.35 + 0.65 * load) }
 
     var name: String { isP ? "P" : "E" }
     private var isHot: Bool { percent >= 78 }
@@ -93,7 +107,8 @@ struct HistoryMovement: Equatable, Sendable {
 
     private func point(_ a: Arbor) -> Point2D { Point2D(x: a.x, y: a.y) }
 
-    private func gear(_ out: inout PrimitiveEmitter, _ w: Arbor, color: ColorRGBA, spokes: Int, forward: Bool) {
+    private func gear(_ out: inout PrimitiveEmitter, _ w: Arbor, color metal: ColorRGBA, spokes: Int, forward: Bool) {
+        let color = lit(metal, w)
         let c = point(w), teeth = Int(2 * .pi * w.r / HistoryCaliber.Wheel.pitch), rotor = trains.rotor(isP ? .p : .e, teeth: teeth, forward: forward)
         F.cast(&out, c, w.r, height: 2.5)
         if gait == .runaway {
@@ -141,6 +156,10 @@ struct HistoryMovement: Equatable, Sendable {
                 web(escape, axle, 12)
             }
         }
+        // Fire behind the wheels that carry the load.
+        for w in stations where light(w) > 0 {
+            for (grow, alpha) in [(Float(2.4), Float(0.45)), (0.4, 0.85)] { out.circle(.disk(point(w), w.r + grow), fill: fire.opacity(alpha * light(w))) }
+        }
         gear(&out, third, color: alloy, spokes: 4, forward: false)
         gear(&out, fourth, color: dim, spokes: 3, forward: true)
         for w in extras { gear(&out, w, color: dim, spokes: 3, forward: false) }
@@ -149,7 +168,7 @@ struct HistoryMovement: Equatable, Sendable {
 
     /// The mainspring lies against the drum at `0 %` and winds around its arbor with the load.
     private func drawBarrel(_ out: inout PrimitiveEmitter) {
-        let c = point(barrel), r = barrel.r, load = Float(min(1, max(0, percent / 100)))
+        let c = point(barrel), r = barrel.r, alloy = lit(self.alloy, barrel)
         F.cast(&out, c, r, height: 3.5)
         if gait == .runaway {
             out.circle(.disk(c, r), fill: alloy.opacity(0.45), ringWidth: 2)
@@ -161,11 +180,11 @@ struct HistoryMovement: Equatable, Sendable {
         }
         out.circle(.disk(c, r - 1.6), fill: alloy, gradient: F.lit(alloy, 0.4))
         out.circle(.disk(c, r - 2.7), fill: F.rivetShadow, gradient: F.hollow(F.rivetShadow, 0.6))
-        let wall = r - 3.2, arbor: Float = 2.4, pack: Float = 2.5
+        let wall = r - 3.2, arbor: Float = 2.4, pack: Float = 2.8
         let inner = wall - pack - (wall - pack - arbor) * load
         let color = F.mix(Self.steel, F.glow(load), load)
         func draw(_ out: inout PrimitiveEmitter) {
-            spiral(&out, c, from: inner, to: inner + pack, turns: 3, phase: 0, color: color, width: 0.8)
+            spiral(&out, c, from: inner, to: inner + pack, turns: 3, phase: 0, color: color, width: 0.95)
             if inner - arbor > 0.4 { spiral(&out, c, from: 1.6, to: inner, turns: 0.75, phase: 0.5 * .pi, color: color, width: 0.75) }
             if wall - inner - pack > 0.4 { spiral(&out, c, from: inner + pack, to: wall, turns: 0.75, phase: 0, color: color, width: 0.75) }
         }
@@ -198,7 +217,7 @@ struct HistoryMovement: Equatable, Sendable {
         case .runaway: GPURotor(rate: 2)
         }
         F.cast(&out, c, r - 1, height: 3, 0.6)
-        out.circle(.disk(c, r - 1.2), fill: F.brassBright, ringWidth: 1.5)
+        out.circle(.disk(c, r - 1.2), fill: lit(F.brassBright, balance), ringWidth: 1.5 + 0.7 * light(balance))
         out.rotating(about: c, rotor: rotor) { out in
             for i in 0..<10 {
                 let screw = Point2D.polar(c, r - 0.8, 0.5 + Float(i) * .pi / 5)
@@ -211,10 +230,10 @@ struct HistoryMovement: Equatable, Sendable {
     }
 
     private func drawEscapeWheel(_ out: inout PrimitiveEmitter) {
-        let c = point(escape), r = escape.r, step = 2 * Float.pi / Float(Self.escapeTeeth)
-        out.circle(.disk(c, r * 0.84), fill: Self.steel, ringWidth: 1.4)
+        let c = point(escape), r = escape.r, step = 2 * Float.pi / Float(Self.escapeTeeth), steel = lit(Self.steel, escape)
+        out.circle(.disk(c, r * 0.84), fill: steel, ringWidth: 1.4)
         if gait == .runaway {
-            out.circle(.disk(c, r), fill: Self.steel.opacity(0.45), ringWidth: r * 0.2)
+            out.circle(.disk(c, r), fill: steel.opacity(0.45), ringWidth: r * 0.2)
             out.rotating(about: c, rate: 3) { out in
                 for i in 0..<4 { out.line(from: c, to: .polar(c, r * 0.72, Float(i) * .pi / 2), color: Self.steel, width: 0.9, glow: 0) }
             }
@@ -222,7 +241,7 @@ struct HistoryMovement: Equatable, Sendable {
             // Every tooth looks alike, so a step of one tooth repeats without a seam. Spokes would betray it.
             for i in 0..<Self.escapeTeeth {
                 let a = Float(i) * step
-                out.line(from: .polar(c, r * 0.8, a), to: .polar(c, r - 0.5, a + 0.24), color: Self.steel, width: 1, glow: 0)
+                out.line(from: .polar(c, r * 0.8, a), to: .polar(c, r - 0.5, a + 0.24), color: steel, width: 1, glow: 0)
                 let bore = Point2D.polar(c, r * 0.52, a)
                 out.line(from: bore, to: bore, color: Self.steel, width: 0.9, glow: 0)
             }
@@ -317,8 +336,7 @@ struct HistoryMovement: Equatable, Sendable {
     private static let enamel = F.lit(F.ivory, 0, 0.3)
     /// The rings glow with the load of their core.
     private func tinted(_ rest: ColorRGBA) -> ColorRGBA {
-        let load = Float(min(1, max(0, percent / 100)))
-        return F.mix(rest, F.glow(load), 0.75 * load).opacity(0.8)
+        F.mix(rest, F.glow(load), 0.75 * load).opacity(0.8)
     }
 
     private static let ringVeil = RGB(hex: 0xC5AD87).rgba.opacity(0.8), discVeil = RGB(hex: 0xAF966F).rgba.opacity(0.8)

@@ -311,6 +311,8 @@ final class PanelHost {
     private var transitionTask: Task<Void, Never>?
     /// The DEM board only turns its slow wheels.
     private var calmBoard = false
+    /// The clock of the DEM board counts its minutes from this day.
+    private let openedAt = Date()
     private var quickUntil = 0.0
     private var quickTask: Task<Void, Never>?
     private var telemetryFrom: [MetricID: Float] = [:]
@@ -832,10 +834,12 @@ final class PanelHost {
             let cpu = state.theme.options.still ? nil : state.readings.components[.cpu]?.fraction
             let network = state.data.screen.sample.flatMap { $0.isAvailable("network") && !state.theme.options.still ? $0.network : nil }
             let mail = [network?.receivedBytesPerSecond, network?.sentBytesPerSecond].map { HistoryPost.level($0 ?? 0) }
-            trains.update(pace, level: paceLevel, power: power, cpu: cpu, mail: mail)
+            let disk = state.theme.options.still ? [0, 0] : [state.readings.diskRead, state.readings.diskWrite]
+            trains.update(pace, level: paceLevel, power: power, cpu: cpu, mail: mail, sheets: disk)
             state.trains = trains
             figures.update(HistoryFigures.current(state.readings, state.data.screen.sample))
             state.figures = figures
+            state.minute = HistoryClock.minute(at: Date(), since: openedAt)
             calmBoard = !runsAway && !state.showSettingsSheet && HistoryCadence.isCalm(cpu: cpu, level: paceLevel)
         } else {
             (runsAway, calmBoard) = (false, false)
@@ -898,10 +902,11 @@ final class PanelHost {
         }
         host.frame = controller.view.bounds
         host.autoresizingMask = [.width, .height]
-        let glides = HistoryGlideDrive(), movements = HistoryMovementDrive(epoch: beatEpoch)
+        let glides = HistoryGlideDrive(), movements = HistoryMovementDrive(epoch: beatEpoch), clock = HistoryClockDrive()
         host.engine.onScenePublished = { [weak self, weak engine = host.engine] scene in
             guard let engine else { return }
             let now = GPUMotionClock.now(), changes = glides.advance(scene, at: now) + movements.advance(scene, at: now)
+                + clock.advance(scene, at: now, seconds: HistoryClock.seconds(at: Date()))
             for change in changes { engine.playSpatialTransition(change) }
             let end = changes.lazy.filter { !$0.timeline.repeats }.map { $0.timeline.startTime + Double($0.timeline.duration) }.max() ?? now
             if end > now { Task { @MainActor [weak self] in self?.quicken(until: end) } }

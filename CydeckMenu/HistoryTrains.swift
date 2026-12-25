@@ -70,6 +70,9 @@ struct HistoryTrains: Equatable, Sendable {
     /// The two tubes of the pneumatic post (`HistoryPost`): one cycle is the way of a capsule. In, then out.
     private(set) var mail = [GPURotor(), GPURotor()]
 
+    /// The sheets of the cabinet (`HistoryCabinet`): one cycle is the way of a sheet. Read, then write.
+    private(set) var sheets = [GPURotor(), GPURotor()]
+
     /// Turns the balance wheels back against their eased layers. `HistoryMovementDrive` explains the beat.
     private(set) var balance = GPURotor(rate: -HistoryMovementDrive.balanceTurns / HistoryMovementDrive.beat)
 
@@ -89,14 +92,17 @@ struct HistoryTrains: Equatable, Sendable {
         engine = engine.frozen(at: now)
         drum = drum.frozen(at: now)
         mail = mail.map { $0.frozen(at: now) }
+        sheets = sheets.map { $0.frozen(at: now) }
     }
 
     /// `power` and `cpu` are on `0...1`. Their machines stand while they are `nil`.
-    /// `mail` holds the two network rates on `0...1`.
-    mutating func update(_ pace: HistoryPace, level: Int, power: Double? = nil, cpu: Double? = nil, mail rates: [Float] = [0, 0], at now: Double = GPUMotionClock.now()) {
+    /// `mail` holds the two network rates and `sheets` the two disk rates on `0...1`.
+    mutating func update(_ pace: HistoryPace, level: Int, power: Double? = nil, cpu: Double? = nil, mail rates: [Float] = [0, 0],
+                         sheets disk: [Float] = [0, 0], at now: Double = GPUMotionClock.now()) {
         engine = engine.rebased(rate: power.map(HistoryEngine.speed) ?? 0, at: now)
         drum = drum.rebased(rate: cpu.map(HistoryCalculator.speed) ?? 0, at: now)
         mail = zip(mail, rates).map { $0.rebased(rate: $1 > 0 ? Double(HistoryPost.pace($1)) : 0, at: now) }
+        sheets = zip(sheets, disk).map { $0.rebased(rate: $1 > 0 ? Double(HistoryCabinet.pace($1)) : 0, at: now) }
         for train in Train.allCases {
             let speed = switch pace[train] {
             case .still: 0.0

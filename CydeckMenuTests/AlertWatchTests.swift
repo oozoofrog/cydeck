@@ -265,17 +265,19 @@ private func events(_ story: [[String: Any]]) -> [String] { story.compactMap { $
 
 @MainActor
 @Test func pressOnADeadAlertIsNotAnAnswerToIt() async throws {
-    let home = try leftBehind([501])
-    defer { try? FileManager.default.removeItem(at: home) }
-    let timeline = VirtualTimeline(t0)
-    var running: [Int32: Double] = [501: 1]
-    let copy = Copy(home: home, timeline: timeline, pid: 1, log: true) { running }
-    copy.watch.setEnabled(true)
-    await timeline.run(until: t0 + 31 * 60)
-    running = [:]
-    #expect(await copy.result(timeline) { copy.watch.find("left.40.1", $0) } == "over")
-    await timeline.run(until: timeline.now() + 61)
-    #expect(try events(story(home)) == ["opened", "notified", "too_late", "closed"] && story(home).last?["answers"] as? [String] == ["too_late"])
+    for mutes in [false, true] {
+        let home = try leftBehind([501])
+        defer { try? FileManager.default.removeItem(at: home) }
+        let timeline = VirtualTimeline(t0)
+        var running: [Int32: Double] = [501: 1]
+        let copy = Copy(home: home, timeline: timeline, pid: 1, log: true) { running }
+        copy.watch.setEnabled(true)
+        await timeline.run(until: t0 + 31 * 60)
+        running = [:]
+        #expect(await copy.result(timeline) { mutes ? copy.watch.mute("left.40.1", $0) : copy.watch.find("left.40.1", $0) } == "over")
+        await timeline.run(until: timeline.now() + 61)
+        #expect(try events(story(home)) == ["opened", "notified", "too_late", "closed"] && story(home).last?["answers"] as? [String] == ["too_late"])
+    }
 }
 
 @MainActor

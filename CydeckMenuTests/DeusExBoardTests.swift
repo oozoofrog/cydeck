@@ -108,9 +108,11 @@ struct DeusExBoardTests {
             let hud = SwiftalOverlayState(presentation: presentation, theme: Theme(), fanRotors: bank.rotors)
             scenes.append(SwiftalEngine(root: SwiftalOverlayHUDView(state: hud), viewport: hud.viewport).buildSceneSync())
         }
+        // The balance wheels of the DEM cores turn too, at their own rate.
+        let speeds = Set(bank.rotors.map { abs($0.rate) })
         for scene in scenes {
             let blades = scene.primitives.filter { !$0.isFlowPoint && !$0.isSpinningPoint }
-                .map(\.motion).filter(\.isAnimated)
+                .map(\.motion).filter { $0.isAnimated && speeds.contains(abs($0.rate)) }
             #expect(Set(blades.map(\.pivot)).count == 2)
             #expect(blades.allSatisfy { $0.rate < 0 })
         }
@@ -228,9 +230,55 @@ struct DeusExBoardTests {
         try await waitUntil { host.engine.latestScene?.textRuns.contains { $0.text.contains("3210") || $0.text.contains("3,210") } == true }
         #expect(host.engine.latestScene?.primitives.contains { $0.motion.isAnimated } == false)
 
+        // A locked ring cannot say 100 %, so a full core runs away here too, until its load falls.
+        screen.sample?.cpu.pCorePercent = 100
+        source.send(screen)
+        try await waitUntil { host.frameRatePolicy == .capped(Int(Motion.loopFPS)) }
+        try await waitUntil { host.engine.latestScene?.spatialLayers.contains { $0.id.hasSuffix(HistoryMovementDrive.run) } == true }
+        screen.sample?.cpu.pCorePercent = 40
+        source.send(screen)
+        try await waitUntil { host.frameRatePolicy == .onDemand }
+        await host.engine.waitUntilIdle()
+        #expect(host.engine.latestScene?.primitives.contains { $0.motion.isAnimated } == false)
+
         panel.toggleSettings()
         await host.engine.waitUntilIdle()
         #expect(identifiers(try #require(host.engine.latestScene)).contains("cydeck.theme.cydeck"))
+    }
+
+    /// ANI-008. The gear train stops where the panel covered it and goes on from there.
+    @Test func aCoveredBoardResumesItsTrain() async throws {
+        let fixture = try ThemeHostFixture(.dem)
+        defer { fixture.tearDown() }
+        var screen = try PanelFixtures.screen(formFactor: .macBookPro)
+        screen.panelAppearance = .dem
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(screen)
+        let panel = PanelHost(id: "dem-cover", model: fixture.model, theme: Theme(), confirm: { _, _ in })
+        panel.open(on: nil)
+        defer { panel.close() }
+        // The quickest wheel of the slow trains and the counter-rotation of a balance.
+        func wheels() async throws -> [PrimitiveMotion] {
+            let host = try #require(panel.swiftalHostView)
+            await host.engine.waitUntilIdle()
+            let all = try #require(host.engine.latestScene).primitives.map(\.motion), motions = all.filter { $0.rate > 0 && $0.rate < 0.2 }
+            let top = try #require(motions.map(\.rate).max())
+            return [try #require(motions.first { $0.rate == top }), try #require(all.first { $0.rate == HistoryTrains().balance.rate })]
+        }
+        func turn(_ motion: PrimitiveMotion, _ time: Double) -> Double { GPURotor(rate: motion.rate, phase: motion.phase).cycles(at: time) }
+
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        let before = try await wheels(), covered = GPUMotionClock.now()
+        panel.setApplicationHidden(true)
+        try await Task.sleep(for: .milliseconds(600))
+        let shown = GPUMotionClock.now()
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        let after = try await wheels()
+        for (old, new) in zip(before, after) {
+            #expect(old.pivot == new.pivot && old.rate == new.rate)
+            // The clock is read just outside the panel, which may cost up to 60 ms.
+            let gone = turn(new, shown) - turn(old, covered)
+            #expect(abs(gone.remainder(dividingBy: 1)) < abs(Double(old.rate)) * 0.06)
+        }
     }
 
     // MARK: - The window

@@ -224,6 +224,11 @@ final class PanelHost {
     var onOpenPanel: (@MainActor () -> Void)?
     /// One phase-continuous rotor bank for the HUD, the flight and the panel: fans never jump phase.
     private var rotors = FanRotorBank()
+    private var trains = HistoryTrains()
+    /// A core of the DEM board stands at `100 %` and its movement runs away, also in Low Power Mode.
+    private var runsAway = false
+    /// Start of a beat of the DEM escapements while they show, and how far the beat had gone when they were covered.
+    private var beatEpoch = 0.0, heldBeat = 0.0
     private var allowsCRT: Bool { appearance == .cydeck && !lowPower }
     private var transitionID: UInt64 = 0
     private var transition: CRTTransitionKind?
@@ -664,7 +669,7 @@ final class PanelHost {
             effect.vignette *= t
         }
         host.setScreenEffect(effect)
-        let suspended = options.reduceMotion || lowPower
+        let suspended = options.reduceMotion || lowPower && !runsAway
         host.animationSuspended = suspended
         // Never a reduced loop rate: stasis holds no unbounded loop, so the display link wakes only for
         // its transitions.
@@ -790,6 +795,19 @@ final class PanelHost {
                       readings: state.readings, allowMotion: state.animated,
                       blades: dem ? HistoryBoard.bladeCount : SwiftalMacSchematic.bladeCount)
         state.fanRotors = rotors.rotors
+        if swiftalHostView == nil {
+            // This render makes a new surface, which takes up the beat that the last one had reached.
+            beatEpoch = GPUMotionClock.now() - heldBeat
+            trains.startBeat(at: beatEpoch)
+        }
+        if dem {
+            let pace = HistoryPace(state)
+            runsAway = pace.rear == .runaway && !state.showSettingsSheet
+            trains.update(pace, level: paceLevel)
+            state.trains = trains
+        } else {
+            runsAway = false
+        }
         if rotors != before { onMotionChange?() }
         numericStreams.update(panel: state)
         let renderedState = root?.peek()?.state
@@ -848,10 +866,11 @@ final class PanelHost {
         }
         host.frame = controller.view.bounds
         host.autoresizingMask = [.width, .height]
-        let needles = HistoryNeedleDrive()
+        let needles = HistoryNeedleDrive(), movements = HistoryMovementDrive(epoch: beatEpoch)
         host.engine.onScenePublished = { [weak engine = host.engine] scene in
             guard let engine else { return }
-            for change in needles.advance(scene, at: GPUMotionClock.now()) { engine.playSpatialTransition(change) }
+            let now = GPUMotionClock.now()
+            for change in needles.advance(scene, at: now) + movements.advance(scene, at: now) { engine.playSpatialTransition(change) }
         }
         host.allowsKeyboardFocus = true
         if bezelless {
@@ -1834,7 +1853,12 @@ final class PanelHost {
         updates = nil
         exposure?.invalidate()
         exposure = nil
-        if retireSurface { rotors.freeze(at: GPUMotionClock.now()) }
+        if retireSurface {
+            let now = GPUMotionClock.now()
+            rotors.freeze(at: now)
+            trains.freeze(at: now)
+            if swiftalHostView != nil { heldBeat = (now - beatEpoch).truncatingRemainder(dividingBy: Double(HistoryMovementDrive.beat)) }
+        }
         parallaxOffset = .zero
         if swiftalHostView != nil { rememberScroll() }
         if retireSurface {

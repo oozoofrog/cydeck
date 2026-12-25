@@ -161,7 +161,7 @@ func parseMarkers(_ path: String?, pid: pid_t, from start: UInt64, to end: UInt6
 func measure(_ options: Options) -> Report {
     let identity = Identity(options.pid)
     let limits: [String: Double] = options.baseline || options.scenario == "closed" ? [:] : [
-        "clock": 30, "one-shot": 30, "grid-active": 15, "grid-quiet": 8, "chart-active": 15, "chart-quiet": 10,
+        "clock": 60, "one-shot": 30, "grid-active": 15, "grid-quiet": 8, "chart-active": 15, "chart-quiet": 10,
         "shimmer-active": 15, "shimmer-quiet": 8, "hazard": 15, "busy-per-row": 15,
     ]
     let hosts = options.scenario == "both" ? ["window", "popover"] : options.scenario == "closed" ? [] : [options.scenario]

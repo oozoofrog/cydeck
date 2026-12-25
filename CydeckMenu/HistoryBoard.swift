@@ -3,7 +3,7 @@ import Foundation
 import Swiftal
 import simd
 
-/// The hardware DEM shows: `B1` (fan rotors and P/E core meters) above `B2` (the six die tiles).
+/// The hardware DEM shows: `B1` (fan rotors and P/E core movements) above `B2` (the six die tiles).
 /// Every rect is in points on one fixed stage, so the instruments keep their size on every panel width.
 struct HistoryBoard: Equatable, Sendable {
     static let viewportID = "history.isometric"
@@ -19,8 +19,8 @@ struct HistoryBoard: Equatable, Sendable {
 
     init(_ sample: Snapshot?) {
         let fans = sample?.sensors?.fans.count ?? 0
-        let measured = sample?.isAvailable("cpu") == true && sample?.cpu.pCorePercent != nil
-            && sample?.cpu.eCorePercent != nil && fans <= 2
+        let measured = sample?.isAvailable("cpu") == true && HistoryCoreDial.Reading(percent: sample?.cpu.pCorePercent) != nil
+            && HistoryCoreDial.Reading(percent: sample?.cpu.eCorePercent) != nil && fans <= 2
         let bounds = CGRect(x: 11, y: 11, width: CGFloat(Self.size.width) - 22, height: CGFloat(Self.size.height) - 22)
         func place(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) -> CGRect {
             CGRect(x: bounds.minX + x * bounds.width, y: bounds.minY + y * bounds.height,
@@ -133,6 +133,10 @@ struct HistoryBoardView: SwiftalView {
     let readings: CutawayReadings
     let rotors: [GPURotor]
     let options: DisplayOptions
+    let trains: HistoryTrains
+    let pace: HistoryPace
+    /// P first, then E.
+    let cores: [HistoryMovement]
 
     init(state: SwiftalPanelState) {
         board = HistoryBoard(state.data.screen.sample)
@@ -140,6 +144,15 @@ struct HistoryBoardView: SwiftalView {
         readings = state.readings
         rotors = state.fanRotors
         options = state.theme.options
+        trains = state.trains
+        let pace = HistoryPace(state)
+        self.pace = pace
+        cores = zip(board.clusters, [readings.pCorePercent, readings.eCorePercent]).enumerated().compactMap { [board, trains] index, core in
+            core.1.map {
+                HistoryMovement(slot: core.0, isP: index == 0, percent: $0, rotor: board.rotors.first,
+                                gait: index == 0 ? pace.p : pace.e, trains: trains)
+            }
+        }
     }
 
     /// `B1` is one spoken instrument. It holds no controls.
@@ -158,6 +171,10 @@ struct HistoryBoardView: SwiftalView {
         return Viewport3D(id: HistoryBoard.viewportID, camera: camera, depthBuffer: .automatic) {
             Surface3D(id: PanelSpatial.coreLayer, transform: .identity) {
                 ZStack(alignment: .topLeading) {
+                    // The rear train lies as deep as the feet of the tiles, so they stand over it when the board tilts.
+                    Surface3D(id: "history.rear", transform: Transform3D(translation: SIMD3(0, 0, Self.rearDepth))) {
+                        layer { rearTrain(&$0) }
+                    }.frame(width: size.width, height: size.height)
                     layer { out in
                         for (i, frame) in board.rotors.enumerated() {
                             HistoryPhysicalLoad.drawExhaust(&out, frame: frame, fan: readings.fans[i],
@@ -173,11 +190,9 @@ struct HistoryBoardView: SwiftalView {
                     layer { out in
                         traces(&out)
                         for (i, frame) in board.rotors.enumerated() { rotor(&out, frame, index: i) }
-                        for (frame, core) in zip(board.clusters, [("P", readings.pCorePercent), ("E", readings.eCorePercent)]) {
-                            if let value = core.1 { meter(&out, frame, name: core.0, percent: value) }
-                        }
                         for id in MetricID.allCases { tiles.face(&out, id) }
                     }
+                    ForEach(cores, id: \.isP) { movement($0) }
                     if !options.still { tiles.needles }
                     layer { HistoryPhysicalLoad.drawTileContacts(&$0, board: board, readings: readings, options: options) }
                     if let box = board.instruments { spoken("history.b1", spokenReading, in: box) }
@@ -190,7 +205,61 @@ struct HistoryBoardView: SwiftalView {
         .frame(width: size.width, height: size.height)
     }
 
-    private var tiles: HistoryDieTiles { .init(board: board, readings: readings, sample: data.screen.sample, options: options) }
+    private static let rearDepth: Float = -12.2
+
+    private var tiles: HistoryDieTiles {
+        .init(board: board, readings: readings, sample: data.screen.sample, options: options, trains: trains, gait: pace.rear)
+    }
+
+    // MARK: - Movement
+
+    private func rearTrain(_ out: inout PrimitiveEmitter) {
+        let caliber = HistoryCaliber(board), low = caliber.wheels.filter { $0.y > Float(board.tiles.minY) - 4 }
+        // One plate under all tiles, cut along the outline of its wheels.
+        for (grow, color) in [(Float(2.6), HistoryFoundry.brassDark), (1.9, HistoryFoundry.sootCharcoal)] {
+            for w in low { out.circle(.disk(w.center, w.r + grow), fill: color) }
+            for id in MetricID.allCases {
+                if let box = board.packages[id] { out.roundedRect(Rect2D(box).expanded(5 + grow), fill: color, cornerRadius: 6) }
+            }
+        }
+        for w in caliber.wheels {
+            HistoryFoundry.wheel(&out, w, rotor: trains.rotor(.rear, teeth: w.teeth, forward: w.forward), blurred: pace.rear == .runaway, gloss: 0.35)
+        }
+        for bridge in caliber.bridges { HistoryFoundry.bridge(&out, bridge.points, width: bridge.width) }
+        for w in caliber.hubs { HistoryFoundry.jewel(&out, at: w.center, radius: w.r > 12 ? 1.6 : 1.2) }
+        for (i, screw) in caliber.bridges.flatMap(\.screws).enumerated() { HistoryFoundry.screw(&out, at: screw, slot: Float(i) * 0.7) }
+    }
+
+    /// The layers of one core. A locked movement needs none and draws itself in place.
+    private func movement(_ core: HistoryMovement) -> some SwiftalView {
+        let size = HistoryBoard.size
+        return ZStack(alignment: .topLeading) {
+            layer { core.drawTrain(&$0) }
+            part(.balance, core)
+            part(.escape, core)
+            part(.fork, core)
+            layer { core.drawBridges(&$0) }
+            part(.units, core)
+            layer { core.drawRing(&$0) }
+            part(.tens, core)
+            layer { core.drawFace(&$0) }
+        }.frame(width: size.width, height: size.height)
+    }
+
+    @Swiftal.ViewBuilder
+    private func part(_ part: HistoryMovement.Part, _ core: HistoryMovement) -> some SwiftalView {
+        let size = HistoryBoard.size, pose = core.pose(part)
+        if core.gait == .still {
+            layer { out in
+                out.rotating(about: pose.pivot, rate: 0, phase: pose.angle / (2 * .pi)) { core.draw(part, &$0) }
+            }
+        } else {
+            Surface3D(id: pose.id, transform: Transform3D(translation: SIMD3(pose.shift, 0), rotationEuler: SIMD3(0, 0, pose.angle),
+                                                          anchor: SIMD3(pose.pivot.x / size.width, pose.pivot.y / size.height, 0))) {
+                layer { core.draw(part, &$0) }
+            }.frame(width: size.width, height: size.height)
+        }
+    }
 
     private func spoken(_ id: String, _ label: String, in box: CGRect) -> some SwiftalView {
         Canvas(size: Size2D(width: Float(box.width), height: Float(box.height))) { _, _ in }
@@ -211,16 +280,15 @@ struct HistoryBoardView: SwiftalView {
     private func solids(at frame: Rect2D) -> Mesh3D {
         var mesh = Mesh3D()
         for rect in board.rotors {
-            let d = Float(min(rect.width, rect.height))
+            let d = Float(min(rect.width, rect.height)) - 6
             let mount = Rect2D(x: frame.x + Float(rect.midX) - d / 2, y: frame.y + Float(rect.midY) - d / 2, width: d, height: d)
-            mesh.block(mount, cut: d * 0.24, bottom: -18, top: -0.4, face: HistoryFoundry.castIron,
+            mesh.block(mount, cut: d * 0.29, bottom: -18, top: -0.4, face: HistoryFoundry.castIron,
                        wall: HistoryFoundry.rivetShadow, rim: HistoryFoundry.brass)
         }
-        for rect in board.clusters {
-            let r = Rect2D(rect.insetBy(dx: -1, dy: 1))
-            mesh.block(Rect2D(x: frame.x + r.x, y: frame.y + r.y, width: r.width, height: r.height),
-                       cut: 3, bottom: -6, top: -0.5, face: HistoryFoundry.sootCharcoal,
-                       wall: HistoryFoundry.castIron, rim: HistoryFoundry.brass)
+        for core in cores {
+            let r = HistoryCoreDial.ringRadius - 1
+            mesh.block(Rect2D(x: frame.x + core.center.x - r, y: frame.y + core.center.y - r, width: 2 * r, height: 2 * r), cut: r * 0.58,
+                       bottom: -12, top: -0.5, face: HistoryFoundry.sootCharcoal, wall: HistoryFoundry.castIron, rim: HistoryFoundry.brass)
         }
         return mesh
     }
@@ -291,40 +359,19 @@ struct HistoryBoardView: SwiftalView {
         label(&out, "RPM", unit, size: 8, color: HistoryFoundry.parchment)
     }
 
-    // MARK: - Core meter
+    // MARK: - Drive rods
 
-    /// Brass and verdigris rods from the P and E meters into the CPU tile.
+    /// Brass and verdigris rods from the P and E movements into the CPU tile.
     private func traces(_ out: inout PrimitiveEmitter) {
         guard let cpu = board.packages[.cpu] else { return }
-        for (index, rect) in board.clusters.enumerated() {
-            let r = rect.insetBy(dx: 1, dy: 2)
-            let a = Point2D(x: Float(r.midX), y: Float(r.maxY))
-            let b = Point2D(x: a.x, y: a.y + min(10, Float(cpu.minY - r.maxY) * 0.5))
-            let c = Point2D(x: Float(index == 0 ? cpu.minX + 6 : cpu.maxX - 6), y: Float(cpu.minY))
-            let metal = index == 0 ? HistoryFoundry.brass : HistoryFoundry.verdigrisBright
-            for (p, q) in [(a, b), (b, c)] {
-                HistoryFoundry.rod(&out, p, q, gauge: 3)
-                out.line(from: p, to: q, color: metal, width: 1, glow: 0)
-            }
-            for p in [b, c] { HistoryFoundry.rivet(&out, at: p, radius: 2, cap: metal) }
+        for core in cores {
+            let a = core.outlet
+            let c = Point2D(x: Float(core.isP ? cpu.minX + 6 : cpu.maxX - 6), y: Float(cpu.minY))
+            let metal = core.isP ? HistoryFoundry.brass : HistoryFoundry.verdigrisBright
+            HistoryFoundry.rod(&out, a, c, gauge: 3)
+            out.line(from: a, to: c, color: metal, width: 1, glow: 0)
+            HistoryFoundry.rivet(&out, at: c, radius: 2, cap: metal)
         }
-    }
-
-    /// Riveted cast-iron housing with a horizontal mercury sight-tube.
-    private func meter(_ out: inout PrimitiveEmitter, _ rect: CGRect, name: String, percent: Double) {
-        let r = rect.insetBy(dx: 1, dy: 2)
-        HistoryFoundry.rivetedPlate(&out, Rect2D(r.insetBy(dx: -1, dy: -1)), cut: 2.5, doubleHairline: false,
-                                    rivets: r.width >= 38)
-        let fraction = Float(min(1, max(0, percent / 100)))
-        let fluid = fraction >= 0.80 ? HistoryFoundry.rustBright
-            : fraction >= 0.55 ? HistoryFoundry.amber : HistoryFoundry.verdigrisBright
-        label(&out, name + " " + Format.percent(percent),
-              CGRect(x: r.minX + 2, y: r.minY + 1, width: r.width - 4, height: r.height - 9),
-              size: 11, color: HistoryFoundry.ivory)
-        HistoryFoundry.mercuryTube(&out, rect: Rect2D(x: Float(r.minX) + 3, y: Float(r.maxY) - 7.5,
-                                                      width: Float(r.width) - 6, height: 6),
-                                   fraction: fraction, fluidColor: fluid,
-                                   vertical: false, contrast: options.increaseContrast)
     }
 
     private func label(_ out: inout PrimitiveEmitter, _ text: String, _ frame: CGRect, size: Float, color: ColorRGBA) {

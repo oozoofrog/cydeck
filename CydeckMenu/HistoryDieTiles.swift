@@ -12,13 +12,19 @@ struct HistoryDieTiles {
     let board: HistoryBoard
     let readings: CutawayReadings
     let options: DisplayOptions
+    let trains: HistoryTrains
+    /// Gait of the rear train, which also fills the open-worked tiles.
+    let gait: HistoryPace.Gait
     /// Memory pressure and network rates on `0...1`. `nil` when the sample does not carry them.
     let pressure: Double?
     let inlet: Float?
     let outlet: Float?
 
-    init(board: HistoryBoard, readings: CutawayReadings, sample: Snapshot?, options: DisplayOptions) {
+    init(board: HistoryBoard, readings: CutawayReadings, sample: Snapshot?, options: DisplayOptions,
+         trains: HistoryTrains, gait: HistoryPace.Gait) {
         self.board = board
+        self.trains = trains
+        self.gait = gait
         self.readings = readings
         self.options = options
         let levels = ["normal": 0, "warning": 0.5, "critical": 1.0]
@@ -135,6 +141,7 @@ struct HistoryDieTiles {
         let fault = fault(id), level = Float(min(1, max(0, metric.fraction ?? 0)))
         F.rivetedPlate(&out, Rect2D(r), cut: 3, rim: fault != .none || level >= 0.80 ? F.rustRed : F.brass,
                        doubleHairline: false, rivets: r.width >= 42 && r.height >= 28, rivetInset: 2.6, rivetRadius: 1.15)
+        if !options.increaseContrast { opening(&out, id, Rect2D(r)) }
         let tag: String, temperature: Double?
         switch id {
         case .cpu: (tag, temperature) = ("CPU", readings.cpuTempCelsius)
@@ -212,6 +219,26 @@ struct HistoryDieTiles {
             if let temp { line(temp, left + tagWidth, r.minY + 4, w - tagWidth, 13, 9.5, F.amberWarm, .trailing) }
             line(value, left, r.midY, w, max(13, r.height * 0.44), 14.5, F.ivory, .trailing)
         }
+    }
+
+    /// Cuts the face open over a dark train. Increase Contrast keeps the plain plate.
+    private func opening(_ out: inout PrimitiveEmitter, _ id: MetricID, _ rect: Rect2D) {
+        let well = rect.expanded(-HistoryCaliber.wellInset), wheels = HistoryCaliber.inner(id, rect)
+        var local = PrimitiveEmitter(bounds: out.bounds)
+        local.roundedRect(well, fill: F.rivetShadow, cornerRadius: 3)
+        for w in wheels { F.wheel(&local, w, rotor: trains.rotor(.rear, teeth: w.teeth, forward: w.forward), blurred: gait == .runaway, gloss: 0) }
+        for (color, width) in [(HistoryCaliber.deepEdge, Float(3.4)), (HistoryCaliber.deepStrut, 2.4)] {
+            local.path(wheels.map(\.center), color: color, width: width)
+        }
+        for w in wheels {
+            local.circle(.disk(w.center, 2.3), fill: HistoryCaliber.deepEdge)
+            local.circle(.disk(w.center, 1.3), fill: HistoryCaliber.deepJewel)
+        }
+        for var p in local.primitives {
+            p.clipRect = well
+            out.emit(p)
+        }
+        out.roundedRect(well, fill: .clear, cornerRadius: 3, border: F.brassDark.opacity(0.8), borderWidth: 0.7)
     }
 
     // MARK: - CPU chronometer

@@ -282,6 +282,21 @@ struct DeusExBoardTests {
         load(12)
         source.send(screen)
         try await waitUntil { host.frameRatePolicy == calm }
+
+        // A flight started while the board is busy still holds 60 fps if the board becomes calm mid-flight.
+        screen.sample?.cpu.usagePercent = 75
+        screen.sample?.cpu.pCorePercent = 78
+        screen.sample?.cpu.eCorePercent = 12
+        source.send(screen)
+        try await waitUntil { host.frameRatePolicy == full }
+        screen.sample?.cpu.pCorePercent = 82
+        source.send(screen)
+        try await Task.sleep(for: .milliseconds(80))
+        load(12)
+        source.send(screen)
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(host.frameRatePolicy == full, "carry flight still running after busy -> calm")
+        try await waitUntil { host.frameRatePolicy == calm }
     }
 
     /// No part of a calm board needs more than 30 frames per second.
@@ -333,6 +348,40 @@ struct DeusExBoardTests {
         }
     }
 
+    /// ANI-008. Runaway core rings keep their phase across occlusion instead of jumping back to 00.
+    @Test func aCoveredBoardResumesARunawayCoreWhereItStopped() async throws {
+        let fixture = try ThemeHostFixture(.dem)
+        defer { fixture.tearDown() }
+        var screen = try PanelFixtures.screen(formFactor: .macBookPro)
+        screen.panelAppearance = .dem
+        screen.sample?.cpu.pCorePercent = 100
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(screen)
+        let panel = PanelHost(id: "dem-runaway-cover", model: fixture.model, theme: Theme(), confirm: { _, _ in })
+        panel.open(on: nil)
+        defer { panel.close() }
+        let ids = [HistoryMovementDrive.prefix + "P.tens" + HistoryMovementDrive.run,
+                   HistoryMovementDrive.prefix + "P.units" + HistoryMovementDrive.run]
+        func angles() async throws -> [Float] {
+            let host = try #require(panel.swiftalHostView)
+            await host.engine.waitUntilIdle()
+            return try ids.map { try #require(host.spatialTransform(forLayer: $0)).rotationEuler.z }
+        }
+
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        try await Task.sleep(for: .milliseconds(270))
+        let before = try await angles()
+        #expect(abs(before[0].remainder(dividingBy: 2 * .pi)) > 0.3, "tens ring moved away from 00")
+        panel.setApplicationHidden(true)
+        try await Task.sleep(for: .milliseconds(370))
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        let after = try await angles()
+        for (rate, (old, new)) in zip([HistoryCoreDial.freeRunTens, HistoryCoreDial.freeRunUnits], zip(before, after)) {
+            let diff = abs((new - old).remainder(dividingBy: 2 * .pi))
+            // Covering and resuming wait on layout idle, allowing up to ~120 ms of travel around the hide boundary.
+            #expect(diff < Float(rate * 2 * .pi * 0.12), "jumped from \(old) to \(new)")
+        }
+    }
+
     /// A full core keeps the frames running in Low Power Mode, so the pointer needs its own stop.
     @Test func aRunawayInLowPowerModeDoesNotLetThePointerTiltTheBoard() async throws {
         let fixture = try ThemeHostFixture(.dem)
@@ -381,7 +430,7 @@ struct DeusExBoardTests {
         let post = HistoryPost(frame: Rect2D(try #require(board.packages[.network])), inlet: nil, outlet: nil, still: false, belts: [.init(), .init()])
         let tubeSpan = post.run.to - post.run.from
         let crossbar = HistoryCrossbar(frame: Rect2D(try #require(board.packages[.disk])), level: 0.5, hot: false)
-        let barSpan = crossbar.well.width - 2
+        let barSpan = crossbar.well.width - 4
         /// The flowing points of the tubes and of the crossbar read signals, by the direction of their way.
         func flows() async throws -> [[GPURotor]] {
             let host = try #require(panel.swiftalHostView)

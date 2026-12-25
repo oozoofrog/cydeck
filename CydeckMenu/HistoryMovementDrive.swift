@@ -28,8 +28,13 @@ final class HistoryMovementDrive: @unchecked Sendable {
     private var cores: [String: Core] = [:]
     /// Start of a beat. Both cores and the next surface of the panel keep it.
     private var epoch: Double?
+    /// Angles of runaway rings saved when the panel was covered (`ANI-008`).
+    private var heldRunaways: [String: [HistoryMovement.Part: Float]]
 
-    init(epoch: Double? = nil) { self.epoch = epoch }
+    init(epoch: Double? = nil, runaways: [String: [HistoryMovement.Part: Float]] = [:]) {
+        self.epoch = epoch
+        self.heldRunaways = runaways
+    }
 
     func advance(_ scene: RenderScene, at now: Double) -> [SpatialTransition] {
         var changes: [SpatialTransition] = []
@@ -44,9 +49,11 @@ final class HistoryMovementDrive: @unchecked Sendable {
             }
             guard layers.count == HistoryMovement.Part.allCases.count, let units = layers[.units], let tens = layers[.tens] else {
                 // CFG, CYDECK or a locked movement: the next one starts from its own reading.
+                heldRunaways.removeValue(forKey: name)
                 if let gone = cores.removeValue(forKey: name) { changes += Self.ends(gone, but: [], at: now) }
                 continue
             }
+            let seeded = heldRunaways.removeValue(forKey: name)
             var core = cores[name] ?? Core()
             changes += Self.ends(core, but: layers.values.map(\.id), at: now)
             let pivots = layers.mapValues(\.rest.anchor), moved = core.beats && core.pivots != pivots
@@ -89,7 +96,8 @@ final class HistoryMovementDrive: @unchecked Sendable {
             func digit(_ rest: Transform3D) -> Int { Int((-rest.rotationEuler.z / HistoryCoreDial.pitch).rounded()) }
             let value = digit(tens.rest) * 10 + digit(units.rest), circle = 2 * Float.pi
             func angle(_ part: HistoryMovement.Part) -> Float {
-                core.flights[part]?.transform(at: now).rotationEuler.z.remainder(dividingBy: circle) ?? layers[part]!.rest.rotationEuler.z
+                (core.flights[part]?.transform(at: now).rotationEuler.z ?? seeded?[part] ?? layers[part]!.rest.rotationEuler.z)
+                    .remainder(dividingBy: circle)
             }
             if runs {
                 if !core.runs || moved {

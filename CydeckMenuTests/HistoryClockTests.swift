@@ -94,5 +94,9 @@ struct HistoryClockTests {
         #expect(first.spatialLayers.contains { $0.id == HistoryClock.second } == !options.still)
         #expect(first.accessibilityNodes.first { $0.identifier == "history.b1" }?.label?.hasSuffix("10:08") == true)
         #expect(try state(minute: 608) != state(minute: 609))
+        // Even on a fanless Mac without per-core telemetry, VoiceOver still speaks the clock time.
+        let bare = scene(try state(fans: 0, clusters: false, minute: 608, options: options))
+        let spoken = try #require(bare.accessibilityNodes.first { $0.identifier == "history.b1" })
+        #expect(spoken.label == "10:08" && spoken.frame.width > 0 && spoken.frame.height > 0)
     }
 }

@@ -246,7 +246,9 @@ struct HistoryBoardView: SwiftalView {
                     HistoryPartLayers(parts: clock.parts, still: options.still)
                     secondHand
                     layer { HistoryPhysicalLoad.drawTileContacts(&$0, board: board, readings: readings, options: options) }
-                    if let box = board.instruments { spoken("history.b1", spokenReading, in: box) }
+                    let b1 = board.instruments ?? CGRect(x: CGFloat(clock.center.x - clock.radius), y: CGFloat(clock.center.y - clock.radius),
+                                                         width: CGFloat(clock.radius * 2), height: CGFloat(clock.radius * 2))
+                    spoken("history.b1", spokenReading, in: b1)
                     ForEach(MetricID.allCases, id: \.self) { id in
                         spoken("history.b2." + id.rawValue, tiles.spokenReading(id, data), in: board.packages[id] ?? .zero)
                     }

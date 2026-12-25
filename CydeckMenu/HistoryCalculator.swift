@@ -89,7 +89,7 @@ struct HistoryCalculator: HistoryWork {
         }
         // Rims of the drum, and the wheel that brings the power.
         for x in [left, right] { F.barrel(&out, Rect2D(x: x - 1, y: y - r - 0.6, width: 2, height: 2 * r + 1.2), F.brass) }
-        wheel(&out, x: frame.x + 13, y: y, radius: r + 1, width: 3.4, teeth: 14, rotor: rotor)
+        wheel(&out, x: frame.x + 13, y: y, radius: r + 1, width: 3.4, teeth: Self.pitches, rotor: rotor)
         // Square shaft of the pinion with one notch for each tenth.
         F.rod(&out, Point2D(x: frame.x + 7, y: shaftY), Point2D(x: frame.maxX - 7, y: shaftY), gauge: 3)
         for i in 0...10 {

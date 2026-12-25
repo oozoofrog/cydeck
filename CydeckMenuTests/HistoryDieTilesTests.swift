@@ -296,6 +296,56 @@ struct HistoryDieTilesTests {
         let second = drive.advance(boards[2], at: 1.09), leaves = try #require(second.first { $0.id == "history.roll.cpu.0.out" })
         #expect(leaves.from.rotationEuler.x == first.transform(at: 1.09).rotationEuler.x && leaves.from.opacity == first.transform(at: 1.09).opacity)
         #expect(leaves.from.opacity < 1)
+
+        // Widening the turning digit set mid-roll must not pull a previously stationary digit to the arriving digit's pose.
+        let widened = try cpuBoards([23, 28, 30]), widenDrive = HistoryGlideDrive()
+        _ = widenDrive.advance(widened[0], at: 0)
+        _ = widenDrive.advance(widened[1], at: 1)
+        let widenedTurn = widenDrive.advance(widened[2], at: 1.09)
+        let widenedOut = try #require(widenedTurn.first { $0.id == "history.roll.cpu.0.out" })
+        #expect(widenedOut.from.rotationEuler.x == 0 && widenedOut.from.opacity == 1)
+
+        // Clearing a roll across an unavailable reading drops stale arrival state before the next change.
+        var figures = HistoryFigures()
+        func cpuBoard(_ percent: Double?) throws -> RenderScene {
+            let s = try screen {
+                if let percent { $0.sample?.cpu.usagePercent = percent }
+                else { $0.sample?.unavailable = ["cpu"] }
+            }
+            var state = SwiftalPanelState(data: PanelData(s), size: .init(width: 360, height: HistoryBoard.panelHeight), pinnedPhase: 0)
+            figures.update(HistoryFigures.current(state.readings, s.sample))
+            state.figures = figures
+            return SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(s)),
+                                 viewport: .init(width: 360, height: Float(HistoryBoard.panelHeight)), scale: 2, clearColor: .clear).buildSceneSync()
+        }
+        let resetDrive = HistoryGlideDrive()
+        _ = resetDrive.advance(try cpuBoard(23), at: 0)
+        _ = resetDrive.advance(try cpuBoard(28), at: 1.0)
+        _ = resetDrive.advance(try cpuBoard(nil), at: 1.05)
+        _ = resetDrive.advance(try cpuBoard(29), at: 1.10)
+        let afterGap = resetDrive.advance(try cpuBoard(30), at: 1.15)
+        let afterOut = try #require(afterGap.first { $0.id.hasPrefix(HistoryGlideDrive.roll + "cpu.") && $0.id.hasSuffix(HistoryGlideDrive.leaves) })
+        #expect(afterOut.from.rotationEuler.x == 0 && afterOut.from.opacity == 1)
+    }
+
+    /// ANI-015. Shrinking digit counts or narrower frames snap cleanly rather than dropping outer digits or units.
+    @Test(arguments: [
+        ("100%", "99%", TextAlignment.center),
+        ("100%", "99%", .trailing),
+        ("1000", "999", .center),
+        ("99.9GB", "100GB", .center),
+        ("↓11.5KB/s", "↓500B/s", .trailing),
+        ("↓11.5KB/s", "↓99.5B/s", .trailing),
+    ])
+    func shrinkingFiguresSnapWithoutDroppingDigits(old: String, new: String, alignment: TextAlignment) {
+        var figures = HistoryFigures()
+        figures.update(["a": .init(text: old, value: 2)])
+        figures.update(["a": .init(text: new, value: 1)])
+        let register = HistoryRegister("a", new, Rect2D(width: 40, height: 9), size: 7, color: .text, alignment: alignment, turn: figures.turns["a"])
+        #expect(register.parts.isEmpty)
+        var out = PrimitiveEmitter(bounds: Rect2D(width: 40, height: 9))
+        register.draw(&out)
+        #expect(out.textRuns.map(\.text).joined() == new)
     }
 
     @Test func aReturningBoardEndsTheTurnItHad() throws {
@@ -371,12 +421,26 @@ struct HistoryDieTilesTests {
         }
     }
 
-    /// Without a fan the tiles grow. The spring, the cam and the finger must move as one.
+    /// Without a fan the tiles grow. The spring, the cam and the finger must move as one, even mid-glide to 0 %.
     @Test func aMovedTileCarriesAllItsPartsAtOnce() throws {
         let drive = HistoryGlideDrive()
         _ = drive.advance(scene(try screen()), at: 0)
         let moved = drive.advance(scene(try screen { $0.sample?.sensors?.fans = [] }), at: 1).filter { $0.id.contains(".memory.") }
         #expect(moved.count == 3 && moved.allSatisfy { $0.timeline.duration == 0 })
+
+        let fan = try #require(try screen().sample?.sensors?.fans.first)
+        func memBoard(fans: Int, used: UInt64) throws -> RenderScene {
+            scene(try screen {
+                $0.sample?.sensors?.fans = Array(repeating: fan, count: fans)
+                $0.sample?.memory.totalBytes = 1000
+                $0.sample?.memory.usedBytes = used
+            })
+        }
+        let midDrive = HistoryGlideDrive()
+        _ = midDrive.advance(try memBoard(fans: 1, used: 500), at: 0)
+        _ = midDrive.advance(try memBoard(fans: 1, used: 0), at: 1.0)
+        let snapped = midDrive.advance(try memBoard(fans: 0, used: 0), at: 1.05).filter { $0.id.contains(".memory.") }
+        #expect(snapped.count == 3 && snapped.allSatisfy { $0.timeline.duration == 0 && $0.from == $0.to })
     }
 
     @Test func aFigureWithoutDigitsDoesNotTurn() {
@@ -423,8 +487,14 @@ struct HistoryDieTilesTests {
             #expect(HistoryCalculator.speed(Double(high)) > HistoryCalculator.speed(Double(low)) * 1.15)
             #expect(HistoryProjector.turn(high) < HistoryProjector.turn(low))
         }
-        // The drum needs three frames or more for one tooth at full load.
+        // The drum and its drive wheel need three frames or more for one tooth at full load (60 fps) and on a calm board (30 fps).
         #expect(Motion.loopFPS / (HistoryCalculator.speed(1) * Double(HistoryCalculator.pitches)) >= 3)
+        let calc = HistoryCalculator(frame: Rect2D(width: 97, height: 41), level: 0.5, hot: false, rotor: .init(), blurred: false)
+        var drumOut = PrimitiveEmitter(bounds: calc.frame)
+        try #require(calc.parts.first { $0.id == "cpu.drum" }).draw(&drumOut)
+        // Drive wheel sits at frame.x + 13 and emits 2 spinning points per tooth (left and right rim).
+        let drivePoints = drumOut.primitives.filter { $0.isSpinningPoint && abs($0.param0 - (calc.frame.x + 13)) < 2.5 }
+        #expect(drivePoints.count == 2 * HistoryCalculator.pitches)
         // A faster drum goes on from the angle it had, and stands without a reading.
         var trains = HistoryTrains()
         let pace = HistoryPace(p: 20, e: 20, options: .init())

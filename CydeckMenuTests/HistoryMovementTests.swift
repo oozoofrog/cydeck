@@ -356,4 +356,21 @@ struct HistoryMovementTests {
         #expect(again.count == Part.allCases.count)
         for part in [Part.units, .tens] { #expect(try #require(again[part]).timeline.duration == 0) }
     }
+
+    /// ANI-008. A new surface continues a runaway core from the ring angles captured when it was covered.
+    @Test func aNewSurfaceResumesARunawayCoreFromItsSavedAngles() throws {
+        let saved: [Part: Float] = [.tens: -1.1, .units: -2.4]
+        let drive = HistoryMovementDrive(epoch: 10, runaways: ["P": saved])
+        let resumed = try flights(drive, 100, at: 50)
+        for (part, expected) in saved {
+            let flight = try #require(resumed[part])
+            #expect(flight.timeline.repeats && abs((flight.from.rotationEuler.z - expected).remainder(dividingBy: 2 * .pi)) < 1e-4, "\(part)")
+        }
+        // If the load fell while covered, the saved runaway angles are dropped and the dial snaps to its new reading.
+        let cooled = try flights(HistoryMovementDrive(epoch: 10, runaways: ["P": saved]), 64, at: 50)
+        for part in [Part.tens, .units] {
+            let flight = try #require(cooled[part])
+            #expect(flight.timeline.duration == 0 && flight.from == flight.to, "\(part)")
+        }
+    }
 }

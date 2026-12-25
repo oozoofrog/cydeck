@@ -230,6 +230,8 @@ final class PanelHost {
     private var runsAway = false
     /// Start of a beat of the DEM escapements while they show, and how far the beat had gone when they were covered.
     private var beatEpoch = 0.0, heldBeat = 0.0
+    /// Angles of runaway core rings captured at detach so occlusion resumes their phase (`ANI-008`).
+    private var heldRunaways: [String: [HistoryMovement.Part: Float]] = [:]
     private var allowsCRT: Bool { appearance == .cydeck && !lowPower }
     private var transitionID: UInt64 = 0
     private var transition: CRTTransitionKind?
@@ -706,12 +708,12 @@ final class PanelHost {
 
     /// Holds the full frame rate of a calm DEM board while a part, a figure or the camera moves.
     private func quicken(until end: Double) {
-        guard calmBoard, end > max(quickUntil, GPUMotionClock.now()) else { return }
+        guard appearance == .dem, end > max(quickUntil, GPUMotionClock.now()) else { return }
         quickUntil = end
         updateFrameRate()
         quickTask?.cancel()
         quickTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(end - GPUMotionClock.now()))
+            try? await Task.sleep(for: .seconds(max(0, end - GPUMotionClock.now())))
             guard !Task.isCancelled else { return }
             self?.updateFrameRate()
         }
@@ -773,6 +775,10 @@ final class PanelHost {
 
         transitionTask?.cancel()
         transitionTask = nil
+        quickTask?.cancel()
+        quickTask = nil
+        quickUntil = 0
+        heldRunaways.removeAll()
         timeline.removeAll()
         stratumCompletion = nil
         transitions = .settled
@@ -917,7 +923,7 @@ final class PanelHost {
         }
         host.frame = controller.view.bounds
         host.autoresizingMask = [.width, .height]
-        let glides = HistoryGlideDrive(), movements = HistoryMovementDrive(epoch: beatEpoch), clock = HistoryClockDrive()
+        let glides = HistoryGlideDrive(), movements = HistoryMovementDrive(epoch: beatEpoch, runaways: heldRunaways), clock = HistoryClockDrive()
         host.engine.onScenePublished = { [weak self, weak engine = host.engine] scene in
             guard let engine else { return }
             let now = GPUMotionClock.now(), changes = glides.advance(scene, at: now) + movements.advance(scene, at: now)
@@ -1899,6 +1905,9 @@ final class PanelHost {
         updateState()
         guard closing || wasExposed else { return }
         layoutFocusTask?.cancel()
+        quickTask?.cancel()
+        quickTask = nil
+        quickUntil = 0
         cancelTransition()
         settleTransitions()
         transitions = .settled
@@ -1912,7 +1921,24 @@ final class PanelHost {
             let now = GPUMotionClock.now()
             rotors.freeze(at: now)
             trains.freeze(at: now)
-            if swiftalHostView != nil { heldBeat = (now - beatEpoch).truncatingRemainder(dividingBy: Double(HistoryMovementDrive.beat)) }
+            if let host = swiftalHostView {
+                heldBeat = (now - beatEpoch).truncatingRemainder(dividingBy: Double(HistoryMovementDrive.beat))
+                if let scene = host.engine.latestScene {
+                    var captured: [String: [HistoryMovement.Part: Float]] = [:]
+                    for name in ["P", "E"] {
+                        let prefix = HistoryMovementDrive.prefix + name + "."
+                        let tensID = prefix + HistoryMovement.Part.tens.rawValue + HistoryMovementDrive.run
+                        let unitsID = prefix + HistoryMovement.Part.units.rawValue + HistoryMovementDrive.run
+                        if scene.spatialLayers.contains(where: { $0.id == tensID }),
+                           scene.spatialLayers.contains(where: { $0.id == unitsID }),
+                           let tens = host.spatialTransform(forLayer: tensID)?.rotationEuler.z,
+                           let units = host.spatialTransform(forLayer: unitsID)?.rotationEuler.z {
+                            captured[name] = [.tens: tens, .units: units]
+                        }
+                    }
+                    heldRunaways = captured
+                }
+            }
         }
         parallaxOffset = .zero
         if swiftalHostView != nil { rememberScroll() }

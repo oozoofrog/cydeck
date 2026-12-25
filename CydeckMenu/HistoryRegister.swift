@@ -120,27 +120,47 @@ struct HistoryRegister: Sendable {
          framed: Bool = true, turn: HistoryFigures.Turn? = nil) {
         (self.key, self.text, self.box, self.color, self.alignment) = (key, text, box, color, alignment)
         self.framed = framed
-        self.turn = turn?.previous != nil && turn?.figure.text == text ? turn : nil
         var size = size, layout = Layout(text, size: size)
         while size > 5.5, layout.width > box.width {
             size -= 0.5
             layout = Layout(text, size: size)
         }
         self.layout = layout
+        var active = turn?.previous != nil && turn?.figure.text == text ? turn : nil
+        if let previous = active?.previous {
+            let old = Layout(previous, size: layout.font.size)
+            let newWin = Self.windows(layout, box: box, alignment: alignment, fontSize: layout.font.size)
+            let oldWin = Self.windows(old, box: box, alignment: alignment, fontSize: layout.font.size)
+            let inside = Rect2D(x: Self.left(layout, box: box, alignment: alignment), y: newWin.digits.y - 0.9,
+                                width: layout.width, height: newWin.digits.height + 1.8)
+            let unitTurns = old.parts.unit != layout.parts.unit
+            let digitsFit = old.parts.digits.count <= layout.parts.digits.count
+                && oldWin.digits.x >= newWin.digits.x - 0.01 && oldWin.digits.maxX <= newWin.digits.maxX + 0.01
+            let unitFits = !unitTurns || (oldWin.unit.x >= inside.x - 0.01 && oldWin.unit.maxX <= inside.maxX + 0.01)
+            // Snap when the outgoing figure cannot fit in full inside the new frame, so no digit or unit is dropped.
+            if old.parts.sign != layout.parts.sign || !digitsFit || !unitFits { active = nil }
+        }
+        self.turn = active
     }
 
     // MARK: - Layout
 
-    private func left(_ layout: Layout) -> Float {
+    private static func left(_ layout: Layout, box: Rect2D, alignment: TextAlignment) -> Float {
         alignment == .trailing ? box.maxX - layout.width : alignment == .leading ? box.x : box.midX - layout.width / 2
     }
 
+    private func left(_ layout: Layout) -> Float { Self.left(layout, box: box, alignment: alignment) }
+
     /// Room of the digits and of the unit in a layout of this register. Both share the height of the frame.
-    private func windows(_ layout: Layout) -> (digits: Rect2D, unit: Rect2D) {
-        let height = min(box.height - 1.4, self.layout.font.size * 1.06), y = box.midY - height / 2
-        let x = left(layout) + Layout.rim + layout.sign
+    private static func windows(_ layout: Layout, box: Rect2D, alignment: TextAlignment, fontSize: Float) -> (digits: Rect2D, unit: Rect2D) {
+        let height = min(box.height - 1.4, fontSize * 1.06), y = box.midY - height / 2
+        let x = left(layout, box: box, alignment: alignment) + Layout.rim + layout.sign
         return (Rect2D(x: x, y: y, width: layout.digits, height: height),
                 Rect2D(x: x + layout.digits + Layout.bar, y: y, width: layout.unit, height: height))
+    }
+
+    private func windows(_ layout: Layout) -> (digits: Rect2D, unit: Rect2D) {
+        Self.windows(layout, box: box, alignment: alignment, fontSize: self.layout.font.size)
     }
 
     /// Room of the wheels with the brass around them.
@@ -213,13 +233,8 @@ struct HistoryRegister: Sendable {
         let name = "\(key).\(turn.serial % 2)", axle = Point2D(x: inside.midX, y: new.midY), quarter: Float = turn.forward ? .pi / 2 : -.pi / 2
         return [
             HistoryPart(name + HistoryGlideDrive.leaves, height: Self.height, tilt: quarter, about: axle, depth: new.height / 2, opacity: 0, rolls: true) { out in
-                let place = windows(old)
-                print(&out, old) { i in
-                    // A wheel that the shorter window no longer shows is gone at once.
-                    let x = place.digits.x + (Float(i) + 0.5) * old.step
-                    return sameLength ? turning.digits.contains(i) : x > new.x && x < new.maxX
-                }
-                if turning.unit, place.unit.x > inside.x, place.unit.maxX < inside.maxX { printUnit(&out, old) }
+                print(&out, old) { sameLength ? turning.digits.contains($0) : true }
+                if turning.unit { printUnit(&out, old) }
             },
             HistoryPart(name + HistoryGlideDrive.comes, height: Self.height, about: axle, depth: new.height / 2, rolls: true) { out in
                 print(&out, now) { turning.digits.contains($0) }

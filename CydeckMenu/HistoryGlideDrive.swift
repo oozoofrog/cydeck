@@ -14,9 +14,15 @@ final class HistoryGlideDrive: @unchecked Sendable {
 
     private var rests: [String: Transform3D] = [:]
     private var flights: [String: SpatialTransition] = [:]
+    private struct Arrival {
+        let flight: SpatialTransition
+        /// Text runs placed on the incoming layer: frame and non-space character mask.
+        let slots: [(frame: Rect2D, mask: [Bool])]
+    }
+
     /// Layers of the turns that have been played, and the last flight of the digits that came, for each register.
     private var rolled: Set<String> = []
-    private var arrivals: [String: SpatialTransition] = [:]
+    private var arrivals: [String: Arrival] = [:]
 
     func advance(_ scene: RenderScene, at now: Double) -> [SpatialTransition] {
         let places = Dictionary(scene.spatialLayers.lazy.filter { $0.id.hasPrefix(Self.prefix) }.map { ($0.id, $0.declared) }) { $1 }
@@ -28,7 +34,7 @@ final class HistoryGlideDrive: @unchecked Sendable {
         let moved = Set(places.filter { rests[$0.key].map(\.anchor) != $0.value.anchor }.map { Self.tile($0.key) })
         for (id, place) in places.sorted(by: { $0.key < $1.key }) {
             let previous = rests.updateValue(place, forKey: id)
-            guard previous != place else { continue }
+            guard previous != place || moved.contains(Self.tile(id)) else { continue }
             var from = place, duration: Float = 0
             // A part that returns, or whose tile has moved, may still hold its last flight. It snaps to its place.
             if let previous, !moved.contains(Self.tile(id)) {
@@ -49,28 +55,51 @@ final class HistoryGlideDrive: @unchecked Sendable {
 
     /// Each change of a figure uses the other pair of layers, so a layer turns when it appears.
     private func wheels(_ scene: RenderScene, at now: Double, plays: Bool) -> [SpatialTransition] {
-        let layers = Dictionary(scene.spatialLayers.lazy.filter { $0.id.hasPrefix(Self.roll) }.map { ($0.id, $0.declared) }) { $1 }
+        let layers = Dictionary(scene.spatialLayers.lazy.filter { $0.id.hasPrefix(Self.roll) }.map { ($0.id, $0) }) { $1 }
         defer { rolled = Set(layers.keys) }
         guard plays else {
             // The layers may still hold the flight they had before the board went away.
             arrivals = [:]
-            return layers.sorted { $0.key < $1.key }.map { SpatialTransition(id: $0, from: $1, to: $1, timeline: GPUTimeline(startTime: now, duration: 0)) }
+            return layers.sorted { $0.key < $1.key }.map { SpatialTransition(id: $0, from: $1.declared, to: $1.declared, timeline: GPUTimeline(startTime: now, duration: 0)) }
         }
-        return layers.sorted { $0.key < $1.key }.flatMap { id, gone -> [SpatialTransition] in
+        func register(of id: String) -> String? {
+            if id.hasSuffix(Self.leaves) { return String(id.dropFirst(Self.roll.count).dropLast(Self.leaves.count + 2)) }
+            if id.hasSuffix(Self.comes) { return String(id.dropFirst(Self.roll.count).dropLast(Self.comes.count + 2)) }
+            return nil
+        }
+        let activeRegisters = Set(layers.keys.compactMap(register(of:)))
+        arrivals = arrivals.filter { activeRegisters.contains($0.key) }
+
+        func slots(of groupId: UInt16) -> [(frame: Rect2D, mask: [Bool])] {
+            scene.textRuns.filter { $0.scrollGroup == UInt32(groupId) }.map { ($0.frame, $0.text.map { $0 != " " }) }
+        }
+        func wasArriving(_ outgoing: [(frame: Rect2D, mask: [Bool])], in previous: [(frame: Rect2D, mask: [Bool])]) -> Bool {
+            !outgoing.isEmpty && outgoing.allSatisfy { out in
+                previous.contains { prev in
+                    abs(out.frame.x - prev.frame.x) < 0.1 && abs(out.frame.y - prev.frame.y) < 0.1
+                        && abs(out.frame.width - prev.frame.width) < 0.1 && out.mask.count == prev.mask.count
+                        && zip(out.mask, prev.mask).allSatisfy { !$0 || $1 }
+                }
+            }
+        }
+
+        return layers.sorted { $0.key < $1.key }.flatMap { id, goneLayer -> [SpatialTransition] in
             guard id.hasSuffix(Self.leaves), !rolled.contains(id) else { return [] }
-            let other = id.dropLast(Self.leaves.count) + Self.comes
-            guard let rest = layers[String(other)] else { return [] }
+            let other = String(id.dropLast(Self.leaves.count) + Self.comes)
+            guard let restLayer = layers[other] else { return [] }
+            let gone = goneLayer.declared, rest = restLayer.declared
             var front = gone, behind = rest
             (front.rotationEuler.x, front.opacity) = (0, 1)
-            // A change during a turn: the digit that was coming leaves from where it is.
-            let register = String(id.dropFirst(Self.roll.count).dropLast(Self.leaves.count + 2))
-            if let seen = arrivals[register]?.transform(at: now) {
+            // A change during a turn: digits that were arriving leave from where they are, without pulling stationary digits.
+            let key = String(id.dropFirst(Self.roll.count).dropLast(Self.leaves.count + 2))
+            if let prior = arrivals[key], wasArriving(slots(of: goneLayer.groupId), in: prior.slots) {
+                let seen = prior.flight.transform(at: now)
                 (front.rotationEuler.x, front.opacity) = (seen.rotationEuler.x, seen.opacity)
             }
             (behind.rotationEuler.x, behind.opacity) = (-gone.rotationEuler.x, 0)
             let timeline = GPUTimeline(startTime: now, duration: Self.rollDuration, curve: .easeInOut)
-            let arrival = SpatialTransition(id: String(other), from: behind, to: rest, timeline: timeline)
-            arrivals[register] = arrival
+            let arrival = SpatialTransition(id: other, from: behind, to: rest, timeline: timeline)
+            arrivals[key] = Arrival(flight: arrival, slots: slots(of: restLayer.groupId))
             return [SpatialTransition(id: id, from: front, to: gone, timeline: timeline), arrival]
         }
     }

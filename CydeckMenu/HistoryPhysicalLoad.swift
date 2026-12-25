@@ -31,6 +31,13 @@ enum HistoryPhysicalLoad {
         return drive + 0.85 * max(0, measured - drive)
     }
 
+    /// A fan is as hot as the air that it moves, and as its own speed.
+    static func fanHeat(_ fan: CutawayReadings.FanReading, sensorHeat: Double) -> Double {
+        max(sensorHeat.isFinite ? sensorHeat : 0, fan.fraction)
+    }
+    /// Cold blades are bare brass.
+    static func bladeColor(heat: Double, highContrast: Bool = false) -> ColorRGBA { temperColor(heat: max(0.45, heat), highContrast: highContrast) }
+
     private static func alpha(_ options: DisplayOptions) -> Float { options.increaseContrast ? 0.55 : 1 }
 
     /// A locked mechanism carries no pace.
@@ -47,7 +54,7 @@ enum HistoryPhysicalLoad {
                             heat sensorHeat: Double, options: DisplayOptions) {
         let center = Point2D(x: Float(frame.midX), y: Float(frame.midY))
         let radius = Float(min(frame.width, frame.height)) / 2
-        let heat = max(sensorHeat, fan.fraction)
+        let heat = fanHeat(fan, sensorHeat: sensorHeat)
         ring(&out, center, radius + 1.5, temperColor(heat: heat).opacity(alpha(options) * Float(heat)), 1.4)
         vent(&out, at: Point2D(x: center.x, y: center.y - radius), heat: heat, valve: true, options: options)
     }

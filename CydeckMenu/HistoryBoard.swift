@@ -386,24 +386,16 @@ struct HistoryBoardView: SwiftalView {
     private func rotor(_ out: inout PrimitiveEmitter, _ rect: CGRect, index: Int) {
         let box = rect.insetBy(dx: 2, dy: 2)
         let reading = readings.fans[index]
-        let heat = readings.thermalHeat
-        let heatRGB = CutawayReadings.thermalColor(for: heat)
-        let color = SwiftalMacSchematic.fanBladeColor(readings: readings, fanIndex: index).rgba
-        let edge = 1 + Float(reading.fraction) * 1.5
+        // The blades glow like every other metal of the board: brass, bronze, cherry red and amber.
+        let heat = HistoryPhysicalLoad.fanHeat(reading, sensorHeat: readings.thermalHeat)
+        let metal = HistoryPhysicalLoad.bladeColor(heat: heat, highContrast: options.increaseContrast)
         let r = min(box.width, box.height) / 2
         func ring(_ f: CGFloat) -> Rect2D { Rect2D(box.midX - f * r, box.midY - f * r, 2 * f * r, 2 * f * r) }
-        // The blades turn in a deep bowl.
+        // The blades turn in a deep bowl. A hot rotor lights its floor.
         out.circle(ring(1), fill: .ground, gradient: HistoryFoundry.hollow(HistoryFoundry.rivetShadow, 0.7))
-        if heat > 0.22 && !options.increaseContrast {
-            out.roundedRect(ring(1), fill: heatRGB.rgba.opacity(Float(0.04 + heat * 0.14)), cornerRadius: Float(r),
-                            border: heatRGB.rgba.opacity(Float(0.32 + heat * 0.58)), borderWidth: edge,
-                            glow: options.gutterEffects ? Float(heat * 6.5) : 0)
-        } else {
-            out.circle(ring(1), fill: color, ringWidth: edge)
-        }
-        out.circle(ring(0.82), fill: color.opacity(0.6), ringWidth: 1)
-        out.circle(ring(0.22), fill: options.increaseContrast ? Ink.cyan.rgba
-            : Ink.cyan.rgb.toward(heatRGB, by: heat * 0.85).rgba, ringWidth: 1)
+        if !options.increaseContrast { out.circle(ring(0.84), fill: metal.opacity(Float(0.04 + 0.2 * heat))) }
+        out.circle(ring(1), fill: metal, ringWidth: 1 + Float(reading.fraction) * 1.5)
+        out.circle(ring(0.22), fill: HistoryFoundry.brass, ringWidth: 1)
         let spin = rotors.indices.contains(index) ? rotors[index] : GPURotor()
         out.rotating(about: Point2D(x: Float(box.midX), y: Float(box.midY)), rotor: spin) { out in
             for i in 0..<HistoryBoard.bladeCount {
@@ -412,7 +404,11 @@ struct HistoryBoardView: SwiftalView {
                     CGPoint(x: box.midX + r * (x * cos(angle) - y * sin(angle)),
                             y: box.midY + r * (x * sin(angle) + y * cos(angle)))
                 }
-                out.trace([point(0.38, 0), point(0.66, 0.08), point(0.77, 0.32)], color, Float(r * 0.15))
+                let blade = [point(0.38, 0), point(0.66, 0.08), point(0.77, 0.32)]
+                out.trace(blade, HistoryFoundry.rivetShadow, Float(r * 0.15) + 1)
+                out.trace(blade, metal, Float(r * 0.15))
+                // The leading edge is thin and shines.
+                out.trace([point(0.38, -0.045), point(0.68, 0.04), point(0.81, 0.3)], HistoryFoundry.mix(metal, HistoryFoundry.ivory, 0.45), Float(r * 0.03))
             }
         }
         tachometer(index).drawScale(&out)

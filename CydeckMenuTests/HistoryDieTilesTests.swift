@@ -264,6 +264,20 @@ struct HistoryDieTilesTests {
         #expect(ids.contains { $0.hasSuffix("power.chain") } == battery)
     }
 
+    /// A hot blade is glowing metal, never pink: red leads and blue stays far behind at every heat.
+    @Test func theBladesOfAFanGlowLikeMetal() {
+        for contrast in [false, true] {
+            var colors: [ColorRGBA] = []
+            for percent in 0...100 {
+                let color = HistoryPhysicalLoad.bladeColor(heat: Double(percent) / 100, highContrast: contrast)
+                #expect(color.r > color.g && color.g >= color.b && color.b < 0.55 * color.r, "\(percent)")
+                if percent.isMultiple(of: 20) { colors.append(color) }
+            }
+            // Bare brass up to the middle, and another color at every step above it.
+            for (a, b) in zip(colors[2...], colors[3...]) { #expect(abs(a.r - b.r) + abs(a.g - b.g) + abs(a.b - b.b) > 0.15) }
+        }
+    }
+
     /// The load must be plain without the figures: a warmer color, a faster machine and a longer way at every step.
     @Test func theMachinesSayTheLoadWithoutTheFigures() throws {
         let steps: [Float] = [0.08, 0.35, 0.6, 0.85, 1]

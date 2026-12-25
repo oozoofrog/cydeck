@@ -81,9 +81,9 @@ struct HistoryTrains: Equatable, Sendable {
     /// The two tubes of the pneumatic post (`HistoryPost`): one cycle is the way of a capsule. In, then out.
     private(set) var mail = [GPURotor(), GPURotor()]
 
-    /// Disc of the phonograph (`HistoryPhonograph`) and the pinion at its edge. Their speed follows the disk rate.
-    private(set) var disc = GPURotor(), pinion = GPURotor()
-    /// The signals on its two arms: one cycle is the way along an arm. Read, then write.
+    /// Row bars of the crossbar (`HistoryCrossbar`): one cycle is a swing to and fro. Read, then write.
+    private(set) var bars = [GPURotor(), GPURotor()]
+    /// The signals on those bars: one cycle is the way through the grid.
     private(set) var signals = [GPURotor(), GPURotor()]
 
     /// Turns the balance wheels back against their eased layers. `HistoryMovementDrive` explains the beat.
@@ -105,8 +105,7 @@ struct HistoryTrains: Equatable, Sendable {
         engine = engine.frozen(at: now)
         drum = drum.frozen(at: now)
         mail = mail.map { $0.frozen(at: now) }
-        disc = disc.frozen(at: now)
-        pinion = pinion.frozen(at: now)
+        bars = bars.map { $0.frozen(at: now) }
         signals = signals.map { $0.frozen(at: now) }
     }
 
@@ -117,10 +116,8 @@ struct HistoryTrains: Equatable, Sendable {
         engine = engine.rebased(rate: power.map(HistoryEngine.speed) ?? 0, at: now)
         drum = drum.rebased(rate: cpu.map(HistoryCalculator.speed) ?? 0, at: now)
         mail = zip(mail, rates).map { $0.rebased(rate: $1 > 0 ? Double(HistoryPost.pace($1)) : 0, at: now) }
-        let turns = HistoryPhonograph.speed(disk.max() ?? 0)
-        disc = disc.rebased(rate: turns, at: now)
-        pinion = pinion.rebased(rate: -turns * Double(HistoryPhonograph.teeth) / Double(HistoryPhonograph.pinionTeeth), at: now)
-        signals = zip(signals, disk).map { $0.rebased(rate: $1 > 0 ? Double(HistoryPhonograph.pace($1)) : 0, at: now) }
+        bars = zip(bars, disk).map { $0.rebased(rate: HistoryCrossbar.swing($1), at: now) }
+        signals = zip(signals, disk).map { $0.rebased(rate: Double(HistoryCrossbar.pace($1)), at: now) }
         for train in Train.allCases {
             let speed = switch pace[train] {
             case .still: 0.0

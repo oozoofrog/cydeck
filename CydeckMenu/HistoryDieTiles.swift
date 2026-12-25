@@ -9,7 +9,7 @@ private typealias F = HistoryFoundry
 /// - CPU computes: the stepped drum of a calculator (`HistoryCalculator`).
 /// - GPU makes images: a magic lantern (`HistoryLantern`).
 /// - MEM remembers: the cam stack of an automaton (`HistoryCamStack`).
-/// - SSD stores: a phonograph disc (`HistoryPhonograph`).
+/// - SSD stores: a crossbar switch (`HistoryCrossbar`).
 /// - NET sends and receives: a pneumatic post (`HistoryPost`).
 /// - PWR supplies power: a steam engine (`HistoryEngine`), or the mainspring of a battery (`HistoryFusee`).
 struct HistoryDieTiles {
@@ -125,8 +125,8 @@ struct HistoryDieTiles {
         case .gpu: return HistoryLantern(frame: frame, level: level, hot: hot, contrast: options.increaseContrast)
         case .memory: return HistoryCamStack(frame: frame, level: level, hot: hot, pressure: pressure, rotor: rear(24))
         case .disk:
-            return HistoryPhonograph(frame: frame, level: known, hot: hot, read: readings.diskRead, write: readings.diskWrite,
-                                     still: options.still, disc: trains.disc, pinion: trains.pinion, signals: trains.signals)
+            return HistoryCrossbar(frame: frame, level: known, hot: hot, read: readings.diskRead, write: readings.diskWrite,
+                                     still: options.still, bars: trains.bars, signals: trains.signals)
         case .network: return HistoryPost(frame: frame, inlet: inlet, outlet: outlet, still: options.still, belts: trains.mail)
         case .battery:
             return readings.hasBattery
@@ -184,7 +184,7 @@ struct HistoryDieTiles {
             heat(Rect2D(x: s.x + 2, y: s.maxY - 4.8, width: s.width - 4, height: 5))
         case is HistoryPost:
             name(Rect2D(x: r.x + 2.5, y: r.midY - 4.6, width: HistoryPost.width - 1, height: 9.2), .center)
-        case let work as HistoryPhonograph:
+        case let work as HistoryCrossbar:
             name(work.plate, .center)
             heat(Rect2D(x: r.x + 6, y: r.maxY - 8.6, width: r.width - 12, height: 5))
         case is HistoryCamStack:
@@ -212,7 +212,7 @@ struct HistoryDieTiles {
             return register(Rect2D(x: s.maxX - 21, y: s.maxY - 13.4, width: 19, height: 8), 7, nil, .trailing)
         case let work as HistoryPost:
             return register(work.row(0).register, 7, F.steamBright, .trailing) + register(work.row(1).register, 7, nil, .trailing, row: 1)
-        case is HistoryPhonograph: return register(Rect2D(x: r.x + 4, y: r.maxY - HistoryPhonograph.textHeight + 0.6, width: r.width - 8, height: 8), 7)
+        case is HistoryCrossbar: return register(Rect2D(x: r.x + 4, y: r.maxY - HistoryCrossbar.textHeight + 0.6, width: r.width - 8, height: 8), 7)
         case is HistoryCamStack: return register(Rect2D(x: r.x + 26.4, y: r.maxY - HistoryCamStack.textHeight + 0.6, width: r.width - 29, height: 9), 7.5, nil, .trailing)
         default:
             let x = r.x + (readings.hasBattery ? HistoryFusee.width : HistoryEngine.width)

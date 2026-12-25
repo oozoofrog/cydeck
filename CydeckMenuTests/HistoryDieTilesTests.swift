@@ -258,7 +258,7 @@ struct HistoryDieTilesTests {
     @Test(arguments: [true, false])
     func everyMetricDrivesItsOwnMechanism(battery: Bool) throws {
         let ids = scene(try screen { if !battery { $0.sample?.battery = nil } }).spatialLayers.map(\.id)
-        for part in ["cpu.pinion", "gpu.blade.0", "memory.finger", "disk.disc", "network.tubes", battery ? "power.chain" : "power.piston"] {
+        for part in ["cpu.pinion", "gpu.blade.0", "memory.finger", "disk.latches", "network.tubes", battery ? "power.chain" : "power.piston"] {
             #expect(ids.contains { $0.hasSuffix(part) }, "\(part)")
         }
         #expect(ids.contains { $0.hasSuffix("power.chain") } == battery)
@@ -346,79 +346,80 @@ struct HistoryDieTilesTests {
         }
     }
 
-    @Test func theGroovesCoverTheUsedPartOfTheDisc() {
-        for (width, height) in [(Float(49.6), Float(78)), (49.6, 101), (49.6, 142)] {
-            let frame = Rect2D(width: width, height: height)
-            func disc(_ level: Float?, read: Float = 0, write: Float = 0) -> HistoryPhonograph {
-                HistoryPhonograph(frame: frame, level: level, hot: false, read: read, write: write)
-            }
-            let empty = disc(0), area = empty.edge * empty.edge - empty.label * empty.label
-            for percent in 0...100 {
-                let level = Float(percent) / 100, r = empty.groove(level)
-                #expect(abs((empty.edge * empty.edge - r * r) / area - level) < 1e-3)
-            }
-            // The disc stands between the frame and the name, and the name above the figure.
-            #expect(empty.center.y - empty.radius >= 3 && empty.center.x - empty.radius >= 3)
-            #expect(empty.center.y + empty.radius < empty.plate.y && empty.plate.maxY <= height - HistoryPhonograph.textHeight + 0.6)
+    /// Heights of the SSD tile with fans, without fans and without `B1`.
+    private static let diskHeights: [Float] = [78, 101, 142]
 
-            // The cutter stands where the bright metal begins, the needle on the grooves. Without work both leave them.
-            func point(_ work: HistoryPhonograph, _ id: String) -> Float {
-                let part = work.parts.first { $0.id == id }!, anchor = part.transform.anchor, size = HistoryBoard.size
-                let pivot = SIMD2(anchor.x * size.width, anchor.y * size.height), center = SIMD2(work.center.x, work.center.y)
-                let way = center - pivot, a = part.transform.rotationEuler.z, arm = simd_length(way) - work.label
-                let turned = SIMD2(way.x * cos(a) - way.y * sin(a), way.x * sin(a) + way.y * cos(a)) / simd_length(way) * arm
-                return simd_distance(pivot + turned, center)
-            }
-            for level: Float in [0, 0.3, 0.8, 1] {
-                let busy = disc(level, read: 0.5, write: 0.5), idle = disc(level)
-                #expect(abs(point(busy, "disk.cutter") - busy.groove(level)) < 0.02, "\(level)")
-                #expect(point(busy, "disk.needle") <= busy.edge + 0.02 && point(busy, "disk.needle") >= busy.groove(level) - 0.02, "\(level)")
-                #expect(min(point(idle, "disk.cutter"), point(idle, "disk.needle")) > idle.radius, "\(level)")
-            }
-        }
+    @Test(arguments: diskHeights)
+    func theLyingLatchesAreTheUsedPart(height: Float) {
+        func grid(_ level: Float?) -> HistoryCrossbar { HistoryCrossbar(frame: Rect2D(width: 49.6, height: height), level: level, hot: false) }
+        let all = grid(0).rows * HistoryCrossbar.columns
+        #expect(grid(nil).used == 0 && grid(0).used == 0 && grid(1).used == all)
+        // Only an empty disk has no lying latch, and only a full one has no upright latch.
+        #expect(grid(0.001).used == 1 && grid(0.999).used == all - 1)
+        for percent in 1..<100 { #expect(abs(Float(grid(Float(percent) / 100).used) / Float(all) - Float(percent) / 100) < 0.022, "\(percent)") }
+        // The grid stands between the frame and the name, and the name above the figure.
+        let work = grid(0.5), low = work.cell(0, 0), high = work.cell(work.rows - 1, HistoryCrossbar.columns - 1)
+        #expect(high.y > work.well.y && low.y < work.well.maxY && low.x > work.well.x && high.x < work.well.maxX)
+        #expect(work.well.y >= 3 && work.well.maxY < work.plate.y && work.plate.maxY <= height - HistoryCrossbar.textHeight + 0.6)
     }
 
-    /// A full disc has no bright metal, and an unknown disc has neither metal nor grooves.
-    @Test func onlyFreeRoomIsBright() {
-        let metal = HistoryFoundry.lit(HistoryFoundry.brass, 0.7, 0.25)
-        /// Radius of the bright metal, and the number of grooves.
-        func face(_ level: Float?) -> (bright: Float?, grooves: Int) {
-            let work = HistoryPhonograph(frame: Rect2D(width: 49.6, height: 78), level: level, hot: false)
+    /// A still grid draws one line for each latch, so its colors can be counted.
+    @Test func onlyFreeLatchesAreBright() {
+        func count(_ level: Float?, _ color: ColorRGBA) -> Int {
+            let work = HistoryCrossbar(frame: Rect2D(width: 49.6, height: 78), level: level, hot: false)
             var out = PrimitiveEmitter(bounds: work.frame)
-            work.parts.first { $0.id == "disk.disc" }!.draw(&out)
-            return (out.primitives.first { $0.kind == .circle && $0.fill == metal.startColor && $0.frame.width > 2 * work.label }.map { $0.frame.width / 2 },
-                    out.primitives.count { $0.kind == .circle && $0.fill == HistoryFoundry.mix(HistoryFoundry.walnut, HistoryFoundry.copper, 0.25) })
+            work.parts.first { $0.id == "disk.latches" }!.draw(&out)
+            return out.primitives.count { $0.kind == .lineSegment && $0.fill == color }
         }
-        let work = HistoryPhonograph(frame: Rect2D(width: 49.6, height: 78), level: 0, hot: false)
-        for level: Float in [0, 0.2, 0.5, 0.8] { #expect(abs((face(level).bright ?? 0) - work.groove(level)) < 1e-3, "\(level)") }
-        #expect(face(1).bright == nil && face(nil).bright == nil && face(nil).grooves == 0 && face(0).grooves == 0)
-        #expect(face(0.2).grooves > 0 && face(0.8).grooves > face(0.2).grooves && face(1).grooves > face(0.8).grooves)
+        for level: Float in [0, 0.2, 0.5, 0.8, 1] {
+            let work = HistoryCrossbar(frame: Rect2D(width: 49.6, height: 78), level: level, hot: false)
+            #expect(count(level, HistoryCrossbar.free) == work.rows * HistoryCrossbar.columns - work.used, "\(level)")
+            #expect(count(level, HistoryCrossbar.taken) == work.used, "\(level)")
+        }
+        #expect(count(nil, HistoryCrossbar.free) == 0 && count(nil, HistoryCrossbar.taken) == 0)
+        let free = HistoryCrossbar.free, taken = HistoryCrossbar.taken
+        #expect(free.r + free.g + free.b > 2 * (taken.r + taken.g + taken.b))
     }
 
-    @Test func moreDiskWorkTurnsTheDiscFaster() {
-        let rates = [0, 999_999, 1e6, 40e6, 400e6, 4e9, 9e9].map(HistoryPhonograph.rate)
+    @Test func moreDiskWorkMovesMoreRowsFaster() {
+        let rates = [0, 999_999, 1e6, 40e6, 400e6, 4e9, 9e9].map(HistoryCrossbar.rate)
         #expect(rates[0] == 0 && rates[1] == 0 && rates[2] > 0 && rates[5] == 1 && rates[6] == 1)
-        #expect(rates.map(HistoryPhonograph.count) == [0, 0, 1, 2, 3, 3, 3])
+        #expect(rates.map(HistoryCrossbar.count) == [0, 0, 1, 2, 3, 4, 4])
         for (low, high) in zip(rates[2...4], rates[3...5]) {
-            #expect(HistoryPhonograph.speed(high) > HistoryPhonograph.speed(low) * 1.5 && HistoryPhonograph.pace(high) > HistoryPhonograph.pace(low))
+            #expect(HistoryCrossbar.swing(high) > HistoryCrossbar.swing(low) * 1.3 && HistoryCrossbar.pace(high) > HistoryCrossbar.pace(low))
         }
-        // A calm board gives every sharp tooth three frames, and every window of the label too.
-        for i in 0...100 {
-            let rate = Float(i) / 100, turns = HistoryPhonograph.speed(rate), frames = HistoryCadence.calmFPS / HistoryCadence.framesPerTooth
-            #expect(turns * (HistoryPhonograph.blurs(rate) ? 3 : Double(HistoryPhonograph.teeth)) <= frames, "\(rate)")
-        }
-        // The disc goes on from the angle it had, stands without work, and its pinion turns against it.
+        // A calm board gives every swing enough frames.
+        #expect(HistoryCrossbar.swing(1) * 2 * HistoryCadence.framesPerTooth <= HistoryCadence.calmFPS)
+        // The bars go on from the place they had, and stand without work.
         var trains = HistoryTrains()
         let pace = HistoryPace(p: 20, e: 20, options: .init())
         trains.update(pace, level: 0, disk: [0.2, 0], at: 10)
         let slow = trains
-        trains.update(pace, level: 0, disk: [0.2, 0.9], at: 13.3)
-        #expect(trains.disc.rate > slow.disc.rate && trains.pinion.rate < 0 && trains.signals[1].isSpinning)
-        for (old, new) in [(slow.disc, trains.disc), (slow.pinion, trains.pinion), (slow.signals[0], trains.signals[0])] {
+        trains.update(pace, level: 0, disk: [0.6, 0.9], at: 13.3)
+        #expect(trains.bars[0].rate > slow.bars[0].rate && !slow.bars[1].isSpinning && trains.bars[1].isSpinning && trains.signals[1].isSpinning)
+        for (old, new) in zip(slow.bars + slow.signals, trains.bars + trains.signals) {
             #expect(abs((new.cycles(at: 13.3) - old.cycles(at: 13.3)).remainder(dividingBy: 1)) < 1e-4)
         }
         trains.update(pace, level: 0, at: 20)
-        #expect(!trains.disc.isSpinning && !trains.pinion.isSpinning && !trains.signals.contains(where: \.isSpinning))
+        let turning = (trains.bars + trains.signals).filter(\.isSpinning)
+        #expect(turning.isEmpty)
+    }
+
+    /// A read and a write never share a row, and a change of one rate never moves the rows of the other.
+    @Test(arguments: diskHeights)
+    func readsAndWritesHaveTheirOwnRows(height: Float) {
+        for percent in stride(from: 0, through: 100, by: 5) {
+            func grid(_ read: Float, _ write: Float) -> HistoryCrossbar {
+                HistoryCrossbar(frame: Rect2D(width: 49.6, height: height), level: Float(percent) / 100, hot: false, read: read, write: write)
+            }
+            let full = grid(1, 1), rows = full.readRows + full.writes.map(\.row)
+            #expect(Set(rows).count == 2 * HistoryCrossbar.most && Set(rows).isSubset(of: 0..<full.rows), "\(percent)")
+            let slow = grid(0.1, 0.1)
+            #expect(slow.readRows == Array(full.readRows.prefix(1)) && slow.writes.count == 1 && slow.writes[0] == full.writes[0])
+            #expect(grid(0, 0).readRows.isEmpty && grid(0, 0).writes.isEmpty)
+            // The first write takes the next free latch.
+            if percent < 100 { #expect(full.writes[0].row * HistoryCrossbar.columns + full.writes[0].column == full.used, "\(percent)") }
+        }
     }
 
     /// A name is dark on metal. The ink must stand out from the darker end of its plate.

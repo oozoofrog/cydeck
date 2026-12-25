@@ -806,7 +806,10 @@ final class PanelHost {
             runsAway = pace.rear == .runaway && !state.showSettingsSheet
             // The engine shows the same fraction as its tile. A Mac with a battery has no engine.
             let power = state.theme.options.still || state.readings.hasBattery ? nil : state.readings.components[.battery]?.fraction
-            trains.update(pace, level: paceLevel, power: power)
+            let cpu = state.theme.options.still ? nil : state.readings.components[.cpu]?.fraction
+            let network = state.data.screen.sample.flatMap { $0.isAvailable("network") && !state.theme.options.still ? $0.network : nil }
+            let mail = [network?.receivedBytesPerSecond, network?.sentBytesPerSecond].map { HistoryPost.level($0 ?? 0) }
+            trains.update(pace, level: paceLevel, power: power, cpu: cpu, mail: mail)
             state.trains = trains
             figures.update(HistoryFigures.current(state.readings, state.data.screen.sample))
             state.figures = figures

@@ -1,6 +1,7 @@
 import AppKit
 import Swiftal
 import Testing
+import simd
 
 @testable import CydeckCore
 @testable import CydeckMenu
@@ -50,7 +51,7 @@ struct HistoryDieTilesTests {
         for id in MetricID.allCases {
             let runs = try labels(tiles, id), texts = runs.map(\.text)
             switch id {
-            case .cpu: #expect(texts == ["CPU", "101°C", "23%"])
+            case .cpu: #expect(texts == ["CPU", "23%"])
             case .network: #expect(texts.filter { !["K", "M"].contains($0) } == ["NET"] + (networkAvailable ? ["↓99.5MB/s", "↑11.5KB/s"] : ["—"]))
             case .disk: #expect(texts.first == "SSD" && texts.last == "99.0GB")
             case .battery: #expect(texts == ["PWR", "125W"])
@@ -169,12 +170,76 @@ struct HistoryDieTilesTests {
         #expect(!drive.advance(try board(28), at: 2).contains { $0.id.hasPrefix(HistoryGlideDrive.roll) })
         // A lower figure turns back.
         let down = drive.advance(try board(23), at: 3)
-        #expect(try #require(down.first { $0.id == "history.roll.cpu.2.out" }).to.rotationEuler.x == -.pi / 2)
+        #expect(try #require(down.first { $0.id == "history.roll.cpu.0.out" }).to.rotationEuler.x == -.pi / 2)
         // Another length turns every wheel, and the unit stands still.
         let full = try board(100)
         #expect(full.textRuns.contains { $0.text == "100 " } && full.textRuns.contains { $0.text == "   %" })
         // A board that comes back shows its figures at rest.
-        #expect(!HistoryGlideDrive().advance(full, at: 5).contains { $0.id.hasPrefix(HistoryGlideDrive.roll) })
+        #expect(HistoryGlideDrive().advance(full, at: 5).allSatisfy { $0.timeline.duration == 0 && $0.from == $0.to })
+    }
+
+    /// A board with one CPU load after another.
+    private func cpuBoards(_ loads: [Double]) throws -> [RenderScene] {
+        var figures = HistoryFigures()
+        return try loads.map { cpu in
+            let screen = try screen { $0.sample?.cpu.usagePercent = cpu }
+            var state = SwiftalPanelState(data: PanelData(screen), size: .init(width: 360, height: HistoryBoard.panelHeight), pinnedPhase: 0)
+            figures.update(HistoryFigures.current(state.readings, screen.sample))
+            state.figures = figures
+            return SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
+                                 viewport: .init(width: 360, height: Float(HistoryBoard.panelHeight)), scale: 2, clearColor: .clear).buildSceneSync()
+        }
+    }
+
+    /// Swiftal keeps a record of every layer that ever flew, so the names must not grow with the session.
+    @Test func turnsReuseTheSameLayers() throws {
+        let drive = HistoryGlideDrive()
+        var names = Set<String>(), turns = 0
+        for (i, board) in try cpuBoards((0..<12).map { 20 + Double($0) }).enumerated() {
+            let rolls = drive.advance(board, at: Double(i)).filter { $0.id.hasPrefix(HistoryGlideDrive.roll) }
+            names.formUnion(rolls.map(\.id))
+            turns += rolls.count / 2
+        }
+        #expect(turns == 11 && names.count == 4)
+    }
+
+    @Test func aChangeDuringATurnLeavesFromTheVisiblePlace() throws {
+        let boards = try cpuBoards([23, 28, 29]), drive = HistoryGlideDrive()
+        _ = drive.advance(boards[0], at: 0)
+        let first = try #require(drive.advance(boards[1], at: 1).first { $0.id == "history.roll.cpu.1.in" })
+        let second = drive.advance(boards[2], at: 1.09), leaves = try #require(second.first { $0.id == "history.roll.cpu.0.out" })
+        #expect(leaves.from.rotationEuler.x == first.transform(at: 1.09).rotationEuler.x && leaves.from.opacity == first.transform(at: 1.09).opacity)
+        #expect(leaves.from.opacity < 1)
+    }
+
+    @Test func aReturningBoardEndsTheTurnItHad() throws {
+        let boards = try cpuBoards([23, 28]), drive = HistoryGlideDrive()
+        _ = drive.advance(boards[0], at: 0)
+        _ = drive.advance(boards[1], at: 1)
+        _ = drive.advance(scene(try screen { $0.sample?.cpu.usagePercent = 28 }, options: .init(reduceMotion: true)), at: 1.1)
+        let back = drive.advance(boards[1], at: 1.2).filter { $0.id.hasPrefix(HistoryGlideDrive.roll) }
+        #expect(back.count == 2 && back.allSatisfy { $0.timeline.duration == 0 })
+    }
+
+    @Test func oldDigitsNeverStandBesideANewUnit() {
+        for (old, new) in [("↓11.5KB/s", "↓99.5MB/s"), ("85%", "16W")] {
+            var figures = HistoryFigures()
+            figures.update(["a": .init(text: old, value: 1)])
+            figures.update(["a": .init(text: new, value: 2)])
+            #expect(figures.turns["a"]?.previous == nil, "\(old) and \(new)")
+        }
+        var figures = HistoryFigures()
+        figures.update(["a": .init(text: "↓9.5KB/s", value: 1)])
+        figures.update(["a": .init(text: "↓11.5KB/s", value: 2)])
+        #expect(figures.turns["a"]?.previous == "↓9.5KB/s")
+    }
+
+    /// Without a fan the tiles grow. The spring, the cam and the finger must move as one.
+    @Test func aMovedTileCarriesAllItsPartsAtOnce() throws {
+        let drive = HistoryGlideDrive()
+        _ = drive.advance(scene(try screen()), at: 0)
+        let moved = drive.advance(scene(try screen { $0.sample?.sensors?.fans = [] }), at: 1).filter { $0.id.contains(".memory.") }
+        #expect(moved.count == 3 && moved.allSatisfy { $0.timeline.duration == 0 })
     }
 
     @Test func aFigureWithoutDigitsDoesNotTurn() {
@@ -198,6 +263,37 @@ struct HistoryDieTilesTests {
         #expect(ids.contains { $0.hasSuffix("power.chain") } == battery)
     }
 
+    /// The load must be plain without the figures: a warmer color, a faster machine and a longer way at every step.
+    @Test func theMachinesSayTheLoadWithoutTheFigures() throws {
+        let steps: [Float] = [0.08, 0.35, 0.6, 0.85, 1]
+        for (low, high) in zip(steps, steps.dropFirst()) {
+            let a = HistoryFoundry.glow(low), b = HistoryFoundry.glow(high)
+            #expect(abs(a.r - b.r) + abs(a.g - b.g) + abs(a.b - b.b) > 0.15, "\(low) and \(high)")
+            #expect(HistoryCalculator.speed(Double(high)) > HistoryCalculator.speed(Double(low)) * 1.15)
+            #expect(HistoryLantern.turn(high) < HistoryLantern.turn(low))
+        }
+        // The drum needs three frames or more for one tooth at full load.
+        #expect(Motion.loopFPS / (HistoryCalculator.speed(1) * Double(HistoryCalculator.pitches)) >= 3)
+        // A faster drum goes on from the angle it had, and stands without a reading.
+        var trains = HistoryTrains()
+        let pace = HistoryPace(p: 20, e: 20, options: .init())
+        trains.update(pace, level: 0, cpu: 0.1, at: 10)
+        let slow = trains.drum
+        trains.update(pace, level: 0, cpu: 0.9, at: 20)
+        #expect(trains.drum.rate > slow.rate)
+        #expect(abs((trains.drum.cycles(at: 20) - slow.cycles(at: 20)).remainder(dividingBy: 1)) < 1e-4)
+        trains.update(pace, level: 0, at: 30)
+        #expect(!trains.drum.isSpinning)
+    }
+
+    @Test func theFiguresStaySmallerThanTheMachines() throws {
+        let tiles = tiles(try screen())
+        for id in MetricID.allCases {
+            let runs = try labels(tiles, id)
+            #expect(!runs.isEmpty && runs.allSatisfy { $0.font.size <= 8 }, "\(id)")
+        }
+    }
+
     @Test func morePinionTravelEngagesMoreTeeth() {
         #expect(HistoryCalculator.engaged(0) == 0 && HistoryCalculator.engaged(1) == HistoryCalculator.teeth)
         for percent in 0...100 where percent % 9 != 5 {
@@ -213,13 +309,18 @@ struct HistoryDieTilesTests {
         let q = HistoryLantern.pinRadius, half = HistoryLantern.bladeWidth / 2
         for percent in stride(from: 0, through: 100, by: 20) {
             let level = Float(percent) / 100, turn = HistoryLantern.turn(level), hole = HistoryLantern.opening * level
+            // The corners of the blade as it is drawn. A stroke covers everything within half its width.
+            let corners = HistoryLantern.blade.map { SIMD2(q * cos($0), q * sin($0)) }
             func covered(_ x: Float, _ y: Float) -> Bool {
                 (0..<HistoryLantern.blades).contains { k in
                     let a = Float(k) * 2 * .pi / Float(HistoryLantern.blades), px = q * cos(a), py = q * sin(a)
                     // Turn the point back into the open pose of the blade.
                     let bx = px + (x - px) * cos(turn) + (y - py) * sin(turn), by = py - (x - px) * sin(turn) + (y - py) * cos(turn)
-                    let along = (atan2(by, bx) - a + 4 * .pi).truncatingRemainder(dividingBy: 2 * .pi)
-                    return abs((bx * bx + by * by).squareRoot() - q) <= half && along <= HistoryLantern.bladeSpan
+                    let p = SIMD2(bx * cos(a) + by * sin(a), by * cos(a) - bx * sin(a))
+                    return zip(corners, corners.dropFirst()).contains { from, to in
+                        let way = to - from, along = min(1, max(0, simd_dot(p - from, way) / simd_dot(way, way)))
+                        return simd_distance(p, from + way * along) <= half
+                    }
                 }
             }
             for i in 0..<48 {
@@ -249,6 +350,16 @@ struct HistoryDieTilesTests {
             let (full, part) = HistoryCabinet.filled(Float(percent) / 100)
             #expect(abs((Float(full) + part) / Float(HistoryCabinet.drawers) - Float(percent) / 100) < 0.001 && full <= HistoryCabinet.drawers)
         }
+        // Every drawer with room is bright, and a full disk has none.
+        for (level, bright) in [(Float(0), 20), (0.5, 10), (0.99, 1), (1, 0)] {
+            let cabinet = HistoryCabinet(frame: Rect2D(width: 49.6, height: 78), level: level, hot: false, active: false, still: false)
+            var base = PrimitiveEmitter(bounds: cabinet.frame), drawer = base
+            cabinet.drawBase(&base)
+            for part in cabinet.parts { part.draw(&drawer) }
+            func knobs(_ out: PrimitiveEmitter) -> Int { out.primitives.count { $0.kind == .circle && $0.fill == HistoryFoundry.parchment && $0.frame.width < 2 } }
+            // The drawer in use covers one of the drawers behind it.
+            #expect(knobs(base) == bright && knobs(drawer) == min(1, bright), "\(level)")
+        }
         let cabinet = HistoryCabinet(frame: Rect2D(width: 49.6, height: 78), level: 0.5, hot: false, active: false, still: false)
         for i in 0..<HistoryCabinet.drawers {
             let slot = cabinet.slot(i)
@@ -258,8 +369,18 @@ struct HistoryDieTilesTests {
     }
 
     @Test func moreTrafficSendsMoreAndFasterCapsules() {
-        #expect(HistoryPost.capsules(0) == 0 && HistoryPost.capsules(0.01) == 1 && HistoryPost.capsules(1) == 3)
-        #expect(HistoryPost.pace(1) > HistoryPost.pace(0.2))
+        #expect(HistoryPost.capsules(0) == 0 && HistoryPost.capsules(0.01) == 1 && HistoryPost.capsules(1) == 6)
+        #expect(HistoryPost.pace(1) > HistoryPost.pace(0.2) && Set(HistoryPost.places).count == HistoryPost.capsules(1))
+        // Another rate changes the speed of a capsule, not its place.
+        var trains = HistoryTrains()
+        let pace = HistoryPace(p: 20, e: 20, options: .init())
+        trains.update(pace, level: 0, mail: [0.2, 0], at: 10)
+        let slow = trains.mail
+        trains.update(pace, level: 0, mail: [0.7, 0], at: 13.3)
+        #expect(trains.mail[0].rate > slow[0].rate && !trains.mail[1].isSpinning)
+        #expect(abs((trains.mail[0].cycles(at: 13.3) - slow[0].cycles(at: 13.3)).remainder(dividingBy: 1)) < 1e-4)
+        trains.freeze(at: 15)
+        #expect(!trains.mail[0].isSpinning)
     }
 
     @Test func everyRateAndTemperatureMovesAnInstrument() throws {
@@ -299,6 +420,11 @@ struct HistoryDieTilesTests {
         // The rod reaches the cylinder at both ends of its way.
         let engine = HistoryEngine(frame: Rect2D(width: 99, height: 39), level: 1, hot: false, rotor: .init())
         #expect(engine.wheel.center.x + engine.wheel.radius < engine.cylinder.x)
+        var out = PrimitiveEmitter(bounds: engine.frame)
+        try #require(engine.parts.first { $0.id == "power.piston" }).draw(&out)
+        // The points of the rod are recorded at the right end of their way. The last one stands in the gland or the cylinder at both ends.
+        let end = try #require(out.primitives.filter { $0.isSpinningPoint && abs($0.param1 - engine.cylinder.midY) < 0.1 }.map(\.param0).max())
+        #expect(end - 2 * HistoryEngine.crank >= engine.cylinder.x - 3 && end <= engine.cylinder.maxX)
     }
 
     @Test func theChainIsSharedBetweenTheBarrelAndTheFusee() {

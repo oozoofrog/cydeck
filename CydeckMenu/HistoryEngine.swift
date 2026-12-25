@@ -18,11 +18,11 @@ struct HistoryEngine: HistoryWork {
     /// Turns per second of the flywheel at a power on `0...1`.
     static func speed(_ level: Double) -> Double { 0.12 + 1.2 * min(1, max(0, level)) }
 
-    static let width: Float = 62
-    static let crank: Float = 5.8, arm: Float = 9.5
-    var wheel: (center: Point2D, radius: Float) { (Point2D(x: frame.x + 15, y: frame.midY + 0.3), 12.2) }
-    var cylinder: Rect2D { Rect2D(x: frame.x + 32.5, y: wheel.center.y - 4.6, width: 13, height: 9.2) }
-    private var spindle: Point2D { Point2D(x: frame.x + 53.5, y: frame.y + 6) }
+    static let width: Float = 75
+    static let crank: Float = 6.8, arm: Float = 9.5
+    var wheel: (center: Point2D, radius: Float) { (Point2D(x: frame.x + 18, y: frame.midY - 0.2), 14.4) }
+    var cylinder: Rect2D { Rect2D(x: frame.x + 38.5, y: wheel.center.y - 5.6, width: 15.5, height: 11.2) }
+    private var spindle: Point2D { Point2D(x: frame.x + 63.5, y: frame.y + 6) }
 
     /// Angle between the spindle and the arms of the governor. The sleeve climbs evenly with the power.
     static func spread(_ level: Float) -> Float {
@@ -47,7 +47,7 @@ struct HistoryEngine: HistoryWork {
     }
 
     private func drawFlywheel(_ out: inout PrimitiveEmitter) {
-        let (c, r) = wheel, rim = hot ? F.rustBright : F.brass
+        let (c, r) = wheel, rim = F.heated(F.brass, level ?? 0)
         F.cast(&out, c, r, height: 3.4)
         out.circle(.disk(c, r + 0.7), fill: F.rivetShadow, ringWidth: 4)
         out.rotating(about: c, rotor: rotor) { out in
@@ -105,7 +105,7 @@ struct HistoryEngine: HistoryWork {
         // Cylinder with its gland and two bands.
         F.cast(&out, box, cornerRadius: 1.5, height: 3)
         F.barrel(&out, Rect2D(x: box.x - 2, y: box.midY - 2.6, width: 3, height: 5.2), F.brass)
-        F.barrel(&out, box, hot ? F.mix(F.copper, F.rustRed, 0.6) : F.copper, cornerRadius: 1.5)
+        F.barrel(&out, box, F.heated(F.copper, level ?? 0), cornerRadius: 1.5)
         for x in [box.x + 0.4, box.maxX - 2.2] { F.barrel(&out, Rect2D(x: x, y: box.y - 0.8, width: 1.8, height: box.height + 1.6), F.brass) }
     }
 

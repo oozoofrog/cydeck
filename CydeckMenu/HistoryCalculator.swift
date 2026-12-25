@@ -19,18 +19,21 @@ struct HistoryCalculator: HistoryWork {
     let rotor: GPURotor
     let blurred: Bool
 
+    /// Turns per second of the drum at a load on `0...1`.
+    static func speed(_ level: Double) -> Double { 0.06 + 1.5 * min(1, max(0, level)) }
+
     // MARK: - Layout
 
     var labels: (title: Rect2D, temperature: Rect2D, value: Rect2D) {
-        let y = frame.maxY - 15.8, h: Float = 12.6
+        let y = frame.maxY - 11.4, h: Float = 8.6
         return (Rect2D(x: frame.x + 4, y: y, width: 27, height: h), Rect2D(x: frame.midX - 14.5, y: y, width: 29, height: h),
                 Rect2D(x: frame.maxX - 31, y: y, width: 27, height: h))
     }
     private var zone: (top: Float, bottom: Float) {
-        let top = frame.y + 2.4, bottom = labels.title.y - 2.4, spare = max(0, bottom - top - 25)
+        let top = frame.y + 2.4, bottom = labels.title.y - 2.4, spare = max(0, bottom - top - 32)
         return (top + spare / 2, bottom - spare / 2)
     }
-    var drumRadius: Float { min(8, (zone.bottom - zone.top + 0.4) / 3.16) }
+    var drumRadius: Float { min(10, (zone.bottom - zone.top + 0.4) / 3.16) }
     var pinionRadius: Float { drumRadius * 0.58 }
     var drumY: Float { zone.bottom - drumRadius - 0.6 }
     /// The teeth of the pinion reach just into those of the drum.
@@ -50,11 +53,14 @@ struct HistoryCalculator: HistoryWork {
         F.consoles(&out, frame)
         for x in [frame.x + 7, frame.maxX - 7] { F.baluster(&out, x: x, from: shaftY - 2, to: zone.bottom) }
         F.plate(&out, from: frame.x + 4, to: frame.maxX - 4, y: zone.bottom + 0.4)
-        for plate in [labels.title, labels.temperature, labels.value] { F.cartouche(&out, plate, fill: F.sootCharcoal) }
     }
 
     var parts: [HistoryPart] {
         [HistoryPart("cpu.drum", height: 3) { drawDrum(&$0) },
+         // The shaft is hot as far as the pinion.
+         HistoryPart("cpu.heat", height: 4, widen: max(0.001, level), about: Point2D(x: run.from, y: shaftY), glides: true) { out in
+             out.roundedRect(Rect2D(x: run.from, y: shaftY - 1.6, width: run.to - run.from, height: 3.2), fill: F.glow(level), cornerRadius: 0.4)
+         },
          HistoryPart("cpu.pinion", height: 6, shift: SIMD2(travel, 0), glides: true) { drawPinion(&$0) }]
     }
 
@@ -70,7 +76,7 @@ struct HistoryCalculator: HistoryWork {
         F.rod(&out, Point2D(x: frame.x + 8, y: y), Point2D(x: frame.maxX - 8, y: y), gauge: 2.6)
         F.cast(&out, Rect2D(x: left, y: y - r, width: right - left, height: 2 * r), cornerRadius: 1, height: 3)
         F.barrel(&out, Rect2D(x: left, y: y - r + 0.8, width: right - left, height: 2 * r - 1.6), F.castIron)
-        let bright = hot ? F.rustBright : F.brassBright, idle = F.mix(F.brassDark, F.brass, 0.35)
+        let bright = F.mix(F.glow(level), F.ivory, 0.35), idle = F.mix(F.brassDark, F.castIron, 0.45)
         for k in 1...Self.teeth {
             let from = start(ofTooth: k), color = k <= engaged ? bright : idle
             if blurred {

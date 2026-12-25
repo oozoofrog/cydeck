@@ -163,8 +163,8 @@ enum HistoryPhysicalLoad {
         guard fan.rpm > 0 else { return }
         let center = Point2D(x: Float(frame.midX), y: Float(frame.midY))
         let d = Float(min(frame.width, frame.height)) - 4
-        // The large RPM dial is at most 36 pt. Narrow banks print on rails above and below.
-        let radius = d >= 37 ? min(18, max(15, d * 0.31)) + 2 : max(2, d * 0.27)
+        // Narrow banks print on rails above and below.
+        let radius = d >= 37 ? HistoryTachometer.hubDiameter(d) / 2 + 2 : max(2, d * 0.27)
         guard d >= 10, d >= 37 || radius + 2 < Float(frame.height) / 2 - 20 else { return }
         let stress = Float(fan.fraction), alpha = alpha(options)
         ring(&out, center, radius, F.amberWarm.opacity((0.32 + stress * 0.6) * alpha), 0.85)

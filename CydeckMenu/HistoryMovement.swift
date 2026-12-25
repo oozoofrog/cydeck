@@ -163,7 +163,7 @@ struct HistoryMovement: Equatable, Sendable {
         out.circle(.disk(c, r - 2.7), fill: F.rivetShadow, gradient: F.hollow(F.rivetShadow, 0.6))
         let wall = r - 3.2, arbor: Float = 2.4, pack: Float = 2.5
         let inner = wall - pack - (wall - pack - arbor) * load
-        let color = isHot ? HistoryPhysicalLoad.temperColor(heat: 0.85) : Self.steel
+        let color = F.mix(Self.steel, F.glow(load), load)
         func draw(_ out: inout PrimitiveEmitter) {
             spiral(&out, c, from: inner, to: inner + pack, turns: 3, phase: 0, color: color, width: 0.8)
             if inner - arbor > 0.4 { spiral(&out, c, from: 1.6, to: inner, turns: 0.75, phase: 0.5 * .pi, color: color, width: 0.75) }
@@ -291,7 +291,7 @@ struct HistoryMovement: Equatable, Sendable {
 
     /// The tens ring lies over the edge of the units disc.
     func drawRing(_ out: inout PrimitiveEmitter) {
-        veil(&out) { $0.circle(.disk(unitsAxle, D.unitsRadius + D.glyph.x / 2 + 1), fill: Self.discVeil, ringWidth: D.unitsRadius + D.glyph.x / 2 + 1 - D.openWork) }
+        veil(&out) { $0.circle(.disk(unitsAxle, D.unitsRadius + D.glyph.x / 2 + 1), fill: tinted(Self.discVeil), ringWidth: D.unitsRadius + D.glyph.x / 2 + 1 - D.openWork) }
         out.circle(.disk(unitsAxle, D.openWork + 0.4), fill: F.brass, ringWidth: 0.7)
         out.circle(.disk(axle, D.rimRadius), fill: F.castIron, ringWidth: D.rimRadius - D.ringRadius + 0.3)
         // The tens ring stands above the units disc and shades its edge.
@@ -315,6 +315,12 @@ struct HistoryMovement: Equatable, Sendable {
     }
 
     private static let enamel = F.lit(F.ivory, 0, 0.3)
+    /// The rings glow with the load of their core.
+    private func tinted(_ rest: ColorRGBA) -> ColorRGBA {
+        let load = Float(min(1, max(0, percent / 100)))
+        return F.mix(rest, F.glow(load), 0.75 * load).opacity(0.8)
+    }
+
     private static let ringVeil = RGB(hex: 0xC5AD87).rgba.opacity(0.8), discVeil = RGB(hex: 0xAF966F).rgba.opacity(0.8)
 
     /// Draws `body` everywhere but in the bridge, whose window must stay clear.
@@ -334,7 +340,7 @@ struct HistoryMovement: Equatable, Sendable {
 
     /// Veil, cut bridge with its window, unit, collar and pawl.
     func drawFace(_ out: inout PrimitiveEmitter) {
-        veil(&out) { $0.circle(.disk(axle, D.ringRadius), fill: Self.ringVeil, ringWidth: D.ringRadius - D.holeRadius - 0.4) }
+        veil(&out) { $0.circle(.disk(axle, D.ringRadius), fill: tinted(Self.ringVeil), ringWidth: D.ringRadius - D.holeRadius - 0.4) }
         let c = axle, half = D.slitHeight / 2, bar = D.bridgeHalf - half, left = c.x - D.ringRadius - 0.3, right = c.x + 8.6
         let cells = D.cells.map { Rect2D(x: c.x + $0.x, y: c.y + $0.y, width: $0.width, height: $0.height) }
         let frame = Rect2D(x: left, y: c.y - D.bridgeHalf, width: right - left, height: 2 * D.bridgeHalf), collar = Point2D(x: right, y: c.y)

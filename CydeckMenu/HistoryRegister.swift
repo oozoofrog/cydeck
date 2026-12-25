@@ -14,10 +14,11 @@ struct HistoryFigures: Equatable, Sendable {
 
     struct Turn: Equatable, Sendable {
         fileprivate(set) var figure: Figure
-        /// `nil` until the figure changes, and when one of the two texts had no digit.
+        /// `nil` until the figure changes. Also `nil` when a text has no digit or the unit changes: the old digits never
+        /// stood beside the new unit.
         fileprivate(set) var previous: String?
         fileprivate(set) var forward = true
-        /// Counts the changes, so each one is a new pair of layers.
+        /// Counts the changes. Two pairs of layers take turns, so a change is always a pair that was not on the board.
         fileprivate(set) var serial = 0
     }
 
@@ -28,12 +29,16 @@ struct HistoryFigures: Equatable, Sendable {
             guard var turn = turns[key] else { turns[key] = Turn(figure: figure); continue }
             guard turn.figure.text != figure.text else { continue }
             let old = turn.figure
-            turn.previous = [old.text, figure.text].allSatisfy { $0.contains(where: \.isNumber) } ? old.text : nil
+            let rolls = [old.text, figure.text].allSatisfy { $0.contains(where: \.isNumber) } && Self.unit(old.text) == Self.unit(figure.text)
+            turn.previous = rolls ? old.text : nil
             (turn.forward, turn.serial, turn.figure) = (figure.value >= old.value, turn.serial + 1, figure)
             turns[key] = turn
         }
         turns = turns.filter { figures[$0.key] != nil }
     }
+
+    /// Everything that is engraved beside the wheels.
+    private static func unit(_ text: String) -> String { text.filter { !HistoryRegister.isWheel($0) } }
 
     /// Key of the register of a metric. The network has one for each direction.
     static func key(_ id: MetricID, _ row: Int = 0) -> String { id.rawValue + (row == 0 ? "" : ".\(row)") }
@@ -57,7 +62,7 @@ struct HistoryFigures: Equatable, Sendable {
                                       value: id == .disk ? 1 - fraction : fraction)
         }
         for (index, fan) in readings.fans.enumerated() {
-            figures[key(fan: index)] = Figure(text: String(fan.rpm), value: Double(fan.rpm))
+            figures[key(fan: index)] = Figure(text: fan.isKnown ? String(fan.rpm) : "—", value: Double(fan.rpm))
         }
         return figures
     }
@@ -85,14 +90,14 @@ struct HistoryRegister: Sendable {
         (self.key, self.text, self.box, self.color, self.alignment) = (key, text, box, color, alignment)
         self.turn = turn?.previous != nil && turn?.figure.text == text ? turn : nil
         var font = F.instrumentFont(size)
-        while font.size > 8, CoreTextMeasurer.shared.measure(text, font: font).width > box.width - 2 { font.size -= 0.5 }
+        while font.size > 5.5, CoreTextMeasurer.shared.measure(text, font: font).width > box.width - 2 { font.size -= 0.5 }
         let width = CoreTextMeasurer.shared.measure(text, font: font).width
         self.font = font
         step = width / Float(max(1, text.count))
         left = alignment == .trailing ? box.maxX - width : alignment == .leading ? box.x : box.midX - width / 2
     }
 
-    private static func isWheel(_ c: Character) -> Bool { c.isNumber || c == "." }
+    fileprivate static func isWheel(_ c: Character) -> Bool { c.isNumber || c == "." }
 
     /// Window over the wheels. `nil` for a text without digits.
     var window: Rect2D? {
@@ -141,7 +146,7 @@ struct HistoryRegister: Sendable {
         guard let turn, let previous = turn.previous, let window, !turning.isEmpty else { return [] }
         let turning = turning, old = Array(previous), sameLength = previous.count == text.count
         let oldLeft = left + (alignment == .leading ? 0 : alignment == .trailing ? 1 : 0.5) * step * Float(text.count - previous.count)
-        let name = "\(key).\(turn.serial)", axle = Point2D(x: window.midX, y: window.midY), quarter: Float = turn.forward ? .pi / 2 : -.pi / 2
+        let name = "\(key).\(turn.serial % 2)", axle = Point2D(x: window.midX, y: window.midY), quarter: Float = turn.forward ? .pi / 2 : -.pi / 2
         return [
             HistoryPart(name + HistoryGlideDrive.leaves, height: Self.height, tilt: quarter, about: axle, depth: window.height / 2, opacity: 0, rolls: true) {
                 print(&$0, previous, left: oldLeft) { i in

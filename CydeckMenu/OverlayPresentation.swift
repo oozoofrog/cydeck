@@ -7,6 +7,8 @@ import Swiftal
 struct CutawayReadings: Equatable {
     struct FanReading: Equatable, Sendable {
         let rpm: Int
+        /// `false` when the sensor gave no usable number. The rotor then stands and its figure is a dash.
+        var isKnown = true
         let fraction: Double
         /// RPM at a fraction of 1.
         let limit: Double
@@ -58,9 +60,9 @@ struct CutawayReadings: Equatable {
             fanFraction = nil
         }
         fans = fanList.map { entry in
-            let rpm = max(0, Int(entry.rpm.rounded()))
-            let limit = entry.maxRPM.flatMap { $0 > 0 ? $0 : nil } ?? 5000
-            return FanReading(rpm: rpm, fraction: rpm <= 0 ? 0 : min(1, max(0, entry.rpm / limit)), limit: limit)
+            let measured = Int(exactly: entry.rpm.rounded()), rpm = max(0, measured ?? 0)
+            let limit = entry.maxRPM.flatMap { $0 > 0 && $0.isFinite ? $0 : nil } ?? 5000
+            return FanReading(rpm: rpm, isKnown: measured != nil, fraction: rpm <= 0 ? 0 : min(1, max(0, entry.rpm / limit)), limit: limit)
         }
         bladeStep = options.reduceMotion || (fanRPM ?? 0) <= 0 ? 0 : -Int(screen.revision % 6)
         thermalState = sample?.thermalState

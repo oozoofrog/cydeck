@@ -180,7 +180,7 @@ struct HistoryBoardView: SwiftalView {
 
     /// `B1` is one spoken instrument. It holds no controls.
     var spokenReading: String {
-        let fans = board.rotors.indices.map { "\(readings.fans[$0].rpm) RPM" }
+        let fans = board.rotors.indices.map { readings.fans[$0].isKnown ? "\(readings.fans[$0].rpm) RPM" : L10n.text("metric.unavailable") }
         let cores = board.clusters.isEmpty ? [] : [("P", readings.pCorePercent), ("E", readings.eCorePercent)]
             .compactMap { name, value in value.map { name + " " + Format.percent($0) } }
         return (fans + cores).joined(separator: ", ")

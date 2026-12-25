@@ -26,6 +26,9 @@ struct HistoryLantern: HistoryWork {
         return Rect2D(x: x, y: frame.y + 3, width: frame.maxX - 4 - x, height: frame.height - 6)
     }
 
+    /// Where the light falls on the screen. The strip below it holds the name and the figure.
+    var picture: Rect2D { Rect2D(x: screen.x + 2, y: screen.y + 2, width: screen.width - 4, height: screen.height - 15.5) }
+
     /// Turn of each blade about its pin. `0` hides the blade behind the housing.
     static func turn(_ level: Float) -> Float { 2 * asin(opening * (1 - min(1, max(0, level))) / (2 * pinRadius)) }
 
@@ -51,10 +54,6 @@ struct HistoryLantern: HistoryWork {
         F.cast(&out, s, cornerRadius: 2, height: 2.4)
         out.roundedRect(s.expanded(0.9), fill: F.rivetShadow, cornerRadius: 2.8)
         out.roundedRect(s, fill: F.sootCharcoal, cornerRadius: 2, border: hot ? F.rustBright : F.brass, borderWidth: 0.9)
-        if !contrast {
-            let light = lamp.opacity(0.04 + 0.2 * level)
-            out.linearGradient(s.expanded(-1.2), startColor: light, endColor: lamp.opacity(0.02), cornerRadius: 1.4)
-        }
         // Housing and lamp.
         F.cast(&out, c, r, height: 4)
         out.circle(.disk(c, r), fill: F.rivetShadow)
@@ -67,11 +66,26 @@ struct HistoryLantern: HistoryWork {
             let pin = pin(k)
             return HistoryPart("gpu.blade.\(k)", height: 1 + Float(k) * 0.1, turn: Self.turn(level), about: pin, glides: true) { drawBlade(&$0, k) }
         } + [HistoryPart("gpu.housing", height: 3.5) { drawHousing(&$0) },
+             HistoryPart("gpu.light", height: 0.5, stretch: 0.6 + 0.4 * level, widen: max(0.001, level), about: picture.center, glides: true) { drawLight(&$0) },
              HistoryPart("gpu.pointer", height: 4.2, turn: Self.sweep(level), about: center, glides: true) { drawPointer(&$0) }]
+    }
+
+    /// The picture on the screen at full load. The layer narrows it with the iris.
+    private func drawLight(_ out: inout PrimitiveEmitter) {
+        let p = picture
+        for (inset, alpha) in [(Float(0), Float(0.35)), (1.2, 0.6), (2.6, 1)] {
+            out.roundedRect(p.expanded(-inset), fill: F.mix(lamp, F.glow(level), 0.45).opacity(alpha), cornerRadius: 3)
+        }
+        out.roundedRect(p.expanded(-3.6), fill: F.mix(lamp, F.ivory, 0.5 * level), cornerRadius: 2)
     }
 
     private func angle(_ k: Int) -> Float { Float(k) * 2 * .pi / Float(Self.blades) }
     private func pin(_ k: Int) -> Point2D { .polar(center, radius * Self.pinRadius, angle(k)) }
+
+    /// The round ends of the stroke add half a width.
+    private static let cap = bladeWidth / 2 / pinRadius
+    /// Angles of the corners of a drawn blade from its pin.
+    static let blade = (0...9).map { (bladeSpan - cap) * Float($0) / 9 }
 
     /// Open pose: the blade lies along the housing.
     private func drawBlade(_ out: inout PrimitiveEmitter, _ k: Int) {
@@ -80,8 +94,8 @@ struct HistoryLantern: HistoryWork {
             (0...9).map { .polar(c, radius, angle(k) + from + (to - from) * Float($0) / 9) }
         }
         // The caps of the stroke add half a width at each end.
-        let cap = Self.bladeWidth / 2 / Self.pinRadius, metal = F.mix(HistoryMovement.steel, F.castIron, k.isMultiple(of: 2) ? 0.35 : 0.5)
-        let blade = arc(r * Self.pinRadius, 0, Self.bladeSpan - cap)
+        let cap = Self.cap, metal = F.mix(HistoryMovement.steel, F.castIron, k.isMultiple(of: 2) ? 0.35 : 0.5)
+        let blade = Self.blade.map { Point2D.polar(c, r * Self.pinRadius, angle(k) + $0) }
         out.path(blade, color: F.rivetShadow, width: width)
         out.path(blade, color: hot ? F.mix(metal, F.rustRed, 0.35) : metal, width: width - 0.8)
         out.path(arc(r * (Self.opening + 0.05), 0.1, Self.bladeSpan - cap), color: F.mix(HistoryMovement.steel, F.ivory, 0.35), width: 0.5)

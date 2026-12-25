@@ -63,6 +63,25 @@ struct HistoryTachometerTests {
         #expect(!options.reduceMotion || !scene.spatialLayers.contains { $0.id.hasPrefix(HistoryGlideDrive.prefix) })
     }
 
+    @Test(arguments: [Double.nan, .infinity, 1e300, -1e300])
+    func aSensorWithoutANumberShowsADash(_ rpm: Double) throws {
+        let state = try state(rpm), fan = state.readings.fans[0]
+        #expect(!fan.isKnown && fan.rpm == 0 && fan.fraction == 0)
+        let scene = scene(state)
+        #expect(scene.textRuns.contains { $0.text == "—" } && !scene.textRuns.contains { $0.text == "0" })
+        #expect(try self.state(2000, limit: rpm).readings.fans[0].limit.isFinite)
+    }
+
+    @Test(arguments: [5, 6, 7])
+    func thePointerClearsTheFigureAboveANarrowRotor(fans: Int) throws {
+        let state = try state(2450, fans: fans), slot = try #require(HistoryBoard(state.data.screen.sample).rotors.first)
+        let dial = HistoryTachometer(index: 0, fan: state.readings.fans[0], slot: slot, turn: nil, contrast: false)
+        var out = PrimitiveEmitter(bounds: Rect2D(width: HistoryBoard.size.width, height: HistoryBoard.size.height))
+        try #require(dial.parts.first).draw(&out)
+        let tip = out.primitives.map(\.frame.y).min() ?? 0, window = try #require(dial.register.window)
+        #expect(dial.hub != nil || tip >= window.maxY, "\(fans) fans: \(tip) and \(window.maxY)")
+    }
+
     @Test(arguments: 1...4)
     func theScaleClearsTheBladesAndTheHub(fans: Int) throws {
         let state = try state(2275, fans: fans)

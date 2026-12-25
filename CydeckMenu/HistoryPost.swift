@@ -11,26 +11,31 @@ struct HistoryPost: HistoryWork {
     let inlet: Float?
     let outlet: Float?
     let still: Bool
+    /// Carries the capsules of each tube. It keeps their places when the rate changes.
+    let belts: [GPURotor]
 
-    static let width: Float = 38
-    static let bore: Float = 6
+    /// Room for the name beside the tubes.
+    static let width: Float = 21
+    static let bore: Float = 7
     /// Center line of a tube: `0` receives, `1` sends.
-    func axis(_ tube: Int) -> Float { frame.midY + (tube == 0 ? -11.4 : 11.4) }
+    func axis(_ tube: Int) -> Float { frame.midY + (tube == 0 ? -12.4 : 4.8) }
     /// Run of a capsule between the mouth at the edge of the tile and the flange.
-    var run: (from: Float, to: Float) { (frame.x + 4, frame.x + Self.width - 5) }
+    var run: (from: Float, to: Float) { (frame.x + Self.width + 3, frame.maxX - 7.5) }
 
     /// Place of a rate on the ruler.
     static func level(_ bytesPerSecond: Double) -> Float {
         Float(min(1, log1p(max(0, bytesPerSecond) / 1024) / log1p(SystemStrain.saturatedNetworkBytesPerSecond / 1024)))
     }
 
-    static func capsules(_ rate: Float) -> Int { rate <= 0 ? 0 : 1 + Int(min(1, rate) * 2.99) }
-    static func pace(_ rate: Float) -> Float { 0.25 + 0.95 * min(1, max(0, rate)) }
+    static func capsules(_ rate: Float) -> Int { rate <= 0 ? 0 : 1 + Int(min(1, rate) * 5.99) }
+    /// Places on the belt in the order in which they fill, so one more capsule never moves the others.
+    static let places: [Float] = [0, 3, 1.5, 4.5, 0.75, 3.75].map { $0 / 6 }
+    static func pace(_ rate: Float) -> Float { 0.12 + 0.75 * min(1, max(0, rate)) }
 
     /// Row of a rate: its register, and the ruler below it.
     func row(_ tube: Int) -> (register: Rect2D, ruler: Rect2D) {
-        let x = frame.x + Self.width + 2, w = frame.maxX - x - 4, y = frame.midY + (tube == 0 ? -16.4 : 0.6)
-        return (Rect2D(x: x, y: y, width: w, height: 10.2), Rect2D(x: x + 1, y: y + 11.6, width: w - 2, height: 4.2))
+        let x = run.from - 1, w = frame.maxX - 4 - x, y = axis(tube) + 8.4, figure: Float = 34
+        return (Rect2D(x: x + w - figure, y: y - 3.8, width: figure, height: 7.6), Rect2D(x: x, y: y - 1.9, width: w - figure - 1, height: 3.8))
     }
 
     var parts: [HistoryPart] {
@@ -75,9 +80,9 @@ struct HistoryPost: HistoryWork {
             let rate = rate ?? 0, count = Self.capsules(rate), way: Float = tube == 0 ? 1 : -1
             for i in 0..<(still ? min(1, count) : count) {
                 // A capsule is a leather roll with a lit felt ring.
-                for (diameter, trail, tint) in [(Float(4.6), Float(0.13), F.walnut), (3.2, 0.13, F.mix(color, F.walnut, 0.25)), (1.2, 0.1, F.mix(color, F.ivory, 0.6))] {
-                    out.flowPoint(at: Point2D(x: (a + b) / 2, y: y), travel: SIMD2(way * (b - a), 0), rate: still ? 0 : Self.pace(rate),
-                                  phase: Float(i) / Float(max(1, count)), color: tint, diameter: diameter, trail: trail)
+                for (diameter, trail, tint) in [(Float(5.8), Float(0.08), F.walnut), (4.4, 0.08, color), (1.7, 0.06, F.mix(color, F.ivory, 0.6))] {
+                    out.flowPoint(at: Point2D(x: (a + b) / 2, y: y), travel: SIMD2(way * (b - a), 0), rate: still ? 0 : belts[tube].rate,
+                                  phase: belts[tube].phase + Self.places[i], color: tint, diameter: diameter, trail: trail)
                 }
             }
             // Light on the glass, brass bands, the flared mouth and the flange.

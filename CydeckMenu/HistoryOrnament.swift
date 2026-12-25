@@ -20,7 +20,7 @@ struct HistoryPart: Sendable {
     let transform: Transform3D
     let draw: @Sendable (inout PrimitiveEmitter) -> Void
 
-    init(_ id: String, height: Float, shift: SIMD2<Float> = .zero, tilt: Float = 0, turn: Float = 0, stretch: Float = 1,
+    init(_ id: String, height: Float, shift: SIMD2<Float> = .zero, tilt: Float = 0, turn: Float = 0, stretch: Float = 1, widen: Float = 1,
          about pivot: Point2D = Point2D(x: 0, y: 0), depth: Float = 0, opacity: Float = 1,
          glides: Bool = false, rolls: Bool = false, draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) {
         let size = HistoryBoard.size
@@ -29,7 +29,7 @@ struct HistoryPart: Sendable {
         self.rolls = rolls
         self.draw = draw
         transform = Transform3D(translation: SIMD3(shift.x, shift.y, height), rotationEuler: SIMD3(tilt, 0, turn),
-                                scale: SIMD3(1, stretch, 1), anchor: SIMD3(pivot.x / size.width, pivot.y / size.height, -depth), opacity: opacity)
+                                scale: SIMD3(widen, stretch, 1), anchor: SIMD3(pivot.x / size.width, pivot.y / size.height, -depth), opacity: opacity)
     }
 }
 
@@ -142,6 +142,14 @@ extension HistoryFoundry {
             }
         }
     }
+
+    // MARK: - Load
+
+    /// The one color of load on the board: patina at rest, brass at half load, cherry red near the limit, amber at the limit.
+    static func glow(_ level: Float) -> ColorRGBA { HistoryPhysicalLoad.temperColor(heat: Double(level)) }
+
+    /// Metal that takes the color of its load.
+    static func heated(_ metal: ColorRGBA, _ level: Float) -> ColorRGBA { mix(metal, glow(level), 0.35 + 0.5 * min(1, max(0, level))) }
 
     // MARK: - Instruments for numbers
 

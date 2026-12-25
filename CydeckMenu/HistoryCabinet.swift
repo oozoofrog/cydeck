@@ -17,9 +17,9 @@ struct HistoryCabinet: HistoryWork {
     let active: Bool
     let still: Bool
 
-    static let textHeight: Float = 38
+    static let textHeight: Float = 19
     var body: Rect2D {
-        let top = frame.y + 11, bottom = frame.maxY - Self.textHeight - 2, height = min(bottom - top, 62)
+        let top = frame.y + 11, bottom = frame.maxY - Self.textHeight - 2, height = min(bottom - top, 72)
         return Rect2D(x: frame.x + 5, y: top + (bottom - top - height) / 2, width: frame.width - 10, height: height)
     }
 
@@ -65,6 +65,7 @@ struct HistoryCabinet: HistoryWork {
         out.circle(.disk(Point2D(x: r.midX, y: r.midY), 0.9), fill: F.brassDark)
     }
 
+    /// A drawer with room.
     private func front(_ out: inout PrimitiveEmitter, _ r: Rect2D, bright: Bool = false) {
         let metal = hot ? F.rustRed : F.brass
         out.roundedRect(r, fill: metal, cornerRadius: 0.6, gradient: F.lit(metal, bright ? 0.6 : 0.3, bright ? 0.3 : 0.5))
@@ -91,6 +92,8 @@ struct HistoryCabinet: HistoryWork {
             if !still { out.flowPoint(at: Point2D(x: r.midX, y: r.y - 2.2), travel: SIMD2(0, 3.6), rate: 0.9, phase: 0, color: F.ivory, diameter: 1.8, trail: 0.1) }
         }
         out.roundedRect(r.expanded(0.5), fill: F.rivetShadow, cornerRadius: 0.8)
+        // The last drawer of a full disk has no room either.
+        guard part < 1 else { return shut(&out, r) }
         front(&out, r, bright: true)
         // The bar under the knob is the room left in this drawer.
         out.line(from: Point2D(x: r.x + 1, y: r.maxY - 0.6), to: Point2D(x: r.x + 1 + (r.width - 2) * (1 - part), y: r.maxY - 0.6),

@@ -99,6 +99,7 @@
 "disk.free" = "可用 %@";
 "disk.read" = "读取 ";
 "disk.write" = "写入 ";
+"disk.used" = "已用 %@";
 "fault.critical" = "严重";
 "fault.culprit" = "元凶";
 "fault.normal" = "正常";

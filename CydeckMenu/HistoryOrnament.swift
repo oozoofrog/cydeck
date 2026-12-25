@@ -31,6 +31,12 @@ struct HistoryPart: Sendable {
         transform = Transform3D(translation: SIMD3(shift.x, shift.y, height), rotationEuler: SIMD3(tilt, 0, turn),
                                 scale: SIMD3(widen, stretch, 1), anchor: SIMD3(pivot.x / size.width, pivot.y / size.height, -depth), opacity: opacity)
     }
+
+    private init(id: String, glides: Bool, rolls: Bool, transform: Transform3D, draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) {
+        (self.id, self.glides, self.rolls, self.transform, self.draw) = (id, glides, rolls, transform, draw)
+    }
+
+    func renamed(_ id: String) -> Self { Self(id: id, glides: glides, rolls: rolls, transform: transform, draw: draw) }
 }
 
 /// One layer for each part, from low to high. A still board has no gliding layer.

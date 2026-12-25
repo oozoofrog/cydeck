@@ -47,15 +47,16 @@ struct HistoryDieTiles {
         outlet = lift(network?.sentBytesPerSecond)
     }
 
+    /// Speaks every measurement that the tile shows. One missing sensor hides no other reading.
     func spokenReading(_ id: MetricID, _ data: PanelData) -> String {
-        let label = data.label(id)
-        guard let metric = readings.components[id], metric.available else {
-            return [label.tag, label.name, L10n.text("metric.unavailable")].joined(separator: ", ")
-        }
-        let status = [data.slotFault(id).label] + data.strain.causes(for: id).map(\.text)
-        // The tile shows the temperature only as mercury.
-        let heat = temperature(id).map { [String(format: "%.0f°C", $0)] } ?? []
-        return ([label.tag, label.name, metric.reading] + heat + status).filter { !$0.isEmpty }.joined(separator: ", ")
+        let label = data.label(id), metric = readings.components[id].flatMap { $0.available ? $0 : nil }
+        var parts = [label.tag, label.name, metric?.reading ?? L10n.text("metric.unavailable")]
+        // The latches show the used part, and the number the free one.
+        if id == .disk, let used = metric?.fraction { parts.append(L10n.text("disk.used", Format.percent(used * 100))) }
+        if let celsius = temperature(id) { parts.append(String(format: L10n.text("metric.temp"), celsius)) }
+        let causes = data.strain.causes(for: id).map(\.text)
+        if metric != nil || !causes.isEmpty { parts.append(data.slotFault(id).label) }
+        return (parts + causes).filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     // MARK: - Solids
@@ -135,9 +136,17 @@ struct HistoryDieTiles {
         }
     }
 
+    /// Marks gliding layers of a tile whose reading is missing, so coming or going snaps the gauge at once.
+    private func tileParts(_ id: MetricID) -> [HistoryPart] {
+        guard let parts = work(id)?.parts else { return [] }
+        let known = readings.components[id].map { $0.available && $0.fraction != nil } ?? false
+        guard !known else { return parts }
+        return parts.map { $0.glides ? $0.renamed("-." + $0.id) : $0 }
+    }
+
     /// The parts of the mechanisms that stand above the faces.
     var works: some SwiftalView {
-        HistoryPartLayers(parts: MetricID.allCases.compactMap(work).flatMap(\.parts) + MetricID.allCases.flatMap(registers).flatMap(\.parts), still: options.still)
+        HistoryPartLayers(parts: MetricID.allCases.flatMap(tileParts) + MetricID.allCases.flatMap(registers).flatMap(\.parts), still: options.still)
     }
 
     // MARK: - Faces

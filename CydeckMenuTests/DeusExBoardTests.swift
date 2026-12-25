@@ -333,7 +333,161 @@ struct DeusExBoardTests {
         }
     }
 
+    /// A full core keeps the frames running in Low Power Mode, so the pointer needs its own stop.
+    @Test func aRunawayInLowPowerModeDoesNotLetThePointerTiltTheBoard() async throws {
+        let fixture = try ThemeHostFixture(.dem)
+        defer { fixture.tearDown() }
+        var screen = try PanelFixtures.screen(formFactor: .macBookPro)
+        screen.panelAppearance = .dem
+        screen.sample?.cpu.pCorePercent = 100
+        let panel = PanelHost(id: "dem-low-tilt", model: fixture.model, theme: Theme(), confirm: { _, _ in })
+        panel.open(on: nil)
+        defer { panel.close() }
+        panel.attachExposedContent(from: Just(screen).eraseToAnyPublisher())
+        let host = try #require(panel.swiftalHostView), id = PanelSpatial.coreLayer
+        await host.engine.waitUntilIdle()
+        let rest = try #require(host.engine.buildSceneSync().spatialLayers.first { $0.id == id }).declared
+        let edge = CGPoint(x: 330, y: 40)
+        panel.pointerMoved(edge)
+        try await waitUntil { host.spatialTransform(forLayer: id).map { $0 != rest } == true }
+        // The mode takes the tilt back, and the pointer cannot bring it again.
+        panel.lowPower = true
+        #expect(host.frameRatePolicy == .capped(Int(Motion.loopFPS)))
+        #expect(host.spatialTransform(forLayer: id) == rest)
+        panel.pointerMoved(edge)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(host.spatialTransform(forLayer: id) == rest)
+        panel.pointerMoved(nil)
+        #expect(host.spatialTransform(forLayer: id) == rest)
+    }
+
+    /// ANI-005, ANI-008. Pneumatic capsules and crossbar signals go on from the place on the screen.
+    @Test func capsulesAndSignalsNeverJump() async throws {
+        let fixture = try ThemeHostFixture(.dem)
+        defer { fixture.tearDown() }
+        var screen = try PanelFixtures.screen(formFactor: .macBookPro)
+        screen.panelAppearance = .dem
+        screen.sample?.disk?.readBytesPerSecond = 9_000_000
+        func traffic(_ received: Double, _ sent: Double) {
+            screen.sample?.network.receivedBytesPerSecond = received
+            screen.sample?.network.sentBytesPerSecond = sent
+        }
+        traffic(2_000, 90_000)
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(screen)
+        let panel = PanelHost(id: "dem-post", model: fixture.model, theme: Theme(), confirm: { _, _ in })
+        panel.open(on: nil)
+        defer { panel.close() }
+        let board = HistoryBoard(screen.sample)
+        let post = HistoryPost(frame: Rect2D(try #require(board.packages[.network])), inlet: nil, outlet: nil, still: false, belts: [.init(), .init()])
+        let tubeSpan = post.run.to - post.run.from
+        let crossbar = HistoryCrossbar(frame: Rect2D(try #require(board.packages[.disk])), level: 0.5, hot: false)
+        let barSpan = crossbar.well.width - 2
+        /// The flowing points of the tubes and of the crossbar read signals, by the direction of their way.
+        func flows() async throws -> [[GPURotor]] {
+            let host = try #require(panel.swiftalHostView)
+            await host.engine.waitUntilIdle()
+            let points = try #require(host.engine.latestScene).primitives.filter(\.isFlowPoint)
+            func loops(_ x: Float, _ y: Float) -> [GPURotor] {
+                points.filter { abs($0.borderColor.r - x) < 0.05 && abs($0.borderColor.g - y) < 0.05 }.map { GPURotor(rate: $0.motion.rate, phase: $0.motion.phase) }
+            }
+            return [loops(tubeSpan, 0), loops(-tubeSpan, 0), loops(barSpan, 0)]
+        }
+        func expectSamePlaces(_ old: [[GPURotor]], _ before: Double, _ new: [[GPURotor]], _ after: Double, _ step: String) {
+            for (old, new) in zip(old, new) {
+                #expect(!old.isEmpty && new.count >= old.count, "\(step)")
+                for point in old {
+                    let gap = new.map { abs(($0.cycles(at: after) - point.cycles(at: before)).remainder(dividingBy: 1)) }.min() ?? 1
+                    // The clock is read just outside the panel, which may cost up to 60 ms.
+                    #expect(gap < 0.06 * 1.2, "\(step): \(gap)")
+                }
+            }
+        }
+
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        var shown = try await flows()
+        // Uneven waits, so that a loop without memory cannot meet its old phase by chance at each step.
+        for (received, sent, wait) in [(20_000.0, 900_000.0, 310), (400_000, 9_000_000, 470), (40_000_000, 60_000_000, 230)] {
+            try await Task.sleep(for: .milliseconds(wait))
+            traffic(received, sent)
+            let now = GPUMotionClock.now()
+            source.send(screen)
+            let next = try await flows()
+            #expect(next[0][0].rate > shown[0][0].rate)
+            expectSamePlaces(shown, now, next, now, "\(received) B/s")
+            shown = next
+        }
+        #expect(shown[0].count >= 15 && shown[1].count >= 15, "five or six capsules of three points in each tube")
+        let covered = GPUMotionClock.now()
+        panel.setApplicationHidden(true)
+        try await Task.sleep(for: .milliseconds(430))
+        let resumed = GPUMotionClock.now()
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        expectSamePlaces(shown, covered, try await flows(), resumed, "resume")
+    }
+
     // MARK: - The window
+
+    /// AppKit can call the window visible while the display sleeps or another session is in front.
+    @Test(arguments: [false, true])
+    func theOpenBoardRestsWhileTheDisplaySleepsOrTheSessionIsAway(session: Bool) async throws {
+        let fixture = try ThemeHostFixture(.dem)
+        defer { fixture.tearDown() }
+        try await waitUntil { fixture.model.screen.sample != nil }
+        let workspace = NotificationCenter(), window = ExposedDeckPanel()
+        // The session is still away when the display wakes.
+        let deck = DeckHost(model: fixture.model, theme: Theme(), window: window, workspace: workspace, sessionActive: { !session })
+        defer { deck.hide(); window.orderOut(nil) }
+        deck.open(statusItemFrame: nil, screen: NSScreen.main)
+        try #require(deck.mode == .expanded && deck.panel.isExposed && deck.hostingView != nil)
+        let frame = window.frame
+
+        if session { workspace.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil) }
+        workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        try await waitUntil { !deck.panel.isExposed }
+        #expect(deck.hostingView == nil && window.occlusionState.contains(.visible))
+        // An occlusion event does not wake it.
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        #expect(!deck.panel.isExposed)
+
+        workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        if session {
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(!deck.panel.isExposed && deck.hostingView == nil)
+            workspace.post(name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
+        }
+        try await waitUntil { deck.panel.isExposed }
+        let host = try #require(deck.hostingView)
+        #expect(deck.mode == .expanded && window.frame == frame)
+        #expect([FrameRatePolicy.capped(Int(HistoryCadence.calmFPS)), .capped(Int(Motion.loopFPS))].contains(host.frameRatePolicy) && !host.animationSuspended)
+        #expect(identifiers(host.engine.buildSceneSync()) == Self.identifiers)
+    }
+
+    @Test(arguments: [NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification])
+    func aFlightLandsWhenTheDisplaySleepsOrTheSessionLeaves(_ away: Notification.Name) async throws {
+        let fixture = try ThemeHostFixture(.cydeck, hud: true)
+        defer { fixture.tearDown() }
+        try await waitUntil { fixture.model.screen.sample != nil }
+        let workspace = NotificationCenter(), window = ExposedDeckPanel()
+        let deck = DeckHost(model: fixture.model, theme: Theme(), window: window, workspace: workspace, sessionActive: { true })
+        defer { deck.hide(); window.orderOut(nil) }
+        deck.restore()
+        try #require(deck.mode == .compact)
+        deck.expand()
+        try #require(deck.mode == .expanding && deck.isFlightRunning)
+        workspace.post(name: away, object: nil)
+        try await waitUntil { !deck.isFlightRunning && !deck.panel.isExposed }
+        #expect(deck.mode == .expanded && deck.hostingView == nil)
+        workspace.post(name: away == NSWorkspace.screensDidSleepNotification ? NSWorkspace.screensDidWakeNotification
+            : NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
+        try await waitUntil { deck.panel.isExposed }
+
+        // The way back lands on the HUD, which keeps still until the display wakes.
+        deck.collapse()
+        try await waitUntil { deck.isFlightRunning }
+        workspace.post(name: away, object: nil)
+        try await waitUntil { deck.mode == .compact && !deck.isFlightRunning }
+        #expect(!deck.panel.isExposed && !deck.isMotionRunning)
+    }
 
     @Test func demNeverShowsTheHUDAndKeepsItsSavedOptions() async throws {
         let fixture = try ThemeHostFixture(.dem, hud: true)

@@ -99,6 +99,7 @@
 "disk.free" = "Wolne: %@";
 "disk.read" = "Odczyt ";
 "disk.write" = "Zapis ";
+"disk.used" = "Zajęte: %@";
 "fault.critical" = "Krytyczny";
 "fault.culprit" = "Sprawca";
 "fault.normal" = "Normalny";

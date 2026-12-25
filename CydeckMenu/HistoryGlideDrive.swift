@@ -42,7 +42,10 @@ final class HistoryGlideDrive: @unchecked Sendable {
         return changes
     }
 
-    private static func tile(_ id: String) -> Substring { id.dropFirst(prefix.count).prefix { $0 != "." } }
+    private static func tile(_ id: String) -> Substring {
+        let tail = id.dropFirst(prefix.count)
+        return (tail.hasPrefix("-.") ? tail.dropFirst(2) : tail).prefix { $0 != "." }
+    }
 
     /// Each change of a figure uses the other pair of layers, so a layer turns when it appears.
     private func wheels(_ scene: RenderScene, at now: Double, plays: Bool) -> [SpatialTransition] {

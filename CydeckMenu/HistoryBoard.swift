@@ -318,7 +318,8 @@ struct HistoryBoardView: SwiftalView {
             part(.units, core)
             raised(core.name + ".ring", 7.5) { core.drawRing(&$0) }
             part(.tens, core)
-            raised(core.name + ".face", 11) { core.drawFace(&$0) }
+            // Close above the units disc: at `maxTilt` a higher window would show the edge of the next numeral.
+            raised(core.name + ".face", 9.5) { core.drawFace(&$0) }
         }.frame(width: size.width, height: size.height)
     }
 

@@ -374,7 +374,11 @@ struct DeusExBoardTests {
         let before = try await angles()
         #expect(abs(before[0].remainder(dividingBy: 2 * .pi)) > 0.3, "tens ring moved away from 00")
         panel.setApplicationHidden(true)
-        try await Task.sleep(for: .milliseconds(370))
+        try await Task.sleep(for: .milliseconds(200))
+        // Covering again before the fresh surface publishes a real board must keep the saved angles intact.
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        panel.setApplicationHidden(true)
+        try await Task.sleep(for: .milliseconds(170))
         panel.attachExposedContent(from: source.eraseToAnyPublisher())
         let after = try await angles()
         for (rate, (old, new)) in zip([HistoryCoreDial.freeRunTens, HistoryCoreDial.freeRunUnits], zip(before, after)) {

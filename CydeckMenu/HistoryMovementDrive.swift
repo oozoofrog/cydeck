@@ -36,9 +36,14 @@ final class HistoryMovementDrive: @unchecked Sendable {
         self.heldRunaways = runaways
     }
 
+    /// Empty pre-panel scenes emit no layers, primitives or text. Keep saved runaway angles until real content arrives.
+    static func hasContent(_ scene: RenderScene) -> Bool {
+        !scene.spatialLayers.isEmpty || !scene.primitives.isEmpty || !scene.textRuns.isEmpty
+    }
+
     func advance(_ scene: RenderScene, at now: Double) -> [SpatialTransition] {
         var changes: [SpatialTransition] = []
-        let hasContent = !scene.spatialLayers.isEmpty || !scene.primitives.isEmpty || !scene.textRuns.isEmpty
+        let hasContent = Self.hasContent(scene)
         for name in ["P", "E"] {
             var layers: [HistoryMovement.Part: (id: String, rest: Transform3D)] = [:]
             var runs = false

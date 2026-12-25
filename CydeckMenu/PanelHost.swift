@@ -1928,7 +1928,7 @@ final class PanelHost {
             trains.freeze(at: now)
             if let host = swiftalHostView {
                 heldBeat = (now - beatEpoch).truncatingRemainder(dividingBy: Double(HistoryMovementDrive.beat))
-                if let scene = host.engine.latestScene {
+                if let scene = host.engine.latestScene, HistoryMovementDrive.hasContent(scene) {
                     var captured: [String: [HistoryMovement.Part: Float]] = [:]
                     for name in ["P", "E"] {
                         let prefix = HistoryMovementDrive.prefix + name + "."

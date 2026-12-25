@@ -367,6 +367,8 @@ struct HistoryMovementTests {
             #expect(flight.timeline.repeats && abs((flight.from.rotationEuler.z - expected).remainder(dividingBy: 2 * .pi)) < 1e-4, "\(part)")
         }
         // A blank pre-panel scene published before the board mounts must not discard the saved angles.
+        #expect(!HistoryMovementDrive.hasContent(RenderScene()))
+        #expect(HistoryMovementDrive.hasContent(scene(try state(p: 100))))
         let blankFirst = HistoryMovementDrive(epoch: 10, runaways: ["P": saved])
         #expect(blankFirst.advance(RenderScene(), at: 49).isEmpty)
         let afterBlank = try flights(blankFirst, 100, at: 50)

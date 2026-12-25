@@ -38,6 +38,7 @@ final class HistoryMovementDrive: @unchecked Sendable {
 
     func advance(_ scene: RenderScene, at now: Double) -> [SpatialTransition] {
         var changes: [SpatialTransition] = []
+        let hasContent = !scene.spatialLayers.isEmpty || !scene.primitives.isEmpty || !scene.textRuns.isEmpty
         for name in ["P", "E"] {
             var layers: [HistoryMovement.Part: (id: String, rest: Transform3D)] = [:]
             var runs = false
@@ -49,7 +50,8 @@ final class HistoryMovementDrive: @unchecked Sendable {
             }
             guard layers.count == HistoryMovement.Part.allCases.count, let units = layers[.units], let tens = layers[.tens] else {
                 // CFG, CYDECK or a locked movement: the next one starts from its own reading.
-                heldRunaways.removeValue(forKey: name)
+                // A blank pre-panel scene on a fresh surface keeps saved runaway angles until real content arrives.
+                if hasContent { heldRunaways.removeValue(forKey: name) }
                 if let gone = cores.removeValue(forKey: name) { changes += Self.ends(gone, but: [], at: now) }
                 continue
             }

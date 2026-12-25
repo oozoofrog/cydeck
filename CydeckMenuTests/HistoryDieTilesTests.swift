@@ -305,7 +305,7 @@ struct HistoryDieTilesTests {
         let widenedOut = try #require(widenedTurn.first { $0.id == "history.roll.cpu.0.out" })
         #expect(widenedOut.from.rotationEuler.x == 0 && widenedOut.from.opacity == 1)
 
-        // Clearing a roll across an unavailable reading drops stale arrival state before the next change.
+        // Clearing a roll across an unavailable reading drops stale arrival state even when the same digit slot turns next.
         var figures = HistoryFigures()
         func cpuBoard(_ percent: Double?) throws -> RenderScene {
             let s = try screen {
@@ -323,7 +323,7 @@ struct HistoryDieTilesTests {
         _ = resetDrive.advance(try cpuBoard(28), at: 1.0)
         _ = resetDrive.advance(try cpuBoard(nil), at: 1.05)
         _ = resetDrive.advance(try cpuBoard(29), at: 1.10)
-        let afterGap = resetDrive.advance(try cpuBoard(30), at: 1.15)
+        let afterGap = resetDrive.advance(try cpuBoard(28), at: 1.15)
         let afterOut = try #require(afterGap.first { $0.id.hasPrefix(HistoryGlideDrive.roll + "cpu.") && $0.id.hasSuffix(HistoryGlideDrive.leaves) })
         #expect(afterOut.from.rotationEuler.x == 0 && afterOut.from.opacity == 1)
     }

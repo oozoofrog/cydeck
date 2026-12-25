@@ -924,13 +924,18 @@ final class PanelHost {
         host.frame = controller.view.bounds
         host.autoresizingMask = [.width, .height]
         let glides = HistoryGlideDrive(), movements = HistoryMovementDrive(epoch: beatEpoch, runaways: heldRunaways), clock = HistoryClockDrive()
-        host.engine.onScenePublished = { [weak self, weak engine = host.engine] scene in
+        host.engine.onScenePublished = { [weak self, weak host, weak engine = host.engine] scene in
             guard let engine else { return }
             let now = GPUMotionClock.now(), changes = glides.advance(scene, at: now) + movements.advance(scene, at: now)
                 + clock.advance(scene, at: now, seconds: HistoryClock.seconds(at: Date()))
             for change in changes { engine.playSpatialTransition(change) }
             let end = changes.lazy.filter { !$0.timeline.repeats }.map { $0.timeline.startTime + Double($0.timeline.duration) }.max() ?? now
-            if end > now { Task { @MainActor [weak self] in self?.quicken(until: end) } }
+            if end > now {
+                Task { @MainActor [weak self, weak host] in
+                    guard let self, let host, self.swiftalHostView === host else { return }
+                    self.quicken(until: end)
+                }
+            }
         }
         host.allowsKeyboardFocus = true
         if bezelless {

@@ -366,6 +366,14 @@ struct HistoryMovementTests {
             let flight = try #require(resumed[part])
             #expect(flight.timeline.repeats && abs((flight.from.rotationEuler.z - expected).remainder(dividingBy: 2 * .pi)) < 1e-4, "\(part)")
         }
+        // A blank pre-panel scene published before the board mounts must not discard the saved angles.
+        let blankFirst = HistoryMovementDrive(epoch: 10, runaways: ["P": saved])
+        #expect(blankFirst.advance(RenderScene(), at: 49).isEmpty)
+        let afterBlank = try flights(blankFirst, 100, at: 50)
+        for (part, expected) in saved {
+            let flight = try #require(afterBlank[part])
+            #expect(flight.timeline.repeats && abs((flight.from.rotationEuler.z - expected).remainder(dividingBy: 2 * .pi)) < 1e-4, "\(part)")
+        }
         // If the load fell while covered, the saved runaway angles are dropped and the dial snaps to its new reading.
         let cooled = try flights(HistoryMovementDrive(epoch: 10, runaways: ["P": saved]), 64, at: 50)
         for part in [Part.tens, .units] {

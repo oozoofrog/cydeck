@@ -289,13 +289,15 @@ struct DeusExBoardTests {
         screen.sample?.cpu.eCorePercent = 12
         source.send(screen)
         try await waitUntil { host.frameRatePolicy == full }
+        await host.engine.waitUntilIdle()
         screen.sample?.cpu.pCorePercent = 82
         source.send(screen)
-        try await Task.sleep(for: .milliseconds(80))
+        await host.engine.waitUntilIdle()
+        try await Task.sleep(for: .milliseconds(50))
         load(12)
         source.send(screen)
-        try await Task.sleep(for: .milliseconds(120))
-        #expect(host.frameRatePolicy == full, "carry flight still running after busy -> calm")
+        // Checked synchronously before the new calm scene publishes, so only the busy-board carry deadline holds 60 fps.
+        #expect(host.frameRatePolicy == full, "carry flight still running right after busy -> calm")
         try await waitUntil { host.frameRatePolicy == calm }
     }
 

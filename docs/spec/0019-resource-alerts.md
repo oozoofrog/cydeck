@@ -80,21 +80,33 @@ A device in use was not measured. A use below 20% of one core for two hours look
 
 `defaults write com.oozoofrog.cydeck resourceAlertsLog -bool YES` before the start of the app writes the same `alerts-trial.jsonl` while notifications go out. It is off by default. The trial setting keeps its meaning: when it is on, no notification goes out, with or without this setting.
 
-A `notified` line says that the app gave the notification to macOS. These lines follow it:
+These lines follow an `opened` line:
 
 | Line | Meaning |
 | --- | --- |
-| `shown`, `muted` | The person used this action in the notification or in the status menu. A press on the notification itself is `shown`. |
+| `notified`, `refused` | macOS accepted the notification, or refused it. After `refused` no hour starts and no answer counts. |
+| `shown`, `muted` | The person used this action, in the notification or in the status menu, while the item was still there. A press on the notification itself is `shown`. |
+| `too_late` | The person used one of these actions after the last process or the device was gone. |
 | `dismissed` | The person closed the notification. The app only asks macOS for this with this setting. |
-| `hour_after` | The item is still in the list after 60 checks. `reasons` counts only the checks since the notification, so it shows a short use of a device. |
+| `used_again` | Left processes work again after the notification. Later lines of the item hold `usedAgain`, so `gone` after new work does not look like a right alert. |
+| `hour_after` | The item is still in the list after 60 checks. |
 | `closed` | The item left the list. `end` is `gone`, `used`, `held`, `pressure_low`, `readings_lost` or `off`. |
 
-`answers` in these lines holds everything that the person did since the notification. An empty list means nothing. It is missing when the app started again after the notification.
+After a notification, `reasons` counts only the checks since then, with the check that closed the item. `openMinutes` does not count sleep. `notified` is false in the lines of an item that never had a notification, for example when the person uses the menu for an item that is only listed. `answers` holds everything that the person did since the notification, each answer once. An empty list means nothing.
+
+When the switch goes off, the app removes the actions and all notifications of the alerts.
 
 The app cannot see these things:
 
 - Whether macOS showed the banner, for example during a Focus, and whether the person read it.
 - A banner that went away by itself or that the person pushed away. macOS reports only an explicit dismissal.
 - Who ended a process or shut a device down. `gone` covers the person, an agent and a normal end.
+- Work of a left process between its last check and its end.
 - A GestureHub session that starts and ends between two questions, which are five minutes apart, and a use below 20% of one core.
 - A new boot of the same device. It is a new item.
+
+The log has these limits:
+
+- The answers and the hour live in memory. After a new start of the app the item has no `hour_after` and no `used_again` line, and its later lines have no `answers`.
+- With two open copies of the app, only the copy that checks writes the log. An action that macOS gives to the other copy is not in it. The switch of one copy also removes the actions and notifications of the other.
+- The log opens its file by path and follows a symbolic link. The data directory is readable and writable only for the user.

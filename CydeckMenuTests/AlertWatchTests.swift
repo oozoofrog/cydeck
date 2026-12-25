@@ -8,6 +8,14 @@ import Testing
 private final class Seen: @unchecked Sendable {
     var list = AlertList()
     var withdrawn: [String] = []
+    var sent: [String] = []
+    /// What macOS says to a notification. Nil keeps the answer in `answers`.
+    var accepts: Bool? = true
+    var answers: [@Sendable (Bool) -> Void] = []
+    /// The actions are registered.
+    var registered = false
+    /// Sleep: the wall clock goes on, the awake clock does not.
+    var slept: TimeInterval = 0
 }
 
 /// One running copy of the app on a shared clock and a shared data directory.
@@ -15,26 +23,27 @@ private final class Copy {
     let recorder: LineageRecorder
     let watch: AlertWatch
     let seen = Seen()
-    let sent = Box<[String]>([])
-    let sending = Turnstile()
     /// The questions to GestureHub. The test answers them.
     private(set) var questions: [(SimulatorHolds) -> Void] = []
     private(set) var cancelled: [Int] = []
 
-    init(home: URL, timeline: VirtualTimeline, pid: Int32, allowed: Bool = true, trial: Bool = false, log: Bool = false, name: String = "node", processes: @escaping () -> [Int32: Double]) {
+    init(home: URL, timeline: VirtualTimeline, pid: Int32, allowed: Bool = true, trial: Bool = false, log: Bool = false, name: String = "node", udid: String? = nil, processes: @escaping () -> [Int32: Double]) {
         let recorder = LineageRecorder(home: home)
         self.recorder = recorder
-        let start = timeline.now()
-        func awake() -> UInt64 { 1_000_000_000_000 + UInt64(timeline.now().timeIntervalSince(start) * 1e9) }
+        let start = timeline.now(), seen = self.seen
+        func awake() -> UInt64 { 1_000_000_000_000 + UInt64((timeline.now().timeIntervalSince(start) - seen.slept) * 1e9) }
         let writer = LineageIdentity(pid: pid, startToken: "\(pid)")
         let probe = AlertMonitor.Probe(
             table: { processes().map { Proc.Entry(pid: $0.key, ppid: 1, comm: name, startSec: 1, startUsec: 0) } },
             usage: { pid in processes()[pid].map { Proc.Usage(start: UInt64(pid), cpuNs: UInt64($0 * 1e9), footprint: 50_000_000, lifetimeMaxFootprint: 0) } },
-            name: { $0.comm }, path: { _ in nil }, presences: { _ in [] }, now: { timeline.now() }, awake: awake, boot: "boot", writer: writer)
+            name: { $0.comm }, path: { _ in nil }, arguments: { _ in udid.map { ["/x/Devices/\($0)/data/var/run/launchd_bootstrap.plist"] } }, presences: { _ in [] }, now: { timeline.now() }, awake: awake, boot: "boot", writer: writer)
         var ask: ((@escaping (SimulatorHolds) -> Void) -> () -> Void)?
         watch = AlertWatch(timeline: timeline, monitor: AlertMonitor(home: home, probe: probe), claim: recorder.claimWriter,
                            read: { AlertReport.read(home: home, boot: "boot", awake: awake(), token: { String($0) }) },
-                           center: .init(allowed: { $0(allowed) }, send: { [sent, sending] item in await sent.change { $0.append(item.id) }; await sending.admit() }, withdraw: { [seen] in seen.withdrawn += $0 }),
+                           center: .init(allowed: { $0(allowed) }, send: { [seen] item, answer in
+                               seen.sent.append(item.id)
+                               if let accepts = seen.accepts { answer(accepts) } else { seen.answers.append(answer) }
+                           }, withdraw: { [seen] in seen.withdrawn += $0 }, register: { [seen] in seen.registered = true }, clear: { [seen] in seen.registered = false }),
                            holds: { ask!($0) }, log: trial || log ? AlertTrialLog(home: home) : nil, trial: trial, publish: { [seen] in seen.list = $0 })
         ask = { [unowned self] answer in
             questions.append(answer)
@@ -93,8 +102,7 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     let own = try #require(first)
     #expect(own.seen.list.source == .own && own.seen.list.reviewCount == 1)
     #expect(second.seen.list.source == .other(available: true) && second.seen.list.reviewCount == 1)
-    #expect(await own.sending.pass())
-    #expect(await own.sent.value == ["left.40.1"])
+    #expect(own.seen.sent == ["left.40.1"])
 
     // The second copy can look, but the mute belongs to the copy that writes.
     for copy in [own, second] { #expect(await copy.result(timeline) { copy.watch.find("left.40.1", $0) } == "left.40.1") }
@@ -122,16 +130,16 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 
 @MainActor
 @Test func withoutPermissionTheListWorksAndTheTrialOnlyWritesItsLog() async throws {
-    for trial in [false, true] {
+    for (trial, log) in [(false, false), (true, false), (true, true)] {
         let home = try leftBehind([501])
         defer { try? FileManager.default.removeItem(at: home) }
         let timeline = VirtualTimeline(t0)
-        let copy = Copy(home: home, timeline: timeline, pid: 1, allowed: trial, trial: trial) { [501: 1] }
+        let copy = Copy(home: home, timeline: timeline, pid: 1, allowed: trial, trial: trial, log: log) { [501: 1] }
         copy.watch.setEnabled(true)
         await timeline.run(until: t0 + 40 * 60)
         #expect(copy.seen.list.reviewCount == 1 && copy.seen.list.allowed == trial)
         #expect(copy.seen.list.items.first?.notifiedAt == nil)
-        #expect(await !copy.sending.pass(within: 0.2))
+        #expect(copy.seen.sent.isEmpty)
         let log = (try? String(contentsOf: home.appendingPathComponent("alerts-trial.jsonl"), encoding: .utf8)) ?? ""
         #expect(log.contains(#""event":"would_notify""#) == trial && log.isEmpty != trial)
     }
@@ -213,14 +221,19 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     #expect(hourly.count == 2 && hourly.map { $0["reasons"] as? [String: Int] } == [["cpu": 59], ["cpu": 60]], "the first check has no reading")
 
     let small = AlertTrialLog(home: home.appendingPathComponent("lineage"), maxBytes: 2000)
-    for i in 0..<30 { small.add("hourly", AlertItem(id: "left.\(i).1", kind: .leftProcesses, since: t0), at: t0) }
-    small.add("closed", AlertItem(id: "m", kind: .memoryPressure, since: t0), at: t0)
+    for i in 0..<30 { small.add("hourly", AlertItem(id: "left.\(i).1", kind: .leftProcesses, since: t0), at: t0, awake: 0) }
+    small.add("closed", AlertItem(id: "m", kind: .memoryPressure, since: t0), at: t0, awake: 0)
     let full = try lines(small.url)
     #expect(full.count > 3 && full.last?["event"] as? String == "log_full" && full.filter { $0["event"] as? String == "log_full" }.count == 1)
     #expect(try Data(contentsOf: small.url).count <= 2000)
 }
 
-/// The log beside real notifications: what the person did, and the state one hour later.
+/// The lines of one data directory without the hourly ones.
+private func story(_ home: URL) throws -> [[String: Any]] {
+    try lines(home.appendingPathComponent("alerts-trial.jsonl")).filter { $0["event"] as? String != "hourly" }
+}
+private func events(_ story: [[String: Any]]) -> [String] { story.compactMap { $0["event"] as? String } }
+
 @MainActor
 @Test func logBesideNotificationsTellsWhatHappenedAfterEachOne() async throws {
     let home = try leftBehind([501])
@@ -228,37 +241,105 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     let timeline = VirtualTimeline(t0)
     var running: [Int32: Double] = [501: 1]
     let copy = Copy(home: home, timeline: timeline, pid: 1, log: true) { running }
-    func log() throws -> [[String: Any]] { try lines(home.appendingPathComponent("alerts-trial.jsonl")).filter { $0["event"] as? String != "hourly" } }
-    func answers() throws -> [String?] { try log().map { ($0["answers"] as? [String])?.joined(separator: " ") } }
+    func answers() throws -> [String?] { try story(home).map { ($0["answers"] as? [String])?.joined(separator: " ") } }
     copy.watch.setEnabled(true)
     await timeline.run(until: t0 + 31 * 60)
-    #expect(await copy.sending.pass())
-    #expect(await copy.sent.value == ["left.40.1"], "the log does not hold the notification back")
-    #expect(try log().map { $0["event"] as? String } == ["opened", "notified"])
+    #expect(copy.seen.sent == ["left.40.1"], "the log does not hold the notification back")
+    #expect(try events(story(home)) == ["opened", "notified"])
     await timeline.run(until: t0 + 95 * 60)
-    #expect(try log().map { $0["event"] as? String } == ["opened", "notified", "hour_after"] && answers() == [nil, nil, ""], "nothing happened")
+    #expect(try events(story(home)) == ["opened", "notified", "hour_after"] && answers() == [nil, "", ""], "nothing happened")
 
-    _ = await copy.result(timeline) { copy.watch.find("left.40.1", $0) }
+    for _ in 0..<2 { _ = await copy.result(timeline) { copy.watch.find("left.40.1", $0) } }
     copy.watch.dismissed("left.40.1")
     _ = await copy.result(timeline) { copy.watch.mute("left.40.1", $0) }
     copy.watch.dismissed("left.99.1")
     running = [:]
+    // The next check has not seen the end yet.
+    for _ in 0..<2 { #expect(await copy.result(timeline) { copy.watch.find("left.40.1", $0) } == "over") }
+    #expect(await copy.result(timeline) { copy.watch.mute("left.40.1", $0) } == "over")
     await timeline.run(until: timeline.now() + 61)
-    #expect(try log().dropFirst(3).map { $0["event"] as? String } == ["shown", "dismissed", "muted", "closed"])
-    #expect(try answers().dropFirst(3) == ["shown", "shown dismissed", "shown dismissed muted", "shown dismissed muted"])
-    #expect(try log().last?["end"] as? String == "gone")
+    #expect(try events(Array(story(home).dropFirst(3))) == ["shown", "dismissed", "muted", "too_late", "closed"], "the same answer counts once")
+    #expect(try answers().last == "shown dismissed muted too_late")
+    #expect(try story(home).last?["end"] as? String == "gone" && story(home).allSatisfy { $0["notified"] as? Bool == ($0["event"] as? String != "opened") })
+}
+
+@MainActor
+@Test func pressOnADeadAlertIsNotAnAnswerToIt() async throws {
+    let home = try leftBehind([501])
+    defer { try? FileManager.default.removeItem(at: home) }
+    let timeline = VirtualTimeline(t0)
+    var running: [Int32: Double] = [501: 1]
+    let copy = Copy(home: home, timeline: timeline, pid: 1, log: true) { running }
+    copy.watch.setEnabled(true)
+    await timeline.run(until: t0 + 31 * 60)
+    running = [:]
+    #expect(await copy.result(timeline) { copy.watch.find("left.40.1", $0) } == "over")
+    await timeline.run(until: timeline.now() + 61)
+    #expect(try events(story(home)) == ["opened", "notified", "too_late", "closed"] && story(home).last?["answers"] as? [String] == ["too_late"])
+}
+
+@MainActor
+@Test func refusedNotificationHasItsOwnLineAndNoHour() async throws {
+    let home = try leftBehind([501])
+    defer { try? FileManager.default.removeItem(at: home) }
+    let timeline = VirtualTimeline(t0)
+    var running: [Int32: Double] = [501: 1]
+    let copy = Copy(home: home, timeline: timeline, pid: 1, log: true) { running }
+    copy.seen.accepts = false
+    copy.watch.setEnabled(true)
+    await timeline.run(until: t0 + 120 * 60)
+    _ = await copy.result(timeline) { copy.watch.find("left.40.1", $0) }
+    running = [:]
+    await timeline.run(until: timeline.now() + 61)
+    #expect(try events(story(home)) == ["opened", "refused", "shown", "closed"])
+    #expect(try story(home).allSatisfy { $0["notified"] as? Bool == false && $0["answers"] == nil })
+}
+
+/// Show and Mute in the menu also work for an item that is only listed.
+@MainActor
+@Test func answerToAnItemWithoutNotificationIsToldApart() async throws {
+    let home = try leftBehind([501])
+    defer { try? FileManager.default.removeItem(at: home) }
+    let timeline = VirtualTimeline(t0)
+    let copy = Copy(home: home, timeline: timeline, pid: 1, log: true, name: "claude") { [501: 1] }
+    copy.watch.setEnabled(true)
+    await timeline.run(until: t0 + 31 * 60)
+    let id = try #require(copy.seen.list.items.first?.id)
+    _ = await copy.result(timeline) { copy.watch.find(id, $0) }
+    _ = await copy.result(timeline) { copy.watch.mute(id, $0) }
+    #expect(try events(story(home)) == ["opened", "shown", "muted"] && copy.seen.sent.isEmpty)
+    #expect(try story(home).allSatisfy { $0["notified"] as? Bool == false && $0["answers"] == nil })
+}
+
+@MainActor
+@Test func leftProcessThatWorksAgainShowsInTheLog() async throws {
+    let home = try leftBehind([501])
+    defer { try? FileManager.default.removeItem(at: home) }
+    let timeline = VirtualTimeline(t0)
+    var isRunning = true
+    // Six busy minutes after the notification, then quiet, then the end.
+    let copy = Copy(home: home, timeline: timeline, pid: 1, log: true) {
+        isRunning ? [501: 60 * min(max(timeline.now().timeIntervalSince(t0) / 60 - 40, 0), 6)] : [:]
+    }
+    copy.watch.setEnabled(true)
+    await timeline.run(until: t0 + 85 * 60)
+    isRunning = false
+    await timeline.run(until: t0 + 87 * 60)
+    #expect(try events(story(home)) == ["opened", "notified", "used_again", "closed"])
+    let last = try #require(try story(home).last)
+    #expect(last["end"] as? String == "gone" && last["usedAgain"] as? Bool == true && last["reasons"] as? [String: Int] == ["cpu": 6])
 }
 
 @MainActor
 @Test func logTellsWhetherASimulatorWasUsedInTheHourAfter() async throws {
-    for use in [0, 2, 5] {
+    func log(busyFrom start: Double, for minutes: Double) async throws -> [[String: Any]] {
         let home = try leftBehind([])
         defer { try? FileManager.default.removeItem(at: home) }
         let timeline = VirtualTimeline(t0)
-        // One busy check long before the notification, then `use` busy minutes after it.
+        // One busy check long before the notification.
         func cpu() -> Double {
             let minute = timeline.now().timeIntervalSince(t0) / 60
-            return 60 * (min(max(minute - 100, 0), 1) + min(max(minute - 130, 0), Double(use)))
+            return 60 * (min(max(minute - 100, 0), 1) + min(max(minute - start, 0), minutes))
         }
         let copy = Copy(home: home, timeline: timeline, pid: 1, log: true, name: "launchd_sim") { [300: cpu()] }
         copy.watch.setEnabled(true)
@@ -266,18 +347,78 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
         try #require(copy.questions.count == 1)
         copy.questions[0](.notInstalled)
         await timeline.run(until: t0 + 200 * 60)
-        let log = try lines(home.appendingPathComponent("alerts-trial.jsonl")).filter { $0["event"] as? String != "hourly" }
-        let last = try #require(log.last)
-        #expect(log.map { $0["event"] as? String } == ["opened", "notified", use == 5 ? "closed" : "hour_after"], "\(use)")
-        #expect(last["reasons"] as? [String: Int] == (use == 0 ? nil : ["cpu": 2]) && last["end"] as? String == (use == 5 ? "used" : nil), "\(use)")
+        return try story(home)
+    }
+    for (minutes, reasons) in [(0.0, nil), (2, ["cpu": 2]), (5, ["cpu": 3])] as [(Double, [String: Int]?)] {
+        let story = try await log(busyFrom: 130, for: minutes), last = try #require(story.last)
+        #expect(events(story) == ["opened", "notified", minutes == 5 ? "closed" : "hour_after"], "\(minutes)")
+        #expect(last["reasons"] as? [String: Int] == reasons && last["end"] as? String == (minutes == 5 ? "used" : nil), "with the check that closed it")
         #expect(last["answers"] as? [String] == [])
     }
-    let home = try leftBehind([])
+    // The use ends the review around the hour: never two lines from one check.
+    var both = 0
+    for start in 176...182 {
+        let story = try await log(busyFrom: Double(start), for: 5), after = story.first { $0["event"] as? String == "hour_after" }
+        #expect(events(story).last == "closed" && after?["at"] as? String != story.last?["at"] as? String, "\(start)")
+        if after != nil { both += 1 }
+    }
+    #expect((1..<7).contains(both))
+}
+
+@MainActor
+@Test func holdOfGestureHubClosesTheReviewInTheLog() async throws {
+    let home = try leftBehind([]), udid = "0F0F0F0F-0000-4000-8000-000000000001"
     defer { try? FileManager.default.removeItem(at: home) }
-    let log = AlertTrialLog(home: home), item = AlertItem(id: "sim.300.1", kind: .simulatorLowCPU, since: t0)
-    log.add(.notify(item), at: t0)
-    log.add(.closed(item, .held), at: t0 + 300)
-    #expect(try lines(log.url).last?["end"] as? String == "held")
+    let timeline = VirtualTimeline(t0)
+    let copy = Copy(home: home, timeline: timeline, pid: 1, log: true, name: "launchd_sim", udid: udid) { [300: 1] }
+    copy.watch.setEnabled(true)
+    await timeline.run(until: t0 + 122 * 60)
+    try #require(copy.questions.count == 1)
+    copy.questions[0](.held([]))
+    await timeline.run(until: t0 + 130 * 60)
+    try #require(copy.questions.count == 2)
+    copy.questions[1](.held([udid]))
+    await timeline.run(until: t0 + 131 * 60)
+    #expect(try events(story(home)) == ["opened", "notified", "closed"])
+    #expect(try story(home).last?["end"] as? String == "held" && story(home).last?["held"] as? Bool == true)
+}
+
+@MainActor
+@Test func sleepIsNeitherOpenTimeNorAPartOfTheHour() async throws {
+    let home = try leftBehind([501])
+    defer { try? FileManager.default.removeItem(at: home) }
+    let timeline = VirtualTimeline(t0)
+    let copy = Copy(home: home, timeline: timeline, pid: 1, log: true) { [501: 1] }
+    copy.watch.setEnabled(true)
+    await timeline.run(until: t0 + 50 * 60)
+    copy.seen.slept = 8 * 3600
+    timeline.current += 8 * 3600
+    await timeline.run(until: timeline.now() + 30 * 60)
+    #expect(try events(story(home)) == ["opened", "notified"])
+    await timeline.run(until: timeline.now() + 15 * 60)
+    #expect(try events(story(home)) == ["opened", "notified", "hour_after"])
+    #expect(try (58...61).contains(story(home).last?["openMinutes"] as? Int ?? -1))
+}
+
+@MainActor
+@Test func switchOffLeavesNoActionsAndNoLateNotification() async throws {
+    let home = try leftBehind([501])
+    defer { try? FileManager.default.removeItem(at: home) }
+    let timeline = VirtualTimeline(t0)
+    let copy = Copy(home: home, timeline: timeline, pid: 1, log: true) { [501: 1] }
+    #expect(!copy.seen.registered)
+    copy.seen.accepts = nil
+    copy.watch.setEnabled(true)
+    await timeline.run(until: t0 + 31 * 60)
+    #expect(copy.seen.registered && copy.seen.answers.count == 1)
+    #expect(try events(story(home)) == ["opened"], "macOS has not answered yet")
+    copy.watch.setEnabled(false)
+    await timeline.run(until: timeline.now() + 1)
+    #expect(!copy.seen.registered && copy.seen.withdrawn == ["left.40.1"])
+    copy.seen.answers[0](true)
+    await timeline.run(until: timeline.now() + 1)
+    #expect(copy.seen.withdrawn == ["left.40.1", "left.40.1"], "macOS took it after the switch went off")
+    #expect(try events(story(home)) == ["opened", "closed", "notified"] && story(home)[1]["end"] as? String == "off")
 }
 
 @Test func onlyTheLogSettingAsksForDismissalsAndBothSettingsAreOffByDefault() throws {

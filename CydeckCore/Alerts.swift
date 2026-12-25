@@ -251,7 +251,11 @@ public struct AlertItem: Codable, Sendable, Equatable, Identifiable {
     /// One `AlertCheck` per minute, the latest last.
     public var history = ""
     public var openedAt: Date?
+    /// Awake time of the opening. The log takes the open time from it, so sleep and a changed clock do not count.
+    public var openedAwake: UInt64?
     public var notifiedAt: Date?
+    /// Checks since the notification: the last ones of `history`.
+    public var notifiedChecks: Int?
     /// Time at which the trial would have sent the notification.
     public var trialAt: Date?
     public var listedOnly: Alerts.ListedOnly?
@@ -380,7 +384,7 @@ extension AlertState {
         incomplete = o.groups == nil || o.simulators == nil ? true : nil
         advanceSimulators(o, missed: missed)
         advanceGroups(o, missed: missed)
-        advanceMemory(o)
+        advanceMemory(o, missed: missed)
         return report(since: before, now: o.now, awake: o.awake, delivery, memoryEnd: o.memory.share(at: o.awake) == nil ? .readingsLost : .pressureLow)
     }
 
@@ -401,8 +405,12 @@ extension AlertState {
         for old in before where old.openedAt != nil {
             let item = items.first { $0.id == old.id }
             guard item?.openedAt == nil else { continue }
-            events.append(.closed(old, old.kind == .memoryPressure ? memoryEnd : item.map { $0.held == true ? .held : .used } ?? .gone))
+            // With the check that closed it.
+            var closing = old
+            if let item { (closing.history, closing.notifiedChecks, closing.held) = (item.history, item.notifiedChecks, item.held) }
+            events.append(.closed(closing, old.kind == .memoryPressure ? memoryEnd : item.map { $0.held == true ? .held : .used } ?? .gone))
         }
+        for i in items.indices { items[i].openedAwake = items[i].openedAt == nil ? nil : items[i].openedAwake ?? awake }
         for item in items where item.openedAt != nil && !before.contains(where: { $0.id == item.id && $0.openedAt != nil }) { events.append(.opened(item)) }
         guard delivery != .hold else { return events }
         for i in items.indices where items[i].needsReview && items[i].notifiedAt == nil && (delivery == .send || items[i].trialAt == nil) {
@@ -415,6 +423,7 @@ extension AlertState {
                 events.append(.wouldNotify(items[i]))
             } else {
                 items[i].notifiedAt = now
+                items[i].notifiedChecks = 0
                 events.append(.notify(items[i]))
             }
         }
@@ -464,7 +473,8 @@ extension AlertState {
         }
     }
 
-    private mutating func advanceMemory(_ o: AlertObservation) {
+    private mutating func advanceMemory(_ o: AlertObservation, missed: String) {
+        for i in items.indices where items[i].kind == .memoryPressure { items[i].notifiedChecks = items[i].notifiedChecks.map { $0 + missed.count + 1 } }
         // Without the readings since its start an item says nothing about the present: a new start of the app, sleep, a clock
         // jump, or no reading for ten minutes.
         items.removeAll { $0.kind == .memoryPressure && ($0.sinceAwake ?? 0 < o.memory.startedAt ?? .max || !o.memory.hasReadings(at: o.awake)) }
@@ -483,7 +493,10 @@ extension AlertState {
 }
 
 extension AlertItem {
-    mutating func add(_ checks: String) { history = String((history + checks).suffix(Alerts.historyLength)) }
+    mutating func add(_ checks: String) {
+        history = String((history + checks).suffix(Alerts.historyLength))
+        notifiedChecks = notifiedChecks.map { $0 + checks.count }
+    }
 
     /// At least three of the last five checks were busy.
     private var isInUseAgain: Bool { AlertCheck.list(history.suffix(Alerts.reuse.of)).count(where: \.isBusy) >= Alerts.reuse.busy }
@@ -560,6 +573,7 @@ public final class AlertMonitor {
 
     private let home: URL
     private let probe: Probe
+    public var awake: UInt64 { probe.awake() }
     public private(set) var state: AlertState?
     /// False after a check whose result could not be written. The state is then older than the check.
     public private(set) var isWritten = true

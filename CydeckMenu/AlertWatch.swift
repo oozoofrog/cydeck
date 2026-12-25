@@ -29,8 +29,13 @@ final class AlertWatch: @unchecked Sendable {
     struct Center: Sendable {
         /// Asks for the permission state. The answer can come late, so the timeline never waits for the notification service.
         var allowed: @Sendable (@escaping @Sendable (Bool) -> Void) -> Void
-        var send: @Sendable (AlertItem) async -> Void
+        /// Answers whether macOS accepted the notification. The answer can come late too.
+        var send: @Sendable (AlertItem, @escaping @Sendable (Bool) -> Void) -> Void
         var withdraw: @Sendable ([String]) -> Void
+        /// The actions of the notifications, while the switch is on.
+        var register: @Sendable () -> Void = {}
+        /// Removes the actions and every notification of the alerts, also one of an earlier start of the app.
+        var clear: @Sendable () -> Void = {}
     }
 
     private let timeline: StorageTimeline
@@ -75,7 +80,7 @@ final class AlertWatch: @unchecked Sendable {
     static func live(lineage: LineageController, home: URL = CydeckPaths.home, defaults: UserDefaults = .standard,
                      publish: @escaping @MainActor (AlertList) -> Void) -> AlertWatch {
         AlertWatch(timeline: lineage.timeline, monitor: AlertMonitor(home: home), claim: lineage.claimWriter, read: { AlertReport.read(home: home) },
-                   center: .live, holds: { answer in
+                   center: .live(dismissals: defaults.bool(forKey: Alerts.logKey)), holds: { answer in
                        let task = Task { answer(await SimulatorHolds.read()) }
                        return { task.cancel() }
                    }, log: AlertTrialLog.isOn(defaults) ? AlertTrialLog(home: home) : nil, trial: defaults.bool(forKey: Alerts.trialKey), keepTimely: {
@@ -89,6 +94,7 @@ final class AlertWatch: @unchecked Sendable {
             guard on != enabled else { return }
             enabled = on
             if on {
+                center.register()
                 release = keepTimely()
                 tick()
             } else {
@@ -100,6 +106,7 @@ final class AlertWatch: @unchecked Sendable {
                 release = nil
                 if claim() { handle(monitor.turnOff()) }
                 writes = false
+                center.clear()
                 publish(AlertList())
             }
         }
@@ -115,17 +122,19 @@ final class AlertWatch: @unchecked Sendable {
     /// Looks the item up again before the press acts. `done` gets nil when it is over.
     func find(_ id: String, _ done: @escaping @MainActor (AlertItem?) -> Void) {
         _ = timeline.after(0) { [self] in
-            answer("shown", id)
             let item = writes ? monitor.current(id) : read().items.first { $0.id == id }.flatMap { monitor.isOver($0) ? nil : $0 }
+            answer(item == nil ? .tooLate : .shown, id)
             Task { @MainActor in done(item) }
         }
     }
 
     func mute(_ id: String, _ done: @escaping @MainActor (AlertItem?) -> Void) {
         _ = timeline.after(0) { [self] in
-            let item = writes && monitor.current(id) != nil ? monitor.mute(id) : nil
+            let isOver = monitor.current(id) == nil
+            let item = writes && !isOver ? monitor.mute(id) : nil
+            if isOver { answer(.tooLate, id) }
             if item != nil {
-                answer("muted", id)
+                answer(.muted, id)
                 center.withdraw([id])
                 show()
             }
@@ -134,10 +143,23 @@ final class AlertWatch: @unchecked Sendable {
     }
 
     /// The person closed the notification. Only the log uses it.
-    func dismissed(_ id: String) { _ = timeline.after(0) { [self] in answer("dismissed", id) } }
+    func dismissed(_ id: String) { _ = timeline.after(0) { [self] in answer(.dismissed, id) } }
 
-    private func answer(_ name: String, _ id: String) {
-        if writes, let item = monitor.state?.items.first(where: { $0.id == id }) { log?.answer(name, item, at: timeline.now()) }
+    private func openItem(_ id: String) -> AlertItem? { monitor.state?.items.first { $0.id == id && $0.openedAt != nil } }
+
+    private func answer(_ answer: AlertTrialLog.Answer, _ id: String) {
+        if writes, let item = openItem(id) { log?.add(answer, item, at: timeline.now(), awake: monitor.awake) }
+    }
+
+    private func send(_ item: AlertItem) {
+        center.send(item) { [self] accepted in
+            _ = timeline.after(0) { [self] in
+                let open = openItem(item.id)
+                log?.add(accepted: accepted, item, isOpen: open != nil, at: timeline.now(), awake: monitor.awake)
+                // It ended before macOS had the notification.
+                if open == nil { center.withdraw([item.id]) }
+            }
+        }
     }
 
     private var delivery: Alerts.Delivery { trial ? .trial : allowed ? .send : .hold }
@@ -147,10 +169,10 @@ final class AlertWatch: @unchecked Sendable {
         writes = claim()
         if writes {
             let events = monitor.check(delivery: delivery)
-            log?.checked(monitor.state?.items ?? [], at: timeline.now())
+            log?.checked(monitor.state?.items ?? [], at: timeline.now(), awake: monitor.awake)
             handle(events)
             checks += 1
-            if checks % 60 == 0 { monitor.state?.items.forEach { log?.add("hourly", $0, at: timeline.now()) } }
+            if checks % 60 == 0 { monitor.state?.items.forEach { log?.add("hourly", $0, at: timeline.now(), awake: monitor.awake) } }
         }
         show()
         if writes, question == nil, monitor.asksForHolds {
@@ -181,9 +203,9 @@ final class AlertWatch: @unchecked Sendable {
 
     private func handle(_ events: [AlertEvent]) {
         for event in events {
-            log?.add(event, at: timeline.now())
+            log?.add(event, at: timeline.now(), awake: monitor.awake)
             switch event {
-            case .notify(let item): Task { [center] in await center.send(item) }
+            case .notify(let item): send(item)
             case .closed(let item, _): center.withdraw([item.id])
             case .opened, .wouldNotify: break
             }
@@ -228,13 +250,13 @@ extension AlertWatch.Center {
     static let showAction = "cydeck.review.show", muteAction = "cydeck.review.mute"
     static let itemKey = "review"
 
-    static let live = AlertWatch.Center(
+    static func live(dismissals: Bool) -> AlertWatch.Center { AlertWatch.Center(
         allowed: { answer in
             guard OriginAlertRule.supportsNotifications else { return answer(false) }
             UNUserNotificationCenter.current().getNotificationSettings { answer($0.authorizationStatus == .authorized) }
         },
-        send: { item in
-            guard OriginAlertRule.supportsNotifications else { return }
+        send: { item, answer in
+            guard OriginAlertRule.supportsNotifications else { return answer(false) }
             let text = AlertText.notification(item, now: Date())
             let content = UNMutableNotificationContent()
             content.title = text.title
@@ -242,12 +264,24 @@ extension AlertWatch.Center {
             content.categoryIdentifier = category(item.kind)
             content.interruptionLevel = .active
             content.userInfo = [itemKey: item.id]
-            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier(item.id), content: content, trigger: nil))
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier(item.id), content: content, trigger: nil)) { answer($0 == nil) }
         },
         withdraw: { ids in
             guard OriginAlertRule.supportsNotifications else { return }
             UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids.map(identifier))
-        })
+        },
+        register: {
+            if OriginAlertRule.supportsNotifications { UNUserNotificationCenter.current().setNotificationCategories(categories(dismissals: dismissals)) }
+        },
+        clear: {
+            guard OriginAlertRule.supportsNotifications else { return }
+            let center = UNUserNotificationCenter.current()
+            center.setNotificationCategories([])
+            center.getDeliveredNotifications { all in
+                UNUserNotificationCenter.current().removeDeliveredNotifications(
+                    withIdentifiers: all.map(\.request.identifier).filter { $0.hasPrefix(categoryPrefix + ".") })
+            }
+        }) }
 
     /// Stable, so a repeated request replaces the notification.
     static func identifier(_ id: String) -> String { "\(categoryPrefix).\(id)" }
@@ -369,20 +403,35 @@ enum AlertMenu {
 /// `alerts-trial.jsonl`: what was sent or, in a trial, would have been sent, how quiet each item was, how long it stayed open
 /// and what happened after a notification. Confined to the timeline.
 final class AlertTrialLog {
+    /// What the person did, in the notification or in the menu.
+    enum Answer: String, Encodable {
+        case shown, muted, dismissed
+        /// Show or Mute after the last process or the device was gone.
+        case tooLate = "too_late"
+    }
+
     private struct Line: Encodable {
         var at: Date, event: String, id: String, kind: Alerts.Kind, name: String?, listedOnly: Alerts.ListedOnly?, held: Bool?
         /// Checks of the last hour that were busy or held, per reason. The hourly lines count each check once.
         var reasons: [String: Int]?
-        var memoryBytes: UInt64?, highShare: Double?, quietChecks: Int, validChecks: Int, longestQuietRun: Int, openMinutes: Int?
+        var memoryBytes: UInt64?, highShare: Double?, quietChecks: Int, validChecks: Int, longestQuietRun: Int
+        /// Without sleep.
+        var openMinutes: Int?
+        /// macOS accepted a notification for this item.
+        var notified: Bool
+        /// Left processes that worked again after the notification.
+        var usedAgain: Bool?
         /// `closed` lines only.
         var end: AlertEnd?
         /// What the person did since the notification. Empty means nothing. Missing when this start of the app did not send one.
-        var answers: [String]?
+        var answers: [Answer]?
     }
 
-    /// A sent notification whose item is still in the list. Checks stop during sleep, so sleep is not a part of the hour.
-    private struct Sent { var checks = 0; var answers: [String] = [] }
+    /// A notification that macOS accepted and whose item is still in the list.
+    private struct Sent { var isHourOver = false; var usedAgain = false; var answers: [Answer] = [] }
     private var sent: [String: Sent] = [:]
+    /// Items whose notification macOS refused. They are marked as notified in the file.
+    private var refused: Set<String> = []
 
     private static let full = #""event":"log_full""#
     let url: URL
@@ -392,36 +441,53 @@ final class AlertTrialLog {
 
     static func isOn(_ defaults: UserDefaults) -> Bool { defaults.bool(forKey: Alerts.trialKey) || defaults.bool(forKey: Alerts.logKey) }
 
-    func add(_ event: AlertEvent, at now: Date) {
+    func add(_ event: AlertEvent, at now: Date, awake: UInt64) {
         switch event {
-        case .opened(let i): add("opened", i, at: now)
-        case .closed(let i, let end): add("closed", i, at: now, after: sent.removeValue(forKey: i.id), end: end)
-        case .notify(let i):
-            add("notified", i, at: now)
-            sent[i.id] = Sent()
-        case .wouldNotify(let i): add("would_notify", i, at: now)
+        case .opened(let i): add("opened", i, at: now, awake: awake)
+        case .closed(let i, let end):
+            add("closed", i, at: now, awake: awake, end: end)
+            sent[i.id] = nil
+            refused.remove(i.id)
+        // The line comes with the answer of macOS.
+        case .notify: break
+        case .wouldNotify(let i): add("would_notify", i, at: now, awake: awake)
         }
     }
 
-    func answer(_ name: String, _ item: AlertItem, at now: Date) {
-        sent[item.id]?.answers.append(name)
-        add(name, item, at: now, after: sent[item.id])
+    /// The answer of macOS to a notification. Without an open item nothing follows it.
+    func add(accepted: Bool, _ item: AlertItem, isOpen: Bool, at now: Date, awake: UInt64) {
+        if accepted { sent[item.id] = Sent() } else { refused.insert(item.id) }
+        add(accepted ? "notified" : "refused", item, at: now, awake: awake)
+        if !isOpen { sent[item.id] = nil; refused.remove(item.id) }
+    }
+
+    /// The same answer to one notification counts once.
+    func add(_ answer: Answer, _ item: AlertItem, at now: Date, awake: UInt64) {
+        guard sent[item.id]?.answers.contains(answer) != true else { return }
+        sent[item.id]?.answers.append(answer)
+        add(answer.rawValue, item, at: now, awake: awake)
     }
 
     /// Call it after each check, before its events. An item that is still in the list one hour after its notification gets a line.
-    func checked(_ items: [AlertItem], at now: Date) {
-        for id in sent.keys.sorted() {
-            sent[id]?.checks += 1
-            if sent[id]?.checks == 60, let item = items.first(where: { $0.id == id }) { add("hour_after", item, at: now, after: sent[id]) }
+    func checked(_ items: [AlertItem], at now: Date, awake: UInt64) {
+        for item in items where item.openedAt != nil {
+            guard let known = sent[item.id] else { continue }
+            if item.listedOnly == .usesCPU, !known.usedAgain {
+                sent[item.id]?.usedAgain = true
+                add("used_again", item, at: now, awake: awake)
+            }
+            if !known.isHourOver, item.notifiedChecks ?? 0 >= 60 {
+                sent[item.id]?.isHourOver = true
+                add("hour_after", item, at: now, awake: awake)
+            }
         }
     }
 
-    /// `hourly` lines hold every tracked item, so they also show what stayed silent and how close it was.
-    func add(_ event: String, _ item: AlertItem, at now: Date) { add(event, item, at: now, after: nil) }
-
-    /// With `after`, the reasons count only the checks since the notification.
-    private func add(_ event: String, _ item: AlertItem, at now: Date, after sent: Sent?, end: AlertEnd? = nil) {
-        let reasons = item.busyReasons(last: min(60, sent?.checks ?? 60))
+    /// `hourly` lines hold every tracked item, so they also show what stayed silent and how close it was. The other lines of a
+    /// sent notification count only the checks since then.
+    func add(_ event: String, _ item: AlertItem, at now: Date, awake: UInt64, end: AlertEnd? = nil) {
+        let sent = sent[item.id]
+        let reasons = item.busyReasons(last: event == "hourly" || sent == nil ? 60 : min(60, item.notifiedChecks ?? 60))
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -429,8 +495,9 @@ final class AlertTrialLog {
                                                   reasons: reasons.isEmpty ? nil : reasons,
                                                   memoryBytes: item.memoryBytes, highShare: item.highShare, quietChecks: item.quietChecks,
                                                   validChecks: item.validChecks, longestQuietRun: item.longestQuietRun,
-                                                  openMinutes: item.openedAt.map { Int(now.timeIntervalSince($0) / 60) },
-                                                  end: end, answers: sent?.answers)) else { return }
+                                                  openMinutes: item.openedAwake.map { Int((awake - min($0, awake)) / 60_000_000_000) },
+                                                  notified: sent != nil || (item.notifiedAt != nil && !refused.contains(item.id)),
+                                                  usedAgain: sent?.usedAgain == true ? true : nil, end: end, answers: sent?.answers)) else { return }
         data.append(10)
         if !FileManager.default.fileExists(atPath: url.path) {
             FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])

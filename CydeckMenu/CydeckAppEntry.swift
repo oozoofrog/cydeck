@@ -11,11 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private let storage = StorageScheduler.live()
     private let lineage = LineageController.live()
     private lazy var alerts = AlertSwitch(model: model) { [weak self, lineage] in
-        if OriginAlertRule.supportsNotifications {
-            UNUserNotificationCenter.current()
-                .setNotificationCategories(AlertWatch.Center.categories(dismissals: UserDefaults.standard.bool(forKey: Alerts.logKey)))
-        }
-        return AlertWatch.live(lineage: lineage) { [weak self] list in
+        AlertWatch.live(lineage: lineage) { [weak self] list in
             self?.alertList = list
             self?.updateButton()
         }

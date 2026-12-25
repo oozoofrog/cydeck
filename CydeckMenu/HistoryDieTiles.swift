@@ -122,7 +122,7 @@ struct HistoryDieTiles {
         func rear(_ teeth: Int) -> GPURotor { trains.rotor(.rear, teeth: teeth) }
         let blurred = gait == .runaway
         switch id {
-        case .cpu: return HistoryCalculator(frame: frame, level: level, hot: hot, rotor: trains.drum, blurred: blurred)
+        case .cpu: return HistoryCalculator(frame: frame, level: level, hot: hot, rotor: trains.drum, blurred: blurred, still: options.still || !metric.available)
         case .gpu: return HistoryProjector(frame: frame, level: level, hot: hot, contrast: options.increaseContrast, film: trains.film, reels: trains.reels)
         case .memory: return HistoryCamStack(frame: frame, level: level, hot: hot, pressure: pressure, rotor: rear(24))
         case .disk:

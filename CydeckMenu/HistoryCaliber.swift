@@ -146,6 +146,49 @@ struct HistoryCaliber: Equatable, Sendable {
                     + [Bridge(points: arch, width: 4.6, screws: [arch[1], arch[3], arch[5], arch[7]])])
     }
 
+    /// Visible gear-to-gear meshing contact points of the rear train, ordered by contact radius (primary drive gears first).
+    func meshPoints(in board: HistoryBoard) -> [HistoryGearMesh] {
+        let tiles = Array(board.packages.values).map(Rect2D.init)
+        let rotors = board.rotors.map(Rect2D.init)
+        var candidates: [(mesh: HistoryGearMesh, priority: Float)] = []
+        for i in wheels.indices {
+            let a = wheels[i]
+            for j in (i + 1)..<wheels.count {
+                let b = wheels[j]
+                guard a.forward != b.forward else { continue }
+                let dx = b.x - a.x, dy = b.y - a.y, dist = hypot(dx, dy)
+                guard dist > 4 else { continue }
+                let gap = dist - (a.r + b.r)
+                guard (-2.8...1.6).contains(gap) else { continue }
+                let ratio = a.r / (a.r + b.r)
+                let point = Point2D(x: a.x + dx * ratio, y: a.y + dy * ratio)
+                guard point.x >= 6, point.x <= HistoryBoard.size.width - 6,
+                      point.y >= 16, point.y <= HistoryBoard.size.height - 6 else { continue }
+                // Skip nips buried behind opaque B2 tiles or fan rotors.
+                let insideTile = tiles.contains {
+                    point.x > $0.x + 1.5 && point.x < $0.maxX - 1.5 && point.y > $0.y + 1.5 && point.y < $0.maxY - 1.5
+                }
+                let insideRotor = rotors.contains {
+                    hypot(point.x - $0.midX, point.y - $0.midY) < min($0.width, $0.height) / 2 - 1
+                }
+                guard !insideTile, !insideRotor else { continue }
+                let ux = dx / dist, uy = dy / dist
+                let sign: Float = a.forward ? 1 : -1
+                let tangent = SIMD2(-uy * sign, ux * sign)
+                let seed = UInt32((i &+ 1) &* 73 &+ (j &+ 1) &* 19)
+                candidates.append((HistoryGearMesh(point: point, tangent: tangent, seed: seed), a.r + b.r))
+            }
+        }
+        // Keep primary largest-gear contacts first and deduplicate tightly clustered nips (< 8 pt apart).
+        var result: [HistoryGearMesh] = []
+        for item in candidates.sorted(by: { $0.priority > $1.priority }) {
+            if result.allSatisfy({ hypot($0.point.x - item.mesh.point.x, $0.point.y - item.mesh.point.y) >= 8 }) {
+                result.append(item.mesh)
+            }
+        }
+        return result
+    }
+
     // MARK: - Open-worked tiles
 
     static let wellInset: Float = 3

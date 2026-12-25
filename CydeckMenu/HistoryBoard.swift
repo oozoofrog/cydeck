@@ -195,10 +195,10 @@ struct HistoryBoardView: SwiftalView {
         clock = HistoryClock(center: board.clock.center, radius: board.clock.radius, minute: state.minute)
         let pace = HistoryPace(state)
         self.pace = pace
-        cores = zip(board.clusters, [readings.pCorePercent, readings.eCorePercent]).enumerated().compactMap { [board, trains] index, core in
+        cores = zip(board.clusters, [readings.pCorePercent, readings.eCorePercent]).enumerated().compactMap { [board, trains, options] index, core in
             core.1.map {
                 HistoryMovement(slot: core.0, isP: index == 0, percent: $0, rotor: board.rotors.first,
-                                gait: index == 0 ? pace.p : pace.e, trains: trains)
+                                gait: index == 0 ? pace.p : pace.e, trains: trains, contrast: options.increaseContrast)
             }
         }
     }
@@ -314,6 +314,18 @@ struct HistoryBoardView: SwiftalView {
         }
         for rect in board.rotors { HistoryFoundry.cast(&out, Rect2D(rect).center, Float(min(rect.width, rect.height)) / 2, height: 9, 0.85) }
         for core in cores { HistoryFoundry.cast(&out, core.axle, HistoryCoreDial.toothRadius, height: 9, 0.8) }
+        // Sparks & embers erupt from visible rear-train gear-mesh contacts as active system load climbs.
+        let pressureBoost: Double = (tiles.pressure ?? 0) >= 0.9 ? 0.92 : (tiles.pressure ?? 0) >= 0.4 ? 0.65 : 0
+        let rearLoad = max(
+            HistoryPhysicalLoad.drive(.cpu, readings),
+            max(HistoryPhysicalLoad.drive(.gpu, readings),
+                max(HistoryPhysicalLoad.drive(.battery, readings),
+                    max(pressureBoost, max(pace.loads.p, pace.loads.e))))
+        )
+        let rearPace = Float(LoadPace.rate(level: options.pace))
+        HistoryPhysicalLoad.drawGearSparks(&out, meshes: caliber.meshPoints(in: board), load: rearLoad, pace: rearPace,
+                                           still: pace.rear == .still, highContrast: options.increaseContrast,
+                                           runaway: pace.rear == .runaway, maxEmberHotspots: 3)
     }
 
     /// The layers of one core. A locked movement has no moving layer.

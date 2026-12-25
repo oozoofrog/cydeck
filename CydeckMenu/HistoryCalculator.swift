@@ -18,6 +18,7 @@ struct HistoryCalculator: HistoryWork {
     let hot: Bool
     let rotor: GPURotor
     let blurred: Bool
+    var still = false
 
     /// Turns per second of the drum at a load on `0...1`.
     static func speed(_ level: Double) -> Double { 0.06 + 1.5 * min(1, max(0, level)) }
@@ -116,5 +117,10 @@ struct HistoryCalculator: HistoryWork {
         F.barrel(&out, Rect2D(x: x - 4.2, y: shaftY - 2.1, width: 8.4, height: 4.2), HistoryMovement.blued)
         wheel(&out, x: x, y: shaftY, radius: r, width: 4.4, teeth: Self.pitches, rotor: GPURotor(rate: -rotor.rate, phase: -rotor.phase))
         if hot { out.roundedRect(Rect2D(x: x - 2.2, y: shaftY - r, width: 4.4, height: 2 * r), fill: F.rustBright.opacity(0.45), cornerRadius: 0.6) }
+        // Friction sparks & embers right where the sliding pinion bites into the spinning Leibniz drum teeth.
+        let nip = HistoryGearMesh(point: Point2D(x: x, y: shaftY + r - 0.5), tangent: SIMD2(0.82, -0.57), seed: 409)
+        let pace = Float(Self.speed(Double(level))) * 1.3
+        HistoryPhysicalLoad.drawGearSparks(&out, meshes: [nip], load: Double(level), pace: pace,
+                                           still: still, runaway: blurred, maxEmberHotspots: 1)
     }
 }

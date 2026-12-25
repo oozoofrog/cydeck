@@ -19,6 +19,7 @@ struct HistoryMovement: Equatable, Sendable {
     let percent: Double
     let gait: HistoryPace.Gait
     let trains: HistoryTrains
+    let contrast: Bool
     let barrel, balance, escape, fork, fourth, third: Arbor
     let extras: [Arbor]
     private let wide: Bool
@@ -28,9 +29,9 @@ struct HistoryMovement: Equatable, Sendable {
     /// Swing of the fork between its two banking pins, to each side.
     static let forkSwing: Float = 0.13
 
-    init(slot: CGRect, isP: Bool, percent: Double, rotor: CGRect?, gait: HistoryPace.Gait, trains: HistoryTrains) {
+    init(slot: CGRect, isP: Bool, percent: Double, rotor: CGRect?, gait: HistoryPace.Gait, trains: HistoryTrains, contrast: Bool = false) {
         let center = D.center(in: slot, isP: isP, rotor: rotor)
-        (self.center, self.isP, self.percent, self.gait, self.trains, wide) = (center, isP, percent, gait, trains, rotor == nil)
+        (self.center, self.isP, self.percent, self.gait, self.trains, self.contrast, wide) = (center, isP, percent, gait, trains, contrast, rotor == nil)
         // The outer side mirrors between P and E. The dial does not.
         func at(_ x: Float, _ y: Float, _ r: Float) -> Arbor { Arbor(x: center.x + (isP ? x : -x), y: center.y + y, r: r) }
         if rotor == nil {
@@ -140,6 +141,28 @@ struct HistoryMovement: Equatable, Sendable {
         out.path(points, color: color, width: width)
     }
 
+    /// Physical gear-to-gear meshing nips around this core dial, ordered from the drive rod outward.
+    var meshPoints: [HistoryGearMesh] {
+        let dialArbor = Arbor(x: center.x, y: center.y, r: D.toothRadius)
+        let pairs: [(Arbor, Arbor, Bool)] = wide
+            ? [(third, dialArbor, false), (barrel, dialArbor, true), (barrel, fourth, true),
+               (barrel, extras[1], true), (extras[2], dialArbor, false), (barrel, escape, true)]
+            : [(third, dialArbor, false), (barrel, dialArbor, true), (fourth, dialArbor, true),
+               (fourth, extras[2], true), (fourth, extras[3], true), (barrel, extras[2], true),
+               (third, extras[1], false), (escape, extras[0], true)]
+        return pairs.enumerated().compactMap { idx, pair in
+            let (a, b, forward) = pair
+            let dx = b.x - a.x, dy = b.y - a.y, dist = hypot(dx, dy)
+            guard dist > 1 else { return nil }
+            let ratio = a.r / (a.r + b.r)
+            let p = Point2D(x: a.x + dx * ratio, y: a.y + dy * ratio)
+            let ux = dx / dist, uy = dy / dist
+            let sign: Float = (forward == isP) ? 1 : -1
+            let seed = UInt32((isP ? 101 : 211) + idx * 37)
+            return HistoryGearMesh(point: p, tangent: SIMD2(-uy * sign, ux * sign), seed: seed)
+        }
+    }
+
     // MARK: - Plate, train and mainspring
 
     func drawTrain(_ out: inout PrimitiveEmitter) {
@@ -164,6 +187,10 @@ struct HistoryMovement: Equatable, Sendable {
         gear(&out, fourth, color: dim, spokes: 3, forward: true)
         for w in extras { gear(&out, w, color: dim, spokes: 3, forward: false) }
         drawBarrel(&out)
+        let speedPace = Float(min(2.2, max(0.55, HistoryTrains.speed(Double(load)) / 4.5)))
+        HistoryPhysicalLoad.drawGearSparks(&out, meshes: meshPoints, load: Double(load), pace: speedPace,
+                                           still: gait == .still, highContrast: contrast,
+                                           runaway: gait == .runaway, maxEmberHotspots: 2)
     }
 
     /// The mainspring lies against the drum at `0 %` and winds around its arbor with the load.

@@ -308,6 +308,32 @@ struct HistoryMovementTests {
         #expect(outerScrews.count >= 3, "left bridge foot, right bridge foot, and outer pawl lug outside toothRadius")
     }
 
+    @Test func gearMeshSparksAndFlamesEscalateWithLoadAndStopWhenStill() throws {
+        // Rear train exposes visible opposing-gear meshing points for 0, 1, and 2 fans.
+        for fans in 0...2 {
+            let board = HistoryBoard(try state(fans: fans).data.screen.sample)
+            let meshes = HistoryCaliber(board).meshPoints(in: board)
+            #expect(!meshes.isEmpty, "\(fans) fans should expose visible rear gear meshes")
+        }
+        func sparkCounts(_ p: Double, _ options: DisplayOptions = .init()) throws -> (flows: Int, embers: Int) {
+            let core = try #require(HistoryBoardView(state: try state(p: p, e: 10, options: options)).cores.first)
+            var out = PrimitiveEmitter(bounds: Rect2D(width: HistoryBoard.size.width, height: HistoryBoard.size.height))
+            core.drawTrain(&out)
+            return (out.primitives.count(where: \.isFlowPoint), out.primitives.count { $0.effect?.kind == .ember })
+        }
+        let idle = try sparkCounts(10)
+        let warm = try sparkCounts(40)
+        let heavy = try sparkCounts(75)
+        let full = try sparkCounts(100)
+        #expect(idle == (0, 0), "calm gears below 22 % emit no sparks or embers")
+        #expect(warm.flows > 0 && heavy.flows > warm.flows && full.flows >= heavy.flows)
+        #expect(heavy.embers > 0 && full.embers >= heavy.embers)
+        // Still modes silence sparks cleanly (except a 100 % runaway core under Low Power Mode).
+        #expect(try sparkCounts(85, Self.low) == (0, 0))
+        #expect(try sparkCounts(100, Self.reduced) == (0, 0))
+        #expect(try sparkCounts(100, Self.low).flows > 0 && sparkCounts(100, Self.low).embers > 0)
+    }
+
     @Test func aFullCoreRunsAwayAndIsCaughtAtItsNextReading() throws {
         let drive = HistoryMovementDrive()
         let calm = try flights(drive, 97, at: 0)

@@ -1,5 +1,16 @@
 import Foundation
 import Swiftal
+import simd
+
+/// One physical gear-to-gear meshing contact point where grinding teeth throw friction sparks and embers under load.
+struct HistoryGearMesh: Equatable, Sendable {
+    /// Contact nip between two meshing gears.
+    let point: Point2D
+    /// Unit vector along the common tangent pointing in the direction of tooth exit.
+    let tangent: SIMD2<Float>
+    /// Deterministic GPU shader seed for non-repeating ballistic embers.
+    let seed: UInt32
+}
 
 /// Measured load as heat, steam and friction on the DEM hardware. Never fabricates a missing sensor.
 /// All moving contacts use GPU point primitives. A stopped flow becomes a stationary stud in Swiftal.
@@ -207,5 +218,84 @@ enum HistoryPhysicalLoad {
                           rate: -Double(rate), focalDistance: 240,
                           color: (heat > 0.60 ? F.amber : F.brassBright).opacity(alpha(options)),
                           diameter: max(1.2, radius * 0.26), glow: 0.9 * alpha(options))
+    }
+
+    // MARK: - Gear-mesh sparks and flames
+
+    /// Load floor below which meshing gears stay calm and spark-free.
+    static let sparkThreshold: Double = 0.22
+
+    /// Emits GPU-driven tangential sparks (`flowPoint`) and ballistic additive flame embers (`.ember`) from physical
+    /// gear-to-gear meshing nips, scaling progressively from quiet (< 22 %) to fierce showers at 100 % / runaway.
+    static func drawGearSparks(_ out: inout PrimitiveEmitter, meshes: [HistoryGearMesh], load: Double,
+                               pace: Float, still: Bool, highContrast: Bool = false,
+                               runaway: Bool = false, maxEmberHotspots: Int = 3) {
+        guard !still, !meshes.isEmpty, load.isFinite else { return }
+        let clamped = min(1, max(0, load))
+        guard clamped >= sparkThreshold || runaway else { return }
+        let intensity = runaway ? Float(1) : Float((clamped - sparkThreshold) / (1 - sparkThreshold))
+        let alpha: Float = highContrast ? 0.62 : 1
+        let speedBoost: Float = runaway ? 1.4 : 1
+        let activeCount = runaway ? meshes.count : max(1, min(meshes.count, Int(ceil(Double(intensity) * Double(meshes.count)))))
+        let sparkCount = intensity >= 0.72 ? 5 : intensity >= 0.38 ? 4 : 2
+        let spreads: [Float] = [-0.42, -0.18, 0, 0.20, 0.44]
+        let emberBudget = intensity >= 0.44 || runaway ? max(1, Int(ceil(Double(intensity) * Double(maxEmberHotspots)))) : 0
+
+        for index in 0..<activeCount {
+            let mesh = meshes[index]
+            let p = mesh.point
+            let baseAngle = atan2(mesh.tangent.y, mesh.tangent.x)
+
+            // Incandescent contact flame core right inside the grinding tooth nip.
+            if intensity >= 0.18 {
+                let haloR = 1.6 + 2.4 * intensity
+                let coreR = 0.7 + 1.0 * intensity
+                let haloColor = F.mix(F.rustBright, F.amber, intensity)
+                out.circle(.disk(p, haloR), fill: haloColor.opacity((0.26 + 0.46 * intensity) * alpha))
+                out.circle(.disk(p, coreR), fill: F.mix(F.amber, F.ivory, 0.45 + 0.45 * intensity).opacity((0.45 + 0.50 * intensity) * alpha))
+            }
+
+            // High-velocity directional metal sparks flying tangentially out of the tooth nip.
+            let reach = (6.5 + 12.5 * intensity) * (runaway ? 1.15 : 1)
+            let rate = max(0.45, pace) * (0.95 + 2.35 * intensity) * speedBoost
+            for k in 0..<sparkCount {
+                let spread = spreads[k]
+                let a = baseAngle + spread
+                let rawDir = SIMD2(cos(a), sin(a)) + SIMD2<Float>(0, 0.20)
+                let len = simd_length(rawDir)
+                let dir = len > 0.001 ? rawDir / len : mesh.tangent
+                let travel = dir * (reach * (0.72 + 0.28 * Float((k + index) % 3) / 2))
+                // flowPoint sweeps anchor - travel/2 -> anchor + travel/2, so anchoring at p + travel/2 spawns right at p.
+                let anchor = Point2D(x: p.x + travel.x * 0.5, y: p.y + travel.y * 0.5)
+                let tint: ColorRGBA = switch k % 3 {
+                case 0: F.mix(F.amber, F.ivory, 0.50 + 0.40 * intensity)
+                case 1: F.amber
+                default: F.rustBright
+                }
+                let phase = (Float(index) * 0.23 + Float(k) * 0.19).truncatingRemainder(dividingBy: 1)
+                let diameter = (0.75 + 0.65 * intensity) * (k == 0 ? 1.15 : 0.92)
+                out.flowPoint(at: anchor, travel: travel, rate: rate * (0.85 + 0.3 * Float(k % 3) / 2),
+                              phase: phase, color: tint.opacity((0.55 + 0.45 * intensity) * alpha),
+                              diameter: diameter, trail: 0.22 + 0.16 * intensity)
+            }
+
+            // Additive ballistic flame & ember bursts on the primary hottest contacts.
+            if index < emberBudget {
+                let radius = 8.5 + 6.5 * intensity
+                let box = Rect2D(x: p.x - radius, y: p.y - radius, width: 2 * radius, height: 2 * radius)
+                let effect = GPUEffectDescriptor(
+                    kind: .ember,
+                    parameters: SIMD4(1.0, 1.0, 0, 0),
+                    speed: (0.70 + 1.45 * intensity) * speedBoost,
+                    phase: Float(index) * 0.31,
+                    seed: mesh.seed,
+                    secondaryColor: F.rustRed,
+                    glow: 1.4 + 1.5 * intensity,
+                    intensity: (0.35 + 1.15 * intensity) * alpha,
+                    staticUnderReduceMotion: false
+                )
+                out.effect(effect, in: box, color: F.amber)
+            }
+        }
     }
 }

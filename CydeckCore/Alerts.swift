@@ -23,6 +23,8 @@ public enum Alerts {
     public static let enabledKey = "resourceAlerts"
     /// The trial: the list works, no notification is sent, and `alerts-trial.jsonl` records what would have been sent.
     public static let trialKey = "resourceAlertsTrial"
+    /// `alerts-trial.jsonl` also records while notifications go out, and what happened after each of them.
+    public static let logKey = "resourceAlertsLog"
 
     /// What a check does with an item that calls for a notification.
     public enum Delivery: Sendable {
@@ -284,7 +286,10 @@ public struct AlertItem: Codable, Sendable, Equatable, Identifiable {
     public var validChecks: Int { AlertCheck.list(history).count { $0 != .missing } }
     public var longestQuietRun: Int { AlertCheck.list(history).split { !$0.isQuiet }.map(\.count).max() ?? 0 }
     /// Number of checks of the last hour per reason: why they were busy, or that somebody held the device.
-    public var busyReasons: [String: Int] { AlertCheck.list(history.suffix(60)).reduce(into: [:]) { if let r = $1.reason { $0[r, default: 0] += 1 } } }
+    public var busyReasons: [String: Int] { busyReasons(last: 60) }
+    public func busyReasons(last checks: Int) -> [String: Int] {
+        AlertCheck.list(history.suffix(checks)).reduce(into: [:]) { if let r = $1.reason { $0[r, default: 0] += 1 } }
+    }
     /// Open and worth a look: not only listed, and not muted. The tooltip and the session hook count these.
     public var needsReview: Bool { openedAt != nil && listedOnly == nil && !muted }
 }
@@ -317,13 +322,27 @@ public struct AlertState: Codable, Sendable, Equatable {
     }
 }
 
+/// Why an item left the list.
+public enum AlertEnd: String, Encodable, Sendable {
+    /// The last process of the group ended or the device shut down. The app cannot see who did it.
+    case gone
+    /// The device is busy again.
+    case used
+    /// GestureHub said that somebody holds the device.
+    case held
+    case pressureLow = "pressure_low"
+    /// Sleep, a new start of the app or a clock jump. This says nothing about the memory pressure.
+    case readingsLost = "readings_lost"
+    case off
+}
+
 public enum AlertEvent: Equatable, Sendable {
     /// The item is already marked as notified in the file.
     case notify(AlertItem)
     case wouldNotify(AlertItem)
     case opened(AlertItem)
     /// Also withdraws the notification.
-    case closed(AlertItem)
+    case closed(AlertItem, AlertEnd)
 }
 
 /// The facts of one check, without any state.
@@ -362,7 +381,7 @@ extension AlertState {
         advanceSimulators(o, missed: missed)
         advanceGroups(o, missed: missed)
         advanceMemory(o)
-        return report(since: before, now: o.now, awake: o.awake, delivery)
+        return report(since: before, now: o.now, awake: o.awake, delivery, memoryEnd: o.memory.share(at: o.awake) == nil ? .readingsLost : .pressureLow)
     }
 
     /// Applies a new answer of GestureHub. Only this opens the review of a device, so nobody took it since the last check.
@@ -375,10 +394,15 @@ extension AlertState {
     /// Devices that are about to be reported or are in the list. GestureHub has to be asked about them.
     var candidates: Set<String> { Set(items.filter { $0.kind == .simulatorLowCPU && $0.isCandidate }.map(\.id)) }
 
-    private mutating func report(since before: [AlertItem], now: Date, awake: UInt64, _ delivery: Alerts.Delivery) -> [AlertEvent] {
+    private mutating func report(since before: [AlertItem], now: Date, awake: UInt64, _ delivery: Alerts.Delivery,
+                                 memoryEnd: AlertEnd = .readingsLost) -> [AlertEvent] {
         for i in items.indices { items[i].awakeSeconds = items[i].sinceAwake.map { Int((awake - min($0, awake)) / 1_000_000_000) } }
         var events: [AlertEvent] = []
-        for old in before where old.openedAt != nil && !items.contains(where: { $0.id == old.id && $0.openedAt != nil }) { events.append(.closed(old)) }
+        for old in before where old.openedAt != nil {
+            let item = items.first { $0.id == old.id }
+            guard item?.openedAt == nil else { continue }
+            events.append(.closed(old, old.kind == .memoryPressure ? memoryEnd : item.map { $0.held == true ? .held : .used } ?? .gone))
+        }
         for item in items where item.openedAt != nil && !before.contains(where: { $0.id == item.id && $0.openedAt != nil }) { events.append(.opened(item)) }
         guard delivery != .hold else { return events }
         for i in items.indices where items[i].needsReview && items[i].notifiedAt == nil && (delivery == .send || items[i].trialAt == nil) {
@@ -619,7 +643,7 @@ public final class AlertMonitor {
     /// Ends the reviews, keeps the marks and mutes of this boot for a later start, and says so in the file.
     public func turnOff() -> [AlertEvent] {
         var next = resume()
-        let events = next.items.filter { $0.openedAt != nil }.map(AlertEvent.closed)
+        let events = next.items.filter { $0.openedAt != nil }.map { AlertEvent.closed($0, .off) }
         next.enabled = false
         next.incomplete = nil
         next.checkedAt = probe.now()

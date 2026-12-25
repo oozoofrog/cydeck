@@ -97,6 +97,10 @@ private func notified(_ events: [AlertEvent]) -> [String] {
     events.compactMap { if case .notify(let item) = $0 { item.id } else { nil } }
 }
 
+private func ends(_ events: [AlertEvent]) -> [AlertEnd] {
+    events.compactMap { if case .closed(_, let end) = $0 { end } else { nil } }
+}
+
 private func run(_ mac: Mac, _ monitor: AlertMonitor, minutes: Int, _ percent: (Int) -> [Int32: Double] = { _ in [:] }) -> [AlertEvent] {
     (0..<minutes).flatMap { i in
         mac.minute(percent(i))
@@ -155,7 +159,7 @@ private func run(_ mac: Mac, _ monitor: AlertMonitor, minutes: Int, _ percent: (
     mac.processes = [:]
     let over = run(mac, monitor, minutes: 1)
     #expect(over.count == 1 && mac.read().matched == 0)
-    if case .closed(let item)? = over.first { #expect(item.id == "left.40.1") } else { Issue.record("no closed event") }
+    if case .closed(let item, .gone)? = over.first { #expect(item.id == "left.40.1") } else { Issue.record("no closed event") }
 }
 
 @Test func servicesOfAgentProgramsAndKnownToolsAreOnlyListed() throws {
@@ -248,13 +252,13 @@ private func run(_ mac: Mac, _ monitor: AlertMonitor, minutes: Int, _ percent: (
 
     // Somebody uses it for five minutes: over. After two more quiet hours it is a new review.
     let used = run(mac, monitor, minutes: 5) { _ in [301: 60] }
-    #expect(used.count == 1 && mac.read().matched == 0)
+    #expect(used.count == 1 && ends(used) == [.used] && mac.read().matched == 0)
     _ = run(mac, monitor, minutes: 125)
     #expect(notified(monitor.add(.notInstalled)).count == 1)
     #expect(monitor.current(item.id) != nil)
     for pid in [300, 301, 302] as [Int32] { mac.processes[pid] = nil }
     #expect(monitor.current(item.id) == nil)
-    #expect(run(mac, monitor, minutes: 1).count == 1 && mac.read().matched == 0)
+    #expect(ends(run(mac, monitor, minutes: 1)) == [.gone] && mac.read().matched == 0)
 }
 
 @Test func heldSimulatorIsSilentAndAnUnknownLeaseIsOnlyListed() throws {
@@ -273,7 +277,7 @@ private func run(_ mac: Mac, _ monitor: AlertMonitor, minutes: Int, _ percent: (
     #expect(mac.read().alerts.first?.listedOnly == .leaseUnknown && mac.read().reviewCount == 0)
     #expect(notified(monitor.add(.held([]))).count == 1 && mac.read().reviewCount == 1)
     // A new lease withdraws the review.
-    #expect(monitor.add(.held([udid])).count == 1 && mac.read().matched == 0)
+    #expect(ends(monitor.add(.held([udid]))) == [.held] && mac.read().matched == 0)
 }
 
 @Test func simulatorInATestADebuggerOrPreviewsIsSilent() throws {
@@ -588,7 +592,7 @@ private struct Pressure {
     #expect(item.level == "critical" && item.swapBytes == 5 << 30 && (item.highShare ?? 0) >= 0.8 && item.name == nil)
     #expect(notified(minutes(20) { _ in "warning" }).isEmpty)
     #expect(minutes(8) { _ in "normal" }.isEmpty && state.open.count == 1, "it ends at 10 %")
-    #expect(minutes(3) { _ in "normal" }.count == 1 && state.open.isEmpty)
+    #expect(ends(minutes(3) { _ in "normal" }) == [.pressureLow] && state.open.isEmpty)
     // The next episode starts within the hour: listed at once, reported when the hour is over.
     let second = minutes(12) { _ in "warning" }
     #expect(notified(second).isEmpty && second.count == 1 && state.open.count == 1)
@@ -607,7 +611,7 @@ private struct Pressure {
     let restarted = Mac()
     _ = try opened(restarted)
     let next = restarted.monitor()
-    #expect(next.check().count == 1 && restarted.read().matched == 0)
+    #expect(ends(next.check()) == [.readingsLost] && restarted.read().matched == 0)
     let again = restarted.pressure("critical", minutes: 12, next)
     #expect(again.count == 1 && notified(again).isEmpty && restarted.read().matched == 1, "at most one notification per hour, also after a new start")
 
@@ -615,7 +619,7 @@ private struct Pressure {
     let slept = Mac()
     let monitor = try opened(slept)
     slept.now += 8 * 3600
-    #expect(slept.pressure("warning", minutes: 9, monitor).count == 1 && slept.read().matched == 0)
+    #expect(ends(slept.pressure("warning", minutes: 9, monitor)) == [.readingsLost] && slept.read().matched == 0)
     _ = slept.pressure("warning", minutes: 3, monitor)
     #expect((600...720).contains(slept.read().alerts.first?.awakeSeconds ?? 0))
     #expect(slept.read().summaryLine.contains("Memory pressure high for 1"))
@@ -624,13 +628,13 @@ private struct Pressure {
     let changed = Mac()
     let other = try opened(changed)
     changed.now -= 3600
-    #expect(changed.pressure("warning", minutes: 1, other).count == 1)
+    #expect(ends(changed.pressure("warning", minutes: 1, other)) == [.readingsLost])
     let unread = Mac()
     let last = try opened(unread)
     unread.now += 20
     unread.awake += 20_000_000_000
     #expect(unread.pressure("warning", minutes: 1, last).isEmpty && unread.read().matched == 1)
-    #expect(unread.pressure("unknown", minutes: 12, last).count == 1 && unread.read().matched == 0)
+    #expect(ends(unread.pressure("unknown", minutes: 12, last)) == [.readingsLost] && unread.read().matched == 0)
 }
 
 // MARK: - Agents

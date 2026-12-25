@@ -41,7 +41,9 @@ final class AlertWatch: @unchecked Sendable {
     /// Asks GestureHub who holds devices and returns the cancellation. It starts a process, so the timeline does not wait for
     /// the answer. Every question gets an answer, also a cancelled one.
     private let holds: (@escaping @Sendable (SimulatorHolds) -> Void) -> () -> Void
-    private let trial: AlertTrialLog?
+    private let log: AlertTrialLog?
+    /// Keeps the notifications back.
+    private let trial: Bool
     /// Keeps the minute timer on time without a visible window. Returns the release.
     private let keepTimely: () -> () -> Void
     private let publish: @Sendable (AlertList) -> Void
@@ -57,13 +59,14 @@ final class AlertWatch: @unchecked Sendable {
 
     init(timeline: StorageTimeline, monitor: AlertMonitor, claim: @escaping () -> Bool, read: @escaping () -> AlertReport, center: Center,
          holds: @escaping (@escaping @Sendable (SimulatorHolds) -> Void) -> () -> Void = { $0(.notInstalled); return {} },
-         trial: AlertTrialLog? = nil, keepTimely: @escaping () -> () -> Void = { {} }, publish: @escaping @Sendable (AlertList) -> Void) {
+         log: AlertTrialLog? = nil, trial: Bool = false, keepTimely: @escaping () -> () -> Void = { {} }, publish: @escaping @Sendable (AlertList) -> Void) {
         self.timeline = timeline
         self.monitor = monitor
         self.claim = claim
         self.read = read
         self.center = center
         self.holds = holds
+        self.log = log
         self.trial = trial
         self.keepTimely = keepTimely
         self.publish = publish
@@ -75,7 +78,7 @@ final class AlertWatch: @unchecked Sendable {
                    center: .live, holds: { answer in
                        let task = Task { answer(await SimulatorHolds.read()) }
                        return { task.cancel() }
-                   }, trial: defaults.bool(forKey: Alerts.trialKey) ? AlertTrialLog(home: home) : nil, keepTimely: {
+                   }, log: AlertTrialLog.isOn(defaults) ? AlertTrialLog(home: home) : nil, trial: defaults.bool(forKey: Alerts.trialKey), keepTimely: {
                        let token = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Resource alerts")
                        return { ProcessInfo.processInfo.endActivity(token) }
                    }, publish: { list in Task { @MainActor in publish(list) } })
@@ -112,6 +115,7 @@ final class AlertWatch: @unchecked Sendable {
     /// Looks the item up again before the press acts. `done` gets nil when it is over.
     func find(_ id: String, _ done: @escaping @MainActor (AlertItem?) -> Void) {
         _ = timeline.after(0) { [self] in
+            answer("shown", id)
             let item = writes ? monitor.current(id) : read().items.first { $0.id == id }.flatMap { monitor.isOver($0) ? nil : $0 }
             Task { @MainActor in done(item) }
         }
@@ -121,6 +125,7 @@ final class AlertWatch: @unchecked Sendable {
         _ = timeline.after(0) { [self] in
             let item = writes && monitor.current(id) != nil ? monitor.mute(id) : nil
             if item != nil {
+                answer("muted", id)
                 center.withdraw([id])
                 show()
             }
@@ -128,15 +133,24 @@ final class AlertWatch: @unchecked Sendable {
         }
     }
 
-    private var delivery: Alerts.Delivery { trial != nil ? .trial : allowed ? .send : .hold }
+    /// The person closed the notification. Only the log uses it.
+    func dismissed(_ id: String) { _ = timeline.after(0) { [self] in answer("dismissed", id) } }
+
+    private func answer(_ name: String, _ id: String) {
+        if writes, let item = monitor.state?.items.first(where: { $0.id == id }) { log?.answer(name, item, at: timeline.now()) }
+    }
+
+    private var delivery: Alerts.Delivery { trial ? .trial : allowed ? .send : .hold }
 
     private func tick() {
         guard enabled else { return }
         writes = claim()
         if writes {
-            handle(monitor.check(delivery: delivery))
+            let events = monitor.check(delivery: delivery)
+            log?.checked(monitor.state?.items ?? [], at: timeline.now())
+            handle(events)
             checks += 1
-            if checks % 60 == 0 { monitor.state?.items.forEach { trial?.add("hourly", $0, at: timeline.now()) } }
+            if checks % 60 == 0 { monitor.state?.items.forEach { log?.add("hourly", $0, at: timeline.now()) } }
         }
         show()
         if writes, question == nil, monitor.asksForHolds {
@@ -167,10 +181,10 @@ final class AlertWatch: @unchecked Sendable {
 
     private func handle(_ events: [AlertEvent]) {
         for event in events {
-            trial?.add(event, at: timeline.now())
+            log?.add(event, at: timeline.now())
             switch event {
             case .notify(let item): Task { [center] in await center.send(item) }
-            case .closed(let item): center.withdraw([item.id])
+            case .closed(let item, _): center.withdraw([item.id])
             case .opened, .wouldNotify: break
             }
         }
@@ -239,15 +253,17 @@ extension AlertWatch.Center {
     static func identifier(_ id: String) -> String { "\(categoryPrefix).\(id)" }
     static func category(_ kind: Alerts.Kind) -> String { "\(categoryPrefix).\(kind.rawValue)" }
 
-    static func register() {
+    /// `dismissals` tells the app when the person closes a notification. macOS can start the app for that, so only the log asks for it.
+    static func categories(dismissals: Bool) -> Set<UNNotificationCategory> {
+        let options: UNNotificationCategoryOptions = dismissals ? .customDismissAction : []
         let show = UNNotificationAction(identifier: showAction, title: L10n.text("review.show"), options: .foreground)
         let mute = UNNotificationAction(identifier: muteAction, title: L10n.text("review.muteGroup"))
         let muteDevice = UNNotificationAction(identifier: muteAction, title: L10n.text("review.muteDevice"))
-        UNUserNotificationCenter.current().setNotificationCategories([
-            UNNotificationCategory(identifier: category(.leftProcesses), actions: [show, mute], intentIdentifiers: []),
-            UNNotificationCategory(identifier: category(.simulatorLowCPU), actions: [show, muteDevice], intentIdentifiers: []),
-            UNNotificationCategory(identifier: category(.memoryPressure), actions: [show], intentIdentifiers: []),
-        ])
+        return [
+            UNNotificationCategory(identifier: category(.leftProcesses), actions: [show, mute], intentIdentifiers: [], options: options),
+            UNNotificationCategory(identifier: category(.simulatorLowCPU), actions: [show, muteDevice], intentIdentifiers: [], options: options),
+            UNNotificationCategory(identifier: category(.memoryPressure), actions: [show], intentIdentifiers: [], options: options),
+        ]
     }
 }
 
@@ -350,15 +366,23 @@ enum AlertMenu {
     }
 }
 
-/// `alerts-trial.jsonl`: what a trial would have sent, how quiet each item was and how long it stayed open.
-/// Confined to the timeline.
+/// `alerts-trial.jsonl`: what was sent or, in a trial, would have been sent, how quiet each item was, how long it stayed open
+/// and what happened after a notification. Confined to the timeline.
 final class AlertTrialLog {
     private struct Line: Encodable {
         var at: Date, event: String, id: String, kind: Alerts.Kind, name: String?, listedOnly: Alerts.ListedOnly?, held: Bool?
         /// Checks of the last hour that were busy or held, per reason. The hourly lines count each check once.
         var reasons: [String: Int]?
         var memoryBytes: UInt64?, highShare: Double?, quietChecks: Int, validChecks: Int, longestQuietRun: Int, openMinutes: Int?
+        /// `closed` lines only.
+        var end: AlertEnd?
+        /// What the person did since the notification. Empty means nothing. Missing when this start of the app did not send one.
+        var answers: [String]?
     }
+
+    /// A sent notification whose item is still in the list. Checks stop during sleep, so sleep is not a part of the hour.
+    private struct Sent { var checks = 0; var answers: [String] = [] }
+    private var sent: [String: Sent] = [:]
 
     private static let full = #""event":"log_full""#
     let url: URL
@@ -366,26 +390,47 @@ final class AlertTrialLog {
 
     init(home: URL, maxBytes: UInt64 = 1024 * 1024) { url = home.appendingPathComponent("alerts-trial.jsonl"); self.maxBytes = maxBytes }
 
+    static func isOn(_ defaults: UserDefaults) -> Bool { defaults.bool(forKey: Alerts.trialKey) || defaults.bool(forKey: Alerts.logKey) }
+
     func add(_ event: AlertEvent, at now: Date) {
-        let (name, item): (String, AlertItem) = switch event {
-        case .opened(let i): ("opened", i)
-        case .closed(let i): ("closed", i)
-        case .notify(let i): ("notified", i)
-        case .wouldNotify(let i): ("would_notify", i)
+        switch event {
+        case .opened(let i): add("opened", i, at: now)
+        case .closed(let i, let end): add("closed", i, at: now, after: sent.removeValue(forKey: i.id), end: end)
+        case .notify(let i):
+            add("notified", i, at: now)
+            sent[i.id] = Sent()
+        case .wouldNotify(let i): add("would_notify", i, at: now)
         }
-        add(name, item, at: now)
+    }
+
+    func answer(_ name: String, _ item: AlertItem, at now: Date) {
+        sent[item.id]?.answers.append(name)
+        add(name, item, at: now, after: sent[item.id])
+    }
+
+    /// Call it after each check, before its events. An item that is still in the list one hour after its notification gets a line.
+    func checked(_ items: [AlertItem], at now: Date) {
+        for id in sent.keys.sorted() {
+            sent[id]?.checks += 1
+            if sent[id]?.checks == 60, let item = items.first(where: { $0.id == id }) { add("hour_after", item, at: now, after: sent[id]) }
+        }
     }
 
     /// `hourly` lines hold every tracked item, so they also show what stayed silent and how close it was.
-    func add(_ event: String, _ item: AlertItem, at now: Date) {
+    func add(_ event: String, _ item: AlertItem, at now: Date) { add(event, item, at: now, after: nil) }
+
+    /// With `after`, the reasons count only the checks since the notification.
+    private func add(_ event: String, _ item: AlertItem, at now: Date, after sent: Sent?, end: AlertEnd? = nil) {
+        let reasons = item.busyReasons(last: min(60, sent?.checks ?? 60))
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         guard var data = try? encoder.encode(Line(at: now, event: event, id: item.id, kind: item.kind, name: item.name, listedOnly: item.listedOnly, held: item.held,
-                                                  reasons: item.busyReasons.isEmpty ? nil : item.busyReasons,
+                                                  reasons: reasons.isEmpty ? nil : reasons,
                                                   memoryBytes: item.memoryBytes, highShare: item.highShare, quietChecks: item.quietChecks,
                                                   validChecks: item.validChecks, longestQuietRun: item.longestQuietRun,
-                                                  openMinutes: item.openedAt.map { Int(now.timeIntervalSince($0) / 60) })) else { return }
+                                                  openMinutes: item.openedAt.map { Int(now.timeIntervalSince($0) / 60) },
+                                                  end: end, answers: sent?.answers)) else { return }
         data.append(10)
         if !FileManager.default.fileExists(atPath: url.path) {
             FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])

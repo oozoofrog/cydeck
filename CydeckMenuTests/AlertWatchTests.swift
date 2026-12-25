@@ -21,7 +21,7 @@ private final class Copy {
     private(set) var questions: [(SimulatorHolds) -> Void] = []
     private(set) var cancelled: [Int] = []
 
-    init(home: URL, timeline: VirtualTimeline, pid: Int32, allowed: Bool = true, trial: Bool = false, name: String = "node", processes: @escaping () -> [Int32: Double]) {
+    init(home: URL, timeline: VirtualTimeline, pid: Int32, allowed: Bool = true, trial: Bool = false, log: Bool = false, name: String = "node", processes: @escaping () -> [Int32: Double]) {
         let recorder = LineageRecorder(home: home)
         self.recorder = recorder
         let start = timeline.now()
@@ -35,7 +35,7 @@ private final class Copy {
         watch = AlertWatch(timeline: timeline, monitor: AlertMonitor(home: home, probe: probe), claim: recorder.claimWriter,
                            read: { AlertReport.read(home: home, boot: "boot", awake: awake(), token: { String($0) }) },
                            center: .init(allowed: { $0(allowed) }, send: { [sent, sending] item in await sent.change { $0.append(item.id) }; await sending.admit() }, withdraw: { [seen] in seen.withdrawn += $0 }),
-                           holds: { ask!($0) }, trial: trial ? AlertTrialLog(home: home) : nil, publish: { [seen] in seen.list = $0 })
+                           holds: { ask!($0) }, log: trial || log ? AlertTrialLog(home: home) : nil, trial: trial, publish: { [seen] in seen.list = $0 })
         ask = { [unowned self] answer in
             questions.append(answer)
             let index = questions.count - 1
@@ -70,6 +70,10 @@ private func leftBehind(_ pids: [Int32]) throws -> URL {
     }
     try data.write(to: store.fileURL)
     return home
+}
+
+private func lines(_ url: URL) throws -> [[String: Any]] {
+    try Data(contentsOf: url).split(separator: 10).map { try #require(try JSONSerialization.jsonObject(with: $0) as? [String: Any]) }
 }
 
 private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
@@ -198,9 +202,6 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 
 @MainActor
 @Test func trialLogHasAnHourlyLineWithTheReasonsAndSaysWhenItIsFull() async throws {
-    func lines(_ url: URL) throws -> [[String: Any]] {
-        try Data(contentsOf: url).split(separator: 10).map { try #require(try JSONSerialization.jsonObject(with: $0) as? [String: Any]) }
-    }
     let home = try leftBehind([501])
     defer { try? FileManager.default.removeItem(at: home) }
     let timeline = VirtualTimeline(t0)
@@ -217,6 +218,81 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     let full = try lines(small.url)
     #expect(full.count > 3 && full.last?["event"] as? String == "log_full" && full.filter { $0["event"] as? String == "log_full" }.count == 1)
     #expect(try Data(contentsOf: small.url).count <= 2000)
+}
+
+/// The log beside real notifications: what the person did, and the state one hour later.
+@MainActor
+@Test func logBesideNotificationsTellsWhatHappenedAfterEachOne() async throws {
+    let home = try leftBehind([501])
+    defer { try? FileManager.default.removeItem(at: home) }
+    let timeline = VirtualTimeline(t0)
+    var running: [Int32: Double] = [501: 1]
+    let copy = Copy(home: home, timeline: timeline, pid: 1, log: true) { running }
+    func log() throws -> [[String: Any]] { try lines(home.appendingPathComponent("alerts-trial.jsonl")).filter { $0["event"] as? String != "hourly" } }
+    func answers() throws -> [String?] { try log().map { ($0["answers"] as? [String])?.joined(separator: " ") } }
+    copy.watch.setEnabled(true)
+    await timeline.run(until: t0 + 31 * 60)
+    #expect(await copy.sending.pass())
+    #expect(await copy.sent.value == ["left.40.1"], "the log does not hold the notification back")
+    #expect(try log().map { $0["event"] as? String } == ["opened", "notified"])
+    await timeline.run(until: t0 + 95 * 60)
+    #expect(try log().map { $0["event"] as? String } == ["opened", "notified", "hour_after"] && answers() == [nil, nil, ""], "nothing happened")
+
+    _ = await copy.result(timeline) { copy.watch.find("left.40.1", $0) }
+    copy.watch.dismissed("left.40.1")
+    _ = await copy.result(timeline) { copy.watch.mute("left.40.1", $0) }
+    copy.watch.dismissed("left.99.1")
+    running = [:]
+    await timeline.run(until: timeline.now() + 61)
+    #expect(try log().dropFirst(3).map { $0["event"] as? String } == ["shown", "dismissed", "muted", "closed"])
+    #expect(try answers().dropFirst(3) == ["shown", "shown dismissed", "shown dismissed muted", "shown dismissed muted"])
+    #expect(try log().last?["end"] as? String == "gone")
+}
+
+@MainActor
+@Test func logTellsWhetherASimulatorWasUsedInTheHourAfter() async throws {
+    for use in [0, 2, 5] {
+        let home = try leftBehind([])
+        defer { try? FileManager.default.removeItem(at: home) }
+        let timeline = VirtualTimeline(t0)
+        // One busy check long before the notification, then `use` busy minutes after it.
+        func cpu() -> Double {
+            let minute = timeline.now().timeIntervalSince(t0) / 60
+            return 60 * (min(max(minute - 100, 0), 1) + min(max(minute - 130, 0), Double(use)))
+        }
+        let copy = Copy(home: home, timeline: timeline, pid: 1, log: true, name: "launchd_sim") { [300: cpu()] }
+        copy.watch.setEnabled(true)
+        await timeline.run(until: t0 + 122 * 60)
+        try #require(copy.questions.count == 1)
+        copy.questions[0](.notInstalled)
+        await timeline.run(until: t0 + 200 * 60)
+        let log = try lines(home.appendingPathComponent("alerts-trial.jsonl")).filter { $0["event"] as? String != "hourly" }
+        let last = try #require(log.last)
+        #expect(log.map { $0["event"] as? String } == ["opened", "notified", use == 5 ? "closed" : "hour_after"], "\(use)")
+        #expect(last["reasons"] as? [String: Int] == (use == 0 ? nil : ["cpu": 2]) && last["end"] as? String == (use == 5 ? "used" : nil), "\(use)")
+        #expect(last["answers"] as? [String] == [])
+    }
+    let home = try leftBehind([])
+    defer { try? FileManager.default.removeItem(at: home) }
+    let log = AlertTrialLog(home: home), item = AlertItem(id: "sim.300.1", kind: .simulatorLowCPU, since: t0)
+    log.add(.notify(item), at: t0)
+    log.add(.closed(item, .held), at: t0 + 300)
+    #expect(try lines(log.url).last?["end"] as? String == "held")
+}
+
+@Test func onlyTheLogSettingAsksForDismissalsAndBothSettingsAreOffByDefault() throws {
+    let name = "alerts-\(UUID().uuidString)", defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    #expect(!AlertTrialLog.isOn(defaults))
+    for key in [Alerts.trialKey, Alerts.logKey] {
+        defaults.set(true, forKey: key)
+        #expect(AlertTrialLog.isOn(defaults))
+        defaults.removeObject(forKey: key)
+    }
+    for on in [false, true] {
+        let categories = AlertWatch.Center.categories(dismissals: on)
+        #expect(categories.count == 3 && categories.allSatisfy { $0.options.contains(.customDismissAction) == on })
+    }
 }
 
 @MainActor

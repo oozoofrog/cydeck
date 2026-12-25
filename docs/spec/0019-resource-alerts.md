@@ -75,3 +75,26 @@ A device in use was not measured. A use below 20% of one core for two hours look
 ## Trial
 
 `defaults write com.oozoofrog.cydeck resourceAlertsTrial -bool YES` before the start of the app keeps all notifications back. The value stays after a restart of the app or the Mac. `defaults delete com.oozoofrog.cydeck resourceAlertsTrial` ends the trial at the next start. The list works during the trial. `alerts-trial.jsonl` in the data directory records each review that opened or closed, each notification that would have been sent, the numbers of quiet and valid checks and the longest quiet run. Each hour it adds a line for every tracked item. `reasons` counts the checks of the last hour that were busy by `cpu`, `debugger`, `test runner` or `xcodebuild`, and the quiet checks of a device that GestureHub called `held`. GestureHub is only asked about a device that would be reported, so `held` starts after two quiet hours. The log ends at 1 MiB with the line `log_full`.
+
+## Log beside notifications
+
+`defaults write com.oozoofrog.cydeck resourceAlertsLog -bool YES` before the start of the app writes the same `alerts-trial.jsonl` while notifications go out. It is off by default. The trial setting keeps its meaning: when it is on, no notification goes out, with or without this setting.
+
+A `notified` line says that the app gave the notification to macOS. These lines follow it:
+
+| Line | Meaning |
+| --- | --- |
+| `shown`, `muted` | The person used this action in the notification or in the status menu. A press on the notification itself is `shown`. |
+| `dismissed` | The person closed the notification. The app only asks macOS for this with this setting. |
+| `hour_after` | The item is still in the list after 60 checks. `reasons` counts only the checks since the notification, so it shows a short use of a device. |
+| `closed` | The item left the list. `end` is `gone`, `used`, `held`, `pressure_low`, `readings_lost` or `off`. |
+
+`answers` in these lines holds everything that the person did since the notification. An empty list means nothing. It is missing when the app started again after the notification.
+
+The app cannot see these things:
+
+- Whether macOS showed the banner, for example during a Focus, and whether the person read it.
+- A banner that went away by itself or that the person pushed away. macOS reports only an explicit dismissal.
+- Who ended a process or shut a device down. `gone` covers the person, an agent and a normal end.
+- A GestureHub session that starts and ends between two questions, which are five minutes apart, and a use below 20% of one core.
+- A new boot of the same device. It is a new item.

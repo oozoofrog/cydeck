@@ -11,7 +11,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private let storage = StorageScheduler.live()
     private let lineage = LineageController.live()
     private lazy var alerts = AlertSwitch(model: model) { [weak self, lineage] in
-        if OriginAlertRule.supportsNotifications { AlertWatch.Center.register() }
+        if OriginAlertRule.supportsNotifications {
+            UNUserNotificationCenter.current()
+                .setNotificationCategories(AlertWatch.Center.categories(dismissals: UserDefaults.standard.bool(forKey: Alerts.logKey)))
+        }
         return AlertWatch.live(lineage: lineage) { [weak self] list in
             self?.alertList = list
             self?.updateButton()
@@ -41,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         switch response.actionIdentifier {
         case AlertWatch.Center.muteAction: await muteReview(id)
         case AlertWatch.Center.showAction, UNNotificationDefaultActionIdentifier: await showReview(id)
+        case UNNotificationDismissActionIdentifier: await reviewDismissed(id)
         default: break
         }
     }
@@ -288,6 +292,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         guard let watch = alerts.watch else { return reviewIsOver() }
         watch.mute(id) { [weak self] item in if item == nil { self?.reviewIsOver() } }
     }
+
+    private func reviewDismissed(_ id: String) { alerts.watch?.dismissed(id) }
 
     private func reviewIsOver() {
         let alert = NSAlert()

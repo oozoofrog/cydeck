@@ -5,8 +5,9 @@ private typealias F = HistoryFoundry
 
 /// The GPU: a film projector. It makes images one after another, and more load passes more of them through the gate.
 ///
-/// Eight blades turn on eight pins in the housing. Together they open one hole, whose width is the load. The ring that
-/// turns them carries a pointer over a scale. The film runs from reel to reel past the lit gate.
+/// The iris is the gate of the film. Eight blades turn on eight pins in the housing. Together they open one hole, whose
+/// width is the load. The ring that turns them carries a pointer over a scale. The film runs from reel to reel behind the
+/// blades, so the pictures pass through the hole. A busy GPU opens a wide, bright hole on a fast film.
 struct HistoryProjector: HistoryWork {
     static let blades = 8
     /// Sizes as parts of the housing radius. With these the closed blades leave no gap in front of the lamp.
@@ -22,11 +23,10 @@ struct HistoryProjector: HistoryWork {
     var film = GPURotor(), reels = GPURotor()
 
     var radius: Float { min(frame.height / 2 - 2, 14) }
-    var center: Point2D { Point2D(x: frame.x + radius + 5, y: frame.midY) }
-    var screen: Rect2D {
-        let x = center.x + radius + 9
-        return Rect2D(x: x, y: frame.y + 3, width: frame.maxX - 4 - x, height: frame.height - 6)
-    }
+    var center: Point2D { Point2D(x: frame.x + 35, y: frame.midY) }
+    /// Left part of the tile. The name and the figure stand to the right of it.
+    static let width: Float = 69
+    static let reelRadius: Float = 6.6
 
     // MARK: - Film
 
@@ -38,13 +38,9 @@ struct HistoryProjector: HistoryWork {
     /// Turns of a reel for one picture.
     static let reelTurn = 0.24
 
-    /// The film with its reels. The strip below it holds the name, the figure and the thermometer.
-    var strip: Rect2D {
-        let room = screen.height - 14.6, height = min(16, room)
-        return Rect2D(x: screen.x + 1.4, y: screen.y + 0.7 + (room - height) / 2, width: screen.width - 2.8, height: height)
-    }
+    /// The film between the axles of its reels.
+    var strip: Rect2D { Rect2D(x: center.x - 25.6, y: center.y - 6.4, width: 51.2, height: 12.8) }
     private var pitch: Float { strip.width / Float(Self.frames) }
-    var gate: Rect2D { Rect2D(x: strip.midX - pitch * 0.62, y: strip.y, width: pitch * 1.24, height: strip.height) }
 
     /// Turn of each blade about its pin. `0` hides the blade behind the housing.
     static func turn(_ level: Float) -> Float { 2 * asin(opening * (1 - min(1, max(0, level))) / (2 * pinRadius)) }
@@ -54,23 +50,12 @@ struct HistoryProjector: HistoryWork {
     }
 
     func drawBase(_ out: inout PrimitiveEmitter) {
-        let c = center, r = radius, s = screen
-        // The light widens from the lens to the screen.
-        if !contrast {
-            let from = c.x + r * 0.9, slices = 12, step = (s.x - from) / Float(slices)
-            for i in 0..<slices {
-                let t = (Float(i) + 0.5) / Float(slices), half = r * Self.opening * level * (1 - t) + (s.height / 2 - 1) * t
-                out.roundedRect(Rect2D(x: from + Float(i) * step, y: c.y - half, width: step, height: 2 * half), fill: lamp.opacity((0.12 + 0.6 * level) * (1 - 0.6 * t)))
-            }
+        let c = center, r = radius
+        // Scrolls hold the arms of the reels on the housing.
+        for (x, y) in [(Float(-1), Float(-1)), (1, -1), (-1, 1), (1, 1)] {
+            let stem = F.curl(from: Point2D(x: r * 0.7, y: r * 0.78), heading: 0.1, length: 20, bend: (0.02, -0.5), steps: 18)
+            F.scroll(&out, stem.map { Point2D(x: c.x + x * $0.point.x, y: c.y + y * $0.point.y) }, width: (2, 1), height: 2)
         }
-        // Two scrolls hold the screen on the housing.
-        for side: Float in [-1, 1] {
-            let stem = F.curl(from: Point2D(x: c.x + r * 0.62, y: c.y + side * r * 0.86), heading: side * 0.25, length: 21, bend: (side * 0.03, -side * 0.62), steps: 18)
-            F.scroll(&out, stem.map(\.point), width: (2, 1), height: 2)
-        }
-        F.cast(&out, s, cornerRadius: 2, height: 2.4)
-        out.roundedRect(s.expanded(0.9), fill: F.rivetShadow, cornerRadius: 2.8)
-        out.roundedRect(s, fill: F.sootCharcoal, cornerRadius: 2, border: hot ? F.rustBright : F.brass, borderWidth: 0.9)
         // Housing and lamp.
         F.cast(&out, c, r, height: 4)
         out.circle(.disk(c, r), fill: F.rivetShadow)
@@ -79,58 +64,54 @@ struct HistoryProjector: HistoryWork {
     }
 
     var parts: [HistoryPart] {
-        (0..<Self.blades).map { k in
+        // The film lies behind the blades, so it comes first.
+        [HistoryPart("gpu.film", height: 0.8) { drawFilm(&$0) }] + (0..<Self.blades).map { k in
             let pin = pin(k)
             return HistoryPart("gpu.blade.\(k)", height: 1 + Float(k) * 0.1, turn: Self.turn(level), about: pin, glides: true) { drawBlade(&$0, k) }
         } + [HistoryPart("gpu.housing", height: 3.5) { drawHousing(&$0) },
-             HistoryPart("gpu.film", height: 0.8) { drawFilm(&$0) },
-             HistoryPart("gpu.gate", height: 2.4) { drawGate(&$0) },
+             HistoryPart("gpu.reels", height: 2) { drawReels(&$0) },
              HistoryPart("gpu.pointer", height: 4.2, turn: Self.sweep(level), about: center, glides: true) { drawPointer(&$0) }]
     }
 
     /// Only the perforation and the lines between the pictures move. Both have the pitch of a picture. They fade out
     /// under the reels.
     private func drawFilm(_ out: inout PrimitiveEmitter) {
-        let s = strip, band = Rect2D(x: s.x + 2, y: s.y + s.height * 0.08, width: s.width - 4, height: s.height * 0.84), g = gate
-        let edge = band.height * 0.2, light = contrast ? F.ivory : F.mix(lamp, F.ivory, 0.35 + 0.4 * level)
+        let band = strip, edge = band.height * 0.17, light = contrast ? F.ivory : F.mix(lamp, F.ivory, 0.35 + 0.4 * level)
         let picture = F.mix(F.mix(F.walnut, F.amberWarm, 0.35), light, 0.25 * level)
         F.cast(&out, band, cornerRadius: 0.5, height: 1.6)
         out.roundedRect(band, fill: F.mix(F.rivetShadow, F.walnut, 0.25), cornerRadius: 0.5)
         let row = Rect2D(x: band.x, y: band.y + edge, width: band.width, height: band.height - 2 * edge)
         out.roundedRect(row, fill: picture, cornerRadius: 0)
-        // The lamp behind the gate.
-        if !contrast { out.roundedRect(Rect2D(x: g.x - 1.4, y: row.y, width: g.width + 2.8, height: row.height), fill: light.opacity(0.35), cornerRadius: 1) }
-        out.roundedRect(Rect2D(x: g.x, y: row.y, width: g.width, height: row.height), fill: light, cornerRadius: 0.4)
-        let line = pitch * 0.17, dots = max(2, Int((row.height / (line * 0.55)).rounded(.up)))
+        // The lamp shines through the pictures behind the iris.
+        let half = radius * Self.opening
+        out.roundedRect(Rect2D(x: center.x - half, y: row.y, width: 2 * half, height: row.height), fill: light, cornerRadius: 0)
+        let line = pitch * 0.15, dots = max(2, Int((row.height / (line * 0.55)).rounded(.up)))
         for i in 0..<Self.frames {
             let phase = film.phase + Float(i) / Float(Self.frames)
             func move(_ y: Float, _ shift: Float, _ color: ColorRGBA, _ width: Float) {
-                out.flowPoint(at: Point2D(x: s.midX, y: y), travel: SIMD2(s.width, 0), rate: film.rate, phase: phase + shift, color: color, diameter: width)
+                out.flowPoint(at: Point2D(x: band.midX, y: y), travel: SIMD2(band.width, 0), rate: film.rate, phase: phase + shift, color: color, diameter: width)
             }
             for k in 0..<dots {
                 move(row.y + line / 2 + (row.height - line) * Float(k) / Float(dots - 1), 0, F.rivetShadow, line)
             }
             for y in [band.y + edge / 2, band.maxY - edge / 2] {
-                for shift: Float in [-0.012, 0.012] { move(y, 0.5 / Float(Self.frames) + shift, light, edge * 0.72) }
+                for shift: Float in [-0.25, 0.25] { move(y, (0.5 + shift) / Float(Self.frames), light, edge * 0.7) }
             }
         }
     }
 
-    /// The gate, and the reels that pull the film through it.
-    private func drawGate(_ out: inout PrimitiveEmitter) {
-        let s = strip, g = gate, r = s.height / 2
-        for (grow, color, width) in [(Float(0.5), F.rivetShadow, Float(2.4)), (0, hot ? F.rustBright : F.brass, 1.4)] {
-            out.roundedRect(g.expanded(grow), fill: .clear, cornerRadius: 1.2, border: color, borderWidth: width)
-        }
-        for x in [s.x + r - 0.4, s.maxX - r + 0.4] {
-            let c = Point2D(x: x, y: s.midY)
+    /// The reels pull the film through the iris.
+    private func drawReels(_ out: inout PrimitiveEmitter) {
+        let r = Self.reelRadius
+        for x in [strip.x, strip.maxX] {
+            let c = Point2D(x: x, y: strip.midY)
             F.cast(&out, c, r, height: 2)
-            out.circle(.disk(c, r + 0.4), fill: F.rivetShadow)
+            out.circle(.disk(c, r + 0.5), fill: F.rivetShadow)
             out.circle(.disk(c, r), fill: F.brass, gradient: F.lit(F.brass, 0.45, 0.5))
             out.rotating(about: c, rotor: reels) { out in
                 for i in 0..<3 { out.circle(.disk(.polar(c, r * 0.56, Float(i) * 2 * .pi / 3), r * 0.29), fill: F.rivetShadow) }
             }
-            F.jewel(&out, at: c, radius: max(0.8, r * 0.14))
+            F.jewel(&out, at: c, radius: 0.9)
         }
     }
 

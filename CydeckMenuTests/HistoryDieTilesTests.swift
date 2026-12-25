@@ -259,6 +259,33 @@ struct HistoryDieTilesTests {
         }
     }
 
+    /// One iron plate holds the name and the wheels of a tile, and stays inside the tile.
+    @Test(arguments: [true, false])
+    func thePlateHoldsTheNameAndTheWheels(battery: Bool) throws {
+        let fan = try #require(try screen().sample?.sensors?.fans.first)
+        for fans in [0, 2, 6] {
+            let tiles = tiles(try screen {
+                $0.sample?.sensors?.fans = Array(repeating: fan, count: fans)
+                $0.sample?.cpu.usagePercent = 100
+                if !battery {
+                    $0.sample?.battery = nil
+                    $0.sample?.sensors?.systemWatts = 125
+                }
+            })
+            for id in MetricID.allCases {
+                let label = try #require(tiles.label(id)), tile = Rect2D(try #require(tiles.board.packages[id])), registers = tiles.registers(id)
+                func holds(_ outer: Rect2D, _ inner: Rect2D) -> Bool {
+                    inner.x >= outer.x && inner.maxX <= outer.maxX && inner.y >= outer.y && inner.maxY <= outer.maxY
+                }
+                #expect(label.plates.allSatisfy { holds(tile, $0) } && registers.count == (id == .network ? 2 : 1), "\(id), \(fans) fans")
+                for part in [label.name] + registers.map({ $0.frame }) {
+                    #expect(label.plates.contains { holds($0, part) }, "\(id), \(fans) fans: \(part)")
+                }
+                #expect(registers.allSatisfy { $0.frame.y >= label.name.maxY || $0.frame.x >= label.name.maxX }, "\(id), \(fans) fans")
+            }
+        }
+    }
+
     /// Without a fan the tiles grow. The spring, the cam and the finger must move as one.
     @Test func aMovedTileCarriesAllItsPartsAtOnce() throws {
         let drive = HistoryGlideDrive()
@@ -345,12 +372,14 @@ struct HistoryDieTilesTests {
         #expect(!trains.film.isSpinning, "no reading, no film")
     }
 
-    /// The film, its reels and its gate stay on their panel, above the name and the figure.
+    /// The film runs behind the iris. The open iris shows whole pictures, the reels stand clear of it, and nothing
+    /// reaches the plate of the name.
     @Test(arguments: [30.7, 41, 57] as [Float])
-    func theFilmStaysAboveTheFigures(height: Float) {
-        let work = HistoryProjector(frame: Rect2D(width: 97, height: height), level: 1, hot: false, contrast: false), s = work.screen, strip = work.strip
-        #expect(strip.x >= s.x && strip.maxX <= s.maxX && strip.y >= s.y && strip.height >= 9)
-        #expect(strip.maxY <= s.maxY - 13.8 && work.gate.x > strip.x + strip.height && work.gate.maxX < strip.maxX - strip.height)
+    func theFilmRunsThroughTheIris(height: Float) {
+        let work = HistoryProjector(frame: Rect2D(width: 97, height: height), level: 1, hot: false, contrast: false), film = work.strip, reel = HistoryProjector.reelRadius
+        #expect(film.midX == work.center.x && film.midY == work.center.y)
+        #expect(2 * work.radius * HistoryProjector.opening > 1.5 * film.width / Float(HistoryProjector.frames))
+        #expect(work.center.x - work.radius - (film.x + reel) > 3 && film.x - reel > 2 && film.maxX + reel < HistoryProjector.width)
     }
 
     @Test func theFiguresStaySmallerThanTheMachines() throws {
@@ -426,7 +455,7 @@ struct HistoryDieTilesTests {
         // The grid stands between the frame and the name, and the name above the figure.
         let work = grid(0.5), low = work.cell(0, 0), high = work.cell(work.rows - 1, HistoryCrossbar.columns - 1)
         #expect(high.y > work.well.y && low.y < work.well.maxY && low.x > work.well.x && high.x < work.well.maxX)
-        #expect(work.well.y >= 3 && work.well.maxY < work.plate.y && work.plate.maxY <= height - HistoryCrossbar.textHeight + 0.6)
+        #expect(work.well.y >= 3 && work.well.maxY < work.plate.y && work.plate.maxY <= height - 8.4)
     }
 
     /// A still grid draws one line for each latch, so its colors can be counted.
@@ -591,11 +620,10 @@ struct HistoryDieTilesTests {
         let fan = try #require(try screen().sample?.sensors?.fans.first)
         let board = HistoryBoard(try screen { $0.sample?.sensors?.fans = Array(repeating: fan, count: fans) }.sample)
         let tile = Rect2D(try #require(board.packages[.cpu]))
-        let work = HistoryCalculator(frame: tile, level: 1, hot: false, rotor: .init(), blurred: false), labels = work.labels
-        #expect(work.shaftY - work.pinionRadius >= tile.y && work.drumY + work.drumRadius < labels.title.y)
+        let work = HistoryCalculator(frame: tile, level: 1, hot: false, rotor: .init(), blurred: false), plate = work.label
+        #expect(work.shaftY - work.pinionRadius >= tile.y && work.drumY + work.drumRadius < plate.y)
         #expect(work.run.from + work.travel < tile.maxX - 12)
-        #expect(labels.title.maxX < labels.temperature.x && labels.temperature.maxX < labels.value.x)
-        #expect(labels.title.x >= tile.x && labels.value.maxX <= tile.maxX && labels.value.maxY <= tile.maxY - 2)
+        #expect(plate.x >= tile.x + 2 && plate.maxX <= tile.maxX - 2 && plate.maxY <= tile.maxY - 2)
     }
 
     // MARK: - Review renders

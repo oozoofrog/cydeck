@@ -24,13 +24,10 @@ struct HistoryCalculator: HistoryWork {
 
     // MARK: - Layout
 
-    var labels: (title: Rect2D, temperature: Rect2D, value: Rect2D) {
-        let y = frame.maxY - 11.4, h: Float = 8.6
-        return (Rect2D(x: frame.x + 4, y: y, width: 27, height: h), Rect2D(x: frame.midX - 14.5, y: y, width: 29, height: h),
-                Rect2D(x: frame.maxX - 31, y: y, width: 27, height: h))
-    }
+    /// Plate of the name, the thermometer and the figure.
+    var label: Rect2D { Rect2D(x: frame.x + 3, y: frame.maxY - 13.4, width: frame.width - 6, height: 10.6) }
     private var zone: (top: Float, bottom: Float) {
-        let top = frame.y + 2.4, bottom = labels.title.y - 2.4, spare = max(0, bottom - top - 32)
+        let top = frame.y + 2.4, bottom = label.y - 0.6, spare = max(0, bottom - top - 32)
         return (top + spare / 2, bottom - spare / 2)
     }
     var drumRadius: Float { min(10, (zone.bottom - zone.top + 0.4) / 3.16) }

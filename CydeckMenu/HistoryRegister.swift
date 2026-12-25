@@ -64,8 +64,8 @@ struct HistoryFigures: Equatable, Sendable {
     }
 }
 
-/// A figure on number wheels in one brass frame. Each digit has its own wheel and window, and so has the unit. A sign in
-/// front of the digits never changes, so it is engraved in the frame.
+/// A figure on number wheels. Each digit has its own wheel and window, and so has the unit. A sign in front of the digits
+/// never changes, so it is engraved. The wheels have a brass frame, or share the iron plate of a name.
 struct HistoryRegister: Sendable {
     /// The three groups of characters of a figure.
     struct Parts: Equatable, Sendable {
@@ -105,6 +105,8 @@ struct HistoryRegister: Sendable {
     let text: String
     let box: Rect2D
     let color: ColorRGBA
+    /// `false` when the wheels stand in the plate of a name (`HistoryFoundry.ironPlate`).
+    let framed: Bool
     /// The change that the wheels show. `nil` prints the figure.
     let turn: HistoryFigures.Turn?
 
@@ -114,8 +116,10 @@ struct HistoryRegister: Sendable {
     /// The layers of the wheels stand just above the plate.
     static let height: Float = 0.8
 
-    init(_ key: String, _ text: String, _ box: Rect2D, size: Float, color: ColorRGBA, alignment: TextAlignment = .center, turn: HistoryFigures.Turn? = nil) {
+    init(_ key: String, _ text: String, _ box: Rect2D, size: Float, color: ColorRGBA, alignment: TextAlignment = .center,
+         framed: Bool = true, turn: HistoryFigures.Turn? = nil) {
         (self.key, self.text, self.box, self.color, self.alignment) = (key, text, box, color, alignment)
+        self.framed = framed
         self.turn = turn?.previous != nil && turn?.figure.text == text ? turn : nil
         var size = size, layout = Layout(text, size: size)
         while size > 5.5, layout.width > box.width {
@@ -139,7 +143,7 @@ struct HistoryRegister: Sendable {
                 Rect2D(x: x + layout.digits + Layout.bar, y: y, width: layout.unit, height: height))
     }
 
-    /// The brass frame.
+    /// Room of the wheels with the brass around them.
     var frame: Rect2D {
         let window = windows(layout).digits
         return Rect2D(x: left(layout), y: window.y - 0.9, width: layout.width, height: window.height + 1.8)
@@ -158,15 +162,17 @@ struct HistoryRegister: Sendable {
     /// The frame, its windows and every wheel that stands still.
     func draw(_ out: inout PrimitiveEmitter) {
         let (digits, unit) = windows(layout), frame = frame
-        F.cast(&out, frame, cornerRadius: 1.4, height: 1.4)
-        out.roundedRect(frame.expanded(0.4), fill: F.rivetShadow, cornerRadius: 1.8)
-        out.roundedRect(frame, fill: F.brass, cornerRadius: 1.4, gradient: F.lit(F.brass, 0.4, 0.35))
+        if framed {
+            F.cast(&out, frame, cornerRadius: 1.4, height: 1.4)
+            out.roundedRect(frame.expanded(0.4), fill: F.rivetShadow, cornerRadius: 1.8)
+            out.roundedRect(frame, fill: F.brass, cornerRadius: 1.4, gradient: F.lit(F.brass, 0.4, 0.35))
+        }
         for i in 0..<layout.parts.digits.count {
             window(&out, Rect2D(x: digits.x + Float(i) * layout.step + 0.25, y: digits.y, width: layout.step - 0.5, height: digits.height))
         }
         if layout.unit > 0 { window(&out, unit) }
         if layout.sign > 0 {
-            text(&out, layout.parts.sign, layout.small, F.rivetShadow, Rect2D(x: digits.x - layout.sign, y: digits.y, width: layout.sign, height: digits.height))
+            text(&out, layout.parts.sign, layout.small, framed ? F.rivetShadow : F.parchment, Rect2D(x: digits.x - layout.sign, y: digits.y, width: layout.sign, height: digits.height))
         }
         let turning = turning
         print(&out, layout) { !turning.digits.contains($0) }

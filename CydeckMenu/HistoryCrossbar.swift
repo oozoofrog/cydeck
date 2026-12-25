@@ -41,9 +41,9 @@ struct HistoryCrossbar: HistoryWork {
 
     // MARK: - Layout
 
-    static let textHeight: Float = 19
-    var plate: Rect2D { Rect2D(x: frame.midX - 12, y: frame.maxY - Self.textHeight - 8.4, width: 24, height: 8.6) }
-    var well: Rect2D { Rect2D(x: frame.x + 4, y: frame.y + 4, width: frame.width - 8, height: plate.y - frame.y - 6.2) }
+    /// Plate of the name and the figure.
+    var plate: Rect2D { Rect2D(x: frame.midX - 16, y: frame.maxY - 29.4, width: 32, height: HistoryDieTiles.Label.columnHeight) }
+    var well: Rect2D { Rect2D(x: frame.x + 4, y: frame.y + 4, width: frame.width - 8, height: plate.y - frame.y - 5) }
     var rows: Int { min(14, max(2 * Self.most, Int(well.height / 7.2))) }
     private var pitch: SIMD2<Float> { SIMD2((well.width - 2.4) / Float(Self.columns), (well.height - 1.6) / Float(rows)) }
     private var length: Float { min(7.6, pitch.y * 0.98) }

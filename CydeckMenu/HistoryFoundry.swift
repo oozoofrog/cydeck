@@ -171,6 +171,16 @@ enum HistoryFoundry {
         }
     }
 
+    /// Cast-iron plate with a brass edge that holds a name and its number wheels. Its boxes are the parts of one casting.
+    static func ironPlate(_ out: inout PrimitiveEmitter, _ boxes: [Rect2D], contrast: Bool) {
+        for box in boxes { cast(&out, box, cornerRadius: 2.2, height: 1.8) }
+        for (grow, color) in [(Float(0.5), rivetShadow), (0, contrast ? ivory : brass)] {
+            for box in boxes { out.roundedRect(box.expanded(grow), fill: color, cornerRadius: 2.2 + grow, gradient: grow > 0 || contrast ? nil : lit(brass, 0.35, 0.35)) }
+        }
+        let iron = mix(castIron, brass, 0.3)
+        for box in boxes { out.roundedRect(box.expanded(-0.8), fill: contrast ? rivetShadow : iron, cornerRadius: 1.5, gradient: contrast ? nil : lit(iron, 0.12, 0.5)) }
+    }
+
     /// Watch jewel in a gold chaton.
     static func jewel(_ out: inout PrimitiveEmitter, at p: Point2D, radius r: Float) {
         out.circle(.disk(p, r + 1), fill: rivetShadow)

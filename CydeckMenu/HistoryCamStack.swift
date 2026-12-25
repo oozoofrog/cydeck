@@ -21,6 +21,8 @@ struct HistoryCamStack: HistoryWork {
     // MARK: - Layout
 
     static let textHeight: Float = 13
+    /// Plate of the name and the figure.
+    var plate: Rect2D { Rect2D(x: frame.x + 2, y: frame.maxY - Self.textHeight - 0.4, width: frame.width - 4, height: 11) }
     private var top: Float { frame.y + 5 }
     private var bottom: Float { frame.maxY - Self.textHeight - 2.5 }
     var shaftX: Float { frame.x + 20.5 }

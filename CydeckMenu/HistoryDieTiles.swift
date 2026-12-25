@@ -151,6 +151,8 @@ struct HistoryDieTiles {
             opening(&out, id, r)
             furnace(&out, id, r)
         }
+        let label = label(work), contrast = options.increaseContrast
+        F.ironPlate(&out, label.plates, contrast: contrast)
         work.drawBase(&out)
 
         let tag = switch id {
@@ -164,59 +166,81 @@ struct HistoryDieTiles {
         let temperature = temperature(id)
         let title = tag + (fault(id) == .none ? "" : "!")
 
-        func name(_ box: Rect2D, _ alignment: TextAlignment = .leading) {
-            F.nameplate(&out, title, box, alignment: alignment, metal: fault(id) != .none ? F.rustBright : hot ? F.copper : F.brass, contrast: options.increaseContrast)
-        }
-
-        /// The mercury alone shows the temperature.
-        func heat(_ box: Rect2D) {
-            guard let temperature else { return }
-            F.thermometer(&out, Rect2D(x: box.x, y: box.midY - 2.2, width: box.width, height: 4.4), celsius: temperature)
-        }
-
-        switch work {
-        case let work as HistoryCalculator:
-            name(work.labels.title)
-            heat(work.labels.temperature)
-        case let work as HistoryProjector:
-            let s = work.screen
-            name(Rect2D(x: s.x + 2, y: s.maxY - 14.4, width: 28, height: 8.8))
-            heat(Rect2D(x: s.x + 2, y: s.maxY - 4.8, width: s.width - 4, height: 5))
-        case is HistoryPost:
-            name(Rect2D(x: r.x + 2.5, y: r.midY - 4.6, width: HistoryPost.width - 1, height: 9.2), .center)
-        case let work as HistoryCrossbar:
-            name(work.plate, .center)
-            heat(Rect2D(x: r.x + 6, y: r.maxY - 8.6, width: r.width - 12, height: 5))
-        case is HistoryCamStack:
-            name(Rect2D(x: r.x + 3, y: r.maxY - HistoryCamStack.textHeight + 0.4, width: 23.4, height: 9.2))
-        default:
-            let x = r.x + (readings.hasBattery ? HistoryFusee.width : HistoryEngine.width)
-            name(Rect2D(x: x - 1, y: r.midY - 10, width: r.maxX - x - 1, height: 9.4), .center)
-        }
+        F.nameplate(&out, title, label.name, alignment: label.alignment, metal: fault(id) != .none ? F.rustBright : hot ? F.copper : F.brass, contrast: contrast)
+        // The mercury alone shows the temperature.
+        if let box = label.heat, let temperature { F.thermometer(&out, box, celsius: temperature) }
         for register in registers(id) { register.draw(&out) }
     }
 
-    /// The figures of one tile on their number wheels. A still board prints them.
-    private func registers(_ id: MetricID) -> [HistoryRegister] {
-        guard let work = work(id) else { return [] }
-        let r = work.frame, hot = isHot(id)
-        func register(_ box: Rect2D, _ size: Float, _ color: ColorRGBA? = nil, _ alignment: TextAlignment = .center, row: Int = 0) -> [HistoryRegister] {
-            let key = HistoryFigures.key(id, row)
-            guard let figure = figures[key] else { return [] }
-            return [HistoryRegister(key, figure.text, box, size: size, color: options.increaseContrast ? F.ivory : color ?? F.parchment, alignment: alignment, turn: options.still ? nil : turns.turns[key])]
+    /// The name of a tile and its number wheels on one iron plate.
+    struct Label {
+        var plates: [Rect2D]
+        var name: Rect2D
+        var alignment = TextAlignment.leading
+        /// A box for each figure.
+        var wheels: [Rect2D]
+        var size: Float = 7
+        var heat: Rect2D?
+
+        /// Name and wheels side by side.
+        static func row(_ plate: Rect2D, name: Float, size: Float = 7.5) -> Label {
+            let h = plate.height
+            return Label(plates: [plate], name: Rect2D(x: plate.x + 1.4, y: plate.y + 1.2, width: name, height: h - 2.4),
+                         wheels: [Rect2D(x: plate.x + 2 + name, y: plate.y + 0.4, width: plate.width - name - 3, height: h - 0.8)], size: size)
         }
+
+        /// The name above the wheels.
+        static func column(_ plate: Rect2D, size: Float = 7.5) -> Label {
+            Label(plates: [plate], name: Rect2D(x: plate.x + 0.9, y: plate.y + 1.4, width: plate.width - 1.8, height: 8.6), alignment: .center,
+                  wheels: [Rect2D(x: plate.x + 1, y: plate.maxY - 10, width: plate.width - 2, height: 9)], size: size)
+        }
+        static let columnHeight: Float = 20.4
+    }
+
+    func label(_ id: MetricID) -> Label? { work(id).map(label) }
+
+    private func label(_ work: any HistoryWork) -> Label {
+        let r = work.frame
+        /// Column to the right of a machine.
+        func side(_ x: Float, y: Float) -> Label { .column(Rect2D(x: r.x + x, y: y, width: r.width - x - 2.4, height: Label.columnHeight)) }
         switch work {
-        case let work as HistoryCalculator: return register(work.labels.value, 7.5, nil, .trailing)
-        case let work as HistoryProjector:
-            let s = work.screen
-            return register(Rect2D(x: s.maxX - 21, y: s.maxY - 13.4, width: 19, height: 8), 7, nil, .trailing)
+        case let work as HistoryCalculator:
+            var label = Label.row(work.label, name: 27)
+            label.heat = Rect2D(x: r.midX - 14.5, y: work.label.midY - 2.2, width: 29, height: 4.4)
+            return label
+        case is HistoryProjector:
+            // The thermometer hangs below the plate.
+            var label = side(HistoryProjector.width, y: r.midY - Label.columnHeight / 2 - 2.8)
+            let plate = label.plates[0]
+            label.heat = Rect2D(x: plate.x, y: plate.maxY + 1.8, width: plate.width - 1, height: 4.4)
+            return label
         case let work as HistoryPost:
-            return register(work.row(0).register, 7, F.steamBright, .trailing) + register(work.row(1).register, 7, nil, .trailing, row: 1)
-        case is HistoryCrossbar: return register(Rect2D(x: r.x + 4, y: r.maxY - HistoryCrossbar.textHeight + 0.6, width: r.width - 8, height: 8), 7)
-        case is HistoryCamStack: return register(Rect2D(x: r.x + 26.4, y: r.maxY - HistoryCamStack.textHeight + 0.6, width: r.width - 29, height: 9), 7.5, nil, .trailing)
+            // One casting: a column with the name, and an arm for each direction.
+            let column = Rect2D(x: r.x + 2, y: work.row(0).register.y - 1.2, width: HistoryPost.width, height: work.row(1).register.maxY - work.row(0).register.y + 2.4)
+            let arms = [0, 1].map { row in Rect2D(x: column.x, y: work.row(row).register.y - 1.2, width: work.row(row).register.maxX + 1.2 - column.x, height: work.row(row).register.height + 2.4) }
+            return Label(plates: [column] + arms, name: Rect2D(x: column.x + 1, y: column.midY - 4.6, width: column.width - 2, height: 9.2), alignment: .center,
+                         wheels: arms.indices.map { work.row($0).register })
+        case let work as HistoryCrossbar:
+            var label = Label.column(work.plate, size: 7)
+            label.heat = Rect2D(x: r.x + 6, y: r.maxY - 8.3, width: r.width - 12, height: 4.4)
+            return label
+        case let work as HistoryCamStack:
+            return .row(work.plate, name: 23.4)
         default:
-            let x = r.x + (readings.hasBattery ? HistoryFusee.width : HistoryEngine.width)
-            return register(Rect2D(x: x - 1, y: r.midY + 1, width: r.maxX - x - 1, height: 9), 7.5)
+            return side(readings.hasBattery ? HistoryFusee.width + 2 : HistoryEngine.width - 2.8, y: r.midY - Label.columnHeight / 2)
+        }
+    }
+
+    /// The figures of one tile on their number wheels. A still board prints them.
+    func registers(_ id: MetricID) -> [HistoryRegister] {
+        guard let work = work(id) else { return [] }
+        let label = label(work)
+        return label.wheels.enumerated().compactMap { row, box in
+            let key = HistoryFigures.key(id, row)
+            guard let figure = figures[key] else { return nil }
+            let color = options.increaseContrast ? F.ivory : id == .network && row == 0 ? F.steamBright : F.parchment
+            return HistoryRegister(key, figure.text, box, size: label.size, color: color, alignment: label.alignment == .center && id != .network ? .center : .trailing,
+                                   framed: false, turn: options.still ? nil : turns.turns[key])
         }
     }
 

@@ -251,6 +251,7 @@ final class PanelHost {
                 cancelTransition()
                 settleTransitions()
                 bootEpoch = nil
+                if appearance == .dem { clearPointerEffects() }
                 if crt.isClosing { crt.snapClosed() }
                 else if shown { crt.snapOpen() }
             }
@@ -301,6 +302,7 @@ final class PanelHost {
     private var focusRequest: FocusRequest?
     private var applicationHidden = false
     private var minimizing = false
+    private var away = false
     private var wantsImmediateSample = false
     private var hideSharedElements = false
     private var implantBlend: Float = 0
@@ -574,6 +576,18 @@ final class PanelHost {
         reconcile()
     }
 
+    /// The display sleeps, or another user session is in front. AppKit can still call the window visible then.
+    func setAway(_ away: Bool) {
+        guard self.away != away else { return }
+        if away {
+            detach { self.away = true }
+            return
+        }
+        self.away = false
+        wantsImmediateSample = shown
+        reconcile()
+    }
+
     func resize(on screen: NSScreen?) {
         // DEM shows the board alone. Its CFG sheet needs the full panel.
         let boardOnly = appearance == .dem && !viewModel.showSettingsSheet
@@ -611,7 +625,7 @@ final class PanelHost {
     }
 
     func reconcile() {
-        guard shown, !applicationHidden, !minimizing, let window, window.isVisible, !window.isMiniaturized, !NSApp.isHidden,
+        guard shown, !applicationHidden, !minimizing, !away, let window, window.isVisible, !window.isMiniaturized, !NSApp.isHidden,
               window.occlusionState.contains(.visible) else {
             detach()
             return
@@ -804,8 +818,10 @@ final class PanelHost {
             let pace = HistoryPace(state)
             runsAway = pace.rear == .runaway && !state.showSettingsSheet
             // The engine shows the same fraction as its tile. A Mac with a battery has no engine.
-            let power = state.theme.options.still || state.readings.hasBattery ? nil : state.readings.components[.battery]?.fraction
+            let still = state.theme.options.still
+            let power = still || state.readings.hasBattery ? nil : state.readings.components[.battery]?.fraction
             trains.update(pace, level: paceLevel, power: power)
+            trains.updateLoops(traffic: HistoryPost.traffic(data.screen.sample), paper: state.readings.diskThroughputActive, still: still)
             state.trains = trains
         } else {
             runsAway = false
@@ -1405,7 +1421,7 @@ final class PanelHost {
         let active = isExposed && !hidesShared && deck.expansion >= 1
         if let host = swiftalHostView {
             let target = (active ? point : nil).map { Point2D(x: Float($0.x), y: Float($0.y)) }
-            proximityFocus.update(pointer: target, on: host, options: theme.options,
+            proximityFocus.update(pointer: target, on: host, options: effectiveDisplayOptions,
                                   panelHeight: Float(dimensions.height), compactHUD: false,
                                   animatedExit: point == nil && !theme.options.reduceMotion)
         } else if point == nil {

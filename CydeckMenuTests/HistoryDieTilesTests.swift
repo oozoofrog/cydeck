@@ -1,5 +1,7 @@
 import AppKit
+import Metal
 import Swiftal
+import simd
 import Testing
 
 @testable import CydeckCore
@@ -78,6 +80,47 @@ struct HistoryDieTilesTests {
         }
     }
 
+    /// VoiceOver gets each measurement of a tile, whichever other one is missing.
+    @Test func everyAvailableMeasurementIsSpokenOnItsOwn() throws {
+        func spoken(_ id: MetricID, _ edit: (inout ScreenSnapshot) -> Void) throws -> String {
+            var screen = try screen {
+                $0.sample?.cpu.usagePercent = 23
+                $0.sample?.gpu?.usagePercent = 41
+                $0.sample?.sensors?.cpuTempCelsius = 51
+                $0.sample?.sensors?.gpuTempCelsius = 52
+                $0.sample?.sensors?.ssdTempCelsius = 53
+                $0.sample?.disk?.totalBytes = 1000 * 1_073_741_824
+                $0.sample?.disk?.availableBytes = 250 * 1_073_741_824
+            }
+            edit(&screen)
+            let state = SwiftalPanelState(data: PanelData(screen), size: .init(width: 360, height: HistoryBoard.panelHeight))
+            return tiles(screen).spokenReading(id, state.data)
+        }
+        try L10n.withLocale("en") {
+            for (id, load, heat) in [(MetricID.cpu, "23%", "51.0°C"), (.gpu, "41%", "52.0°C"), (.disk, "75% used", "53.0°C")] {
+                let both = try spoken(id) { _ in }
+                #expect(both.contains(load) && both.contains(heat), "\(both)")
+                let cold = try spoken(id) { $0.sample?.sensors = nil }
+                #expect(cold.contains(load) && !cold.contains("°C"), "\(cold)")
+                let idle = try spoken(id) { $0.sample?.unavailable = [id.rawValue] }
+                #expect(idle.contains("Unavailable") && idle.contains(heat) && !idle.contains(load), "\(idle)")
+            }
+            #expect(try spoken(.disk) { _ in }.contains("250"))
+            // The pressure has its own sensor, and the spring shows it without the load.
+            let pressed = try spoken(.memory) {
+                $0.sample?.unavailable = ["memory"]
+                $0.sample?.memory.pressure = "critical"
+            }
+            #expect(pressed.contains("Unavailable") && pressed.contains("Critical memory pressure"), "\(pressed)")
+            let battery = try #require(try screen().sample?.battery)
+            #expect(try spoken(.battery) { _ in }.hasPrefix("BAT, Battery, \(battery.percent)%"))
+            let watts = try spoken(.battery) { $0.sample?.battery = nil; $0.sample?.sensors?.systemWatts = 37 }
+            #expect(watts.hasPrefix("PWR, Power, 37W"), "\(watts)")
+            let plug = try spoken(.battery) { $0.sample?.battery = nil; $0.sample?.sensors = nil }
+            #expect(plug.hasPrefix("PWR, Power, " + L10n.text("power.ac")), "\(plug)")
+        }
+    }
+
     @Test func tilesNeitherOverlapNorLeaveTheBoard() throws {
         let fan = try #require(try screen().sample?.sensors?.fans.first)
         for count in [0, 1, 2, 5, 10] {
@@ -104,25 +147,68 @@ struct HistoryDieTilesTests {
 
     @Test func partsGlideToANewReadingOnTheGPU() throws {
         func board(_ cpu: Double) throws -> RenderScene { scene(try screen { $0.sample?.cpu.usagePercent = cpu }) }
-        let pinion = HistoryGlideDrive.prefix + "cpu.pinion", drive = HistoryGlideDrive()
+        let pinion = "cpu.pinion", drive = HistoryGlideDrive()
         func place(_ scene: RenderScene) throws -> Float {
-            try #require(scene.spatialLayers.first { $0.id == pinion }).declared.translation.x
+            try #require(scene.spatialLayers.first { $0.id.hasSuffix(pinion) }).declared.translation.x
         }
         let low = try board(20), high = try board(60)
         #expect(try place(high) > place(low))
         // The first scene snaps. An unchanged reading moves nothing.
         #expect(drive.advance(low, at: 0).allSatisfy { $0.timeline.duration == 0 })
         #expect(drive.advance(low, at: 0.5).isEmpty)
-        let glide = try #require(drive.advance(high, at: 1).first { $0.id == pinion })
+        let glide = try #require(drive.advance(high, at: 1).first { $0.id.hasSuffix(pinion) })
         #expect(try glide.from.translation.x == place(low) && glide.to.translation.x == place(high))
         #expect(glide.timeline.duration == HistoryGlideDrive.duration && !glide.timeline.repeats)
         // A drop during the glide starts from the visible place.
-        #expect(drive.advance(low, at: 4).contains { $0.id == pinion })
-        let turned = try #require(drive.advance(high, at: 4.05).first { $0.id == pinion })
+        #expect(drive.advance(low, at: 4).contains { $0.id.hasSuffix(pinion) })
+        let turned = try #require(drive.advance(high, at: 4.05).first { $0.id.hasSuffix(pinion) })
         #expect(try turned.from.translation.x < place(high) && turned.from.translation.x > place(low))
         // Without its layer the part forgets its place, so it snaps when it returns.
         #expect(drive.advance(scene(try screen(), options: .init(reduceMotion: true)), at: 6).isEmpty)
         #expect(drive.advance(high, at: 7).allSatisfy { $0.timeline.duration == 0 })
+    }
+
+    /// The parts of one mechanism must not part when their tile gets a new height.
+    @Test func aTileThatMovesSnapsAllItsParts() throws {
+        let fan = try #require(try screen().sample?.sensors?.fans.first)
+        func board(fans: Int) throws -> RenderScene {
+            scene(try screen {
+                $0.sample?.sensors?.fans = Array(repeating: fan, count: fans)
+                $0.sample?.memory.totalBytes = 1000
+                $0.sample?.memory.usedBytes = 1000
+            })
+        }
+        let drive = HistoryGlideDrive(), one = try board(fans: 1), none = try board(fans: 0)
+        _ = drive.advance(one, at: 0)
+        for (scene, now) in [(none, 5.0), (one, 9)] {
+            let flights = drive.advance(scene, at: now)
+            for part in ["memory.spring", "memory.cam", "memory.finger", "cpu.pinion", "gpu.blade.0", "disk.drawer"] {
+                let flight = try #require(flights.first { $0.id.hasSuffix(part) }, "\(part)")
+                #expect(flight.transform(at: now) == flight.to, "\(part)")
+            }
+        }
+    }
+
+    /// The tile prints a dash at once, so its gauge must not still show the last load.
+    @Test func aReadingThatComesOrGoesSnapsItsGauge() throws {
+        func board(_ id: String, missing: Bool) throws -> RenderScene {
+            scene(try screen {
+                $0.sample?.gpu?.usagePercent = 100
+                $0.sample?.cpu.usagePercent = 100
+                $0.sample?.memory.totalBytes = 1000
+                $0.sample?.memory.usedBytes = 1000
+                if missing { $0.sample?.unavailable = [id] }
+            })
+        }
+        for (id, part) in [("gpu", "gpu.blade.3"), ("cpu", "cpu.pinion"), ("memory", "memory.finger")] {
+            let drive = HistoryGlideDrive()
+            // Losing `cpu` also takes the core dials, and the tiles move. The other two stay in place.
+            _ = drive.advance(try board(id, missing: false), at: 0)
+            for (missing, now) in [(true, 5.0), (false, 9)] {
+                let flight = try #require(drive.advance(try board(id, missing: missing), at: now).first { $0.id.hasSuffix(part) }, "\(part)")
+                #expect(flight.transform(at: now) == flight.to, "\(part) missing: \(missing)")
+            }
+        }
     }
 
     @Test(arguments: [DisplayOptions(reduceMotion: true), DisplayOptions(load: .stasis, lowPower: true)])
@@ -202,12 +288,104 @@ struct HistoryDieTilesTests {
             let (full, part) = HistoryCabinet.filled(Float(percent) / 100)
             #expect(abs((Float(full) + part) / Float(HistoryCabinet.drawers) - Float(percent) / 100) < 0.001 && full <= HistoryCabinet.drawers)
         }
-        let cabinet = HistoryCabinet(frame: Rect2D(width: 49.6, height: 78), level: 0.5, hot: false, active: false, still: false)
+        let cabinet = HistoryCabinet(frame: Rect2D(width: 49.6, height: 78), level: 0.5, hot: false, active: false, paper: .init())
         for i in 0..<HistoryCabinet.drawers {
             let slot = cabinet.slot(i)
             #expect(slot.x >= cabinet.body.x && slot.maxX <= cabinet.body.maxX && slot.y >= cabinet.body.y && slot.maxY <= cabinet.body.maxY)
             #expect(slot.height > 3)
         }
+    }
+
+    /// Reads the background from the rendered pixels, because lamp, beam, metal and screen lie under the glyphs.
+    @Test(arguments: [DisplayOptions(), DisplayOptions(increaseContrast: true), DisplayOptions(reduceTransparency: true)])
+    func textOverTheLanternAndTheDialsKeepsItsContrast(options: DisplayOptions) throws {
+        let device = try #require(MTLCreateSystemDefaultDevice()), renderer = try MetalBackgroundRenderer(device: device)
+        func luminance(_ c: SIMD3<Double>) -> Double {
+            func linear(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear(c.x) + 0.7152 * linear(c.y) + 0.0722 * linear(c.z)
+        }
+        func pixels(_ scene: RenderScene) throws -> [UInt8] {
+            let image = try renderer.renderOffscreen(scene: scene), data = try #require(image.dataProvider?.data)
+            return [UInt8](data as Data)
+        }
+        /// Color under the title of the GPU, by load.
+        var screens: [SIMD3<Double>] = []
+        for load in [0.0, 77, 100] {
+            let full = scene(try screen {
+                $0.sample?.gpu?.usagePercent = load
+                $0.sample?.cpu.pCorePercent = 41
+                $0.sample?.cpu.eCorePercent = 17
+                $0.sample?.sensors?.gpuTempCelsius = 52
+            }, options: options)
+            var bare = full
+            bare.textRuns = []
+            let ground = try pixels(bare)
+            // The dials do not follow the GPU.
+            for text in ["GPU", "\(Int(load))%", "52°C"] + (load == 0 ? ["P", "E", "%"] : []) {
+                // A fault adds a mark to the title.
+                let runs = full.textRuns.filter { $0.text == text || $0.text == text + "!" }
+                let color = try #require(runs.first, "\(text)").color, glyph = luminance(SIMD3(Double(color.r), Double(color.g), Double(color.b)))
+                func painted(_ ink: ColorRGBA) throws -> [UInt8] {
+                    var one = full
+                    one.textRuns = runs.map { var run = $0; run.color = ink; return run }
+                    return try pixels(one)
+                }
+                // White and black glyphs differ only where the glyph covers the pixel. The faint edge does not count.
+                let white = try painted(ColorRGBA(r: 1, g: 1, b: 1, a: 1)), black = try painted(ColorRGBA(r: 0, g: 0, b: 0, a: 1))
+                var under: [SIMD3<Double>] = []
+                for i in stride(from: 0, to: ground.count, by: 4) where Int(white[i]) - Int(black[i]) >= 128 {
+                    let blue = Double(ground[i]), green = Double(ground[i + 1]), red = Double(ground[i + 2])
+                    under.append(SIMD3(red, green, blue) / 255)
+                }
+                try #require(under.count > 8, "\(text)")
+                let ratios: [Double] = under.map { (ground: SIMD3<Double>) -> Double in
+                    let back = luminance(ground)
+                    return (max(glyph, back) + 0.05) / (min(glyph, back) + 0.05)
+                }.sorted()
+                // The per cent sign touches the brass rim of its register with about 1 % of its pixels.
+                let worst = ratios[ratios.count / 50]
+                #expect(worst >= 4.5, "\(text) at \(load) %: \(worst)")
+                if text == "GPU" { screens.append(under.sorted { luminance($0) < luminance($1) }[under.count / 2]) }
+            }
+        }
+        // The light of the lamp reaches the screen only with the plain display options.
+        let dark = try #require(screens.first), light = try #require(screens.last)
+        if options == DisplayOptions() { #expect(luminance(light) > luminance(dark) + 0.01) } else { #expect(light == dark) }
+
+        // Nor does a beam cross the gap between the lens and the screen.
+        func gap(_ load: Double) throws -> [RenderPrimitive] {
+            let tiles = tiles(try screen { $0.sample?.gpu?.usagePercent = load }, options: options), tile = Rect2D(try #require(tiles.board.packages[.gpu]))
+            let lens = HistoryLantern(frame: tile, level: 0, hot: false, lit: false)
+            var out = PrimitiveEmitter(bounds: tile)
+            tiles.face(&out, .gpu)
+            return out.primitives.filter { $0.frame.x >= lens.center.x + lens.radius * 0.85 && $0.frame.maxX <= lens.screen.x + 0.01 }
+        }
+        #expect(try (gap(70) == gap(0)) == (options != DisplayOptions()))
+    }
+
+    /// An idle cabinet shows a brass front for each started twentieth of the disk, and no other.
+    @Test func anExactBoundaryShowsNoFrontForTheEmptyNextDrawer() throws {
+        func cabinet(_ level: Float, active: Bool = false) -> HistoryCabinet {
+            HistoryCabinet(frame: Rect2D(width: 49.6, height: 78), level: level, hot: false, active: active, paper: .init())
+        }
+        func fronts(_ level: Float) -> Int {
+            // The knob is the only disk of this size on a front.
+            func knobs(_ draw: (inout PrimitiveEmitter) -> Void) -> [SIMD2<Float>] {
+                var out = PrimitiveEmitter(bounds: Rect2D(width: 49.6, height: 78))
+                draw(&out)
+                return out.primitives.filter { abs($0.frame.width - 1.7) < 0.01 && abs($0.frame.height - 1.7) < 0.01 }.map { SIMD2($0.frame.x, $0.frame.y) }
+            }
+            var places = knobs(cabinet(level).drawBase)
+            for part in cabinet(level).parts {
+                let shift = SIMD2(part.transform.translation.x, part.transform.translation.y)
+                for knob in knobs(part.draw).map({ $0 + shift }) where !places.contains(where: { simd_distance($0, knob) < 0.5 }) { places.append(knob) }
+            }
+            return places.count
+        }
+        #expect([0, 0.5, 0.95, 1].map(fronts) == [0, 10, 19, 20])
+        #expect(fronts(0.501) == 11)
+        // A drawer in use is open, also when it is still empty.
+        #expect(cabinet(0.5, active: true).parts.count == 1)
     }
 
     @Test func moreTrafficSendsMoreAndFasterCapsules() {
@@ -218,7 +396,7 @@ struct HistoryDieTilesTests {
     @Test func everyRateAndTemperatureMovesAnInstrument() throws {
         func rider(_ bytes: Double) throws -> Float {
             let scene = scene(try screen { $0.sample?.network.receivedBytesPerSecond = bytes })
-            return try #require(scene.spatialLayers.first { $0.id == HistoryGlideDrive.prefix + "network.rider.0" }).declared.translation.x
+            return try #require(scene.spatialLayers.first { $0.id.hasPrefix(HistoryGlideDrive.prefix) && $0.id.hasSuffix("network.rider.0") }).declared.translation.x
         }
         #expect(try rider(0) == 0 && rider(50_000) > rider(2_000) && rider(50_000_000) > rider(50_000))
         #expect(HistoryFoundry.mercury(20) == 0 && HistoryFoundry.mercury(60) == 0.5 && HistoryFoundry.mercury(130) == 1)

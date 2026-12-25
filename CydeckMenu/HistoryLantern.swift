@@ -17,7 +17,8 @@ struct HistoryLantern: HistoryWork {
     /// Width of the hole on `0...1`.
     let level: Float
     let hot: Bool
-    let contrast: Bool
+    /// Increase Contrast and Reduce Transparency take away the beam and the light on the screen.
+    let lit: Bool
 
     var radius: Float { min(frame.height / 2 - 2, 14) }
     var center: Point2D { Point2D(x: frame.x + radius + 5, y: frame.midY) }
@@ -29,6 +30,9 @@ struct HistoryLantern: HistoryWork {
     /// Turn of each blade about its pin. `0` hides the blade behind the housing.
     static func turn(_ level: Float) -> Float { 2 * asin(opening * (1 - min(1, max(0, level))) / (2 * pinRadius)) }
 
+    /// Rust red is too dark for text on the lit screen, so the light bleaches it.
+    var title: ColorRGBA? { hot && lit ? F.mix(F.rustBright, F.ivory, 0.5) : nil }
+
     private var lamp: ColorRGBA {
         level < 0.5 ? F.mix(F.walnut, F.amberWarm, level * 2) : F.mix(F.amberWarm, F.ivory, level * 2 - 1)
     }
@@ -36,7 +40,7 @@ struct HistoryLantern: HistoryWork {
     func drawBase(_ out: inout PrimitiveEmitter) {
         let c = center, r = radius, s = screen
         // The light widens from the lens to the screen.
-        if !contrast {
+        if lit {
             let from = c.x + r * 0.9, slices = 12, step = (s.x - from) / Float(slices)
             for i in 0..<slices {
                 let t = (Float(i) + 0.5) / Float(slices), half = r * Self.opening * level * (1 - t) + (s.height / 2 - 1) * t
@@ -51,7 +55,7 @@ struct HistoryLantern: HistoryWork {
         F.cast(&out, s, cornerRadius: 2, height: 2.4)
         out.roundedRect(s.expanded(0.9), fill: F.rivetShadow, cornerRadius: 2.8)
         out.roundedRect(s, fill: F.sootCharcoal, cornerRadius: 2, border: hot ? F.rustBright : F.brass, borderWidth: 0.9)
-        if !contrast {
+        if lit {
             let light = lamp.opacity(0.04 + 0.2 * level)
             out.linearGradient(s.expanded(-1.2), startColor: light, endColor: lamp.opacity(0.02), cornerRadius: 1.4)
         }

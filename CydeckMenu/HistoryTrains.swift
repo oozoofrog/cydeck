@@ -52,6 +52,11 @@ struct HistoryTrains: Equatable, Sendable {
     /// Flywheel of the steam engine (`HistoryEngine`). Its speed follows the measured power.
     private(set) var engine = GPURotor()
 
+    /// Capsules in the tubes of the pneumatic post (`HistoryPost`), first the incoming ones. A phase of `0` is the mouth.
+    private(set) var capsules = [GPURotor(), GPURotor()]
+    /// Sheet that goes into the open drawer (`HistoryCabinet`).
+    private(set) var paper = GPURotor()
+
     /// Turns the balance wheels back against their eased layers. `HistoryMovementDrive` explains the beat.
     private(set) var balance = GPURotor(rate: -HistoryMovementDrive.balanceTurns / HistoryMovementDrive.beat)
 
@@ -69,6 +74,18 @@ struct HistoryTrains: Equatable, Sendable {
     mutating func freeze(at now: Double = GPUMotionClock.now()) {
         rotors = rotors.map { $0.map { $0.frozen(at: now) } }
         engine = engine.frozen(at: now)
+        capsules = capsules.map { $0.frozen(at: now) }
+        paper = paper.frozen(at: now)
+    }
+
+    /// `traffic` holds the rates of both tubes on `0...1`. A loop without work goes back to its start, and a still one
+    /// keeps its place.
+    mutating func updateLoops(traffic: [Float?], paper active: Bool, still: Bool, at now: Double = GPUMotionClock.now()) {
+        for (tube, rate) in zip(capsules.indices, traffic) {
+            let rate = rate ?? 0
+            capsules[tube] = rate > 0 ? capsules[tube].rebased(rate: still ? 0 : Double(HistoryPost.pace(rate)), at: now) : GPURotor()
+        }
+        paper = active ? paper.rebased(rate: still ? 0 : HistoryCabinet.paperRate, at: now) : GPURotor()
     }
 
     /// `power` is on `0...1`. The engine stands while it is `nil`.

@@ -99,6 +99,7 @@
 "disk.free" = "%@ libres";
 "disk.read" = "Lectura ";
 "disk.write" = "Escritura ";
+"disk.used" = "%@ usado";
 "fault.critical" = "Crítico";
 "fault.culprit" = "Culpable";
 "fault.normal" = "Normal";

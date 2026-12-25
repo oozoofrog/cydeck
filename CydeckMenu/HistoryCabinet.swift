@@ -14,7 +14,11 @@ struct HistoryCabinet: HistoryWork {
     let level: Float?
     let hot: Bool
     let active: Bool
-    let still: Bool
+    /// Moves the sheet that goes into the open drawer.
+    let paper: GPURotor
+
+    /// Sheets per second.
+    static let paperRate = 0.9
 
     static let textHeight: Float = 36.5
     var body: Rect2D {
@@ -67,6 +71,8 @@ struct HistoryCabinet: HistoryWork {
     var parts: [HistoryPart] {
         guard let level else { return [] }
         let (full, part) = Self.filled(level)
+        // At an exact boundary the next drawer is still empty, so it shows only while it is in use.
+        guard active || full == Self.drawers || part > 0.001 else { return [] }
         // A full disk has no next drawer. The last one stays in use.
         let index = min(full, Self.drawers - 1), home = slot(0), r = slot(index), open: Float = active ? 1 : 0
         return [HistoryPart("disk.drawer", height: 0.6 + 4 * open, shift: SIMD2(r.x - home.x, r.y - home.y + 1.6 * open), glides: true) { drawDrawer(&$0, home, part: full == Self.drawers ? 1 : part) }]
@@ -80,7 +86,7 @@ struct HistoryCabinet: HistoryWork {
             for (dy, color) in [(Float(-1.7), F.parchment), (-0.9, F.ivory)] {
                 out.line(from: Point2D(x: r.x + 1.4, y: r.y + dy), to: Point2D(x: r.maxX - 1.4, y: r.y + dy), color: color, width: 0.6, glow: 0)
             }
-            if !still { out.flowPoint(at: Point2D(x: r.midX, y: r.y - 2.2), travel: SIMD2(0, 3.6), rate: 0.9, phase: 0, color: F.ivory, diameter: 1.8, trail: 0.1) }
+            if paper.isSpinning { out.flowPoint(at: Point2D(x: r.midX, y: r.y - 2.2), travel: SIMD2(0, 3.6), rate: paper.rate, phase: paper.phase, color: F.ivory, diameter: 1.8, trail: 0.1) }
         }
         out.roundedRect(r.expanded(0.5), fill: F.rivetShadow, cornerRadius: 0.8)
         front(&out, r, bright: true)

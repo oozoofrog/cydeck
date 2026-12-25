@@ -33,22 +33,29 @@ struct HistoryDieTiles {
         self.options = options
         let levels = ["normal": 0, "warning": 0.5, "critical": 1.0]
         pressure = sample.flatMap { $0.isAvailable("memoryPressure") ? levels[$0.memory.pressure] : nil }
-        func lift(_ rate: Double?) -> Float? {
-            guard let rate, rate.isFinite, rate >= 0 else { return nil }
-            return Float(min(1, log1p(rate / 1024) / log1p(SystemStrain.saturatedNetworkBytesPerSecond / 1024)))
-        }
-        let network = sample?.isAvailable("network") == true ? sample?.network : nil
-        inlet = lift(network?.receivedBytesPerSecond)
-        outlet = lift(network?.sentBytesPerSecond)
+        let traffic = HistoryPost.traffic(sample)
+        (inlet, outlet) = (traffic[0], traffic[1])
     }
 
+    /// Speaks every measurement that the tile shows. One missing sensor hides no other reading.
     func spokenReading(_ id: MetricID, _ data: PanelData) -> String {
-        let label = data.label(id)
-        guard let metric = readings.components[id], metric.available else {
-            return [label.tag, label.name, L10n.text("metric.unavailable")].joined(separator: ", ")
+        let label = data.label(id), metric = readings.components[id].flatMap { $0.available ? $0 : nil }
+        var parts = [label.tag, label.name, metric?.reading ?? L10n.text("metric.unavailable")]
+        // The drawers show the used part, and the number the free one.
+        if id == .disk, let used = metric?.fraction { parts.append(L10n.text("disk.used", Format.percent(used * 100))) }
+        if let celsius = temperature(id) { parts.append(String(format: L10n.text("metric.temp"), celsius)) }
+        let causes = data.strain.causes(for: id).map(\.text)
+        if metric != nil || !causes.isEmpty { parts.append(data.slotFault(id).label) }
+        return (parts + causes).filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    private func temperature(_ id: MetricID) -> Double? {
+        switch id {
+        case .cpu: readings.cpuTempCelsius
+        case .gpu: readings.gpuTempCelsius
+        case .disk: readings.ssdTempCelsius
+        case .memory, .network, .battery: nil
         }
-        let status = [data.slotFault(id).label] + data.strain.causes(for: id).map(\.text)
-        return ([label.tag, label.name, metric.reading] + status).filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     // MARK: - Solids
@@ -105,10 +112,10 @@ struct HistoryDieTiles {
         let blurred = gait == .runaway
         switch id {
         case .cpu: return HistoryCalculator(frame: frame, level: level, hot: hot, rotor: rear(HistoryCalculator.pitches), blurred: blurred)
-        case .gpu: return HistoryLantern(frame: frame, level: level, hot: hot, contrast: options.increaseContrast)
+        case .gpu: return HistoryLantern(frame: frame, level: level, hot: hot, lit: options.gutterEffects)
         case .memory: return HistoryCamStack(frame: frame, level: level, hot: hot, pressure: pressure, rotor: rear(24))
-        case .disk: return HistoryCabinet(frame: frame, level: known, hot: hot, active: readings.diskThroughputActive, still: options.still)
-        case .network: return HistoryPost(frame: frame, inlet: inlet, outlet: outlet, still: options.still)
+        case .disk: return HistoryCabinet(frame: frame, level: known, hot: hot, active: readings.diskThroughputActive, paper: trains.paper)
+        case .network: return HistoryPost(frame: frame, inlet: inlet, outlet: outlet, rotors: trains.capsules)
         case .battery:
             return readings.hasBattery
                 ? HistoryFusee(frame: frame, level: level, hot: hot, rotor: rear(HistoryFusee.wheelTeeth), blurred: blurred)
@@ -116,13 +123,20 @@ struct HistoryDieTiles {
         }
     }
 
+    /// Names the layers of a tile after its place and the presence of its reading. After a change of either, the layers are
+    /// new to `HistoryGlideDrive`, so all parts of the tile snap together.
+    private func seat(_ id: MetricID) -> String {
+        let box = board.packages[id] ?? .zero, known = readings.components[id].map { $0.available && $0.fraction != nil } ?? false
+        return "\(Int(box.minY * 10))x\(Int(box.height * 10))\(known ? "" : "-")."
+    }
+
     /// The parts of the mechanisms that stand above the faces. A still board has no gliding layer.
     var works: some SwiftalView {
         let size = HistoryBoard.size, still = options.still
-        let parts = MetricID.allCases.compactMap(work).flatMap(\.parts)
+        let parts = MetricID.allCases.flatMap { id in (work(id)?.parts ?? []).map { (id: seat(id) + $0.id, part: $0) } }
         return ZStack(alignment: .topLeading) {
-            ForEach(parts, id: \.id) { part in
-                Surface3D(id: (part.glides && !still ? HistoryGlideDrive.prefix : "history.part.") + part.id, transform: part.transform) {
+            ForEach(parts, id: \.id) { id, part in
+                Surface3D(id: (part.glides && !still ? HistoryGlideDrive.prefix : "history.part.") + id, transform: part.transform) {
                     Canvas(size: size) { f, out in
                         var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
                         part.draw(&local)
@@ -142,14 +156,13 @@ struct HistoryDieTiles {
         if !options.increaseContrast { opening(&out, id, Rect2D(r)) }
         work.drawBase(&out)
 
-        let tag: String, temperature: Double?
-        switch id {
-        case .cpu: (tag, temperature) = ("CPU", readings.cpuTempCelsius)
-        case .gpu: (tag, temperature) = ("GPU", readings.gpuTempCelsius)
-        case .memory: (tag, temperature) = ("MEM", nil)
-        case .disk: (tag, temperature) = ("SSD", readings.ssdTempCelsius)
-        case .network: (tag, temperature) = ("NET", nil)
-        case .battery: (tag, temperature) = (readings.hasBattery ? "BAT" : "PWR", nil)
+        let temperature = temperature(id), tag = switch id {
+        case .cpu: "CPU"
+        case .gpu: "GPU"
+        case .memory: "MEM"
+        case .disk: "SSD"
+        case .network: "NET"
+        case .battery: readings.hasBattery ? "BAT" : "PWR"
         }
         let title = tag + (fault(id) == .none ? "" : "!")
         let value = metric.available ? (metric.compactReading ?? metric.reading) : "—"
@@ -176,7 +189,7 @@ struct HistoryDieTiles {
             heat(labels.temperature.expanded(-0.8), 8.5)
         case let work as HistoryLantern:
             let s = work.screen
-            line(title, s.x + 1, s.y + 0.5, 27, 11, 9.5, accent, .leading, serif: true)
+            line(title, s.x + 1, s.y + 0.5, 27, 11, 9.5, work.title ?? accent, .leading, serif: true)
             if temperature != nil { heat(Rect2D(x: s.maxX - 27, y: s.y + 1, width: 25, height: 11), 8.5) }
             F.register(&out, value, Rect2D(x: s.x + 2, y: s.y + 13, width: s.width - 4, height: s.height - 14), size: 11, color: F.ivory, alignment: .trailing)
         case let work as HistoryPost:

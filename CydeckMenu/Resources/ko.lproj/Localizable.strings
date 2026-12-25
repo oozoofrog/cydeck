@@ -99,6 +99,7 @@
 "disk.free" = "%@ 남음";
 "disk.read" = "읽기 ";
 "disk.write" = "쓰기 ";
+"disk.used" = "%@ 사용";
 "fault.critical" = "심각";
 "fault.culprit" = "원인";
 "fault.normal" = "정상";

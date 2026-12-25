@@ -69,6 +69,36 @@ struct HistoryCoreDialTests {
         }
     }
 
+    /// The board leans up to 7° after the pointer, and the window stands above the wheels. Projects the strokes with the
+    /// heights of the real layers.
+    @Test @MainActor func noNeighbourEntersTheWindowOfALeaningBoard() throws {
+        var screen = try PanelFixtures.screen(formFactor: .macBookPro)
+        screen.panelAppearance = .dem
+        let state = SwiftalPanelState(data: PanelData(screen), size: .init(width: 360, height: HistoryBoard.panelHeight))
+        let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
+                                  viewport: .init(width: 360, height: Float(HistoryBoard.panelHeight))).buildSceneSync()
+        func height(_ suffix: String) throws -> Float {
+            try #require(scene.spatialLayers.first { $0.id.hasSuffix(suffix) }).declared.translation.z
+        }
+        let face = try height("P.face"), half = Dial.slitHeight / 2, edge = Dial.stroke / 2
+        for (wheel, layer) in zip(wheels, ["P.tens", "P.units"]) {
+            let depth = try face - height(layer)
+            #expect(depth > 0)
+            for degrees: Float in [-7, 7] {
+                let (s, c) = (sin(degrees * .pi / 180), cos(degrees * .pi / 180))
+                for digit in 0..<10 {
+                    // Both planes shorten by the same cosine. The window also shifts by its height above the wheel.
+                    func inWindow(_ p: SIMD2<Float>) -> Float { p.y - depth * s / c }
+                    #expect(ink(digit, sector: 0, radius: wheel.radius, dot: wheel.dot).allSatisfy { abs(inWindow($0)) + edge <= half })
+                    for other in 1..<10 {
+                        let near = ink((digit + other) % 10, sector: Float(other), radius: wheel.radius, dot: wheel.dot).filter { $0.x < 0 }
+                        #expect(near.allSatisfy { abs(inWindow($0)) - edge >= half }, "\(digit) \(other) at \(wheel.radius), \(degrees)°")
+                    }
+                }
+            }
+        }
+    }
+
     /// Numerals turn as one rigid wheel, so the gap between neighbours is the same in every phase of a turn.
     @Test func neighboursStayApartWhileAWheelTurns() {
         for (radius, dot) in wheels {

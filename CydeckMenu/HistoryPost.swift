@@ -1,3 +1,4 @@
+import CydeckCore
 import Foundation
 import Swiftal
 
@@ -10,7 +11,8 @@ struct HistoryPost: HistoryWork {
     /// Rates on a logarithmic scale of `0...1`. `nil` when the sample does not carry them.
     let inlet: Float?
     let outlet: Float?
-    let still: Bool
+    /// Phase of the capsules in each tube. It keeps their places when the rate changes.
+    let rotors: [GPURotor]
 
     static let width: Float = 38
     static let bore: Float = 6
@@ -18,6 +20,15 @@ struct HistoryPost: HistoryWork {
     func axis(_ tube: Int) -> Float { frame.midY + (tube == 0 ? -10.2 : 10.2) }
     /// Run of a capsule between the mouth at the edge of the tile and the flange.
     var run: (from: Float, to: Float) { (frame.x + 4, frame.x + Self.width - 5) }
+
+    /// Received and sent bytes on the logarithmic scale of the rulers.
+    static func traffic(_ sample: Snapshot?) -> [Float?] {
+        guard let sample, sample.isAvailable("network") else { return [nil, nil] }
+        return [sample.network.receivedBytesPerSecond, sample.network.sentBytesPerSecond].map { rate in
+            guard rate.isFinite, rate >= 0 else { return nil }
+            return Float(min(1, log1p(rate / 1024) / log1p(SystemStrain.saturatedNetworkBytesPerSecond / 1024)))
+        }
+    }
 
     static func capsules(_ rate: Float) -> Int { rate <= 0 ? 0 : 1 + Int(min(1, rate) * 2.99) }
     static func pace(_ rate: Float) -> Float { 0.25 + 0.95 * min(1, max(0, rate)) }
@@ -62,12 +73,13 @@ struct HistoryPost: HistoryWork {
             F.cast(&out, glass, cornerRadius: 1, height: 2.6)
             out.roundedRect(glass.expanded(0.7), fill: F.rivetShadow, cornerRadius: 1.4)
             out.roundedRect(glass, fill: F.sootCharcoal, cornerRadius: 1, gradient: LinearGradient(startColor: F.rivetShadow, endColor: F.castIron, angleRadians: .pi / 2))
-            let rate = rate ?? 0, count = Self.capsules(rate), way: Float = tube == 0 ? 1 : -1
-            for i in 0..<(still ? min(1, count) : count) {
+            let rotor = rotors[tube], count = Self.capsules(rate ?? 0), way: Float = tube == 0 ? 1 : -1
+            for i in 0..<(rotor.isSpinning ? count : min(1, count)) {
                 // A capsule is a leather roll with a lit felt ring.
                 for (diameter, trail, tint) in [(Float(4.6), Float(0.13), F.walnut), (3.2, 0.13, F.mix(color, F.walnut, 0.25)), (1.2, 0.1, F.mix(color, F.ivory, 0.6))] {
-                    out.flowPoint(at: Point2D(x: (a + b) / 2, y: y), travel: SIMD2(way * (b - a), 0), rate: still ? 0 : Self.pace(rate),
-                                  phase: Float(i) / Float(max(1, count)), color: tint, diameter: diameter, trail: trail)
+                    out.flowPoint(at: Point2D(x: (a + b) / 2, y: y), travel: SIMD2(way * (b - a), 0), rate: rotor.rate,
+                                  // Three fixed places, so one more capsule never moves the others.
+                                  phase: rotor.phase + Float(i) / 3, color: tint, diameter: diameter, trail: trail)
                 }
             }
             // Light on the glass, brass bands, the flared mouth and the flange.

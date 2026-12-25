@@ -78,7 +78,7 @@ struct HistoryMovement: Equatable, Sendable {
             guard gait == .runaway else { return Pose(id: id, pivot: point(fork), shift: SIMD3(0, 0, 3.5)) }
             let away = simd_normalize(SIMD2(fork.x - escape.x, fork.y - escape.y)) * 3.6
             return Pose(id: id, pivot: point(fork), shift: SIMD3(away, 3.5))
-        case .units: return Pose(id: id, pivot: unitsAxle, angle: D.rest(digits.units), shift: SIMD3(0, 0, 5.5))
+        case .units: return Pose(id: id, pivot: unitsAxle, angle: D.rest(digits.units), shift: SIMD3(0, 0, 7))
         case .tens: return Pose(id: id, pivot: axle, angle: D.rest(digits.tens), shift: SIMD3(0, 0, 7.5))
         }
     }
@@ -357,7 +357,8 @@ struct HistoryMovement: Equatable, Sendable {
         let boss = D.bridgeHalf - 0.9
         out.sheetText("%", Rect2D(x: cells[1].maxX - 1.2, y: c.y - 6, width: collar.x - boss - cells[1].maxX + 2.6, height: 12),
                       F.instrumentFont(9), F.parchment, alignment: .center)
-        out.circle(.disk(collar, boss), fill: alloy, gradient: F.lit(alloy, 0.3, 0.3))
+        // The metal under the letter only turns away from its ink: bright brass under dark P, dark verdigris under ivory E.
+        out.circle(.disk(collar, boss), fill: alloy, gradient: isP ? F.lit(alloy, 0.3, 0.1) : F.lit(alloy, 0, 0.5))
         out.circle(.disk(collar, boss), fill: F.rivetShadow.opacity(0.6), ringWidth: 0.5)
         out.sheetText(name, Rect2D(x: collar.x - 7, y: collar.y - 7, width: 14, height: 14), F.displayFont(10),
                       isP ? F.sootCharcoal : F.ivory, alignment: .center)

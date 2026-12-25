@@ -20,8 +20,9 @@ final class HistoryGlideDrive: @unchecked Sendable {
             let previous = rests.updateValue(place, forKey: id)
             guard previous != place else { continue }
             var from = place, duration: Float = 0
-            // A part that returns, or whose tile has moved, may still hold its last flight. It snaps to its place.
-            if let previous, previous.anchor == place.anchor {
+            // A part that returns may still hold its last flight. It snaps to its place. The name of a layer holds the place of
+            // its tile (`HistoryDieTiles.works`), so a part whose tile has moved is new here.
+            if let previous {
                 from = flights[id]?.transform(at: now) ?? previous
                 duration = Self.duration
             }

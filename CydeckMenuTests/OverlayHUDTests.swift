@@ -650,14 +650,15 @@ struct OverlayHUDTests {
             previous = degrees
             lastStep = increment
         }
-        #expect(abs(previous - HistoryBoard.maxTilt) < 0.001)
+        // The owner's limit, written out: the window of the core dials is cut for 7°.
+        #expect(abs(previous - 7) < 0.001)
         let diagonal = try await follow(CGPoint(x: center.x + radius * 0.8, y: center.y - radius * 0.8))
         #expect(diagonal.translation.x > 0 && abs(diagonal.translation.x + diagonal.translation.y) < 0.0001)
         let pull = hypot(diagonal.translation.x, diagonal.translation.y)
         #expect(pull > previousPull && pull < 10)
         let normal = diagonal.modelMatrix(frame: board.frame).columns.2
         #expect(normal.x > 0 && abs(normal.x + normal.y) < 0.00001)
-        #expect(abs(acos(normal.z) * 180 / Float.pi - HistoryBoard.maxTilt) < 0.001)
+        #expect(abs(acos(normal.z) * 180 / Float.pi - 7) < 0.001)
         let front = try await follow(center)
         #expect(front.translation == .zero)
         #expect(abs(front.rotationEuler.x) < 0.00001 && abs(front.rotationEuler.y) < 0.00001)

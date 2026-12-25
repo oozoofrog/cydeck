@@ -1,3 +1,4 @@
+import Foundation
 import Swiftal
 
 /// How fast the wheels of the DEM board turn. A core at `100 %` loses its anchor, so its train runs away and takes
@@ -7,6 +8,8 @@ struct HistoryPace: Equatable, Sendable {
 
     let p: Gait
     let e: Gait
+    /// Load of the two cores on `0...1`. `0` without a reading.
+    let loads: (p: Double, e: Double)
     var rear: Gait { p == .runaway || e == .runaway ? .runaway : p == .calm || e == .calm ? .calm : .still }
 
     /// Low Power Mode locks the works, but not a runaway: a locked ring cannot say `100 %`.
@@ -17,9 +20,13 @@ struct HistoryPace: Equatable, Sendable {
             if HistoryCoreDial.Reading(percent: percent) == .full, options.loops || options.lowPower { return .runaway }
             return options.still ? .still : .calm
         }
+        func load(_ percent: Double?) -> Double { percent.map { $0.isFinite ? min(1, max(0, $0 / 100)) : 0 } ?? 0 }
         self.p = gait(p)
         self.e = gait(e)
+        loads = (load(p), load(e))
     }
+
+    static func == (a: Self, b: Self) -> Bool { a.p == b.p && a.e == b.e && a.loads == b.loads }
 
     init(_ state: SwiftalPanelState) {
         // Only a core that the board shows can run away.
@@ -43,21 +50,25 @@ enum HistoryCadence {
     /// Frames that one tooth needs on its way to the next one. With fewer, a wheel seems to stand or to turn back.
     static let framesPerTooth = 3.0
 
-    /// `cpu` is on `0...1`, `level` is a `LoadPace` level. The drum of the calculator is the first part that is too fast.
-    static func isCalm(cpu: Double?, level: Int) -> Bool {
+    /// `cpu` is on `0...1`, `level` is a `LoadPace` level. The drum of the calculator is the first part that is too fast,
+    /// then the train of a busy core.
+    static func isCalm(_ pace: HistoryPace, cpu: Double?, level: Int) -> Bool {
         level < LoadPace.nominal
+            && calmFPS >= framesPerTooth * HistoryTrains.speed(max(pace.loads.p, pace.loads.e))
             && calmFPS >= framesPerTooth * HistoryCalculator.speed(cpu ?? 0) * Double(HistoryCalculator.pitches)
     }
 }
 
-/// Phase-continuous rotation of every wheel on the DEM board. A train has one nominal speed in teeth per
-/// second, and a change of speed never moves a wheel. Swiftal turns the wheels on the GPU and rounds each to a multiple
+/// Phase-continuous rotation of every wheel on the DEM board. A core train follows the load of its core, and the rear
+/// train the strain of the system. A train has one speed in teeth per second, and a change of speed never moves a wheel. Swiftal turns the wheels on the GPU and rounds each to a multiple
 /// of 1/256 turn per second, so the teeth of two wheels slowly drift against each other.
 struct HistoryTrains: Equatable, Sendable {
     enum Train: Int, CaseIterable, Sendable { case p, e, rear }
 
     /// Teeth per second at the nominal drive pace, and while a core stands at `100 %`.
     static let calm = 1.2, runaway = 45.0
+    /// Teeth per second of a core train. Equal steps of load are equal ratios of speed, so every step is as plain as the others.
+    static func speed(_ load: Double) -> Double { 0.6 * pow(25, min(1, max(0, load))) }
     static let teeth = 7...80
 
     /// One rotor per number of teeth in each train.
@@ -70,8 +81,10 @@ struct HistoryTrains: Equatable, Sendable {
     /// The two tubes of the pneumatic post (`HistoryPost`): one cycle is the way of a capsule. In, then out.
     private(set) var mail = [GPURotor(), GPURotor()]
 
-    /// The sheets of the cabinet (`HistoryCabinet`): one cycle is the way of a sheet. Read, then write.
-    private(set) var sheets = [GPURotor(), GPURotor()]
+    /// Disc of the phonograph (`HistoryPhonograph`) and the pinion at its edge. Their speed follows the disk rate.
+    private(set) var disc = GPURotor(), pinion = GPURotor()
+    /// The signals on its two arms: one cycle is the way along an arm. Read, then write.
+    private(set) var signals = [GPURotor(), GPURotor()]
 
     /// Turns the balance wheels back against their eased layers. `HistoryMovementDrive` explains the beat.
     private(set) var balance = GPURotor(rate: -HistoryMovementDrive.balanceTurns / HistoryMovementDrive.beat)
@@ -92,21 +105,31 @@ struct HistoryTrains: Equatable, Sendable {
         engine = engine.frozen(at: now)
         drum = drum.frozen(at: now)
         mail = mail.map { $0.frozen(at: now) }
-        sheets = sheets.map { $0.frozen(at: now) }
+        disc = disc.frozen(at: now)
+        pinion = pinion.frozen(at: now)
+        signals = signals.map { $0.frozen(at: now) }
     }
 
     /// `power` and `cpu` are on `0...1`. Their machines stand while they are `nil`.
-    /// `mail` holds the two network rates and `sheets` the two disk rates on `0...1`.
+    /// `mail` holds the two network rates and `disk` the two disk rates on `0...1`.
     mutating func update(_ pace: HistoryPace, level: Int, power: Double? = nil, cpu: Double? = nil, mail rates: [Float] = [0, 0],
-                         sheets disk: [Float] = [0, 0], at now: Double = GPUMotionClock.now()) {
+                         disk: [Float] = [0, 0], at now: Double = GPUMotionClock.now()) {
         engine = engine.rebased(rate: power.map(HistoryEngine.speed) ?? 0, at: now)
         drum = drum.rebased(rate: cpu.map(HistoryCalculator.speed) ?? 0, at: now)
         mail = zip(mail, rates).map { $0.rebased(rate: $1 > 0 ? Double(HistoryPost.pace($1)) : 0, at: now) }
-        sheets = zip(sheets, disk).map { $0.rebased(rate: $1 > 0 ? Double(HistoryCabinet.pace($1)) : 0, at: now) }
+        let turns = HistoryPhonograph.speed(disk.max() ?? 0)
+        disc = disc.rebased(rate: turns, at: now)
+        pinion = pinion.rebased(rate: -turns * Double(HistoryPhonograph.teeth) / Double(HistoryPhonograph.pinionTeeth), at: now)
+        signals = zip(signals, disk).map { $0.rebased(rate: $1 > 0 ? Double(HistoryPhonograph.pace($1)) : 0, at: now) }
         for train in Train.allCases {
             let speed = switch pace[train] {
             case .still: 0.0
-            case .calm: Self.calm * Double(LoadPace.rate(level: level))
+            case .calm:
+                switch train {
+                case .p: Self.speed(pace.loads.p)
+                case .e: Self.speed(pace.loads.e)
+                case .rear: Self.calm * Double(LoadPace.rate(level: level))
+                }
             case .runaway: Self.runaway
             }
             for (i, teeth) in Self.teeth.enumerated() {

@@ -1,7 +1,7 @@
 import Swiftal
 
 /// Carries the parts that follow a reading to their new places on the GPU: the pinion, the blades of the iris, the
-/// finger, the drawer and the chain. A new scene declares where a part stands, and one flight starts at the place where
+/// finger, the arms of the disc and the chain. A new scene declares where a part stands, and one flight starts at the place where
 /// the part is on the screen. It also turns the number wheels: the old digit leaves and the new one comes. Uses no layout pass and no timer.
 /// Confined to the serial layout queue of one engine, which publishes every scene, so it needs no lock.
 final class HistoryGlideDrive: @unchecked Sendable {

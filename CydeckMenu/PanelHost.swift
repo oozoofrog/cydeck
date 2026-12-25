@@ -835,12 +835,12 @@ final class PanelHost {
             let network = state.data.screen.sample.flatMap { $0.isAvailable("network") && !state.theme.options.still ? $0.network : nil }
             let mail = [network?.receivedBytesPerSecond, network?.sentBytesPerSecond].map { HistoryPost.level($0 ?? 0) }
             let disk = state.theme.options.still ? [0, 0] : [state.readings.diskRead, state.readings.diskWrite]
-            trains.update(pace, level: paceLevel, power: power, cpu: cpu, mail: mail, sheets: disk)
+            trains.update(pace, level: paceLevel, power: power, cpu: cpu, mail: mail, disk: disk)
             state.trains = trains
             figures.update(HistoryFigures.current(state.readings, state.data.screen.sample))
             state.figures = figures
             state.minute = HistoryClock.minute(at: Date(), since: openedAt)
-            calmBoard = !runsAway && !state.showSettingsSheet && HistoryCadence.isCalm(cpu: cpu, level: paceLevel)
+            calmBoard = !runsAway && !state.showSettingsSheet && HistoryCadence.isCalm(pace, cpu: cpu, level: paceLevel)
         } else {
             (runsAway, calmBoard) = (false, false)
         }

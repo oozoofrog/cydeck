@@ -78,6 +78,23 @@ struct HistoryMovementTests {
         #expect(rotor.isSpinning && abs((rotor.cycles(at: 18.4) - shown).remainder(dividingBy: 1)) < 1e-4)
     }
 
+    @Test func aCoreTrainFollowsTheLoadOfItsOwnCore() {
+        var trains = HistoryTrains()
+        func speeds(_ p: Double, _ e: Double, level: Int = 0) -> [Double] {
+            trains.update(HistoryPace(p: p, e: e, options: .init()), level: level, at: 1)
+            return HistoryTrains.Train.allCases.map { Double(trains.rotor($0, teeth: 20).rate) * 20 }
+        }
+        let steps = [0.0, 8, 26, 60, 85, 99].map { speeds($0, 5) }
+        for (low, high) in zip(steps, steps.dropFirst()) {
+            #expect(high[0] > low[0] * 1.2 && high[1] == low[1] && high[2] == low[2])
+        }
+        #expect(speeds(10, 60)[1] > speeds(10, 60)[0] * 2)
+        // The strain of the system drives only the rear train.
+        #expect(speeds(10, 60, level: LoadPace.nominal).prefix(2) == speeds(10, 60).prefix(2))
+        // The last speed before 100 % is still far from the runaway.
+        #expect(HistoryTrains.speed(1) * 2.5 < HistoryTrains.runaway && HistoryTrains.speed(1) * HistoryCadence.framesPerTooth <= Motion.loopFPS)
+    }
+
     @Test func everyWheelTurnsAtEveryPaceAndNeverJumps() {
         var trains = HistoryTrains()
         var now = 100.0

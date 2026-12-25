@@ -287,8 +287,12 @@ struct DeusExBoardTests {
     /// No part of a calm board needs more than 30 frames per second.
     @Test func everyToothOfACalmBoardGetsThreeFrames() {
         let frames = HistoryCadence.calmFPS / HistoryCadence.framesPerTooth
-        #expect(HistoryCadence.isCalm(cpu: 0.6, level: 0) && !HistoryCadence.isCalm(cpu: 0.7, level: 0))
-        #expect(!HistoryCadence.isCalm(cpu: 0, level: LoadPace.nominal))
+        func isCalm(cpu: Double, core: Double = 20, level: Int = 0) -> Bool {
+            HistoryCadence.isCalm(HistoryPace(p: core, e: 5, options: .init()), cpu: cpu, level: level)
+        }
+        #expect(isCalm(cpu: 0.6) && !isCalm(cpu: 0.7) && !isCalm(cpu: 0, level: LoadPace.nominal))
+        // One busy core is enough.
+        #expect(isCalm(cpu: 0.2, core: 85) && !isCalm(cpu: 0.2, core: 90))
         #expect(HistoryTrains.calm <= frames)
         #expect(HistoryEngine.speed(1) * 6 <= frames)
         #expect(CutawayReadings.fanTurnsPerSecond(rpm: 6000, fraction: 1) * Double(HistoryBoard.bladeCount) <= frames)

@@ -4,7 +4,7 @@ import Swiftal
 
 private typealias F = HistoryFoundry
 
-/// The last change of every figure on the tiles. A wheel needs the digit it leaves to turn to the next one.
+/// The last change of every figure on the board. A wheel needs the digit it leaves to turn to the next one.
 struct HistoryFigures: Equatable, Sendable {
     struct Figure: Equatable, Sendable {
         let text: String
@@ -37,6 +37,7 @@ struct HistoryFigures: Equatable, Sendable {
 
     /// Key of the register of a metric. The network has one for each direction.
     static func key(_ id: MetricID, _ row: Int = 0) -> String { id.rawValue + (row == 0 ? "" : ".\(row)") }
+    static func key(fan index: Int) -> String { "fan.\(index)" }
 
     static func current(_ readings: CutawayReadings, _ sample: Snapshot?) -> [String: Figure] {
         var figures: [String: Figure] = [:]
@@ -54,6 +55,9 @@ struct HistoryFigures: Equatable, Sendable {
             let fraction = metric.fraction ?? 0
             figures[key(id)] = Figure(text: metric.available ? (metric.compactReading ?? metric.reading).replacingOccurrences(of: " ", with: "") : "—",
                                       value: id == .disk ? 1 - fraction : fraction)
+        }
+        for (index, fan) in readings.fans.enumerated() {
+            figures[key(fan: index)] = Figure(text: String(fan.rpm), value: Double(fan.rpm))
         }
         return figures
     }

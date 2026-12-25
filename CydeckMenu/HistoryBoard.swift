@@ -215,6 +215,7 @@ struct HistoryBoardView: SwiftalView {
                         for id in MetricID.allCases { tiles.face(&out, id) }
                     }
                     tiles.works
+                    HistoryPartLayers(parts: board.rotors.indices.flatMap { tachometer($0).parts }, still: options.still)
                     ForEach(cores, id: \.isP) { movement($0) }
                     layer { HistoryPhysicalLoad.drawTileContacts(&$0, board: board, readings: readings, options: options) }
                     if let box = board.instruments { spoken("history.b1", spokenReading, in: box) }
@@ -335,6 +336,11 @@ struct HistoryBoardView: SwiftalView {
 
     // MARK: - Rotor
 
+    private func tachometer(_ index: Int) -> HistoryTachometer {
+        HistoryTachometer(index: index, fan: readings.fans[index], slot: board.rotors[index],
+                          turn: options.still ? nil : figures.turns[HistoryFigures.key(fan: index)], contrast: options.increaseContrast)
+    }
+
     private func rotor(_ out: inout PrimitiveEmitter, _ rect: CGRect, index: Int) {
         let box = rect.insetBy(dx: 2, dy: 2)
         let reading = readings.fans[index]
@@ -367,38 +373,10 @@ struct HistoryBoardView: SwiftalView {
                 out.trace([point(0.38, 0), point(0.66, 0.08), point(0.77, 0.32)], color, Float(r * 0.15))
             }
         }
-        speed(&out, box, index: index)
+        tachometer(index).drawScale(&out)
+        tachometer(index).drawFigure(&out)
         HistoryPhysicalLoad.drawBearing(&out, frame: rect, fan: reading, rotor: spin,
                                         rate: readings.rotorRate(at: index), options: options)
-    }
-
-    private func speed(_ out: inout PrimitiveEmitter, _ box: CGRect, index: Int) {
-        let diameter = min(box.width, box.height)
-        let number: CGRect, unit: CGRect
-        if diameter >= 37 {
-            let d = min(36, max(30, diameter * 0.62))
-            let hub = CGRect(x: box.midX - d / 2, y: box.midY - d / 2, width: d, height: d)
-            HistoryFoundry.cast(&out, Rect2D(hub).center, Float(d) / 2, height: 5, 0.85)
-            out.circle(Rect2D(hub.insetBy(dx: -1, dy: -1)), fill: HistoryFoundry.rivetShadow)
-            out.circle(Rect2D(hub), fill: HistoryFoundry.sootCharcoal, gradient: HistoryFoundry.lit(HistoryFoundry.sootCharcoal, 0.1, 0.5))
-            out.circle(Rect2D(hub), fill: HistoryFoundry.brass, ringWidth: 1.6, gradient: HistoryFoundry.lit(HistoryFoundry.brass, 0.5))
-            out.circle(Rect2D(hub.insetBy(dx: 2.5, dy: 2.5)), fill: HistoryFoundry.copper.opacity(0.65), ringWidth: 0.7)
-            number = CGRect(x: hub.minX + 1, y: hub.midY - 10, width: d - 2, height: 11)
-            unit = CGRect(x: hub.minX + 2, y: hub.midY + 1, width: d - 4, height: 10)
-        } else if box.width >= 22 {
-            // A narrow fan bank has spare height above and below each rotor.
-            number = CGRect(x: box.minX - 2, y: box.minY - 1, width: box.width + 4, height: 12)
-            unit = CGRect(x: box.minX - 2, y: box.maxY - 9, width: box.width + 4, height: 10)
-        } else {
-            // Alternate whole labels between the two rails so their columns cannot collide.
-            let w = min(32, 2 * (box.width + 4))
-            let y = index.isMultiple(of: 2) ? box.minY - 1 : box.maxY - 19
-            number = CGRect(x: box.midX - w / 2, y: y, width: w, height: 10)
-            unit = number.offsetBy(dx: 0, dy: 10)
-        }
-        label(&out, String(readings.fans[index].rpm), number, size: diameter < 22 ? 9 : diameter < 52 ? 10 : 11,
-              color: HistoryFoundry.ivory)
-        label(&out, "RPM", unit, size: 8, color: HistoryFoundry.parchment)
     }
 
     // MARK: - Drive rods
@@ -414,10 +392,5 @@ struct HistoryBoardView: SwiftalView {
             out.line(from: a, to: c, color: metal, width: 1, glow: 0)
             HistoryFoundry.rivet(&out, at: c, radius: 2, cap: metal)
         }
-    }
-
-    private func label(_ out: inout PrimitiveEmitter, _ text: String, _ frame: CGRect, size: Float, color: ColorRGBA) {
-        out.sheetText(text, Rect2D(frame.insetBy(dx: -0.5, dy: 0)), HistoryFoundry.instrumentFont(size, weight: .bold),
-                      color, alignment: .center)
     }
 }

@@ -8,6 +8,8 @@ struct CutawayReadings: Equatable {
     struct FanReading: Equatable, Sendable {
         let rpm: Int
         let fraction: Double
+        /// RPM at a fraction of 1.
+        let limit: Double
     }
 
     let components: [MetricID: MetricDisplay]
@@ -57,15 +59,8 @@ struct CutawayReadings: Equatable {
         }
         fans = fanList.map { entry in
             let rpm = max(0, Int(entry.rpm.rounded()))
-            let fraction: Double
-            if rpm <= 0 {
-                fraction = 0
-            } else if let limit = entry.maxRPM, limit > 0 {
-                fraction = min(1, max(0, entry.rpm / limit))
-            } else {
-                fraction = min(1, max(0, entry.rpm / 5000))
-            }
-            return FanReading(rpm: rpm, fraction: fraction)
+            let limit = entry.maxRPM.flatMap { $0 > 0 ? $0 : nil } ?? 5000
+            return FanReading(rpm: rpm, fraction: rpm <= 0 ? 0 : min(1, max(0, entry.rpm / limit)), limit: limit)
         }
         bladeStep = options.reduceMotion || (fanRPM ?? 0) <= 0 ? 0 : -Int(screen.revision % 6)
         thermalState = sample?.thermalState

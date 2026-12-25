@@ -122,21 +122,9 @@ struct HistoryDieTiles {
         }
     }
 
-    /// The parts of the mechanisms that stand above the faces. A still board has no gliding layer.
+    /// The parts of the mechanisms that stand above the faces.
     var works: some SwiftalView {
-        let size = HistoryBoard.size, still = options.still
-        let parts = MetricID.allCases.compactMap(work).flatMap(\.parts) + MetricID.allCases.flatMap(registers).flatMap(\.parts)
-        return ZStack(alignment: .topLeading) {
-            ForEach(parts, id: \.id) { part in
-                Surface3D(id: (part.rolls ? HistoryGlideDrive.roll : part.glides && !still ? HistoryGlideDrive.prefix : "history.part.") + part.id, transform: part.transform) {
-                    Canvas(size: size) { f, out in
-                        var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
-                        part.draw(&local)
-                        out.emitTranslated(local, dx: f.x, dy: f.y)
-                    }
-                }.frame(width: size.width, height: size.height)
-            }
-        }.frame(width: size.width, height: size.height)
+        HistoryPartLayers(parts: MetricID.allCases.compactMap(work).flatMap(\.parts) + MetricID.allCases.flatMap(registers).flatMap(\.parts), still: options.still)
     }
 
     // MARK: - Faces

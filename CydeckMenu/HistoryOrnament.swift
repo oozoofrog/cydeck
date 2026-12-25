@@ -33,6 +33,27 @@ struct HistoryPart: Sendable {
     }
 }
 
+/// One layer for each part, from low to high. A still board has no gliding layer.
+struct HistoryPartLayers: SwiftalView {
+    let parts: [HistoryPart]
+    let still: Bool
+
+    var body: some SwiftalView {
+        let size = HistoryBoard.size
+        return ZStack(alignment: .topLeading) {
+            ForEach(parts, id: \.id) { part in
+                Surface3D(id: (part.rolls ? HistoryGlideDrive.roll : part.glides && !still ? HistoryGlideDrive.prefix : "history.part.") + part.id, transform: part.transform) {
+                    Canvas(size: size) { f, out in
+                        var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
+                        part.draw(&local)
+                        out.emitTranslated(local, dx: f.x, dy: f.y)
+                    }
+                }.frame(width: size.width, height: size.height)
+            }
+        }.frame(width: size.width, height: size.height)
+    }
+}
+
 /// Parts and scrollwork that the mechanisms of the tiles share.
 extension HistoryFoundry {
     /// Depth of a horizontal circle on the screen, for an eye slightly above the works.

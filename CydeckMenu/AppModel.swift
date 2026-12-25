@@ -64,7 +64,14 @@ final class AppModel {
     func setPanelAppearance(_ appearance: PanelAppearance) {
         guard screen.panelAppearance != appearance else { return }
         defaults.set(appearance.rawValue, forKey: "panelAppearance")
+        let scanned = needsProcesses
         screen.panelAppearance = appearance
+        if needsProcesses, !scanned {
+            // The lists stood still while no scan ran.
+            forgetProcesses()
+            scanPolicy.reset()
+            refreshProcesses()
+        }
         publishScreen()
         statusUpdates.send()
     }
@@ -294,11 +301,9 @@ final class AppModel {
             }
             processRescan = false
             exposureChanged?(false)
-            lastOrphanRead = -.infinity
-            if !screen.topProcesses.isEmpty || screen.tree != nil || screen.orphans != nil || screen.externalDevices != nil {
-                screen.tree = nil
-                screen.orphans = nil
-                screen.topProcesses = []
+            let listed = !screen.topProcesses.isEmpty || screen.tree != nil || screen.orphans != nil
+            forgetProcesses()
+            if listed || screen.externalDevices != nil {
                 screen.externalDevices = nil
                 lastDevicesSample = -.infinity
                 publishScreen()
@@ -307,6 +312,16 @@ final class AppModel {
             break
         }
         return false
+    }
+
+    /// The Deus Ex board shows no process, so there only an alert rule needs the scan.
+    private var needsProcesses: Bool { screen.panelAppearance != .dem || OriginAlertRule.current(defaults) != nil }
+
+    private func forgetProcesses() {
+        lastOrphanRead = -.infinity
+        screen.tree = nil
+        screen.orphans = nil
+        screen.topProcesses = []
     }
 
     private func publishScreen() {
@@ -446,9 +461,10 @@ final class AppModel {
         return sample.cpu.usagePercent
     }
 
-    /// Heavy lane: only while a Host is exposed, never two scans at once, spaced by `HighLoadPolicy`.
+    /// Heavy lane: only while a Host is exposed and something needs the processes, never two scans at once, spaced by
+    /// `HighLoadPolicy`.
     private func refreshProcesses() {
-        guard let generation = processGate.ticket(), !processInFlight else { return }
+        guard needsProcesses, let generation = processGate.ticket(), !processInFlight else { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard scanPolicy.isDue(at: now, cpuPercent: currentCPUPercent) else { return }
         scanPolicy.began(at: now)

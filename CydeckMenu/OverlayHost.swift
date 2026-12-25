@@ -317,6 +317,10 @@ final class DeckHost: NSObject, NSWindowDelegate {
                 case NSWorkspace.sessionDidResignActiveNotification: self.inactive = true
                 default: self.inactive = false
                 }
+                let away = self.asleep || self.inactive
+                // Land first, so that the panel and the HUD hand over their one surface.
+                if away && self.flight != nil { self.completeFlight() }
+                self.panel.setAway(away)
                 self.sync(reposition: true)
             }
         }
@@ -975,7 +979,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
             // Reconcile panel state and extract morph targets BEFORE resizing the window so the background
             // MetalFrameDriver cannot race during a multi-ms layout while `drawableSize` is already 760×1520.
             panel.reconcile()
-            let canFly = !theme.options.reduceMotion && !lowPower && panel.isExposed
+            let canFly = allowsMotion && panel.isExposed
             let flightLayer: SwiftalDeckLayer?
             if canFly {
                 // Build flight HUD presentation from the panel's exact live snapshot so CPU/GPU/NET values never jump.
@@ -1099,7 +1103,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
             model.setOverlayOptions(persisted)
             target = OverlayPlacement.frame(size: size, corner: snap.corner, offset: snap.offset, visibleFrame: visible)
         }
-        guard let host = panel.swiftalHostView, panel.isExposed, !theme.options.reduceMotion, !lowPower,
+        guard let host = panel.swiftalHostView, panel.isExposed, allowsMotion,
               deckFrame.contains(target) else {
             landCompact(target, next)
             return
@@ -1164,7 +1168,8 @@ final class DeckHost: NSObject, NSWindowDelegate {
         reconcileHoverMonitor()
     }
 
-    /// HUD off: open the full deck anchored under the status item (`expansion = 1`, outside click closes).
+    /// HUD off: open the full deck anchored under the status item (`expansion = 1`). An outside click closes CYDECK,
+    /// not the DEM board.
     func openFromMenuBar(under buttonFrame: CGRect, screen: NSScreen?) {
         guard !suspended, mode == .hidden else { return }
         let screen = screen ?? NSScreen.main
@@ -1442,8 +1447,8 @@ final class DeckHost: NSObject, NSWindowDelegate {
         }
     }
 
-    private func outsideClick(at point: CGPoint, window other: NSWindow?) {
-        guard origin == .menuBar, mode == .expanded, !updateOwnsInput,
+    func outsideClick(at point: CGPoint, window other: NSWindow?) {
+        guard panel.appearance.closesOnOutsideClick, origin == .menuBar, mode == .expanded, !updateOwnsInput,
               !suspended, window.isVisible, !window.frame.contains(point) else { return }
         // The status item toggles on its own (mouse-up); a dismiss here would reopen it.
         if let button = statusItemFrame(), button.contains(point) { return }

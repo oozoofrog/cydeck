@@ -1,3 +1,5 @@
+> **보관 문서.** 2026-12-23에 지운 코드의 규격이다. 구현의 근거로 쓰지 않는다. [안내](README.md)
+
 # Numeric Panel 3D Mechanics — Split-Flap Bay & Coaxial Drum Register
 
 Deus Ex Machina (`PanelAppearance.dem`) 숫자 패널의 기계 구조(mechanical architecture)와 Swiftal 0.25.0 Metal 3D 구현 방법을 정리한 기술 청사진이다.

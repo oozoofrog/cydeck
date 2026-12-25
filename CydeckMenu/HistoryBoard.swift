@@ -9,7 +9,7 @@ struct HistoryBoard: Equatable, Sendable {
     static let viewportID = "history.isometric"
     static let size = Size2D(width: 258, height: 236)
     static let bladeCount = 9
-    /// Panel height while `CFG` is closed. The spare room holds the steam and the 35° tilt.
+    /// Panel height while `CFG` is closed. The spare room holds the steam and the tilt (`maxTilt`).
     static let panelHeight: CGFloat = 280
 
     let rotors: [CGRect]
@@ -31,17 +31,18 @@ struct HistoryBoard: Equatable, Sendable {
             let center = 0.5 + (CGFloat(index) - CGFloat(fans - 1) / 2) * pitch
             return place(center - pitch * 0.455, 0.026, pitch * 0.91, 0.293)
         }
-        // The meters flank the rotors, so they narrow as the bank widens.
+        // The core movements flank the rotors, so they narrow as the bank widens.
         let (margin, width, y): (CGFloat, CGFloat, CGFloat) = fans == 0 ? (0.07, 0.38, 0.052)
             : fans == 1 ? (0.04, 0.265, 0.09) : (0.025, 0.19, 0.09)
         clusters = measured ? [margin, 1 - margin - width].map { place($0, y, width, 0.16) } : []
         // The tiles take the room a missing `B1` leaves.
         let top: CGFloat = fans > 0 ? 0.37 : measured ? 0.26 : 0.07
         let bottom: CGFloat = 0.735
-        let height = (bottom - top - 0.05) / 2
+        // The CPU movement needs more height than the GPU gauge.
+        let cpu = (bottom - top) * 0.53, gpu = (bottom - top) * 0.393
         packages = [
-            .cpu: place(0.295, top, 0.41, height),
-            .gpu: place(0.295, bottom - height, 0.41, height),
+            .cpu: place(0.295, top, 0.41, cpu),
+            .gpu: place(0.295, bottom - gpu, 0.41, gpu),
             .memory: place(0.035, top, 0.21, bottom - top),
             .disk: place(0.755, top, 0.21, bottom - top),
             .network: place(0.055, 0.79, 0.42, 0.16),
@@ -62,15 +63,18 @@ struct HistoryBoard: Equatable, Sendable {
         }
     }
 
+    /// Largest angle in degrees at which the board follows the pointer.
+    static let maxTilt: Float = 7
+
     static func pulledPose(from rest: Transform3D, toward pointer: Point2D, in frame: Rect2D) -> Transform3D {
         let offset = SIMD2(pointer.x - frame.midX, pointer.y - frame.midY)
         let distance = simd_length(offset)
         let radius = min(frame.width, frame.height) / 2
         guard distance > 0, radius > 0 else { return rest }
 
-        // A quarter sine reaches 35° with zero slope at the edge of the inscribed circle.
+        // A quarter sine reaches `maxTilt` with zero slope at the edge of the inscribed circle.
         let progress = min(distance / radius, 1)
-        let angle = (35 * Float.pi / 180) * sin(progress * Float.pi / 2)
+        let angle = (maxTilt * Float.pi / 180) * sin(progress * Float.pi / 2)
         // Aim one surface normal so diagonals have the same tilt as the axes.
         // Swiftal applies pitch before yaw, with positive screen Y pointing down.
         let direction = offset / distance
@@ -86,6 +90,8 @@ struct HistoryBoard: Equatable, Sendable {
 }
 
 extension Rect2D {
+    var center: Point2D { Point2D(x: midX, y: midY) }
+
     func expanded(_ d: Float) -> Rect2D {
         Rect2D(x: x - d, y: y - d, width: width + 2 * d, height: height + 2 * d)
     }
@@ -116,6 +122,21 @@ extension Mesh3D {
             facet(foot[i], foot[j], shoulder[j], shoulder[i], wall)
             facet(shoulder[i], shoulder[j], cap[j], cap[i], rim)
         }
+    }
+
+    /// Bakes the lamp into the colors. The mesh shader would add a cyan edge to every wall seen at a small angle, and
+    /// at `HistoryBoard.maxTilt` all walls of the board are seen that way.
+    func bakedLight() -> Mesh3D {
+        let key = simd_normalize(SIMD3<Float>(-0.45, -0.75, 0.55)), fill = simd_normalize(SIMD3<Float>(0.65, 0.3, 0.4))
+        var mesh = self
+        for i in mesh.vertices.indices {
+            let n = mesh.vertices[i].normal, c = mesh.vertices[i].color, glow = min(1, max(0, mesh.vertices[i].emissive))
+            let light = 0.3 + 0.75 * max(0, simd_dot(n, key)) + 0.24 * max(0, simd_dot(n, fill))
+            func shade(_ v: Float) -> Float { min(1, v * light * (1 - glow) + (v * 1.35 + 0.12) * glow) }
+            mesh.vertices[i].color = SIMD4(shade(c.x), shade(c.y), shade(c.z), c.w)
+            mesh.vertices[i].isUnlit = true
+        }
+        return mesh
     }
 
     mutating func facet(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>, _ d: SIMD3<Float>, _ color: ColorRGBA) {
@@ -171,10 +192,9 @@ struct HistoryBoardView: SwiftalView {
         return Viewport3D(id: HistoryBoard.viewportID, camera: camera, depthBuffer: .automatic) {
             Surface3D(id: PanelSpatial.coreLayer, transform: .identity) {
                 ZStack(alignment: .topLeading) {
-                    // The rear train lies as deep as the feet of the tiles, so they stand over it when the board tilts.
-                    Surface3D(id: "history.rear", transform: Transform3D(translation: SIMD3(0, 0, Self.rearDepth))) {
-                        layer { rearTrain(&$0) }
-                    }.frame(width: size.width, height: size.height)
+                    // The rear train lies in two planes behind the faces of the tiles, so they stand over it when the board tilts.
+                    raised("rear.large", -34, brightness: 0.82) { rearPlate(&$0) }
+                    raised("rear.small", -18) { rearTrain(&$0) }
                     layer { out in
                         for (i, frame) in board.rotors.enumerated() {
                             HistoryPhysicalLoad.drawExhaust(&out, frame: frame, fan: readings.fans[i],
@@ -192,8 +212,8 @@ struct HistoryBoardView: SwiftalView {
                         for (i, frame) in board.rotors.enumerated() { rotor(&out, frame, index: i) }
                         for id in MetricID.allCases { tiles.face(&out, id) }
                     }
+                    tiles.works
                     ForEach(cores, id: \.isP) { movement($0) }
-                    if !options.still { tiles.needles }
                     layer { HistoryPhysicalLoad.drawTileContacts(&$0, board: board, readings: readings, options: options) }
                     if let box = board.instruments { spoken("history.b1", spokenReading, in: box) }
                     ForEach(MetricID.allCases, id: \.self) { id in
@@ -205,15 +225,17 @@ struct HistoryBoardView: SwiftalView {
         .frame(width: size.width, height: size.height)
     }
 
-    private static let rearDepth: Float = -12.2
-
     private var tiles: HistoryDieTiles {
         .init(board: board, readings: readings, sample: data.screen.sample, options: options, trains: trains, gait: pace.rear)
     }
 
     // MARK: - Movement
 
-    private func rearTrain(_ out: inout PrimitiveEmitter) {
+    private func rearWheel(_ out: inout PrimitiveEmitter, _ w: HistoryCaliber.Wheel) {
+        HistoryFoundry.wheel(&out, w, rotor: trains.rotor(.rear, teeth: w.teeth, forward: w.forward), blurred: pace.rear == .runaway, gloss: 0.35)
+    }
+
+    private func rearPlate(_ out: inout PrimitiveEmitter) {
         let caliber = HistoryCaliber(board), low = caliber.wheels.filter { $0.y > Float(board.tiles.minY) - 4 }
         // One plate under all tiles, cut along the outline of its wheels.
         for (grow, color) in [(Float(2.6), HistoryFoundry.brassDark), (1.9, HistoryFoundry.sootCharcoal)] {
@@ -222,15 +244,24 @@ struct HistoryBoardView: SwiftalView {
                 if let box = board.packages[id] { out.roundedRect(Rect2D(box).expanded(5 + grow), fill: color, cornerRadius: 6) }
             }
         }
-        for w in caliber.wheels {
-            HistoryFoundry.wheel(&out, w, rotor: trains.rotor(.rear, teeth: w.teeth, forward: w.forward), blurred: pace.rear == .runaway, gloss: 0.35)
-        }
+        for w in caliber.wheels where w.isLarge { rearWheel(&out, w) }
+    }
+
+    private func rearTrain(_ out: inout PrimitiveEmitter) {
+        let caliber = HistoryCaliber(board)
+        for w in caliber.wheels where !w.isLarge { rearWheel(&out, w) }
         for bridge in caliber.bridges { HistoryFoundry.bridge(&out, bridge.points, width: bridge.width) }
         for w in caliber.hubs { HistoryFoundry.jewel(&out, at: w.center, radius: w.r > 12 ? 1.6 : 1.2) }
         for (i, screw) in caliber.bridges.flatMap(\.screws).enumerated() { HistoryFoundry.screw(&out, at: screw, slot: Float(i) * 0.7) }
+        // The tiles, rotors and dials stand high above the train.
+        for id in MetricID.allCases {
+            if let box = board.packages[id] { HistoryFoundry.cast(&out, Rect2D(box).expanded(1), cornerRadius: 4, height: 9, 0.85) }
+        }
+        for rect in board.rotors { HistoryFoundry.cast(&out, Rect2D(rect).center, Float(min(rect.width, rect.height)) / 2, height: 9, 0.85) }
+        for core in cores { HistoryFoundry.cast(&out, core.axle, HistoryCoreDial.toothRadius, height: 9, 0.8) }
     }
 
-    /// The layers of one core. A locked movement needs none and draws itself in place.
+    /// The layers of one core. A locked movement has no moving layer.
     private func movement(_ core: HistoryMovement) -> some SwiftalView {
         let size = HistoryBoard.size
         return ZStack(alignment: .topLeading) {
@@ -238,11 +269,12 @@ struct HistoryBoardView: SwiftalView {
             part(.balance, core)
             part(.escape, core)
             part(.fork, core)
-            layer { core.drawBridges(&$0) }
+            raised(core.name + ".bridges", 5) { core.drawBridges(&$0) }
             part(.units, core)
-            layer { core.drawRing(&$0) }
+            raised(core.name + ".ring", 7.5) { core.drawRing(&$0) }
             part(.tens, core)
-            layer { core.drawFace(&$0) }
+            // Close above the units disc: at `maxTilt` a higher window would show the edge of the next numeral.
+            raised(core.name + ".face", 9.5) { core.drawFace(&$0) }
         }.frame(width: size.width, height: size.height)
     }
 
@@ -250,11 +282,11 @@ struct HistoryBoardView: SwiftalView {
     private func part(_ part: HistoryMovement.Part, _ core: HistoryMovement) -> some SwiftalView {
         let size = HistoryBoard.size, pose = core.pose(part)
         if core.gait == .still {
-            layer { out in
+            raised(core.name + "." + part.rawValue, pose.shift.z) { out in
                 out.rotating(about: pose.pivot, rate: 0, phase: pose.angle / (2 * .pi)) { core.draw(part, &$0) }
             }
         } else {
-            Surface3D(id: pose.id, transform: Transform3D(translation: SIMD3(pose.shift, 0), rotationEuler: SIMD3(0, 0, pose.angle),
+            Surface3D(id: pose.id, transform: Transform3D(translation: pose.shift, rotationEuler: SIMD3(0, 0, pose.angle),
                                                           anchor: SIMD3(pose.pivot.x / size.width, pose.pivot.y / size.height, 0))) {
                 layer { core.draw(part, &$0) }
             }.frame(width: size.width, height: size.height)
@@ -277,20 +309,27 @@ struct HistoryBoardView: SwiftalView {
         }
     }
 
+    /// A flat part at its own height, so it moves against its neighbors when the board tilts.
+    private func raised(_ id: String, _ z: Float, brightness: Float = 1, _ draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) -> some SwiftalView {
+        Surface3D(id: "history.height." + id, transform: Transform3D(translation: SIMD3(0, 0, z), depthBrightness: brightness)) {
+            layer(draw)
+        }.frame(width: HistoryBoard.size.width, height: HistoryBoard.size.height)
+    }
+
     private func solids(at frame: Rect2D) -> Mesh3D {
         var mesh = Mesh3D()
         for rect in board.rotors {
             let d = Float(min(rect.width, rect.height)) - 6
             let mount = Rect2D(x: frame.x + Float(rect.midX) - d / 2, y: frame.y + Float(rect.midY) - d / 2, width: d, height: d)
-            mesh.block(mount, cut: d * 0.29, bottom: -18, top: -0.4, face: HistoryFoundry.castIron,
+            mesh.block(mount, cut: d * 0.29, bottom: -36, top: -0.4, face: HistoryFoundry.castIron,
                        wall: HistoryFoundry.rivetShadow, rim: HistoryFoundry.brass)
         }
         for core in cores {
             let r = HistoryCoreDial.ringRadius - 1
             mesh.block(Rect2D(x: frame.x + core.center.x - r, y: frame.y + core.center.y - r, width: 2 * r, height: 2 * r), cut: r * 0.58,
-                       bottom: -12, top: -0.5, face: HistoryFoundry.sootCharcoal, wall: HistoryFoundry.castIron, rim: HistoryFoundry.brass)
+                       bottom: -30, top: -0.5, face: HistoryFoundry.sootCharcoal, wall: HistoryFoundry.castIron, rim: HistoryFoundry.brass)
         }
-        return mesh
+        return mesh.bakedLight()
     }
 
     // MARK: - Rotor
@@ -304,7 +343,8 @@ struct HistoryBoardView: SwiftalView {
         let edge = 1 + Float(reading.fraction) * 1.5
         let r = min(box.width, box.height) / 2
         func ring(_ f: CGFloat) -> Rect2D { Rect2D(box.midX - f * r, box.midY - f * r, 2 * f * r, 2 * f * r) }
-        out.circle(ring(1), fill: .ground)
+        // The blades turn in a deep bowl.
+        out.circle(ring(1), fill: .ground, gradient: HistoryFoundry.hollow(HistoryFoundry.rivetShadow, 0.7))
         if heat > 0.22 && !options.increaseContrast {
             out.roundedRect(ring(1), fill: heatRGB.rgba.opacity(Float(0.04 + heat * 0.14)), cornerRadius: Float(r),
                             border: heatRGB.rgba.opacity(Float(0.32 + heat * 0.58)), borderWidth: edge,
@@ -337,9 +377,10 @@ struct HistoryBoardView: SwiftalView {
         if diameter >= 37 {
             let d = min(36, max(30, diameter * 0.62))
             let hub = CGRect(x: box.midX - d / 2, y: box.midY - d / 2, width: d, height: d)
+            HistoryFoundry.cast(&out, Rect2D(hub).center, Float(d) / 2, height: 5, 0.85)
             out.circle(Rect2D(hub.insetBy(dx: -1, dy: -1)), fill: HistoryFoundry.rivetShadow)
-            out.circle(Rect2D(hub), fill: HistoryFoundry.sootCharcoal)
-            out.circle(Rect2D(hub), fill: HistoryFoundry.brass, ringWidth: 1.3)
+            out.circle(Rect2D(hub), fill: HistoryFoundry.sootCharcoal, gradient: HistoryFoundry.lit(HistoryFoundry.sootCharcoal, 0.1, 0.5))
+            out.circle(Rect2D(hub), fill: HistoryFoundry.brass, ringWidth: 1.6, gradient: HistoryFoundry.lit(HistoryFoundry.brass, 0.5))
             out.circle(Rect2D(hub.insetBy(dx: 2.5, dy: 2.5)), fill: HistoryFoundry.copper.opacity(0.65), ringWidth: 0.7)
             number = CGRect(x: hub.minX + 1, y: hub.midY - 10, width: d - 2, height: 11)
             unit = CGRect(x: hub.minX + 2, y: hub.midY + 1, width: d - 4, height: 10)

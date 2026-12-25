@@ -254,7 +254,8 @@ struct HistoryMovementTests {
             #expect(abs(flight.from.rotationEuler.z - flight.to.rotationEuler.z - 2 * .pi) < 1e-4)
             #expect(abs((flight.from.rotationEuler.z - rest).remainder(dividingBy: 2 * .pi)) < 1e-4)
         }
-        #expect(simd_length(fork.to.translation) > 3 && fork.from.translation == .zero && !fork.timeline.repeats)
+        let (seated, away) = (fork.from.translation, fork.to.translation)
+        #expect(simd_length(away - seated) > 3 && seated.x == 0 && seated.y == 0 && seated.z == away.z && !fork.timeline.repeats)
         #expect(try flights(drive, 100, at: 4).isEmpty)
 
         let time = 4.37, shown = try [Part.tens, .units].map { angle(try #require(run[$0]), time) }

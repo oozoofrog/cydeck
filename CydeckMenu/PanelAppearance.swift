@@ -3,10 +3,12 @@ import Foundation
 enum PanelAppearance: String, Codable, CaseIterable, Sendable {
     case cydeck, dem
 
-    /// `ALT` update art. DEM shows a finished download as a status-menu item instead.
+    /// `ALT` update art. DEM reports the update in the status menu instead.
     var usesAltUpdates: Bool { self == .cydeck }
     /// DEM is one panel under the status item. It never floats a HUD, whatever the saved HUD option says.
     var allowsHUD: Bool { self == .cydeck }
+    /// The DEM board stays above the other windows until the user closes it. CYDECK has the HUD for that.
+    var closesOnOutsideClick: Bool { self == .cydeck }
 
     init?(persistedValue: String) {
         switch persistedValue {

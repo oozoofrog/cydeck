@@ -99,6 +99,7 @@
 "disk.free" = "空き %@";
 "disk.read" = "読み込み ";
 "disk.write" = "書き込み ";
+"disk.used" = "使用済み %@";
 "fault.critical" = "重大";
 "fault.culprit" = "原因";
 "fault.normal" = "正常";

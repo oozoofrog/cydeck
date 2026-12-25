@@ -50,11 +50,11 @@ struct HistoryMovement: Equatable, Sendable {
     var outlet: Point2D { point(third) }
     var wheels: [Arbor] { [barrel, balance, escape, fourth, third] + extras }
 
-    private var name: String { isP ? "P" : "E" }
+    var name: String { isP ? "P" : "E" }
     private var isHot: Bool { percent >= 78 }
     private var alloy: ColorRGBA { isP ? F.brass : F.verdigris }
     private var dim: ColorRGBA { RGB(hex: isP ? 0x8A6C41 : 0x2F6148).rgba }
-    private var axle: Point2D { Point2D(x: center.x, y: center.y) }
+    var axle: Point2D { Point2D(x: center.x, y: center.y) }
     private var unitsAxle: Point2D { Point2D(x: center.x + D.eccentricity, y: center.y) }
 
     // MARK: - Layers
@@ -64,21 +64,22 @@ struct HistoryMovement: Equatable, Sendable {
         let id: String
         let pivot: Point2D
         var angle: Float = 0
-        var shift = SIMD2<Float>.zero
+        /// Offset of a part that has let go, and its height above the plate.
+        var shift = SIMD3<Float>.zero
     }
 
     func pose(_ part: Part) -> Pose {
         let id = HistoryMovementDrive.prefix + name + "." + part.rawValue + (gait == .runaway ? HistoryMovementDrive.run : "")
         let digits = digits
         switch part {
-        case .balance: return Pose(id: id, pivot: point(balance))
-        case .escape: return Pose(id: id, pivot: point(escape))
+        case .balance: return Pose(id: id, pivot: point(balance), shift: SIMD3(0, 0, 3))
+        case .escape: return Pose(id: id, pivot: point(escape), shift: SIMD3(0, 0, 2))
         case .fork:
-            guard gait == .runaway else { return Pose(id: id, pivot: point(fork)) }
+            guard gait == .runaway else { return Pose(id: id, pivot: point(fork), shift: SIMD3(0, 0, 3.5)) }
             let away = simd_normalize(SIMD2(fork.x - escape.x, fork.y - escape.y)) * 3.6
-            return Pose(id: id, pivot: point(fork), shift: away)
-        case .units: return Pose(id: id, pivot: unitsAxle, angle: D.rest(digits.units))
-        case .tens: return Pose(id: id, pivot: axle, angle: D.rest(digits.tens))
+            return Pose(id: id, pivot: point(fork), shift: SIMD3(away, 3.5))
+        case .units: return Pose(id: id, pivot: unitsAxle, angle: D.rest(digits.units), shift: SIMD3(0, 0, 7))
+        case .tens: return Pose(id: id, pivot: axle, angle: D.rest(digits.tens), shift: SIMD3(0, 0, 7.5))
         }
     }
 
@@ -94,6 +95,7 @@ struct HistoryMovement: Equatable, Sendable {
 
     private func gear(_ out: inout PrimitiveEmitter, _ w: Arbor, color: ColorRGBA, spokes: Int, forward: Bool) {
         let c = point(w), teeth = Int(2 * .pi * w.r / HistoryCaliber.Wheel.pitch), rotor = trains.rotor(isP ? .p : .e, teeth: teeth, forward: forward)
+        F.cast(&out, c, w.r, height: 2.5)
         if gait == .runaway {
             out.circle(.disk(c, w.r), fill: color.opacity(0.45), ringWidth: w.r * 0.2)
         } else {
@@ -104,7 +106,7 @@ struct HistoryMovement: Equatable, Sendable {
                 }
             }
         }
-        out.circle(.disk(c, w.r * 0.84), fill: color, ringWidth: max(1.1, w.r * 0.17))
+        out.circle(.disk(c, w.r * 0.84), fill: color, ringWidth: max(1.1, w.r * 0.17), gradient: F.lit(color))
         let pinion = w == third ? F.brassBright : F.brass
         out.rotating(about: c, rotor: rotor) { out in
             for i in 0..<spokes {
@@ -112,7 +114,7 @@ struct HistoryMovement: Equatable, Sendable {
             }
             for i in 0..<8 { out.line(from: c, to: .polar(c, w.r * 0.46, Float(i) * .pi / 4), color: pinion, width: 1, glow: 0) }
         }
-        out.circle(.disk(c, w.r * 0.36), fill: pinion)
+        out.circle(.disk(c, w.r * 0.36), fill: pinion, gradient: F.lit(pinion, 0.4))
         F.jewel(&out, at: c, radius: w.r > 6.5 ? 1.2 : 0.9)
     }
 
@@ -148,6 +150,7 @@ struct HistoryMovement: Equatable, Sendable {
     /// The mainspring lies against the drum at `0 %` and winds around its arbor with the load.
     private func drawBarrel(_ out: inout PrimitiveEmitter) {
         let c = point(barrel), r = barrel.r, load = Float(min(1, max(0, percent / 100)))
+        F.cast(&out, c, r, height: 3.5)
         if gait == .runaway {
             out.circle(.disk(c, r), fill: alloy.opacity(0.45), ringWidth: 2)
         } else {
@@ -156,8 +159,8 @@ struct HistoryMovement: Equatable, Sendable {
                 out.line(from: .polar(c, r * 0.86, a), to: .polar(c, r - 0.5, a), color: alloy, width: 1.5, glow: 0)
             }
         }
-        out.circle(.disk(c, r - 1.6), fill: alloy)
-        out.circle(.disk(c, r - 2.7), fill: F.rivetShadow)
+        out.circle(.disk(c, r - 1.6), fill: alloy, gradient: F.lit(alloy, 0.4))
+        out.circle(.disk(c, r - 2.7), fill: F.rivetShadow, gradient: F.hollow(F.rivetShadow, 0.6))
         let wall = r - 3.2, arbor: Float = 2.4, pack: Float = 2.5
         let inner = wall - pack - (wall - pack - arbor) * load
         let color = isHot ? HistoryPhysicalLoad.temperColor(heat: 0.85) : Self.steel
@@ -194,6 +197,7 @@ struct HistoryMovement: Equatable, Sendable {
         case .calm: trains.balance
         case .runaway: GPURotor(rate: 2)
         }
+        F.cast(&out, c, r - 1, height: 3, 0.6)
         out.circle(.disk(c, r - 1.2), fill: F.brassBright, ringWidth: 1.5)
         out.rotating(about: c, rotor: rotor) { out in
             for i in 0..<10 {
@@ -251,10 +255,11 @@ struct HistoryMovement: Equatable, Sendable {
         out.circle(.disk(b, 1.8), fill: F.brassBright)
         out.roundedRect(Rect2D(x: b.x - 0.7, y: b.y - 0.7, width: 1.4, height: 1.4), fill: F.rivetShadow, cornerRadius: 0.2)
 
-        out.circle(.disk(axle, D.toothRadius), fill: alloy, ringWidth: 1.6)
+        F.cast(&out, axle, D.toothRadius, height: 6, 0.8)
+        out.circle(.disk(axle, D.toothRadius), fill: alloy, ringWidth: 1.6, gradient: F.lit(alloy, 0.45))
         out.circle(.disk(axle, D.rimRadius), fill: F.castIron)
-        out.circle(.disk(axle, D.holeRadius + 0.5), fill: F.ivory)
-        out.circle(.disk(unitsAxle, D.openWork), fill: F.rivetShadow)
+        out.circle(.disk(axle, D.holeRadius + 0.5), fill: F.ivory, gradient: Self.enamel)
+        out.circle(.disk(unitsAxle, D.openWork), fill: F.rivetShadow, gradient: F.hollow(F.rivetShadow, 0.5))
     }
 
     // MARK: - Dial
@@ -289,7 +294,13 @@ struct HistoryMovement: Equatable, Sendable {
         veil(&out) { $0.circle(.disk(unitsAxle, D.unitsRadius + D.glyph.x / 2 + 1), fill: Self.discVeil, ringWidth: D.unitsRadius + D.glyph.x / 2 + 1 - D.openWork) }
         out.circle(.disk(unitsAxle, D.openWork + 0.4), fill: F.brass, ringWidth: 0.7)
         out.circle(.disk(axle, D.rimRadius), fill: F.castIron, ringWidth: D.rimRadius - D.ringRadius + 0.3)
-        out.circle(.disk(axle, D.ringRadius), fill: F.ivory, ringWidth: D.ringRadius - D.holeRadius)
+        // The tens ring stands above the units disc and shades its edge.
+        veil(&out) { out in
+            for (width, alpha) in [(Float(3.4), Float(0.22)), (1.8, 0.3)] {
+                out.circle(.disk(Point2D(x: axle.x + 0.6, y: axle.y + 1), D.holeRadius), fill: ColorRGBA.black.opacity(alpha), ringWidth: width)
+            }
+        }
+        out.circle(.disk(axle, D.ringRadius), fill: F.ivory, ringWidth: D.ringRadius - D.holeRadius, gradient: Self.enamel)
         out.circle(.disk(axle, D.holeRadius + 0.8), fill: F.rivetShadow.opacity(0.55), ringWidth: 0.9)
         out.circle(.disk(axle, D.holeRadius + 0.4), fill: F.brass, ringWidth: 0.5)
     }
@@ -303,6 +314,7 @@ struct HistoryMovement: Equatable, Sendable {
         }
     }
 
+    private static let enamel = F.lit(F.ivory, 0, 0.3)
     private static let ringVeil = RGB(hex: 0xC5AD87).rgba.opacity(0.8), discVeil = RGB(hex: 0xAF966F).rgba.opacity(0.8)
 
     /// Draws `body` everywhere but in the bridge, whose window must stay clear.
@@ -326,6 +338,7 @@ struct HistoryMovement: Equatable, Sendable {
         let c = axle, half = D.slitHeight / 2, bar = D.bridgeHalf - half, left = c.x - D.ringRadius - 0.3, right = c.x + 8.6
         let cells = D.cells.map { Rect2D(x: c.x + $0.x, y: c.y + $0.y, width: $0.width, height: $0.height) }
         let frame = Rect2D(x: left, y: c.y - D.bridgeHalf, width: right - left, height: 2 * D.bridgeHalf), collar = Point2D(x: right, y: c.y)
+        veil(&out) { F.cast(&$0, frame, cornerRadius: bar, height: 3.5, 0.6) }
         // The bridge is cut from pieces around the window, because the rings turn below it.
         for piece in [Rect2D(x: frame.x + 0.5, y: frame.y, width: frame.width, height: bar), Rect2D(x: frame.x + 0.5, y: c.y + half, width: frame.width, height: bar),
                       Rect2D(x: frame.x, y: frame.y + 1, width: cells[0].x - frame.x, height: frame.height - 2),
@@ -334,6 +347,7 @@ struct HistoryMovement: Equatable, Sendable {
             out.roundedRect(piece, fill: F.castIron)
         }
         out.roundedRect(frame, fill: .clear, cornerRadius: bar, border: F.brass, borderWidth: 0.6)
+        F.cast(&out, collar, D.bridgeHalf, height: 2, 0.5)
         out.circle(.disk(collar, D.bridgeHalf), fill: F.castIron)
         out.circle(.disk(collar, D.bridgeHalf), fill: F.brass, ringWidth: 0.6)
         if reading == .full && gait != .runaway { printFull(&out, in: cells) }
@@ -343,7 +357,8 @@ struct HistoryMovement: Equatable, Sendable {
         let boss = D.bridgeHalf - 0.9
         out.sheetText("%", Rect2D(x: cells[1].maxX - 1.2, y: c.y - 6, width: collar.x - boss - cells[1].maxX + 2.6, height: 12),
                       F.instrumentFont(9), F.parchment, alignment: .center)
-        out.circle(.disk(collar, boss), fill: alloy)
+        // The metal under the letter only turns away from its ink: bright brass under dark P, dark verdigris under ivory E.
+        out.circle(.disk(collar, boss), fill: alloy, gradient: isP ? F.lit(alloy, 0.3, 0.1) : F.lit(alloy, 0, 0.5))
         out.circle(.disk(collar, boss), fill: F.rivetShadow.opacity(0.6), ringWidth: 0.5)
         out.sheetText(name, Rect2D(x: collar.x - 7, y: collar.y - 7, width: 14, height: 14), F.displayFont(10),
                       isP ? F.sootCharcoal : F.ivory, alignment: .center)

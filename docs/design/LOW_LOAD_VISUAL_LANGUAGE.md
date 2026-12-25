@@ -1,7 +1,7 @@
 # Cydeck 저부하 시각언어 (Low-Load Visual Language v1.1)
 
 > **상태**: v1.1 구현, 2026-12-19 사용자 검토 승인. v1.0(정지 후 1초마다 한 톱니씩 움직이는 Quiet 단계)은 2026-12-19 검토에서 반려됐다. 검토 메모: "부하가 줄어들면 팬과 기어가 그냥 느려지게 해주세요 주사율을 줄이지 말고."  
-> **적용 범위**: 두 테마(`CYDECK`, Deus Ex `dem`)의 컴팩트 HUD([OverlayHost.swift](../../Sources/CydeckMenu/OverlayHost.swift))와 메인 패널([PanelHost.swift](../../Sources/CydeckMenu/PanelHost.swift)). 단계와 구동 페이스 모델은 [LoadTier.swift](../../Sources/CydeckMenu/LoadTier.swift), Deus Ex 구동은 [HistoryDrive.swift](../../Sources/CydeckMenu/HistoryDrive.swift), 휴지 폴은 [HistoryRest.swift](../../Sources/CydeckMenu/HistoryRest.swift)에 있다.  
+> **적용 범위**: `CYDECK` 테마의 컴팩트 HUD([OverlayHost.swift](../../CydeckMenu/OverlayHost.swift))와 두 테마(`CYDECK`, Deus Ex `dem`)의 메인 패널([PanelHost.swift](../../CydeckMenu/PanelHost.swift)). Deus Ex에는 HUD가 없다. 단계와 구동 페이스 모델은 [LoadTier.swift](../../CydeckMenu/LoadTier.swift), Deus Ex의 바퀴는 [HistoryTrains.swift](../../CydeckMenu/HistoryTrains.swift), 탈진기와 숫자 링은 [HistoryMovementDrive.swift](../../CydeckMenu/HistoryMovementDrive.swift)에 있다.  
 > **목적**: 부하가 낮은 화면이 "프레임이 떨어진 애니메이션"으로 보이지 않게 한다. 낮은 부하는 낮은 프레임 수가 아니라 낮은 속도로 보인다.
 
 이 문서의 요구 표현(반드시 …해야 한다, …해서는 안 된다, …하기를 권장한다, …하지 않기를 권장한다, …해도 된다)은 RFC 2119와 RFC 8174의 MUST, MUST NOT, SHOULD, SHOULD NOT, MAY를 뜻한다.
@@ -23,16 +23,16 @@
 | **Active** | Stasis가 아닌 모든 경우 | 연속 루프를 60 fps로 재생한다. 속도는 3절의 구동 페이스와 측정 RPM을 따른다. |
 | **Stasis** | 저전력 모드 또는 Reduce Motion. HUD는 창이 가려졌거나 잠자기 중일 때도 해당한다. | 움직임이 없다. 잠금 자세로 그린다(5절). |
 
-- 프레임 정책은 두 가지뿐이다. 움직임을 허용하면 `.capped(60)`, 허용하지 않으면 `.onDemand`다. 메인 패널의 Transformer 비행 중에는 기존대로 `.capped(120)`을 쓴다.
+- 프레임 정책은 두 가지뿐이다. 움직임을 허용하면 `.capped(60)`, 허용하지 않으면 `.onDemand`다. `CYDECK`의 패널과 HUD 사이 비행 중에는 `.capped(120)`을 쓴다.
 - Stasis 씬은 무한 애니메이션(회전 중인 로터, `duration <= 0`인 진행형 효과, 반복 `SpatialTransition`)을 담아서는 안 된다 (MUST NOT).
 - 예외가 하나 있다. Deus Ex 보드에서 코어가 `100 %`이면 저전력 모드에서도 그 코어의 무브먼트와 뒤쪽 기어열이 돈다. 멈춘 링에는 `100 %`를 나타낼 숫자가 없기 때문이다. 호스트는 그동안 `.capped(60)`을 쓴다. Reduce Motion에서는 이 예외가 없다.
-- 씬은 `DisplayOptions.load`와 `DisplayOptions.pace`만 읽는다. 연속 루프는 `options.loops`(Active이고 Reduce Motion이 아님)로, 잠금 자세는 `options.still`(Stasis 또는 Reduce Motion)로 가른다.
+- 씬은 단계와 페이스를 `DisplayOptions`에서 읽는다. 연속 루프는 `options.loops`(Active이고 저전력 모드와 Reduce Motion이 아님)로, 잠금 자세는 `options.still`(Stasis, 저전력 모드 또는 Reduce Motion)로 가른다.
 
 ## 3. 부하가 줄면 속도가 줄어든다
 
 ### 3.1 구동 페이스 (`LoadPace`)
 
-Deus Ex의 연속 기구는 시스템 스트레인 점수(CPU·GPU·메모리 사용률의 평균)에 맞춰 속도를 바꾼다.
+Deus Ex의 연속 기구는 시스템 스트레인 점수(CPU·GPU·메모리 사용률의 평균. 결함이나 경고가 있으면 최소 `60`)에 맞춰 속도를 바꾼다.
 
 | 항목 | 값 |
 |---|---|
@@ -44,12 +44,12 @@ Deus Ex의 연속 기구는 시스템 스트레인 점수(CPU·GPU·메모리 �
 | 가속 | 한 번에 최대 3레벨 |
 | 변경 간격 | 최소 `0.4초`. 호스트는 씬을 다시 만들 때마다 평가한다. |
 
-- 기준 속도는 Deus Ex 보드의 바퀴가 `1.2`톱니/초로 도는 속도(`HistoryTrains.calm`)다. 공회전에서는 `0.36`톱니/초다. Swiftal은 회전 속도를 `1/256`회전/초 단위로 반올림한다. 그래서 공회전에서는 바퀴마다 실제 속도가 조금 다르다.
+- 기준 속도는 Deus Ex 보드의 바퀴가 `1.2`톱니/초로 도는 속도(`HistoryTrains.calm`)다. 공회전에서는 `0.36`톱니/초다. Swiftal은 회전 속도를 `1/256`회전/초 단위로 반올림한다. 그래서 바퀴마다 실제 속도가 조금 다르다.
 - 부하가 기준에서 공회전으로 떨어지면 기구는 평가 8번에 걸쳐 느려진다. 부하가 다시 오르면 평가 3번 안에 기준 속도로 돌아온다.
 - 텔레메트리 샘플 주기는 `2초`(`AppModel.refreshInterval`)다. 샘플만 들어오는 화면에서 감속은 약 `16초`, 가속은 약 `6초` 걸린다. 포인터 조작처럼 씬을 더 자주 다시 만드는 동안에는 `0.4초` 간격까지 빨라진다.
 - 구현은 페이스가 바뀔 때 기구를 그 순간 보이는 각도에서 이어서 돌려야 한다 (MUST). `HistoryTrains`가 톱니 수마다 위상을 보관한다. 패널이 가려지면 그 각도에서 멈추고, 다시 보이면 이어서 돈다(`ANI-008`).
 - 페이스는 `DisplayOptions.pace`로 전달된다. 코어의 층 id는 `100 %`에서만 접미사 `.run`을 갖는다. 페이스 레벨이 바뀌어도 `HistoryMovementDrive`는 비행을 다시 선언하지 않는다.
-- 구동 페이스는 보드의 기어열(뒤쪽, 타일 내부, 두 코어)에 적용된다. 탈진기와 숫자 링에는 적용되지 않는다.
+- 구동 페이스는 보드의 기어열(뒤쪽, 타일 내부, 두 코어, CPU 타일의 큰 바퀴)과 증기, 핀, 접점의 흐름에 적용된다. 탈진기와 숫자 링에는 적용되지 않는다.
 - 호스트는 표면마다 `LoadPace`를 따로 가진다. 구현은 페이스를 계산하려고 타이머를 추가해서는 안 된다 (MUST NOT).
 
 ### 3.2 팬
@@ -61,8 +61,8 @@ Deus Ex의 연속 기구는 시스템 스트레인 점수(CPU·GPU·메모리 �
 ## 4. 금지 패턴 요약
 
 - 호스트는 포인터 유무, 휴지 시간, 팬 정지를 이유로 프레임 정책을 바꿔서는 안 된다 (MUST NOT).
-- 구현은 Active에서 연속 기구에 유한 비행(틱, 비트)을 써서는 안 된다 (MUST NOT). Active의 연속 기구는 선형 반복 비행만 쓴다.
-- Deus Ex 코어의 탈진기(밸런스 휠, 앵커, 이스케이프 휠)는 가감속하는 반복 비행을 쓴다. 이 비행은 층이 보이는 동안 끝나지 않는다. 밸런스 휠과 이스케이프 휠에는 이음매가 없고, 앵커는 박자마다 한 번 반대쪽 멈춤핀으로 튕긴다. 실제 시계처럼 박자는 부하와 상관없이 `0.75초`다.
+- 구현은 Active에서 연속 기구에 유한 비행(틱, 비트)을 써서는 안 된다 (MUST NOT). Active의 연속 기구는 일정한 속도로 돈다. 탈진기는 예외다.
+- Deus Ex 코어의 탈진기(밸런스 휠, 앵커, 이스케이프 휠)는 가감속하는 반복 비행을 쓴다. 이 비행은 층이 보이는 동안 끝나지 않는다. 밸런스 휠과 이스케이프 휠에는 이음매가 없고, 앵커는 박자마다 한 번 반대쪽 멈춤핀으로 튕긴다. 박자는 `100 %` 미만에서 부하와 상관없이 `0.75초`다. `100 %`에서는 앵커가 떨어져 박자가 없다.
 
 ## 5. Stasis는 잠긴 이유를 보여 준다
 
@@ -70,12 +70,9 @@ Deus Ex의 연속 기구는 시스템 스트레인 점수(CPU·GPU·메모리 �
 |---|---|---|
 | **테두리** | 모서리 L자 브래킷 대신 `2.5pt` 간격의 평행선 두 줄(`=`). 브래킷이 있는 표면(HUD, 독립 창 패널)에만 해당한다. | 해당 없음 |
 | **팬** | 로터 정박. `rpm > 0`이면 12시에서 시작해 RPM 비율만큼 그린 호와 12시 눈금, `0 RPM`이면 12점 점선 링 | 로터 정박. 허브 숫자가 측정 RPM을 보인다 |
-| **기어열** | 해당 없음 | 현재 각도에서 잠금(`duration 0`) |
-| **휴지 폴** (`dem.rest.*`) | 해당 없음 | 톱니를 물고 팔이 붉은색으로 바뀐다(업데이트 교환의 `offline` 브레이크와 같은 색 언어) |
+| **기어열** | 해당 없음 | 현재 각도에서 회전 속도 `0`. 2절의 `100 %` 예외가 여기에도 적용된다 |
 
-- Active에서 휴지 폴은 톱니에서 `14°` 들린 채 대기한다. 페이스가 가장 낮을 때도 내려오지 않는다.
-- Stasis에서 Active로 돌아올 때 폴이 `0.10초`에 먼저 들리고, 기어열은 잠겼던 각도에서 이어서 돈다.
-- 기어열은 실행마다 배치가 달라진다. 폴은 부품 풋프린트 사이로 림이 가장 많이 드러난 휠의 오른쪽 위에 자동으로 달린다. HUD 배율에서 약 `16 × 5pt`다.
+- Stasis에서 Active로 돌아오면 기어열은 잠겼던 각도에서 이어서 돈다.
 
 ## 6. v1.0에서 철회한 것
 
@@ -83,19 +80,19 @@ Quiet 단계, 3초 진입 유예, 샘플당 비트, `CYDECK` 브래킷 수축과
 
 ## 7. 불변 조건과 검증 기준
 
-1. **Pure Swiftal Metal, 레이아웃 0, 메인 스레드 애니메이션 타이머 0** (MUST): 속도 변화는 GPU 반복 비행의 주기 변경으로만 실행한다.
-2. **100% CPU에서 무저하** (MUST): 점수 `60` 이상은 항상 레벨 `8`이다.
+1. **Pure Swiftal Metal, 레이아웃 0, 메인 스레드 애니메이션 타이머 0** (MUST): 속도 변화는 GPU 회전 속도의 변경으로만 실행한다.
+2. **100% CPU에서 무저하** (MUST): 점수 `60` 이상의 목표는 항상 레벨 `8`이다.
 3. **숨김 시 GPU 잔류 `0 B`** (MUST): 숨긴 호스트의 동작은 이 규격으로 바뀌지 않는다.
-4. **접근성** (MUST): Reduce Motion은 항상 Stasis다. Increase Contrast에서 Stasis의 팬 표시는 `Ink.text` 색을 쓰고, 휴지 폴은 업데이트 브레이크 폴과 같은 고대비 메시(`HistoryMechanism.brakePawl(contrast:)`)를 쓴다.
+4. **접근성** (MUST): Reduce Motion은 항상 Stasis다. Increase Contrast에서 Stasis의 팬 표시는 `Ink.text` 색을 쓴다.
 5. **검증**: `LowLoadVisualLanguageTests`가 아래를 확인한다.
    - 점수와 레벨, 레벨과 속도의 대응. 감속 1레벨, 가속 3레벨, `0.4초` 간격.
-   - CYDECK의 두 HUD 스타일에서 Active 씬은 모든 페이스에서 무한 루프를 유지하고, Stasis 씬에는 무한 애니메이션이 없다.
-   - HUD에서 부하가 떨어지면 레벨이 한 단계씩 내려가고, 그동안 단계는 Active로 유지된다. Reduce Motion을 켜면 Stasis와 `.onDemand`로 전환한다.
-   - Deus Ex에는 HUD가 없다. `DeusExBoardTests`는 저전력 모드에서도 B1과 B2의 수치가 갱신되고 기구는 정지해 있는지 확인한다.
+   - CYDECK의 X-Ray HUD에서 Active 씬은 페이스 `0`, `4`, `8`에서 무한 루프를 유지한다. 두 HUD 스타일의 Stasis 씬에는 무한 애니메이션이 없다.
+   - HUD에서 부하가 떨어지면 레벨이 한 단계씩 내려가고, 그동안 단계는 Active로 유지된다. Reduce Motion에서는 Stasis와 `.onDemand`다.
+   - Deus Ex에는 HUD가 없다. `DeusExBoardTests`는 저전력 모드에서도 B1과 B2의 수치가 갱신되고 기구는 정지해 있는지, 그리고 `100 %` 예외를 확인한다. 메인 패널의 페이스와 잠금은 두 테마에서 확인한다.
 6. **육안 확인**에 쓰는 `LowLoadVisualLanguageTests.filmLoadFallingAndRising`은 `CYDECK_LOW_LOAD_FILM`이 가리키는 디렉터리에 CYDECK HUD의 18초 영상 프레임을 내보낸다. 마지막 2초는 Stasis다.
 
 ## 연계 규격
 
-- 숫자 플랩·드럼: [DEUS_EX_NUMERIC_VISUAL_LANGUAGE.md](DEUS_EX_NUMERIC_VISUAL_LANGUAGE.md)
-- 업데이트 교환과 `dem.brake.*`: [DEUS_EX_UPDATE_VISUAL_LANGUAGE.md](DEUS_EX_UPDATE_VISUAL_LANGUAGE.md)
+- Deus Ex 보드: [DEUS_EX_BOARD.md](DEUS_EX_BOARD.md)
+- Deus Ex 테마의 기준: [DEUS_EX_MACHINA.md](DEUS_EX_MACHINA.md)
 - 그래픽 불변 조건: [GRAPHICS_CONTEXT.md](GRAPHICS_CONTEXT.md)

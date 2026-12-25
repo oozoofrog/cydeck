@@ -38,7 +38,7 @@ struct HistoryPace: Equatable, Sendable {
 
 /// Phase-continuous rotation of every wheel on the DEM board. A train has one nominal speed in teeth per
 /// second, and a change of speed never moves a wheel. Swiftal turns the wheels on the GPU and rounds each to a multiple
-/// of 1/256 turn per second, so at the idle pace the teeth of two wheels slowly drift against each other.
+/// of 1/256 turn per second, so the teeth of two wheels slowly drift against each other.
 struct HistoryTrains: Equatable, Sendable {
     enum Train: Int, CaseIterable, Sendable { case p, e, rear }
 
@@ -48,6 +48,14 @@ struct HistoryTrains: Equatable, Sendable {
 
     /// One rotor per number of teeth in each train.
     private var rotors = Train.allCases.map { _ in teeth.map { _ in GPURotor() } }
+
+    /// Flywheel of the steam engine (`HistoryEngine`). Its speed follows the measured power.
+    private(set) var engine = GPURotor()
+
+    /// Capsules in the tubes of the pneumatic post (`HistoryPost`), first the incoming ones. A phase of `0` is the mouth.
+    private(set) var capsules = [GPURotor(), GPURotor()]
+    /// Sheet that goes into the open drawer (`HistoryCabinet`).
+    private(set) var paper = GPURotor()
 
     /// Turns the balance wheels back against their eased layers. `HistoryMovementDrive` explains the beat.
     private(set) var balance = GPURotor(rate: -HistoryMovementDrive.balanceTurns / HistoryMovementDrive.beat)
@@ -65,9 +73,24 @@ struct HistoryTrains: Equatable, Sendable {
     /// Holds every wheel at the angle it shows, so a covered panel resumes there.
     mutating func freeze(at now: Double = GPUMotionClock.now()) {
         rotors = rotors.map { $0.map { $0.frozen(at: now) } }
+        engine = engine.frozen(at: now)
+        capsules = capsules.map { $0.frozen(at: now) }
+        paper = paper.frozen(at: now)
     }
 
-    mutating func update(_ pace: HistoryPace, level: Int, at now: Double = GPUMotionClock.now()) {
+    /// `traffic` holds the rates of both tubes on `0...1`. A loop without work goes back to its start, and a still one
+    /// keeps its place.
+    mutating func updateLoops(traffic: [Float?], paper active: Bool, still: Bool, at now: Double = GPUMotionClock.now()) {
+        for (tube, rate) in zip(capsules.indices, traffic) {
+            let rate = rate ?? 0
+            capsules[tube] = rate > 0 ? capsules[tube].rebased(rate: still ? 0 : Double(HistoryPost.pace(rate)), at: now) : GPURotor()
+        }
+        paper = active ? paper.rebased(rate: still ? 0 : HistoryCabinet.paperRate, at: now) : GPURotor()
+    }
+
+    /// `power` is on `0...1`. The engine stands while it is `nil`.
+    mutating func update(_ pace: HistoryPace, level: Int, power: Double? = nil, at now: Double = GPUMotionClock.now()) {
+        engine = engine.rebased(rate: power.map(HistoryEngine.speed) ?? 0, at: now)
         for train in Train.allCases {
             let speed = switch pace[train] {
             case .still: 0.0

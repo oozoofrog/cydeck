@@ -27,7 +27,7 @@ extension AppSettings {
                   process: panel.processController.state.peek())
     }
 
-    /// Why this theme cannot use the HUD, the process screen or the agent screen. `nil` when it can.
+    /// Why this theme cannot use the HUD. `nil` when it can.
     var overlayReason: String? {
         appearance.allowsHUD ? nil : L10n.text("menu.themeOnly", PanelAppearance.cydeck.title)
     }

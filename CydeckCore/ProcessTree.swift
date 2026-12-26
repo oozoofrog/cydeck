@@ -23,7 +23,8 @@ public struct TreeMetrics: Encodable, Sendable {
     public func value(_ metric: OriginMetric) -> Double? {
         switch metric {
         case .cpu: return cpuPercent
-        case .memory: return memoryBytes.map(Double.init)
+        // Not `Double.init`: without an argument label the compiler takes `Double(bitPattern:)`.
+        case .memory: return memoryBytes.map { Double($0) }
         case .disk: return diskBytesPerSecond
         }
     }
@@ -273,6 +274,33 @@ public struct ProcessTree: Sendable {
     public func total(_ group: [Int32]) -> TreeMetrics {
         guard let first = group.first, var sum = nodes[first]?.total else { return TreeMetrics(nil) }
         for pid in group.dropFirst() { if let n = nodes[pid] { sum.add(n.total) } }
+        return sum
+    }
+
+    /// The processes whose `total` contains a host below them.
+    public var hostBearers: Set<Int32> {
+        var result: Set<Int32> = []
+        for host in hosts.keys where !deviceRoots.contains(host) {
+            var child = host
+            while let parent = nodes[child]?.parent, children[parent]?.contains(child) == true, result.insert(parent).inserted,
+                  hosts[parent] == nil, !agents.contains(parent), !deviceRoots.contains(parent) { child = parent }
+        }
+        return result
+    }
+
+    /// `total` without the hosts below. The tree gives them a place of their own, so the parts of a place add up to its whole.
+    public func weight(_ group: [Int32], bearers: Set<Int32>) -> TreeMetrics {
+        func one(_ pid: Int32) -> TreeMetrics? {
+            guard let node = nodes[pid], bearers.contains(pid) else { return nodes[pid]?.total }
+            var sum = node.own
+            for child in children[pid] ?? [] where hosts[child] == nil && !agents.contains(child) && !deviceRoots.contains(child) {
+                if let part = one(child) { sum.add(part) }
+            }
+            return sum
+        }
+        let parts = group.compactMap(one)
+        guard var sum = parts.first else { return TreeMetrics(nil) }
+        for part in parts.dropFirst() { sum.add(part) }
         return sum
     }
 

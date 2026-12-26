@@ -14,11 +14,13 @@ import Foundation
     func setPanelAppearance(_ appearance: PanelAppearance)
     func setDebugZoneLabelsEnabled(_ enabled: Bool)
     func setInspectedZone(_ zone: MetricID?)
+    func setProcessScreen(_ open: Bool)
 }
 
 extension PanelModel {
     func setDebugZoneLabelsEnabled(_ enabled: Bool) {}
     func setInspectedZone(_ zone: MetricID?) {}
+    func setProcessScreen(_ open: Bool) {}
 }
 
 extension AppModel: PanelModel {}

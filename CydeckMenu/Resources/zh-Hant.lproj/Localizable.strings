@@ -425,3 +425,13 @@
 "alerts.metric" = "指標";
 "alerts.metricHelp" = "處理程序列表也會依此指標排序。";
 "alerts.notAllowed" = "Cydeck 的通知已關閉。";
+"plinth.keyHelp" = "在面板下方展開或收納此畫面";
+"plinth.stowLabel" = "將此畫面折疊收納到面板後方";
+"plinth.leftovers" = "孤立 %@";
+"plinth.noneOver" = "沒有處理程序達到臨界值";
+"plinth.trace" = "追蹤";
+"plinth.openAgent" = "顯示 %@ 的連線狀態";
+"plinth.traceAgent" = "追蹤 %@ 處理程序，CPU %@，工作階段：%@";
+"plinth.noCalls" = "尚無呼叫";
+"plinth.next" = "顯示後續項目";
+"plinth.gone" = "所追蹤的處理程序已結束";

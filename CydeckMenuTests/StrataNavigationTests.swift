@@ -263,7 +263,7 @@ import os
     }
 
     /// The gear and `⌘,` ask the app for the settings window. DEM has no other shortcut to a screen.
-    @Test func aThemeIsKeptAndDEMTakesOnlyTheSettingsShortcut() async throws {
+    @Test func aThemeIsKeptAndDEMWalksNoStrata() async throws {
         let dir = try directory()
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -289,10 +289,10 @@ import os
         #expect(panel.appearance == .cydeck && panel.stratum == .system)
         panel.chooseAppearance(.dem)
         #expect(panel.stratum == .system && panel.appearance == .dem)
-        #expect(!panel.handleShortcut(try Self.key("4", .command)))
         #expect(defaults.string(forKey: "panelAppearance") == "dem")
         #expect(AppModel(directory: dir, defaults: defaults).screen.panelAppearance == .dem)
-        for key in ["1", "2", "3", "["] { #expect(!panel.handleShortcut(try Self.key(key, .command))) }
+        // The numbers open the screens under the board (`HistoryPlinthTests`).
+        #expect(!panel.handleShortcut(try Self.key("[", .command)))
         #expect(!panel.handleShortcut(try Self.key("\t", keyCode: 48, .control)))
         #expect(panel.stratum == .system && panel.appearance == .dem)
         #expect(host.engine.buildSceneSync().accessibilityNodes.compactMap(\.identifier) == DeusExBoardTests.identifiers)

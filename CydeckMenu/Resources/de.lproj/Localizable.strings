@@ -425,3 +425,13 @@
 "alerts.metric" = "Messwert";
 "alerts.metricHelp" = "Die Prozessliste wird ebenfalls nach diesem Messwert sortiert.";
 "alerts.notAllowed" = "Mitteilungen für Cydeck sind aus.";
+"plinth.keyHelp" = "Diese Ansicht unter der Platine aus- oder einklappen";
+"plinth.stowLabel" = "Diese Ansicht hinter die Platine klappen";
+"plinth.leftovers" = "Verwaist %@";
+"plinth.noneOver" = "Kein Prozess hat die Schwelle erreicht";
+"plinth.trace" = "Verfolgen";
+"plinth.openAgent" = "Verbindung von %@ zeigen";
+"plinth.traceAgent" = "%@-Prozesse verfolgen, CPU %@, Sitzungen: %@";
+"plinth.noCalls" = "Noch keine Aufrufe";
+"plinth.next" = "Nächste Einträge zeigen";
+"plinth.gone" = "Der verfolgte Prozess ist beendet";

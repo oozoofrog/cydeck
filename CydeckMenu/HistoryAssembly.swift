@@ -27,6 +27,8 @@ struct HistorySection: Equatable, Sendable {
 struct HistoryAssembly: Equatable, Sendable {
     static let prefix = "history.assembly."
     static let ember = prefix + "ember", spark = prefix + "spark"
+    /// The rail of the keys under the board. It lies in its own viewport.
+    static let keys = prefix + "keys"
     static let riseDuration = 0.61, foldDuration = 0.57
     /// A section needs this long to reach its place, and its seat then gives way once.
     private static let travel = 0.15, settling = 0.08
@@ -88,6 +90,10 @@ struct HistoryAssembly: Equatable, Sendable {
         return Transform3D(scale: SIMD3(scale, scale, 1), anchor: anchor(board.shaft, stage))
     }
 
+    static func keysPose(stands: Bool) -> Transform3D {
+        Transform3D(translation: SIMD3(0, stands ? 0 : -14, 0), opacity: stands ? 1 : 0)
+    }
+
     static func light(_ board: HistoryBoard, stage: Size2D, stands: Bool) -> Transform3D {
         Transform3D(anchor: anchor(board.shaft, stage), opacity: stands ? 0 : 1)
     }
@@ -137,6 +143,7 @@ struct HistoryAssembly: Equatable, Sendable {
                 }
             }
         }
+        fly(keys, keysPose, rising ? 0.44 : 0, rising ? travel : 0.12, .easeOut)
         let light = { Self.light(board, stage: stage, stands: $0) }
         fly(ember, light, rising ? 0.13 : foldDuration - 0.14, rising ? 0.2 : 0.12, .easeInOut)
         fly(spark, light, rising ? 0 : foldDuration - 0.06, rising ? 0.09 : 0.05, .easeInOut)

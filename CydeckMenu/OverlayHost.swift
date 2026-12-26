@@ -266,6 +266,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
                 }
             }
             guard self.updateOwnsInput else { return }
+            self.panel.settleTheme()
             self.onUpdateTakeover?()
             if let gesture = self.gesture, gesture.dragging {
                 self.setWindowFrame(gesture.startFrame)
@@ -282,17 +283,19 @@ final class DeckHost: NSObject, NSWindowDelegate {
         }
         self.panel.onContentSizeChange = { [weak self] in self?.fitPanelWindow() }
         self.window.pointerHandler = { [weak self] event in self?.handlePointer(event) ?? false }
-        var lastAppearance = self.panel.appearance
+        shownAppearance = self.panel.appearance
+        self.panel.allowsThemeShift = { [weak self] in
+            guard let self else { return false }
+            return self.mode == .expanded && self.flight == nil && self.allowsMotion && !self.updateOwnsInput
+        }
+        self.panel.onThemeChange = { [weak self] in
+            self?.followTheme()
+            self?.sync()
+        }
         model.statusUpdates.sink { [weak self] in
             guard let self else { return }
-            if self.panel.appearance != lastAppearance {
-                lastAppearance = self.panel.appearance
-                self.pendingLaunch = false
-                self.cancelHUDTransition()
-                if self.mode == .compact || lastAppearance == .dem { self.hostingView?.setScreenEffect(.off) }
-                self.themeChanged()
-                self.panel.updateAppearanceChanged()
-            }
+            self.panel.followTheme()
+            self.followTheme()
             self.sync()
         }.store(in: &observers)
         NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification, object: self.window)
@@ -337,6 +340,8 @@ final class DeckHost: NSObject, NSWindowDelegate {
 
     // MARK: - Public entry points
 
+    /// The theme that the window and the HUD follow.
+    private var shownAppearance = PanelAppearance.cydeck
     private var journal: MotionJournal?
     private var restoringMotion = false
     private var resumeFlightAt: Double?
@@ -501,6 +506,8 @@ final class DeckHost: NSObject, NSWindowDelegate {
 
     /// Status item click. HUD on: compact ↔ expanded in place. HUD off: open under the status item ↔ hidden.
     func toggle(statusItemFrame buttonFrame: CGRect?, screen: NSScreen?) {
+        // The chosen theme decides whether the panel folds into a HUD or closes.
+        panel.settleTheme()
         guard !suspended, !updateOwnsInput || mode == .hidden else { return }
         if enabled {
             switch mode {
@@ -575,6 +582,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
 
     /// × / `Esc` / `⌘W`: collapse to the compact HUD, or hide when the HUD is off.
     func dismiss() {
+        panel.settleTheme()
         guard !suspended, !updateOwnsInput else { return }
         if enabled { collapse(manual: true) } else { hide() }
     }
@@ -954,7 +962,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
     private func handlePointer(_ event: NSEvent) -> Bool {
         if let notice = panel.altUpdate, updateOwnsInput || (mode == .compact && notice.phase.action != nil),
            handleUpdatePointer(event, notice: notice) { return true }
-        guard mode == .compact else { return false }
+        guard mode == .compact else { return event.type == .leftMouseDown && !panel.takesInput }
         guard !suspended else { return true }
         let point = pointerLocation(event)
         switch event.type {
@@ -1135,6 +1143,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
     /// Expanded → compact: the `0.12 s` Z-return to `Z0` (from Z1/Z2), then `expansion 1 → 0`, then one frame
     /// change to the exact HUD frame. With the HUD off the deck hides instead.
     func collapse(manual: Bool = false) {
+        panel.settleTheme()
         guard !suspended, !updateOwnsInput else { return }
         switch mode {
         case .expanded:
@@ -1286,6 +1295,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
 
     /// HUD off: close the deck (CRT power-off when animated), then order it out and retire the one host view.
     func hide() {
+        panel.settleTheme()
         guard mode != .hidden else { return }
         generation &+= 1
         reopen = nil
@@ -1480,6 +1490,16 @@ final class DeckHost: NSObject, NSWindowDelegate {
         panel.reconcile()
     }
 
+    private func followTheme() {
+        guard panel.appearance != shownAppearance else { return }
+        shownAppearance = panel.appearance
+        pendingLaunch = false
+        cancelHUDTransition()
+        if mode == .compact || shownAppearance == .dem { hostingView?.setScreenEffect(.off) }
+        themeChanged()
+        panel.updateAppearanceChanged()
+    }
+
     /// The theme decides whether a HUD may exist, before `sync()` compares the HUD option.
     private func themeChanged() {
         enabled = wantsHUD
@@ -1509,9 +1529,12 @@ final class DeckHost: NSObject, NSWindowDelegate {
         panel.resize(on: screen)
         let old = window.frame, size = panel.size, visible = screen.visibleFrame
         guard old.size != size else { return }
-        let y = max(visible.minY, min(old.maxY - size.height, visible.maxY - size.height))
+        // A theme change that turned back gives the window the place that it had before.
+        let top = old.maxY - panel.pointDrop
+        let y = max(visible.minY, min(top - size.height, visible.maxY - size.height))
         setWindowFrame(CGRect(x: old.minX, y: y, width: size.width, height: size.height))
-        if let host {
+        // A theme change shows only its point now, and waits for the new scene without the main thread.
+        if let host, panel.shift == nil {
             _ = host.engine.buildSceneSync()
             if let layer = host.metalView.layer as? CAMetalLayer { host.metalView.renderer.render(to: layer) }
         }

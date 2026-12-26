@@ -1,7 +1,7 @@
 import Foundation
 import Swiftal
 
-/// CFG `ICE Shield` (`ICE 완충`): how much raw hardware-overload feedback the deck's ICE lets through. It scales
+/// `ICE Shield` (`ICE 완충`): how much raw hardware-overload feedback the deck's ICE lets through. It scales
 /// only decorative VFX (sparks, arcs, fury, Blackwall, impact). Telemetry is never filtered: fault colors,
 /// numbers, the `PSY` gauge, the `Z0 SYS` score and the inspector cause line stay exact at every level.
 enum ICEShieldLevel: String, CaseIterable, Codable, Sendable {

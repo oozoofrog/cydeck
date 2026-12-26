@@ -4,7 +4,7 @@ import Swiftal
 import Testing
 @testable import CydeckMenu
 
-/// The consent dialog and the CYDECK process review, and the plates of the Deus Ex settings sheet.
+/// The consent dialog and the CYDECK process review.
 @MainActor @Suite(.serialized) struct ThemeConsistencyTests {
     // MARK: Fixtures
 
@@ -111,50 +111,7 @@ import Testing
         #expect(scene.textRuns.contains { $0.font.family == "Orbitron-Bold" })
     }
 
-    // MARK: Settings and readouts
-
-    @Test func warningAndErrorInksDiffer() {
-        #expect(HistorySheet.inkColor(.amber) != HistorySheet.inkColor(.danger))
-        #expect(HistorySheet.inkColor(.amber) == HistoryFoundry.amberWarm && HistorySheet.inkColor(.magenta) == HistoryFoundry.rustBright)
-        #expect(HistorySheet.inkColor(.text) == HistoryFoundry.ivory && HistorySheet.inkColor(.muted) == HistoryFoundry.parchment)
-        #expect(HistorySheet.inkColor(.cyan) == HistoryFoundry.verdigrisBright)
-    }
-
-    @Test(arguments: [AccessibilityRole.checkBox, .radioButton, .button])
-    func disabledControlsFade(_ role: AccessibilityRole) {
-        func opacities(enabled: Bool) -> Set<Float> {
-            let control = HistorySheet.control("probe", "Probe", 120, label: "Probe", help: nil, role: role, selected: false,
-                                               enabled: enabled, options: .init()) {}
-            let scene = SwiftalEngine(root: control, viewport: .init(width: 120, height: 34)).buildSceneSync()
-            // The hidden hover reticle is a separate layer. The control's own drawing shares its label's group.
-            let group = scene.textRuns.first?.scrollGroup
-            return Set(scene.textRuns.map(\.opacity) + scene.primitives.filter { $0.scrollGroup == group }.map(\.opacity))
-        }
-        #expect(opacities(enabled: true) == [1])
-        #expect(opacities(enabled: false) == [0.5])
-    }
-
-    @Test(arguments: [CGFloat(320), 380], [L10n.Language.en, .ko])
-    func loginMessageHasAPlateInItsSeverityInk(width: CGFloat, language: L10n.Language) throws {
-        var screen = try PanelFixtures.screen()
-        screen.panelAppearance = .dem
-        for (key, isError) in [("login.approval", false), ("login.install", true)] {
-            let text = L10n.withLocale(language.rawValue) { L10n.text(key) }
-            screen.launchAtLogin.message = text
-            screen.launchAtLogin.messageIsError = isError
-            let state = SwiftalPanelState(data: PanelData(screen), size: .init(width: width, height: 760),
-                                          showSettingsSheet: true, pinnedPhase: 0, language: language)
-            let root = SwiftalMainPanelView(state: state, streams: .init(screen))
-            let scene = SwiftalEngine(root: root, viewport: .init(width: Float(width), height: 760)).buildSceneSync()
-            try snapshot(root, .init(width: Float(width), height: 760), "settings-\(key)-\(language.rawValue)-\(Int(width))",
-                         clear: ColorRGBA(hex: 0xFFFFFF))
-            let run = try #require(scene.textRuns.first { $0.text == text })
-            #expect(run.color == (isError ? HistoryFoundry.rustBright : HistoryFoundry.amberWarm))
-            #expect(scene.primitives.contains {
-                $0.fill == HistoryFoundry.sootCharcoal && $0.opacity == 1 && $0.scrollGroup == run.scrollGroup && contains($0.frame, run.frame)
-            })
-        }
-    }
+    // MARK: Low Power
 
     @Test func lowPowerDialogEmitsNoGlassEffectsOrGlow() {
         let dialog = DialogContent(

@@ -86,8 +86,7 @@ extension SwiftalPanelState {
                                 side: 50)
         }
         guard let from = transitions.updateFrom else { return target }
-        let t = showSettingsSheet ? transitions.settingsReveal : transitions.stratumReveal
-        return from.toward(target, at: t)
+        return from.toward(target, at: transitions.stratumReveal)
     }
 }
 

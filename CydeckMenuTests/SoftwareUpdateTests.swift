@@ -325,18 +325,18 @@ struct SoftwareUpdateTests {
 
     @MainActor @Test func signalRemainsCenteredWhenAnatomyIsUnavailable() throws {
         for width: Float in [320, 380] {
-            for (tab, settings) in [(PanelStratum.processes, false), (.agents, false), (.system, true), (.system, false)] {
+            for tab in PanelStratum.allCases {
                 var screen = try PanelFixtures.screen()
                 screen.overlayOptions = OverlayHUDOptions(isEnabled: true, style: .xray)
-                if tab == .system && !settings { screen.sample = nil }
+                if tab == .system { screen.sample = nil }
                 let size = Size2D(width: width, height: 760)
                 let streams = SwiftalPanelChartStreams(screen)
                 var state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: CGFloat(width), height: 760),
-                                              stratum: tab, showSettingsSheet: settings, standalone: true, language: .ko)
+                                              stratum: tab, standalone: true, language: .ko)
                 let taps = Signal<[UpdateNotice]>([])
                 let settingsTaps = Signal(0)
                 let actions = SwiftalPanelActions(onUpdate: { taps.value.append($0) }, onClose: {},
-                                                  onToggleSettings: { settingsTaps.value += 1 })
+                                                  onOpenSettings: { settingsTaps.value += 1 })
                 func panel() -> SwiftalEngine {
                     SwiftalEngine(root: SwiftalMainPanelView(state: state, actions: actions, streams: streams), viewport: size)
                 }
@@ -428,9 +428,9 @@ struct SoftwareUpdateTests {
                     let hud = SwiftalOverlayState(presentation: presentation, theme: theme, update: notice)
                     try check(SwiftalEngine(root: SwiftalOverlayHUDView(state: hud, onUpdate: perform), viewport: hud.viewport))
                 }
-                for (tab, settings) in [(PanelStratum.system, false), (.processes, false), (.agents, false), (.system, true)] {
+                for tab in PanelStratum.allCases {
                     let state = SwiftalPanelState(data: PanelData(screen), theme: theme, size: .init(width: width, height: 760),
-                                                  stratum: tab, showSettingsSheet: settings, softwareUpdate: notice)
+                                                  stratum: tab, softwareUpdate: notice)
                     let root = SwiftalMainPanelView(state: state, actions: .init(onUpdate: perform), streams: streams)
                     try check(SwiftalEngine(root: root, viewport: .init(width: Float(width), height: 760)))
                 }
@@ -438,22 +438,19 @@ struct SoftwareUpdateTests {
         }
     }
 
-    @MainActor @Test func retryInThePanelAndSettingsUsesTheCurrentNotice() throws {
+    @MainActor @Test func retryInThePanelUsesTheCurrentNotice() throws {
         let screen = try PanelFixtures.screen()
         let streams = SwiftalPanelChartStreams(screen)
         let failure = UpdateNotice(phase: .unavailable, release: nil)
-        for settings in [false, true] {
-            let requests = Signal<[UpdateNotice]>([])
-            let state = SwiftalPanelState(data: PanelData(screen), size: .init(width: 320, height: 760),
-                                          showSettingsSheet: settings, softwareUpdate: failure)
-            let actions = SwiftalPanelActions(onUpdate: { requests.value.append($0) })
-            let root = SwiftalMainPanelView(state: state, actions: actions, streams: streams)
-            let engine = SwiftalEngine(root: root, viewport: .init(width: 320, height: 760))
-            let scene = engine.buildSceneSync()
-            let button = try #require(scene.accessibilityNodes.first { $0.identifier == "update.retry" })
-            #expect(engine.handleTap(at: Point2D(x: button.frame.midX, y: button.frame.midY)))
-            #expect(requests.value == [failure])
-        }
+        let requests = Signal<[UpdateNotice]>([])
+        let state = SwiftalPanelState(data: PanelData(screen), size: .init(width: 320, height: 760), softwareUpdate: failure)
+        let actions = SwiftalPanelActions(onUpdate: { requests.value.append($0) })
+        let root = SwiftalMainPanelView(state: state, actions: actions, streams: streams)
+        let engine = SwiftalEngine(root: root, viewport: .init(width: 320, height: 760))
+        let scene = engine.buildSceneSync()
+        let button = try #require(scene.accessibilityNodes.first { $0.identifier == "update.retry" })
+        #expect(engine.handleTap(at: Point2D(x: button.frame.midX, y: button.frame.midY)))
+        #expect(requests.value == [failure])
     }
 
     @Test func handoffKeepsTheCubeAtItsScreenPositionAcrossDisplayOrigins() throws {

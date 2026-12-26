@@ -536,19 +536,44 @@ struct OverlayHUDTests {
                 }
             }
             state.hideSharedElements = false
-            state.transitions.updateFrom = state.updatePose()
+            state.transitions.updateFrom = state.updatePose().moved(x: 40, y: 0)
             state.stratum = .processes
             state.transitions.stratumReveal = 0.5
             let turning = SwiftalEngine(root: panel(), viewport: viewport).buildSceneSync()
             let cube = try #require(turning.spatialLayers.first { $0.id == "update.cube" })
             #expect(cube.frame.midY == hit.frame.midY && hit.frame.midY == viewport.height / 2)
             #expect(!turning.accessibilityNodes.contains { $0.identifier == "update.install" })
+            // Another way that starts in the middle continues from the point that is on the screen.
             let interrupted = state.updatePose()
+            #expect(abs(interrupted.focus.x - hit.frame.midX - 20) < 0.1)
             state.transitions.updateFrom = interrupted
-            state.transitions.settingsReveal = 0
-            state.showSettingsSheet = true
+            state.transitions.stratumReveal = 0
             #expect(state.updatePose() == interrupted)
+            state.transitions.stratumReveal = 1
+            #expect(abs(state.updatePose().focus.x - hit.frame.midX) < 0.1)
         }
+    }
+
+    @MainActor @Test func aCornerChosenDuringTheFoldIsWhereTheHUDLands() async throws {
+        let fixture = try DeckFixture(options: OverlayHUDOptions(isEnabled: true, corner: .bottomRight, style: .xray))
+        defer { fixture.tearDown() }
+        try await waitUntil { fixture.model.screen.sample != nil }
+        let window = TestHUDPanel()
+        let deck = DeckHost(model: fixture.model, theme: Theme(), window: window)
+        deck.currentPointer = { CGPoint(x: -5000, y: -5000) }
+        deck.pointerButtons = { 0 }
+        deck.restore()
+        defer { deck.hide(); window.orderOut(nil) }
+        deck.expand()
+        deck.completeFlight()
+        try #require(deck.mode == .expanded)
+        deck.dismiss()
+        try await waitUntil { deck.isFlightRunning }
+        fixture.model.setOverlayOptions(fixture.model.overlayOptions.pinned(to: .topLeft))
+        deck.completeFlight()
+        try await waitUntil { deck.mode == .compact }
+        let visible = try #require(window.screen ?? NSScreen.main).visibleFrame
+        #expect(window.frame.midX < visible.midX && window.frame.midY > visible.midY, "\(window.frame) in \(visible)")
     }
 
     @MainActor @Test func staticCompactHandStaysLeftOfMetricCells() throws {
@@ -928,7 +953,7 @@ struct OverlayHUDTests {
         #expect(deck.mode == .expanded && deck.expansion == 1 && window.canBecomeKey)
         #expect(window.frame == panelFrame && window.hasShadow)
         #expect(deck.panel.isExposed && deck.hostingView === host && host.window === window)
-        #expect(deck.panel.stratum == .system && !deck.panel.isSettingsSheetOpen)
+        #expect(deck.panel.stratum == .system)
 
         // × / Esc / ⌘W (performClose) collapse to the exact HUD frame with the same host view.
         deck.panel.selectStratum(.processes, animated: false)
@@ -1432,23 +1457,12 @@ struct OverlayHUDTests {
         #expect(!deck.isAutoCollapsePending && deck.mode == .expanded && takeovers == 2)
         deck.panel.softwareUpdate = nil
 
-        // 5. Open CFG sheet suppresses auto-collapse even when pointer leaves.
-        deck.panel.toggleSettings()
-        #expect(deck.panel.isSettingsSheetOpen)
-        pointer = outside
-        deck.handlePointerMoved(pointer)
-        #expect(!deck.isAutoCollapsePending)
-        try await Task.sleep(for: .milliseconds(80))
-        #expect(deck.mode == .expanded)
-        deck.panel.toggleSettings()
-        #expect(!deck.panel.isSettingsSheetOpen)
-
-        // 6. Moving outside with CFG closed auto-collapses back to the compact HUD.
+        // 5. Moving outside auto-collapses back to the compact HUD.
         deck.handlePointerMoved(pointer)
         #expect(deck.isAutoCollapsePending)
         try await waitUntil { deck.mode == .compact }
 
-        // 7. Manual collapse requires pointer exit before hover can re-expand.
+        // 6. Manual collapse requires pointer exit before hover can re-expand.
         pointer = CGPoint(x: window.frame.midX, y: window.frame.midY)
         deck.expand()
         #expect(deck.mode == .expanded)

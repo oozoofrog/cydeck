@@ -42,15 +42,13 @@ struct FocusRequest: Equatable {
 }
 
 @Observable final class PanelSelection {
-    var showSettingsSheet: Bool
     var stratum: PanelStratum
     var metric: MetricID
     var anatomyMode: AnatomyMode
     var selectedImplant: ImplantSlotID
 
-    init(showSettingsSheet: Bool = false, stratum: PanelStratum = .system, metric: MetricID = .cpu,
+    init(stratum: PanelStratum = .system, metric: MetricID = .cpu,
          anatomyMode: AnatomyMode = .internal, selectedImplant: ImplantSlotID = .dock) {
-        self.showSettingsSheet = showSettingsSheet
         self.stratum = stratum
         self.metric = metric
         self.anatomyMode = anatomyMode

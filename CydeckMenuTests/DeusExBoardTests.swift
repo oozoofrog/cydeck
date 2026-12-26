@@ -10,7 +10,7 @@ private final class ExposedDeckPanel: CydeckDeckPanel {
     override var occlusionState: NSWindow.OcclusionState { .visible }
 }
 
-/// DEM shows `B1`, `B2` and the `CFG` sheet. It has no HUD, no strata and no update art.
+/// DEM shows `B1` and `B2`. It has no HUD, no strata and no update art.
 @MainActor
 struct DeusExBoardTests {
     /// `B1`, then the six `B2` tiles. The board has no other element.
@@ -23,15 +23,15 @@ struct DeusExBoardTests {
                                       isARepeat: false, keyCode: keyCode))
     }
 
-    private func state(width: CGFloat, language: L10n.Language, settings: Bool = false, zones: Bool = false,
+    private func state(width: CGFloat, language: L10n.Language, zones: Bool = false,
                        options: DisplayOptions = .init(), formFactor: MacFormFactor = .macBookPro) throws -> SwiftalPanelState {
         var screen = try PanelFixtures.screen(formFactor: formFactor)
         screen.panelAppearance = .dem
         screen.overlayOptions.isEnabled = true
         screen.debugZoneLabelsEnabled = zones
         return SwiftalPanelState(data: PanelData(screen), theme: Theme(options: options),
-                                 size: CGSize(width: width, height: settings ? S.panelHeight : HistoryBoard.panelHeight),
-                                 showSettingsSheet: settings, pinnedPhase: 0, language: language)
+                                 size: CGSize(width: width, height: HistoryBoard.panelHeight),
+                                 pinnedPhase: 0, language: language)
     }
 
     private func scene(_ state: SwiftalPanelState) -> RenderScene {
@@ -61,33 +61,6 @@ struct DeusExBoardTests {
         #expect(scene.hitRegions.count == MetricID.allCases.count && scene.scrollRegions.isEmpty)
         #expect(!scene.primitives.isEmpty && scene.textRuns.contains { $0.text.contains("RPM") })
         expectUntruncated(scene, width: width)
-    }
-
-    @Test(arguments: [320, 380], [L10n.Language.ko, .en])
-    func settingsUseTheActiveTheme(width: CGFloat, language: L10n.Language) throws {
-        for theme in PanelAppearance.allCases {
-            var state = try state(width: width, language: language, settings: true)
-            var screen = state.data.screen
-            screen.panelAppearance = theme
-            state.data = PanelData(screen)
-            let scene = scene(state)
-            let ids = Set(identifiers(scene))
-            #expect(ids.isSuperset(of: ["panel.settings", "cydeck.theme.dem", "cydeck.theme.cydeck",
-                                        "cydeck.launchAtLogin", "cydeck.soundEffects", "cydeck.crtEffect"]))
-            let choices = scene.accessibilityNodes.filter { $0.identifier?.hasPrefix("cydeck.theme.") == true }
-            #expect(choices.filter(\.isSelected).compactMap(\.identifier) == ["cydeck.theme." + theme.rawValue])
-            #expect(ids.contains("panel.header") == (theme == .cydeck))
-            #expect(ids.contains("history.settings") == (theme == .dem))
-            #expect(ids.contains("cydeck.overlayHUD") == (theme == .cydeck))
-            #expect(scene.scrollRegions.map(\.id) == [PanelStratum.settingsScrollRegion])
-            guard theme == .dem else { continue }
-            #expect(!ids.contains { $0.hasPrefix("cydeck.overlay") || $0.hasPrefix("cydeck.surfaceLock") })
-            #expect(scene.scrollOverflow == 0)
-            for run in scene.textRuns {
-                #expect(run.frame.x >= -0.5 && run.frame.maxX <= Float(width) + 0.5, "\(run.text)")
-            }
-            expectUntruncated(scene, width: width)
-        }
     }
 
     @Test(arguments: PanelAppearance.allCases)
@@ -121,43 +94,37 @@ struct DeusExBoardTests {
     }
 
     @Test(arguments: [320, 360, 380], [L10n.Language.ko, .en])
-    func debugZoneLabelsNameTheBoardAndTheSettingsSheet(width: CGFloat, language: L10n.Language) throws {
-        for settings in [false, true] {
-            let off = scene(try state(width: width, language: language, settings: settings))
-            let onState = try state(width: width, language: language, settings: settings, zones: true)
-            let on = scene(onState)
-            let zones = HistoryZoneDebugOverlay.zones(for: onState)
-            #expect(zones.count == 2)
-            var badges: [Rect2D] = []
-            for zone in zones {
-                #expect(!off.textRuns.contains { $0.text == zone.title })
-                let run = try #require(on.textRuns.first { $0.text == zone.title }, "missing \(zone.title)")
-                #expect(run.frame.x >= 0 && run.frame.y >= 0 && run.frame.maxX <= Float(width)
-                    && run.frame.maxY <= Float(onState.size.height), "\(zone.title) \(run.frame)")
-                if !settings {
-                    // The solids cover flat text, so a title over a tile or rotor would vanish.
-                    let board = HistoryBoard(onState.data.screen.sample)
-                    let origin = Point2D(x: (Float(width) - HistoryBoard.size.width) / 2,
-                                         y: (Float(HistoryBoard.panelHeight) - HistoryBoard.size.height) / 2)
-                    for part in board.rotors + board.clusters + Array(board.packages.values) {
-                        var solid = Rect2D(part)
-                        solid.x += origin.x
-                        solid.y += origin.y
-                        let covered = run.frame.intersected(with: solid)
-                        #expect(covered.width <= 0 || covered.height <= 0, "\(zone.title)")
-                    }
-                }
-                for other in badges {
-                    let overlap = run.frame.intersected(with: other)
-                    #expect(overlap.width <= 0 || overlap.height <= 0, "\(zone.title)")
-                }
-                badges.append(run.frame)
+    func debugZoneLabelsNameTheBoard(width: CGFloat, language: L10n.Language) throws {
+        let off = scene(try state(width: width, language: language))
+        let onState = try state(width: width, language: language, zones: true)
+        let on = scene(onState)
+        let zones = HistoryZoneDebugOverlay.zones(for: onState)
+        #expect(zones.count == 2)
+        var badges: [Rect2D] = []
+        for zone in zones {
+            #expect(!off.textRuns.contains { $0.text == zone.title })
+            let run = try #require(on.textRuns.first { $0.text == zone.title }, "missing \(zone.title)")
+            #expect(run.frame.x >= 0 && run.frame.y >= 0 && run.frame.maxX <= Float(width)
+                && run.frame.maxY <= Float(onState.size.height), "\(zone.title) \(run.frame)")
+            // The solids cover flat text, so a title over a tile or rotor would vanish.
+            let board = HistoryBoard(onState.data.screen.sample)
+            let origin = Point2D(x: (Float(width) - HistoryBoard.size.width) / 2,
+                                 y: (Float(HistoryBoard.panelHeight) - HistoryBoard.size.height) / 2)
+            for part in board.rotors + board.clusters + Array(board.packages.values) {
+                var solid = Rect2D(part)
+                solid.x += origin.x
+                solid.y += origin.y
+                let covered = run.frame.intersected(with: solid)
+                #expect(covered.width <= 0 || covered.height <= 0, "\(zone.title)")
             }
-            #expect(on.accessibilityNodes.count == off.accessibilityNodes.count)
-            // In the sheet the checked ⌘D row lights its own bead.
-            guard !settings else { continue }
-            #expect(on.primitives.filter(\.motion.isAnimated).count == off.primitives.filter(\.motion.isAnimated).count)
+            for other in badges {
+                let overlap = run.frame.intersected(with: other)
+                #expect(overlap.width <= 0 || overlap.height <= 0, "\(zone.title)")
+            }
+            badges.append(run.frame)
         }
+        #expect(on.accessibilityNodes.count == off.accessibilityNodes.count)
+        #expect(on.primitives.filter(\.motion.isAnimated).count == off.primitives.filter(\.motion.isAnimated).count)
     }
 
     @Test(arguments: [1, 5, 10])
@@ -203,7 +170,9 @@ struct DeusExBoardTests {
         let fixture = try ThemeHostFixture(.dem)
         defer { fixture.tearDown() }
         let model = fixture.model
-        let panel = PanelHost(id: "dem-keys", model: model, theme: Theme(options: .init(reduceMotion: true)), confirm: { _, _ in })
+        var settingsOpened = 0
+        let panel = PanelHost(id: "dem-keys", model: model, theme: Theme(options: .init(reduceMotion: true)),
+                              openSettings: { settingsOpened += 1 }, confirm: { _, _ in })
         panel.open(on: nil)
         defer { panel.close() }
         panel.crt.snapOpen()
@@ -213,9 +182,7 @@ struct DeusExBoardTests {
         #expect(panel.handleShortcut(try key("d")) && !model.debugZoneLabelsEnabled)
         for character in ["1", "2", "3", "["] { #expect(!panel.handleShortcut(try key(character))) }
         #expect(!panel.handleShortcut(try key("\t", keyCode: 48, .control)))
-        #expect(panel.handleShortcut(try key(",")) && panel.isSettingsSheetOpen)
-        panel.handleEscape()
-        #expect(!panel.isSettingsSheetOpen && panel.isExposed)
+        #expect(panel.handleShortcut(try key(",")) && settingsOpened == 1 && panel.isExposed)
     }
 
     @Test func lowPowerHoldsTheBoardStillWhileItsReadingsKeepUpdating() async throws {
@@ -258,10 +225,6 @@ struct DeusExBoardTests {
         try await waitUntil { host.frameRatePolicy == .onDemand }
         await host.engine.waitUntilIdle()
         #expect(host.engine.latestScene?.primitives.contains { $0.motion.isAnimated } == false)
-
-        panel.toggleSettings()
-        await host.engine.waitUntilIdle()
-        #expect(identifiers(try #require(host.engine.latestScene)).contains("cydeck.theme.cydeck"))
     }
 
     /// PERF-005. A calm board draws half the frames, and all of them while a part or a figure moves.
@@ -591,7 +554,7 @@ struct DeusExBoardTests {
         #expect(model.overlayOptions == saved)
     }
 
-    @Test func settingsGrowTheWindowFromItsTopLeftCorner() async throws {
+    @Test func aThemeResizesTheWindowFromItsTopLeftCorner() async throws {
         let fixture = try ThemeHostFixture(.dem)
         defer { fixture.tearDown() }
         try await waitUntil { fixture.model.screen.sample != nil }
@@ -605,11 +568,11 @@ struct DeusExBoardTests {
         let board = window.frame
         #expect(board.size == CGSize(width: S.panelWidth, height: HistoryBoard.panelHeight))
 
-        deck.panel.toggleSettings()
-        let sheet = window.frame
-        #expect(sheet.size == S.fit(CGSize(width: S.panelWidth, height: S.panelHeight), on: screen))
-        #expect(sheet.minX == board.minX && abs(sheet.maxY - board.maxY) < 0.5)
-        deck.panel.toggleSettings()
+        deck.panel.chooseAppearance(.cydeck)
+        let full = window.frame
+        #expect(full.size == S.fit(CGSize(width: S.panelWidth, height: S.panelHeight), on: screen))
+        #expect(full.minX == board.minX && abs(full.maxY - board.maxY) < 0.5)
+        deck.panel.chooseAppearance(.dem)
         #expect(window.frame == board)
     }
 
@@ -643,6 +606,35 @@ struct DeusExBoardTests {
         try #require(deck.mode == .expanded)
         window.performClose(nil)
         #expect(deck.mode == .hidden)
+    }
+
+    /// The theme and the HUD switch can change while the panel is open. The way it closes follows them.
+    @Test func anOpenPanelFollowsTheHUDSetting() async throws {
+        let fixture = try ThemeHostFixture(.dem, hud: true)
+        defer { fixture.tearDown() }
+        try await waitUntil { fixture.model.screen.sample != nil }
+        var options = fixture.model.overlayOptions
+        options.surfaceLock = .panel
+        fixture.model.setOverlayOptions(options)
+        let window = ExposedDeckPanel()
+        let deck = DeckHost(model: fixture.model, theme: Theme(options: .init(reduceMotion: true)), window: window)
+        deck.currentPointer = { CGPoint(x: -8000, y: -8000) }
+        defer { deck.hide(); window.orderOut(nil) }
+        deck.open(statusItemFrame: nil, screen: NSScreen.main)
+        try #require(deck.mode == .expanded && deck.origin == .menuBar)
+        func clickOutside() {
+            deck.outsideClick(at: CGPoint(x: window.frame.minX - 40, y: window.frame.minY - 40), window: nil)
+        }
+
+        deck.panel.chooseAppearance(.cydeck)
+        clickOutside()
+        #expect(deck.mode == .expanded && deck.origin == .hud, "Surface Lock keeps the panel open")
+
+        options.isEnabled = false
+        fixture.model.setOverlayOptions(options)
+        try await waitUntil { deck.origin == .menuBar }
+        clickOutside()
+        #expect(deck.mode == .hidden, "a panel without a HUD closes like a menu")
     }
 
     // MARK: - Updates

@@ -1,7 +1,7 @@
 # Deus Ex Machina 테마 — 바로크 오토마타, 기계공학, 스팀펑크
 
 > 상태: v1.1 (2026-12-25)
-> 적용 범위: `Deus Ex Machina`(`PanelAppearance.dem`)의 보드. `CFG` 화면은 재료와 색만 따른다.
+> 적용 범위: `Deus Ex Machina`(`PanelAppearance.dem`)의 보드. 설정은 두 테마가 함께 쓰는 macOS 표준 창에 있으며 이 기준을 따르지 않는다([ADR 0016](../adr/0016-settings-window.md)).
 > 읽는 순서: 이 문서는 부품의 모양과 움직임을 고르는 기준이다. 치수, 층, 상태, 비용은 [`DEUS_EX_BOARD.md`](DEUS_EX_BOARD.md)에 있다.
 
 이 문서의 요구 표현(반드시 …해야 한다, …해서는 안 된다, …하기를 권장한다, …하지 않기를 권장한다, …해도 된다)은 RFC 2119와 RFC 8174의 MUST, MUST NOT, SHOULD, SHOULD NOT, MAY를 뜻한다.

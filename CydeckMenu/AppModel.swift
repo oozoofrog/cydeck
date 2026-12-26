@@ -95,7 +95,7 @@ final class AppModel {
 
     var iceShield: ICEShieldLevel { screen.iceShield }
 
-    /// CFG `ICE Shield`: persisted in `UserDefaults`; scales overload VFX only, never telemetry.
+    /// `ICE Shield`: persisted in `UserDefaults`; scales overload VFX only, never telemetry.
     func setICEShield(_ level: ICEShieldLevel) {
         guard level != iceShield else { return }
         level.save(to: defaults)
@@ -129,6 +129,7 @@ final class AppModel {
         CyberSoundPlayer.shared.setEnabled(enabled, playFeedback: true)
         screen.soundEnabled = enabled
         publishScreen()
+        statusUpdates.send()
     }
 
     private var activeWarnings: [PanelWarning] = []
@@ -740,6 +741,7 @@ final class AppModel {
                 guard let self, !screen.launchAtLogin.busy, screen.launchAtLogin != next else { return }
                 screen.launchAtLogin = next
                 publishScreen()
+                statusUpdates.send()
             }
         }
     }
@@ -752,6 +754,7 @@ final class AppModel {
         screen.launchAtLogin.messageIsError = false
         screen.launchAtLogin.offerSettings = false
         publishScreen()
+        statusUpdates.send()
         loginItem.add { [weak self, launchAtLogin] in
             var after = await launchAtLogin.status(), failure: Error?
             if after != .unsupported {
@@ -769,6 +772,7 @@ final class AppModel {
                     .applied(requested: enabled, after: after, error: failure)
                 }
                 publishScreen()
+                statusUpdates.send()
             }
         }
     }

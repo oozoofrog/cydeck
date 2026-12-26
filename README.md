@@ -35,7 +35,7 @@ If you downloaded the DMG, drag Cydeck into Applications and open it there. Clic
 
 ### Deus Ex Machina theme
 
-Choose **Deus Ex Machina** in Settings to see the fans, the P and E cores and six gauges (CPU, GPU, memory, SSD, network and power) as one mechanical board. Through Cydeck 1.19.x, the theme has a HUD. From Cydeck 1.20, it opens from the menu bar and has no HUD. To go back, open **Settings** from the menu bar icon's menu or press ⌘, on the board. Your HUD settings return with the CYDECK theme.
+Right-click the menu bar icon and choose **Theme** › **Deus Ex Machina** to see the fans, the P and E cores and six gauges (CPU, GPU, memory, SSD, network and power) as one mechanical board. Through Cydeck 1.19.x, the theme has a HUD. From Cydeck 1.20, it opens from the menu bar and has no HUD. To go back, choose **CYDECK** in the same menu. Your HUD settings return with the CYDECK theme.
 
 ### Updating Cydeck
 

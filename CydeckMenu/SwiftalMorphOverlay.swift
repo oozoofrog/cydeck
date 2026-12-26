@@ -606,7 +606,7 @@ struct SwiftalDeckLayer: Equatable, Sendable {
 
 /// The ONE view of the deck. One bezel and one set of shared components render the whole `expansion ∈ [0, 1]`
 /// continuum: the compact HUD at `0`, a single-bezel flight in between, and the full interactive Main Panel
-/// (`Z0`/`Z1`/`Z2`/`CFG`) at `1`. The panel keeps one structural identity across flight and rest (same clip +
+/// (`Z0`/`Z1`/`Z2`) at `1`. The panel keeps one structural identity across flight and rest (same clip +
 /// opacity wrapper, full bounds when settled), so focus, scroll regions and spatial cameras never remount.
 struct SwiftalDeckView: SwiftalView {
     let layer: SwiftalDeckLayer

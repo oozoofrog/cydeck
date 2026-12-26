@@ -2,7 +2,7 @@
 
 > 상태: 설계 규격 v2.5 (2026-12-25). 소유자가 그림을 보고 고른 안이며 코드로 구현했다. 모양과 움직임을 고르는 기준은 [`DEUS_EX_MACHINA.md`](DEUS_EX_MACHINA.md)에 있다.
 > 적용 범위: `Deus Ex Machina`(`PanelAppearance.dem`) 보드의 `B1`과 `B2` 전체
-> 범위 밖: `CFG` 화면, `CYDECK` 테마
+> 범위 밖: 설정 창([ADR 0016](../adr/0016-settings-window.md)), `CYDECK` 테마
 > 연계 규격: [`DEUS_EX_MACHINA.md`](DEUS_EX_MACHINA.md), [`GRAPHICS_CONTEXT.md`](GRAPHICS_CONTEXT.md) 3절 "Deus Ex design constraints", [`LOW_LOAD_VISUAL_LANGUAGE.md`](LOW_LOAD_VISUAL_LANGUAGE.md)
 > 핵심 명제: 보드 전체가 하나의 시계 무브먼트다. 코어의 숫자는 맞물려 도는 링이 보여 준다.
 
@@ -120,7 +120,6 @@ CPU 드럼은 사용률에 따라 초당 `0.06`–`1.56`회전으로 돈다(`His
 | 부품이 새 자리로 가거나, 숫자 바퀴나 코어의 링이 도는 동안 | `60 fps` |
 | 포인터가 떠난 뒤 시점이 제자리로 돌아오는 동안 | `60 fps` |
 | 코어가 `100 %`로 폭주함 | `60 fps` |
-| 설정 화면이 열려 있음 | `60 fps` |
 
 - `30 fps`에서도 모든 톱니는 다음 톱니의 자리까지 가는 동안 `3`프레임 이상을 받아야 한다 (MUST). 그보다 적으면 바퀴가 서거나 거꾸로 도는 것처럼 보인다. 계산기의 드럼이 이 한계에 가장 먼저 닿으며, 그 지점이 CPU 약 `62 %`다. 코어의 기어열은 약 `87 %`에서 닿는다(`HistoryCadence`).
 - 바퀴의 속도와 위상은 프레임 수와 상관없다. 프레임이 바뀌어도 바퀴는 같은 각도를 지나간다.

@@ -61,22 +61,24 @@ struct HistoryDieTiles {
 
     // MARK: - Solids
 
-    func solids(at frame: Rect2D) -> Mesh3D {
+    func solids(at frame: Rect2D, only ids: [MetricID] = MetricID.allCases) -> Mesh3D {
         var mesh = Mesh3D()
         func place(_ rect: CGRect) -> Rect2D {
             Rect2D(x: frame.x + Float(rect.minX), y: frame.y + Float(rect.minY), width: Float(rect.width), height: Float(rect.height))
         }
         // The recessed support lies inside the CPU and GPU footprints. It shows when the board tilts.
-        for box in [MetricID.cpu, .gpu].compactMap({ board.packages[$0].map(place) }) {
+        for box in [MetricID.cpu, .gpu].filter(ids.contains).compactMap({ board.packages[$0].map(place) }) {
             let steel = F.castIron, rail = F.brass
             mesh.block(box, cut: 4, bottom: -34, top: -30, face: steel, wall: steel, rim: rail)
             mesh.block(box.expanded(-6), cut: 2, bottom: -38, top: -34, face: steel, wall: steel, rim: rail)
         }
-        for (i, pin) in (board.pins(left: true) + board.pins(left: false)).enumerated() {
+        // The pins belong to MEM and SSD.
+        let pins = (ids.contains(.memory) ? board.pins(left: true) : []) + (ids.contains(.disk) ? board.pins(left: false) : [])
+        for (i, pin) in pins.enumerated() {
             mesh.append(.extrudedDie(rect: place(pin), baseZ: -11.8, height: 2.3,
                                      topColor: i.isMultiple(of: 2) ? F.copper : F.brass, sideColor: F.castIron))
         }
-        for id in MetricID.allCases {
+        for id in ids {
             guard let box = board.packages[id].map(place) else { continue }
             let load = level(id)
             let heat = HistoryPhysicalLoad.effectiveHeat(sensorHeat: readings.componentHeat(id),
@@ -145,8 +147,8 @@ struct HistoryDieTiles {
     }
 
     /// The parts of the mechanisms that stand above the faces.
-    var works: some SwiftalView {
-        HistoryPartLayers(parts: MetricID.allCases.flatMap(tileParts) + MetricID.allCases.flatMap(registers).flatMap(\.parts), still: options.still)
+    func works(_ ids: [MetricID]) -> some SwiftalView {
+        HistoryPartLayers(parts: ids.flatMap(tileParts) + ids.flatMap(registers).flatMap(\.parts), still: options.still)
     }
 
     // MARK: - Faces

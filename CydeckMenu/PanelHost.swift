@@ -216,6 +216,7 @@ final class PanelHost {
     }
 
     private func refreshUpdate(from previousNotice: UpdateNotice?) {
+        if updateOwnsInput { settleTheme() }
         if previousNotice?.phase == .ready { focusInstallTarget(false, animated: false) }
         // Ownership also changes with the theme, while the notice stays the same.
         if publishedUpdateInput != updateOwnsInput {
@@ -262,6 +263,7 @@ final class PanelHost {
         didSet {
             guard lowPower != oldValue else { return }
             if lowPower {
+                settleTheme()
                 cancelTransition()
                 settleTransitions()
                 bootEpoch = nil
@@ -310,7 +312,19 @@ final class PanelHost {
     private var dialogPending = false
     /// Per-stratum scroll memory, so a `Z1` offset never leaks onto `Z0` or `Z2` (also across host re-creation).
     private var scrollOffsets: [PanelStratum: Float] = [:]
+    /// The theme on the screen. During a change it is the old one until the screen has left.
     var appearance: PanelAppearance { viewModel.appearance }
+    var chosenAppearance: PanelAppearance { viewModel.chosenAppearance }
+    /// The running change of theme (`nil` at rest).
+    private(set) var shift: ThemeShift?
+    private var shiftTask: Task<Void, Never>?
+    private var assembly: HistoryAssembly?
+    /// DEM was chosen while the panel was closed. The machine rises when the panel opens.
+    private var risesOnOpen = false
+    /// The deck answers whether its window can take part in a change of theme. A panel without a deck changes at once.
+    var allowsThemeShift: @MainActor () -> Bool = { false }
+    /// The panel shows the other theme now, and only the hot point is visible. The deck fits its window.
+    var onThemeChange: (@MainActor () -> Void)?
     /// Runs once the running stratum rise settles (the HUD collapse waits on the Z0 return).
     private var stratumCompletion: (@MainActor () -> Void)?
     private var layoutFocusTask: Task<Void, Never>?
@@ -332,6 +346,8 @@ final class PanelHost {
     private var quickUntil = 0.0
     private var quickTask: Task<Void, Never>?
     private var historyBay: HistoryBayState?
+    /// The panel was covered while a bay closed. The window still has the height of the bay.
+    private var lostBay = false
     private var pendingHistoryZone: MetricID?
     private var bayTransitionTask: Task<Void, Never>?
     private var historyBayGeneration: UInt64 = 0
@@ -443,6 +459,7 @@ final class PanelHost {
     }
 
     func open(on screen: NSScreen?, suppressCRTTransition: Bool = false) {
+        followTheme()
         if gitHubStarState != .starring {
             gitHubStarState = starDefaults.bool(forKey: GitHubStarService.starredDefaultsKey) ? .starred : .idle
         }
@@ -497,7 +514,7 @@ final class PanelHost {
     func syncWindowShadow() {
         guard let window = window as? CydeckDeckPanel else { return }
         let dissolving = altUpdate?.holdsScreen(effectiveDisplayOptions) == true
-        let enabled = !deck.isFlying && !dissolving
+        let enabled = !deck.isFlying && !dissolving && shift == nil
         if window.hasShadow != enabled { window.hasShadow = enabled }
     }
 
@@ -617,9 +634,15 @@ final class PanelHost {
     }
 
     func resize(on screen: NSScreen?) {
+        // The slide of a running theme change fits one window size only.
+        if shift != nil, fittingSize(on: screen) != dimensions { settleTheme() }
+        resize(to: fittingSize(on: screen))
+    }
+
+    private func fittingSize(on screen: NSScreen?) -> CGSize {
         // DEM shows the board alone (or expanded with a B2 process bay).
         let demHeight = historyBay != nil ? HistoryProcessBayGeometry.expandedPanelHeight : HistoryBoard.panelHeight
-        resize(to: S.fit(CGSize(width: S.panelWidth, height: appearance == .dem ? demHeight : S.panelHeight), on: screen))
+        return S.fit(CGSize(width: S.panelWidth, height: appearance == .dem ? demHeight : S.panelHeight), on: screen)
     }
 
     /// The deck owns the window, so it applies the new content size and calls `resize(on:)` back.
@@ -642,6 +665,7 @@ final class PanelHost {
         syncWindowShadow()
         crt.reduceMotion = theme.options.reduceMotion
         if theme.options.reduceMotion {
+            settleTheme()
             cancelTransition()
             settleTransitions()
             bootEpoch = nil
@@ -672,7 +696,7 @@ final class PanelHost {
     }
 
     private func play(_ kind: CRTTransitionKind, resuming: CRTTransition? = nil) {
-        guard allowsCRT, let host = swiftalHostView, !theme.options.reduceMotion, isExposed else { return }
+        guard allowsCRT, shift == nil, let host = swiftalHostView, !theme.options.reduceMotion, isExposed else { return }
         transitionID &+= 1
         if kind == .impact { impactCount += 1 }
         transition = kind
@@ -689,12 +713,14 @@ final class PanelHost {
         }
     }
 
+    private(set) var screenEffect = CRTScreenEffect.off
+
     private func updateEffect() {
         // Compact: the deck drives the HUD effect and frame policy.
         guard let host = swiftalHostView, let data = appliedData, !deck.isCompact else { return }
         let options = theme.options
         let enabled = allowsCRT && data.screen.crtEffectEnabled
-        let power = transition == .powerOn || transition == .powerOff
+        let power = transition == .powerOn || transition == .powerOff || shift != nil
         let overdrive = data.strain.tier == .cyberpsychosis
         let tear = implantBlend < 0.5 ? Self.schematicTearRect(scene: host.engine.latestScene, size: dimensions,
                                                                scrollOffset: host.scrollOffsetY) : .zero
@@ -710,6 +736,10 @@ final class PanelHost {
             effect.curvature *= t
             effect.vignette *= t
         }
+        // With the screen effect on, Swiftal closes the tube in a way of its own, off the shaft. A theme change keeps the
+        // glass and uses the beam of the plain transition, so it looks the same with and without the effect.
+        if shift != nil { effect.reduceMotion = true }
+        screenEffect = effect
         host.setScreenEffect(effect)
         updateFrameRate()
     }
@@ -720,7 +750,7 @@ final class PanelHost {
         host.animationSuspended = suspended
         // Stasis holds no unbounded loop, so the display link wakes only for its transitions. Only a calm DEM board
         // draws its loops at a reduced rate.
-        let calm = calmBoard && transition == nil && timeline.isIdle && GPUMotionClock.now() >= quickUntil
+        let calm = calmBoard && shift == nil && transition == nil && timeline.isIdle && GPUMotionClock.now() >= quickUntil
         host.frameRatePolicy = deck.isFlying ? .capped(120) : suspended ? .onDemand
             : .capped(Int(calm ? HistoryCadence.calmFPS : Motion.loopFPS))
     }
@@ -743,12 +773,23 @@ final class PanelHost {
         let token = Exposure()
         exposure = token
         if allowsCRT, case .turningOn = crt.phase, !theme.options.reduceMotion { bootEpoch = GPUMotionClock.now() }
+        followTheme()
+        if lostBay {
+            lostBay = false
+            applyHistoryBaySize()
+        }
+        prepareRise()
+        let pictures = swiftalHostView?.metalView.renderer.metrics.layoutDrivenFrames ?? 0
         let source = snapshots ?? viewModel.snapshots
         updates = source.sink { [weak self] snapshot in
             guard let self, self.exposure === token, token.isCurrent else { return }
             self.apply(snapshot)
         }
         if allowsCRT, case .turningOn = crt.phase { play(.powerOn) }
+        if shift != nil {
+            if let host = swiftalHostView { ThemeShift.HotPoint.show(on: host, shaft: shaft, after: 0) }
+            startWhenReady(after: pictures)
+        }
         if stepTransitions(at: clock()) { ensureTransitionTask() }
         if let request = focusRequest {
             focusRequest = nil
@@ -762,6 +803,7 @@ final class PanelHost {
     }
 
     private func apply(_ snapshot: ScreenSnapshot) {
+        followChosenTheme()
         if let streams { streams.update(snapshot) }
         else { streams = SwiftalPanelChartStreams(snapshot) }
         let previousResults = resultEpochs
@@ -788,7 +830,8 @@ final class PanelHost {
     }
 
     private func resetForAppearanceChange() {
-        cancelTransition()
+        // A change of theme keeps the old screen dark until the new one stands.
+        if shift == nil { cancelTransition() } else { (transition, activeCRT) = (nil, nil) }
         swiftalHostView?.setScreenEffect(.off)
         if shown && !isClosingCRT { crt.snapOpen() }
 
@@ -838,6 +881,7 @@ final class PanelHost {
         state.gitHubStarState = gitHubStarState
         state.focusedID = swiftalHostView?.focusedID
         state.historyBay = historyBay
+        state.assembly = assembly
         state.transitions = transitions
         return state
     }
@@ -1021,7 +1065,7 @@ final class PanelHost {
     private func actions(for token: Exposure) -> SwiftalPanelActions {
         let run: @Sendable (@escaping @MainActor @Sendable (PanelHost) -> Void) -> Void = { [weak self] action in
             Task { @MainActor [weak self] in
-                guard let self, self.exposure === token, token.isCurrent, !self.updateOwnsInput else { return }
+                guard let self, self.exposure === token, token.isCurrent, !self.updateOwnsInput, self.takesInput else { return }
                 action(self)
             }
         }
@@ -1092,6 +1136,7 @@ final class PanelHost {
     /// Touches a B2 tile on the DEM board: unfolds its 4-stage Transformer process mechanism bay below the board,
     /// folds it back on a second tap, or swaps cleanly via reverse fold when tapping another B2 tile.
     func toggleHistoryZone(_ zone: MetricID) {
+        settleTheme()
         guard appearance == .dem else { return }
         bayTransitionTask?.cancel()
         bayTransitionTask = nil
@@ -1567,7 +1612,7 @@ final class PanelHost {
         if updateOwnsInput && point != nil { return }
         // The compact HUD routes its own bloom-adjusted pointer through hudFocus.
         guard !deck.isCompact else { return }
-        let active = isExposed && !hidesShared && deck.expansion >= 1
+        let active = isExposed && !hidesShared && deck.expansion >= 1 && shift == nil
         if let host = swiftalHostView {
             let target = (active ? point : nil).map { Point2D(x: Float($0.x), y: Float($0.y)) }
             proximityFocus.update(pointer: target, on: host, options: effectiveDisplayOptions,
@@ -1712,7 +1757,212 @@ final class PanelHost {
 
     // One persistent theme for every surface. Navigation never writes this preference.
     func chooseAppearance(_ next: PanelAppearance) {
-        if let screen = viewModel.chooseAppearance(next) { apply(screen) }
+        viewModel.chooseAppearance(next)
+        followTheme()
+    }
+
+    // MARK: - Theme change
+
+    /// Shows the chosen theme. An open panel lets its old screen leave first.
+    /// The stream of a closed or paused panel may not have delivered the choice, so this applies the last sample again.
+    func followTheme() {
+        if followChosenTheme(), let screen = appliedData?.screen { apply(screen) }
+    }
+
+    /// `true` when the panel shows the other theme from now on.
+    @discardableResult private func followChosenTheme() -> Bool {
+        if let shift {
+            // A new choice during the change turns it round where it is.
+            if (shift.phase == .leaving) == (chosenAppearance == appearance) { turnTheme() }
+            return false
+        }
+        guard chosenAppearance != appearance else { return false }
+        guard !canShiftTheme || !isExposed || swiftalHostView == nil else {
+            leaveTheme()
+            return false
+        }
+        viewModel.adoptAppearance()
+        risesOnOpen = appearance == .dem && !shown
+        return true
+    }
+
+    /// How far the point of a running theme change lies below its usual place in the window.
+    var pointDrop: CGFloat { shift?.drop ?? settledDrop }
+    private var settledDrop: CGFloat = 0
+
+    /// The parts of a moving screen are not where the layout has them, and a waiting screen is invisible. Only a click on
+    /// the rising machine counts: it ends the rise.
+    var takesInput: Bool {
+        guard let shift else { return true }
+        return appearance == .dem && shift.phase == .entering && !shift.isWaiting
+    }
+
+    private var canShiftTheme: Bool {
+        viewModel.hasSample && !theme.options.reduceMotion && !lowPower && !crt.isClosing && allowsThemeShift()
+    }
+
+    private func leaveTheme() {
+        cancelTransition()
+        crt.snapOpen()
+        clearPointerEffects()
+        if appearance == .dem {
+            assembly = HistoryAssembly(stands: true)
+            render()
+            _ = swiftalHostView?.engine.buildSceneSync()
+        } else {
+            playSound(.crtOff)
+        }
+        startPhase(.leaving)
+        syncWindowShadow()
+    }
+
+    private func turnTheme() {
+        guard let shift else { return }
+        // Only the point shows while the new screen is not ready, so the other screen can take its place at once.
+        if shift.isWaiting { return enterTheme() }
+        startPhase(shift.phase == .leaving ? .entering : .leaving, turning: shift)
+    }
+
+    /// Before the first scene of an opening panel, so that the finished machine never shows.
+    private func prepareRise() {
+        guard risesOnOpen else { return }
+        risesOnOpen = false
+        guard appearance == .dem, canShiftTheme else { return }
+        assembly = HistoryAssembly(stands: false)
+        shift = ThemeShift(phase: .entering, start: GPUMotionClock.now(), end: .infinity)
+    }
+
+    /// Starts the flights of one half of the change. A turn starts them where the screen is.
+    /// `drop` is how far the point lies below its usual place in the window.
+    private func startPhase(_ phase: ThemeShift.Phase, turning old: ThemeShift? = nil, drop: CGFloat = 0) {
+        guard let host = swiftalHostView else { return settleTheme() }
+        let now = GPUMotionClock.now()
+        var next = ThemeShift(phase: phase, start: now, end: now, drop: old?.drop ?? drop)
+        if appearance == .cydeck {
+            let light = old?.light(at: now) ?? (phase == .leaving ? 1 : 0)
+            let start = phase == .leaving ? now - (1 - light) * ThemeShift.Tube.off : now - light * ThemeShift.Tube.on
+            let end = start + (phase == .leaving ? ThemeShift.Tube.off + ThemeShift.Tube.latency : ThemeShift.Tube.on)
+            (next.start, next.end) = (start, max(now, end))
+            shift = next
+            updateEffect()
+            host.playCRTTransition(ThemeShift.Tube.transition(next))
+            ThemeShift.Tube.slide(next, rise: dimensions.height / 2 - shaft - next.drop, on: host.metalView, at: now)
+        } else {
+            let length = phase == .entering ? HistoryAssembly.riseDuration : HistoryAssembly.foldDuration
+            let done = old.map { min(1, max(0, (now - $0.start) / max(0.01, $0.end - $0.start))) } ?? 1
+            let pace = max(0.35, done)
+            for flight in HistoryAssembly.flights(rising: phase == .entering, board: HistoryBoard(appliedData?.screen.sample),
+                                                  bay: historyBay != nil, at: now, pace: pace, turning: old != nil,
+                                                  current: { old == nil ? nil : host.spatialTransform(forLayer: $0) }) {
+                host.playSpatialTransition(flight)
+            }
+            next.end = now + length * pace
+        }
+        if phase == .leaving {
+            let dark = appearance == .cydeck ? ThemeShift.Tube.latency : 0
+            ThemeShift.HotPoint.show(on: host, shaft: shaft + next.drop, after: next.end - now - dark - ThemeShift.HotPoint.fading)
+        } else {
+            ThemeShift.HotPoint.fade(on: host, to: 0, after: old == nil ? ThemeShift.HotPoint.handover : 0)
+        }
+        shift = next
+        updateEffect()
+        shiftTask?.cancel()
+        shiftTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, next.end - GPUMotionClock.now())))
+            guard !Task.isCancelled else { return }
+            self?.endPhase()
+        }
+    }
+
+    /// The shaft of the DEM machine, as the distance from the top of the window in both themes.
+    private var shaft: CGFloat {
+        // The board keeps its distance from the top edge when a process bay opens below it.
+        CGFloat(HistoryBoard(appliedData?.screen.sample).shaft.y) + (HistoryBoard.panelHeight - CGFloat(HistoryBoard.size.height)) / 2
+    }
+
+    private func endPhase() {
+        guard let shift else { return }
+        if shift.phase == .leaving { enterTheme() } else { settleTheme() }
+    }
+
+    /// Only the hot point shows. The new screen takes the place of the old one, and the window its new size.
+    private func enterTheme() {
+        guard let host = swiftalHostView, let old = shift, viewModel.adoptAppearance() else { return settleTheme() }
+        let now = GPUMotionClock.now()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        if appearance == .cydeck {
+            // The tube stays dark until its scene is there.
+            host.playCRTTransition(ThemeShift.Tube.transition(.init(phase: .entering, start: now + 60, end: .infinity)))
+        }
+        // The last picture of the old screen would move with the window.
+        host.metalView.layer?.opacity = 0
+        let top = window?.frame.maxY ?? 0, pictures = host.metalView.renderer.metrics.layoutDrivenFrames
+        host.engine.withBatchedUpdates {
+            assembly = appearance == .dem ? HistoryAssembly(stands: false) : nil
+            shift = ThemeShift(phase: .entering, start: now, end: .infinity, drop: old.drop)
+            historyBay = nil
+            dimensions = fittingSize(on: window?.screen)
+            if let screen = appliedData?.screen { apply(screen) }
+            onThemeChange?()
+        }
+        guard shift != nil else { return }
+        // A window near the bottom of the display moves up when it grows. The point stays where it is on the display.
+        let drop = old.drop + (window?.frame.maxY ?? 0) - top
+        shift?.drop = drop
+        ThemeShift.HotPoint.place(on: host, shaft: shaft + drop)
+        startWhenReady(after: pictures)
+    }
+
+    /// The first picture of a theme can take many frames, most of all after an update of the app. The point waits for it,
+    /// so that the motion does not lose its start, and the main thread stays free. `pictures` is the count before the scene.
+    private func startWhenReady(after pictures: UInt64) {
+        guard let host = swiftalHostView else { return settleTheme() }
+        let height = Float(dimensions.height), limit = GPUMotionClock.now() + ThemeShift.patience
+        /// The count alone could also mean the last picture of the old screen.
+        func isReady() -> Bool {
+            let drawn = host.metalView.renderer.metrics
+            guard drawn.layoutDrivenFrames != pictures, let scene = host.engine.latestScene else { return false }
+            return abs(scene.viewport.height - height) < 1 && drawn.primitiveCount == scene.primitives.count
+        }
+        shiftTask?.cancel()
+        shiftTask = Task { [weak self] in
+            while !Task.isCancelled, !isReady(), GPUMotionClock.now() < limit { try? await Task.sleep(for: .milliseconds(8)) }
+            guard !Task.isCancelled, let self, let shift else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+            if appearance == .dem { ThemeShift.Tube.stop(on: host) } else { playSound(.crtOn) }
+            host.metalView.layer?.opacity = 1
+            // A new sample can have other fans, and so another shaft.
+            ThemeShift.HotPoint.place(on: host, shaft: shaft + shift.drop)
+            startPhase(.entering, drop: shift.drop)
+        }
+    }
+
+    /// Ends a running change at once. The panel shows the chosen theme.
+    func settleTheme() {
+        guard let old = shift else { return }
+        shiftTask?.cancel()
+        shiftTask = nil
+        settledDrop = old.drop
+        defer { settledDrop = 0 }
+        shift = nil
+        assembly = nil
+        if let host = swiftalHostView {
+            ThemeShift.Tube.stop(on: host)
+            ThemeShift.HotPoint.remove(from: host)
+            host.metalView.layer?.opacity = 1
+        }
+        if viewModel.adoptAppearance() {
+            if let screen = appliedData?.screen { apply(screen) }
+            onThemeChange?()
+        } else {
+            render()
+        }
+        syncWindowShadow()
+        window?.invalidateShadow()
     }
 
     func chooseOriginMetric(_ metric: OriginMetric) {
@@ -1974,6 +2224,7 @@ final class PanelHost {
     }
 
     private func detach(closing: Bool = false, retireSurface: Bool = true, updateState: () -> Void = {}) {
+        settleTheme()
         let wasExposed = exposure != nil
         if wasExposed { viewModel.setExposed(id, exposed: false) }
         if closing {
@@ -2001,6 +2252,7 @@ final class PanelHost {
                 pendingHistoryZone = nil
             } else {
                 historyBay = nil
+                lostBay = true
                 viewModel.send(.inspectedZone(nil))
             }
         }

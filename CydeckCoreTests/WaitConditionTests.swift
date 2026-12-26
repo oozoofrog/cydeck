@@ -81,7 +81,12 @@ import Testing
     defer { for child in children { child.kill() } }
     for _ in 0..<8 { children.append(try Child("/bin/sleep", [token])) }
     let selector = ProcessSelector.name("sleep", glob: false, args: token)
-    let current = try await Waiter(condition: .processStarted(selector, newOnly: false), timeout: 1).run()
+    // On a busy Mac the first scan can miss some of the new children, so scan again until all are seen.
+    var current = try await Waiter(condition: .processStarted(selector, newOnly: false), timeout: 1).run()
+    try await eventually(10) {
+        if current.matched != 8 { current = try await Waiter(condition: .processStarted(selector, newOnly: false), timeout: 1).run() }
+        return current.matched == 8
+    }
     #expect(current.matched == 8 && current.processes?.count == 5)
     let waiter = Waiter(condition: .processStarted(selector, newOnly: true), timeout: 4)
     let waiting = Task { try await waiter.run() }

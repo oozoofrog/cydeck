@@ -158,7 +158,7 @@ struct ProcessTreeRows: Sendable {
         return L10n.text("tree.session", s.name, s.serverPid, s.agentPid)
     }
 
-    func accessibilityLabel(_ item: TreeItem, leaders: (cpu: Int32?, memory: Int32?)) -> String {
+    func accessibilityLabel(_ item: TreeItem, leaders: (cpu: Int32?, memory: Int32?), total: TreeMetrics? = nil) -> String {
         guard !item.section else { return item.title + (expanded.contains(item.id) ? L10n.text("control.expanded") : L10n.text("control.collapsed")) }
         let node = item.pids.first.flatMap { tree.nodes[$0] }
         var parts = [item.title]
@@ -172,7 +172,7 @@ struct ProcessTreeRows: Sendable {
                     if fault != .none { parts.append(fault == .critical ? L10n.text("tree.culprit") : fault.label) }
                     parts.append(L10n.text("tree.selfValue", metric.label, node.own.display(metric)))
                 }
-                parts.append(L10n.text("tree.totalValue", tree.total(item.pids).display(metric, total: true)))
+                parts.append(L10n.text("tree.totalValue", (total ?? tree.total(item.pids)).display(metric, total: true)))
             }
         }
         if item.expandable && !item.link { parts.append(expanded.contains(item.id) ? L10n.text("tree.expanded") : L10n.text("tree.collapsed")) }

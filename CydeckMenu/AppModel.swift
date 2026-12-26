@@ -277,6 +277,7 @@ final class AppModel {
     private var processInFlight = false
     private var processRescan = false
     private var inspectedZone: ZoneProcessMetric?
+    private var processScreenOpen = false
     private var primeFollowUp: Task<Void, Never>?
     private(set) var scanPolicy = HighLoadPolicy()
     private var activityInFlight = false
@@ -332,9 +333,29 @@ final class AppModel {
         return false
     }
 
-    /// The Deus Ex board shows no process while collapsed, so only an alert rule or an open B2 bay needs the scan.
+    /// The Deus Ex board shows no process while collapsed, so only an alert rule, an open B2 bay or an open screen needs the scan.
     private var needsProcesses: Bool {
         screen.panelAppearance != .dem || OriginAlertRule.current(defaults) != nil || inspectedZone != nil
+            || processScreenOpen
+    }
+
+    func setProcessScreen(_ open: Bool) {
+        guard processScreenOpen != open else { return }
+        let scanned = needsProcesses
+        processScreenOpen = open
+        if open {
+            // The lists stood still while no scan ran.
+            if !scanned, screen.tree != nil {
+                forgetProcesses()
+                publishScreen()
+            }
+            guard screen.tree == nil else { return }
+            scanPolicy.reset()
+            if processInFlight { processRescan = true } else { refreshProcesses() }
+        } else if !needsProcesses {
+            forgetProcesses()
+            publishScreen()
+        }
     }
 
     func setInspectedZone(_ zone: MetricID?) {
@@ -546,7 +567,8 @@ final class AppModel {
                 }
             }
         }
-        if result.fresh, processGate.allows(request.generation) {
+        // A screen that closed during the scan has no use for its list, and the next one must not start with it.
+        if result.fresh, processGate.allows(request.generation), needsProcesses {
             screen.tree = result.tree
             if let orphans = result.orphans { screen.orphans = orphans }
             if !result.top.isEmpty { screen.topProcesses = result.top }

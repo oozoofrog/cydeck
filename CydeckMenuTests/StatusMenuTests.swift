@@ -41,7 +41,9 @@ struct StatusMenuTests {
 
     @Test func anOptionThatCannotBeUsedSaysWhy() throws {
         let dem = items(AppSettings(appearance: .dem, overlay: .init(isEnabled: true)))
-        for title in ["Processes", "Agents", "Surface Lock", "Overlay HUD"] {
+        // Each theme has its own screens for the processes and the agents.
+        for title in ["System", "Processes", "Agents"] { #expect(try find(title, in: dem).isEnabled, "\(title)") }
+        for title in ["Surface Lock", "Overlay HUD"] {
             let item = try find(title, in: dem)
             #expect(!item.isEnabled && item.subtitle == "Available in the CYDECK theme.", "\(title)")
         }

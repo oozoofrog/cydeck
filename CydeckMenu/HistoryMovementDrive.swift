@@ -63,7 +63,7 @@ final class HistoryMovementDrive: @unchecked Sendable {
                 runs = layer.id.hasSuffix(Self.run)
             }
             guard layers.count == HistoryMovement.Part.allCases.count, let units = layers[.units], let tens = layers[.tens] else {
-                // CFG, CYDECK or a locked movement: the next one starts from its own reading.
+                // CYDECK or a locked movement: the next one starts from its own reading.
                 // A blank pre-panel scene on a fresh surface keeps saved runaway angles until real content arrives.
                 if hasContent { heldRunaways.removeValue(forKey: name) }
                 if let gone = cores.removeValue(forKey: name) { changes += Self.ends(gone, but: [], at: now) }

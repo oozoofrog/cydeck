@@ -6,7 +6,9 @@ import Swiftal
 /// The independently timed channels of the panel screen transitions.
 enum PanelTransitionChannel: Int, CaseIterable, Sendable, Codable {
     case implantBlend, selectionPulse, inspector, telemetry, processTab
-    case traceReveal, orphanReveal, settingsReveal, starBlend, tierScramble, overload
+    case traceReveal, orphanReveal
+    // 7 was the settings sheet. The motion file of a running older version uses these numbers.
+    case starBlend = 8, tierScramble, overload
     /// Causal Z-strata switch (and the `0.12 s` Z0 return before a HUD collapse).
     case stratum
 
@@ -19,7 +21,6 @@ enum PanelTransitionChannel: Int, CaseIterable, Sendable, Codable {
         case .processTab: Motion.processTab
         case .traceReveal: Motion.traceReveal
         case .orphanReveal: Motion.orphanReveal
-        case .settingsReveal: Motion.settingsReveal
         case .starBlend: Motion.starFlash
         case .tierScramble: Motion.tierScramble
         case .overload: CRTMath.impactDuration
@@ -57,6 +58,20 @@ struct PanelTransitionTimeline: Equatable, Sendable, Codable {
     }
 
     private(set) var tracks: [PanelTransitionChannel: Track] = [:]
+
+    init() {}
+
+    /// An older version can have saved a channel that no longer exists. Only that track is lost.
+    init(from decoder: Decoder) throws {
+        var list = try decoder.container(keyedBy: CodingKeys.self).nestedUnkeyedContainer(forKey: .tracks)
+        while !list.isAtEnd {
+            let channel = PanelTransitionChannel(rawValue: try list.decode(Int.self)), track = try list.decode(Track.self)
+            if let channel { tracks[channel] = track }
+        }
+    }
+
+    private enum CodingKeys: CodingKey { case tracks }
+
     var isIdle: Bool { tracks.isEmpty }
 
     mutating func start(_ channel: PanelTransitionChannel, from: Float, to: Float, at now: Double,
@@ -106,13 +121,12 @@ final class PanelHost {
     private(set) var deck = SwiftalDeckLayer()
     var onMotionChange: (@MainActor () -> Void)?
     private(set) var activeCRT: CRTTransition?
-    private var settingsOffset: Float = 0
     private var cameraReturns: [CameraTransition] = []
 
     func motionSnapshot() -> PanelMotion {
-        PanelMotion(stratum: viewModel.stratum, settings: viewModel.showSettingsSheet, metric: viewModel.metric,
+        PanelMotion(stratum: viewModel.stratum, metric: viewModel.metric,
                     anatomy: viewModel.anatomyMode, implant: viewModel.selectedImplant, tab: processes.state.peek().tab,
-                    scroll: scrollOffsets, settingsScroll: settingsOffset,
+                    scroll: scrollOffsets,
                     rotors: rotors, cameraReturns: cameraReturns,
                     boot: bootEpoch, results: resultEpochs, tier: tierScrambleEpoch, impact: impactLimiter,
                     blend: implantBlend, channels: timeline, values: transitions,
@@ -127,7 +141,6 @@ final class PanelHost {
         process.tab = saved.tab
         processes.state.value = process
         scrollOffsets = saved.scroll
-        settingsOffset = saved.settingsScroll
         rotors = saved.rotors
         impactLimiter = allowsCRT ? saved.impact : CRTImpactLimiter()
         implantBlend = viewModel.anatomyMode == .implants ? 1 : 0
@@ -176,10 +189,8 @@ final class PanelHost {
     }
 
     private func checkpointScroll() {
-        guard onMotionChange != nil, let host = swiftalHostView, isExposed else { return }
-        if viewModel.showSettingsSheet {
-            settingsOffset = host.engine.scrollOffset(forRegion: PanelStratum.settingsScrollRegion).y
-        } else { rememberScroll() }
+        guard onMotionChange != nil, swiftalHostView != nil, isExposed else { return }
+        rememberScroll()
         onMotionChange?()
     }
 
@@ -286,6 +297,7 @@ final class PanelHost {
     private var theme: Theme
     private var dimensions: CGSize
     static let gitHubRepositoryURL = GitHubStarService.repositoryURL
+    private let openSettingsWindow: () -> Void
     private let confirm: (PanelHost, AgentTarget) -> Void
     private let terminate: (PanelHost, OrphanReport.Row) -> Void
     private let openURL: (URL) -> Void
@@ -356,13 +368,12 @@ final class PanelHost {
     var anatomyMode: AnatomyMode { viewModel.anatomyMode }
     var selectedImplant: ImplantSlotID { viewModel.selectedImplant }
     var stratum: PanelStratum { viewModel.stratum }
-    var isSettingsSheetOpen: Bool { viewModel.showSettingsSheet }
     var activeHistoryZone: MetricID? { historyBay?.zone }
     var activeHistoryBay: HistoryBayState? { historyBay }
     var breadcrumbs: [PanelCrumb] { viewModel.crumbs }
     /// Remembered scroll offset of a stratum (live for the active one).
     func scrollOffset(for stratum: PanelStratum) -> Float {
-        if stratum == viewModel.stratum, !viewModel.showSettingsSheet, let host = swiftalHostView {
+        if stratum == viewModel.stratum, let host = swiftalHostView {
             return host.engine.scrollOffset(forRegion: stratum.scrollRegion).y
         }
         return scrollOffsets[stratum] ?? 0
@@ -399,6 +410,7 @@ final class PanelHost {
          starDefaults: UserDefaults = .standard,
          clock: @escaping () -> Double = { GPUMotionClock.now() },
          context: SwiftalMetalContext? = nil,
+         openSettings: @escaping () -> Void = {},
          confirm: @escaping (PanelHost, AgentTarget) -> Void,
          terminate: @escaping (PanelHost, OrphanReport.Row) -> Void = { _, _ in }) {
         self.clock = clock
@@ -412,6 +424,7 @@ final class PanelHost {
         self.crt = crt
         self.theme = theme
         crt.reduceMotion = theme.options.reduceMotion
+        openSettingsWindow = openSettings
         self.confirm = confirm
         self.terminate = terminate
         self.openURL = openURL
@@ -604,10 +617,9 @@ final class PanelHost {
     }
 
     func resize(on screen: NSScreen?) {
-        // DEM shows the board alone (or expanded with a B2 process bay). Its CFG sheet needs the full panel.
-        let boardOnly = appearance == .dem && !viewModel.showSettingsSheet
+        // DEM shows the board alone (or expanded with a B2 process bay).
         let demHeight = historyBay != nil ? HistoryProcessBayGeometry.expandedPanelHeight : HistoryBoard.panelHeight
-        resize(to: S.fit(CGSize(width: S.panelWidth, height: boardOnly ? demHeight : S.panelHeight), on: screen))
+        resize(to: S.fit(CGSize(width: S.panelWidth, height: appearance == .dem ? demHeight : S.panelHeight), on: screen))
     }
 
     /// The deck owns the window, so it applies the new content size and calls `resize(on:)` back.
@@ -810,12 +822,8 @@ final class PanelHost {
         clearPointerEffects()
         cameraReturns.removeAll()
         scrollOffsets.removeAll()
-        settingsOffset = 0
         clearUpdatePose()
-        if let host = swiftalHostView {
-            Self.setScroll(host, PanelStratum.settingsScrollRegion, 0)
-            Self.setScroll(host, stratum.scrollRegion, 0)
-        }
+        if let host = swiftalHostView { Self.setScroll(host, stratum.scrollRegion, 0) }
     }
 
     private func makeState(_ data: PanelData) -> SwiftalPanelState {
@@ -861,7 +869,7 @@ final class PanelHost {
         }
         if dem {
             let pace = HistoryPace(state)
-            runsAway = pace.rear == .runaway && !state.showSettingsSheet
+            runsAway = pace.rear == .runaway
             // The engine shows the same fraction as its tile. A Mac with a battery has no engine.
             let power = state.theme.options.still || state.readings.hasBattery ? nil : state.readings.components[.battery]?.fraction
             let cpu = state.theme.options.still ? nil : state.readings.components[.cpu]?.fraction
@@ -874,7 +882,7 @@ final class PanelHost {
             figures.update(HistoryFigures.current(state.readings, state.data.screen.sample))
             state.figures = figures
             state.minute = HistoryClock.minute(at: Date(), since: openedAt)
-            calmBoard = !runsAway && !state.showSettingsSheet && HistoryCadence.isCalm(pace, cpu: cpu, level: paceLevel)
+            calmBoard = !runsAway && HistoryCadence.isCalm(pace, cpu: cpu, level: paceLevel)
         } else {
             (runsAway, calmBoard) = (false, false)
         }
@@ -997,17 +1005,13 @@ final class PanelHost {
     /// Restores the remembered per-stratum scroll offsets when the panel enters the deck view.
     private func restoreScroll(on host: SwiftalHostView) {
         let offsets = scrollOffsets.filter { $0.value > 0 }
-        let sheet = viewModel.showSettingsSheet ? settingsOffset : 0
-        guard !offsets.isEmpty || sheet > 0 else { return }
+        guard !offsets.isEmpty else { return }
         for (stratum, offset) in offsets { Self.setScroll(host, stratum.scrollRegion, offset) }
         // Clamped by the first laid-out pass; re-applied once the content exists.
         let token = exposure
         Task { @MainActor [weak self] in
             await host.engine.waitUntilIdle()
             guard let self, self.exposure === token, self.swiftalHostView === host else { return }
-            if sheet > 0 && self.viewModel.showSettingsSheet && self.settingsOffset == sheet {
-                Self.setScroll(host, PanelStratum.settingsScrollRegion, sheet)
-            }
             for (stratum, offset) in offsets where self.scrollOffsets[stratum] == offset {
                 Self.setScroll(host, stratum.scrollRegion, offset)
             }
@@ -1055,14 +1059,7 @@ final class PanelHost {
             perform: { action, target in run { $0.viewModel.send(.perform(action, target)) } },
             confirm: { target in runDialog { $0.confirm($0, target) } },
             refreshRegistrations: { run { $0.viewModel.send(.refreshRegistrations) } },
-            setMenuBarOptions: { options in run { $0.viewModel.send(.menuBar(options)) } },
             setOverlayOptions: { options in run { $0.viewModel.send(.overlay(options)) } },
-            setAppearance: { theme in run { $0.chooseAppearance(theme) } },
-            setCRT: { enabled in run { $0.viewModel.send(.crt(enabled)) } },
-            setDebugZoneLabels: { enabled in run { $0.viewModel.send(.debugZoneLabels(enabled)) } },
-            setICEShield: { level in run { $0.viewModel.send(.shield(level)) } },
-            setSound: { enabled in run { $0.viewModel.send(.sound(enabled)) } },
-            openLoginItemsSettings: { run { $0.viewModel.send(.loginSettings) } },
             onUpdate: { [weak self] notice in
                 Task { @MainActor [weak self] in
                     guard let self, self.exposure === token, token.isCurrent, self.softwareUpdate == notice else { return }
@@ -1077,8 +1074,7 @@ final class PanelHost {
                 if let embedded = host.embedded { embedded.unavailable() } else { NSApp.terminateFromRunLoop() }
             } },
             onTerminateOrphan: { row in runDialog { $0.terminate($0, row) } },
-            onToggleSettings: { run { $0.toggleSettings() } },
-            onSetLaunchAtLogin: { enabled in run { $0.viewModel.send(.launchAtLogin(enabled)) } },
+            onOpenSettings: { run { $0.openSettings() } },
             onSelectStratum: { stratum in run { $0.railSelect(stratum) } },
             onBack: { run { $0.goBack() } },
             onTraceProcess: { pid, token, metric in run { $0.traceProcess(pid, token: token, metric: metric) } },
@@ -1096,7 +1092,7 @@ final class PanelHost {
     /// Touches a B2 tile on the DEM board: unfolds its 4-stage Transformer process mechanism bay below the board,
     /// folds it back on a second tap, or swaps cleanly via reverse fold when tapping another B2 tile.
     func toggleHistoryZone(_ zone: MetricID) {
-        guard appearance == .dem, !viewModel.showSettingsSheet else { return }
+        guard appearance == .dem else { return }
         bayTransitionTask?.cancel()
         bayTransitionTask = nil
         let instant = theme.options.reduceMotion || lowPower
@@ -1309,7 +1305,6 @@ final class PanelHost {
             }
         case .traceReveal: transitions.traceReveal = value
         case .orphanReveal: transitions.orphanReveal = value
-        case .settingsReveal: transitions.settingsReveal = value
         case .starBlend: transitions.starBlend = value
         case .tierScramble: transitions.tierScramble = value
         case .overload: break
@@ -1340,10 +1335,6 @@ final class PanelHost {
             transitions.traceReveal = 1
             transitions.traceRevealParent = nil
         case .orphanReveal: transitions.orphanReveal = 1
-        case .settingsReveal:
-            if viewModel.showSettingsSheet { clearUpdatePose() }
-            transitions.settingsReveal = 1
-            transitions.settingsClosing = false
         case .starBlend:
             transitions.starBlend = 1
             transitions.starFromColor = nil
@@ -1352,7 +1343,7 @@ final class PanelHost {
         case .stratum:
             transitions.stratumReveal = 1
             transitions.stratumFrom = nil
-            if !viewModel.showSettingsSheet { clearUpdatePose() }
+            clearUpdatePose()
             resyncParallax()
             if let done = stratumCompletion {
                 // Publish the settled stratum before the waiter reads the live scene (HUD morph targets).
@@ -1702,44 +1693,15 @@ final class PanelHost {
         transitions.updateScroll = scrollOffsets[source] ?? 0
     }
 
-    /// `⚙` / `⌘,`: opens the `CFG` utility sheet (the only mounted body while open) or closes it back onto the
-    /// stratum underneath, which rises again with its scroll position intact.
-    func toggleSettings() {
-        captureUpdatePose()
-        let opening = !viewModel.showSettingsSheet
-        if opening {
-            rememberScroll()
-            settingsOffset = 0
-            if appearance == .dem, historyBay != nil {
-                bayTransitionTask?.cancel()
-                bayTransitionTask = nil
-                historyBay = nil
-                pendingHistoryZone = nil
-                viewModel.send(.inspectedZone(nil))
-            }
-        }
-        viewModel.send(.settings(opening))
-        transitions.settingsClosing = false
-        if opening {
-            if let host = swiftalHostView { Self.setScroll(host, PanelStratum.settingsScrollRegion, 0) }
-            animate(.settingsReveal, from: 0, to: 1)
-        } else {
-            timeline.cancel(.settingsReveal)
-            transitions.settingsReveal = 1
-            transitions.stratumFrom = nil
-            animate(.stratum, from: 0, to: 1)
-            restoreScroll(viewModel.stratum)
-        }
-        playSound(.toggle)
-        if appearance == .dem { onContentSizeChange?() }
-        render()
+    /// `⚙` / `⌘,`: opens the settings window. The panel stays as it is.
+    private func openSettings() {
+        if let embedded { embedded.unavailable() } else { openSettingsWindow() }
     }
 
-    /// `Esc` closes the CFG sheet first, then folds an open DEM process bay, then closes the panel.
+    /// `Esc` folds an open DEM process bay first, then closes the panel.
     func handleEscape() {
         guard !updateOwnsInput else { return }
-        if viewModel.showSettingsSheet { toggleSettings() }
-        else if appearance == .dem, historyBay != nil { closeHistoryBay() }
+        if appearance == .dem, historyBay != nil { closeHistoryBay() }
         else { dismissPanel() }
     }
 
@@ -1753,6 +1715,11 @@ final class PanelHost {
         if let screen = viewModel.chooseAppearance(next) { apply(screen) }
     }
 
+    func chooseOriginMetric(_ metric: OriginMetric) {
+        viewModel.keepOriginMetric(metric)
+        processes.update { $0.metric = metric }
+    }
+
     /// Manual section selection starts a new causal chain.
     func selectStratum(_ next: PanelStratum, animated: Bool = true) {
         viewModel.clearCrumbs()
@@ -1762,12 +1729,8 @@ final class PanelHost {
     func cycleStratum(_ delta: Int) { selectStratum(viewModel.stratum.cycled(delta)) }
 
     /// `⌘[`: pops the causal breadcrumb (restoring the earlier stratum, selection and focus), or steps up one
-    /// stratum (`Z2 → Z1 → Z0`). With the CFG sheet open it closes the sheet.
+    /// stratum (`Z2 → Z1 → Z0`).
     func goBack() {
-        if viewModel.showSettingsSheet {
-            toggleSettings()
-            return
-        }
         guard let crumb = viewModel.popCrumb() else {
             if let parent = viewModel.stratum.parent { switchStratum(to: parent) }
             return
@@ -1835,9 +1798,9 @@ final class PanelHost {
         focusSystemFault(slot)
     }
 
-    /// `L4`: `Z0` with `slot` selected. From another stratum (or CFG) it pushes a breadcrumb that `⌘[` pops.
+    /// `L4`: `Z0` with `slot` selected. From another stratum it pushes a breadcrumb that `⌘[` pops.
     func focusSystemFault(_ slot: MetricID) {
-        if viewModel.stratum != .system || viewModel.showSettingsSheet {
+        if viewModel.stratum != .system {
             pushCrumb()
             switchStratum(to: .system)
         }
@@ -1846,18 +1809,14 @@ final class PanelHost {
         focusAfterLayout(PanelFocus.metric(slot).id)
     }
 
-    /// HUD → Panel: lands on `Z0` at its top with the CFG sheet closed, before morph targets are extracted,
-    /// so every shared element starts on its live `Z0` node.
+    /// HUD → Panel: lands on `Z0` at its top before morph targets are extracted, so every shared element starts on its live `Z0` node.
     func prepareForHUDExpand() {
         stratumCompletion = nil
         timeline.cancel(.stratum)
-        timeline.cancel(.settingsReveal)
         viewModel.prepareForHUDExpand()
         transitions.stratumReveal = 1
         transitions.stratumFrom = nil
         clearUpdatePose()
-        transitions.settingsReveal = 1
-        transitions.settingsClosing = false
         scrollOffsets[.system] = 0
         if let host = swiftalHostView { Self.setScroll(host, PanelStratum.system.scrollRegion, 0) }
         render()
@@ -1872,7 +1831,7 @@ final class PanelHost {
     /// `completion` with the settled `Z0` scene published, ready for `extractMorphTargets()`.
     func returnToSystemStratum(completion: @escaping @MainActor () -> Void) {
         viewModel.clearCrumbs()
-        let away = viewModel.stratum != .system || viewModel.showSettingsSheet
+        let away = viewModel.stratum != .system
         if away { rememberScroll() }
         scrollOffsets[.system] = 0
         if let host = swiftalHostView { Self.setScroll(host, PanelStratum.system.scrollRegion, 0) }
@@ -1889,9 +1848,8 @@ final class PanelHost {
     /// Core switch shared by every path. Only the incoming stratum is mounted; it rises from `z = -22` while the
     /// rail pill glides, and its own scroll offset comes back.
     private func switchStratum(to next: PanelStratum, animated: Bool = true, duration: Double? = nil) {
-        let sheet = viewModel.showSettingsSheet
         let from = viewModel.stratum
-        guard next != from || sheet else {
+        guard next != from else {
             if let done = stratumCompletion, timeline.tracks[.stratum] == nil {
                 stratumCompletion = nil
                 render()
@@ -1901,14 +1859,8 @@ final class PanelHost {
         }
         rememberScroll()
         captureUpdatePose()
-        if sheet {
-            viewModel.send(.settings(false))
-            timeline.cancel(.settingsReveal)
-            transitions.settingsReveal = 1
-            transitions.settingsClosing = false
-        }
         viewModel.enter(next)
-        transitions.stratumFrom = next == from ? nil : Float(from.index)
+        transitions.stratumFrom = Float(from.index)
         playSound(.select)
         restoreScroll(next)
         animate(.stratum, from: 0, to: 1, animated: animated, duration: duration)
@@ -1919,9 +1871,9 @@ final class PanelHost {
         viewModel.pushCrumb(process: processes.state.peek(), focusID: swiftalHostView?.focusedID)
     }
 
-    /// Saves the active stratum's offset (never the CFG sheet's).
+    /// Saves the active stratum's offset.
     private func rememberScroll() {
-        guard !viewModel.showSettingsSheet, let host = swiftalHostView else { return }
+        guard let host = swiftalHostView else { return }
         scrollOffsets[viewModel.stratum] = host.engine.scrollOffset(forRegion: viewModel.stratum.scrollRegion).y
     }
 
@@ -1980,7 +1932,7 @@ final class PanelHost {
         }
         guard flags == .command, let key = event.charactersIgnoringModifiers else { return false }
         switch key {
-        case ",": toggleSettings()
+        case ",": openSettings()
         case "1" where strata: selectStratum(.system)
         case "2" where strata: selectStratum(.processes)
         case "3" where strata: selectStratum(.agents)

@@ -242,8 +242,6 @@ enum PanelFixtures {
             ("normal", false, S.panelWidth, nil, .init()),
             ("implants", false, S.panelWidth, nil, .init()),
             ("implants-narrow", false, 320, nil, .init()),
-            ("menubar-expanded", false, S.panelWidth, nil, .init()),
-            ("menubar-expanded-narrow", false, 320, nil, .init(increaseContrast: true)),
             ("warning", true, S.panelWidth, nil, .init()),
             ("cyberpsychosis", true, S.panelWidth, nil, .init()),
             ("narrow-accessible", true, 320, nil, .init(reduceMotion: true, increaseContrast: true, reduceTransparency: true)),
@@ -280,7 +278,7 @@ enum PanelFixtures {
         let offsets: [String: CGFloat] = ["processes-trace": processOffset]
         let english = L10n.language == .en
         let panels = englishPreview ? fixtures.filter {
-            ["normal", "implants", "implants-narrow", "cyberpsychosis", "processes-scan", "menubar-expanded-narrow",
+            ["normal", "implants", "implants-narrow", "cyberpsychosis", "processes-scan",
              "processes-narrow-accessible", "processes-narrow-orphans", "narrow-actions"].contains($0.name)
         } : fixtures
         for fixture in panels {
@@ -308,11 +306,6 @@ enum PanelFixtures {
                 snapshot.sample?.battery = nil
             }
             snapshot.crtEffectEnabled = fixture.name == "crt-mode" || fixture.name == "crt-launch-glitch"
-            let expanded = fixture.name.hasPrefix("menubar-expanded")
-            if expanded {
-                snapshot.menuBarOptions.metrics = MenuBarMetric.allCases
-                snapshot.overlayOptions.isEnabled = true
-            }
             let data = PanelData(snapshot)
             let phase: CRTPhase
             switch fixture.name {
@@ -339,8 +332,8 @@ enum PanelFixtures {
                                           anatomyMode: isImplants ? .implants : .internal,
                                           selectedImplant: .dock,
                                           implantBlend: isImplants ? 1 : 0,
-                                          showSettingsSheet: expanded, pinnedBoot: fixture.frame, pinnedPhase: sparkPhase)
-            // Each fixture renders its own stratum at rest (the CFG sheet for the expanded settings).
+                                          pinnedBoot: fixture.frame, pinnedPhase: sparkPhase)
+            // Each fixture renders its own stratum at rest.
             if fixture.name.hasPrefix("processes-") { state.stratum = .processes }
             if fixture.name == "narrow-actions" { state.stratum = .agents }
             if let pin = pins[fixture.name] {
@@ -464,13 +457,10 @@ enum PanelFixtures {
             let hud = SwiftalOverlayState(presentation: presentation, theme: Theme(), update: ready)
             try capture(SwiftalOverlayHUDView(state: hud), hud.viewport, style.rawValue)
         }
-        // Deus Ex: the B1 + B2 board, and the CFG sheet it opens.
+        // Deus Ex: the B1 + B2 board.
         sample.panelAppearance = .dem
-        for (settings, height, label) in [(false, HistoryBoard.panelHeight, "board"), (true, S.panelHeight, "cfg")] {
-            let state = SwiftalPanelState(data: PanelData(sample), size: CGSize(width: S.panelWidth, height: height),
-                                          showSettingsSheet: settings)
-            try write(try renderPanel(state), "dem_\(label).png")
-        }
+        let board = SwiftalPanelState(data: PanelData(sample), size: CGSize(width: S.panelWidth, height: HistoryBoard.panelHeight))
+        try write(try renderPanel(board), "dem_board.png")
     }
 
     static func renderPanel(_ state: SwiftalPanelState, phase: CRTPhase = .on, effect: CRTScreenEffect = .off,

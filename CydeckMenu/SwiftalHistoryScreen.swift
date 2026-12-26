@@ -2,11 +2,9 @@ import CydeckCore
 import Foundation
 import Swiftal
 
-/// Inks of the DEM settings sheet.
+/// Inks of the DEM readouts.
 enum HistorySheet {
     static let ink = HistoryFoundry.sootCharcoal
-    static let detail = HistoryFoundry.castIron
-    static let rule = HistoryFoundry.brass
     static let teal = HistoryFoundry.verdigris
     static let cursor = HistoryFoundry.rustRed
 }
@@ -16,11 +14,11 @@ extension SwiftalPanelState {
 }
 
 extension SwiftalMainPanelView {
-    /// DEM shows `B1` and `B2`, nothing else. `CFG` replaces them while open.
+    /// DEM shows `B1` and `B2`, nothing else.
     var historyScreen: AnySwiftalView {
         let size = Size2D(width: Float(state.size.width), height: Float(state.size.height))
         return AnySwiftalView(ZStack(alignment: .topLeading) {
-            if state.showSettingsSheet { historySettings } else { historyBoard(in: size) }
+            historyBoard(in: size)
             if state.data.screen.debugZoneLabelsEnabled { HistoryZoneDebugOverlay(state: state) }
         }.frame(width: size.width, height: size.height))
     }

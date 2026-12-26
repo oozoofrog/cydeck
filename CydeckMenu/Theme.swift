@@ -258,8 +258,7 @@ struct Theme: Equatable {
         static let processTab = 0.18
         static let traceReveal = 0.20
         static let orphanReveal = 0.24
-        static let settingsReveal = 0.22
-        /// Causal Z-strata: the incoming stratum (or CFG sheet) rises from `z = -22` (quintic in-out).
+        /// Causal Z-strata: the incoming stratum rises from `z = -22` (quintic in-out).
         static let stratum = 0.24
         /// Crisp return to `Z0 SYS` before a Panel → HUD collapse extracts its morph targets.
         static let zReturn = 0.12

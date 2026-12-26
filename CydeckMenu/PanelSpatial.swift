@@ -16,7 +16,7 @@ enum PanelSpatial {
     static let gridLayer = "panel.grid"
     static let coreLayer = "anatomy.core"
     static let processLayer = "process.content"
-    /// The rising stratum body (or CFG sheet) during a `Z0 ↔ Z1 ↔ Z2` switch.
+    /// The rising stratum body during a `Z0 ↔ Z1 ↔ Z2` switch.
     static let stratumLayer = "panel.stratum"
     /// Viewports whose camera follows the pointer.
     static let parallaxViewports = [viewportID, stageViewportID]
@@ -88,7 +88,7 @@ enum PanelSpatial {
         rising(reveal: reveal, panelHeight: panelHeight, shrink: 0.04)
     }
 
-    /// Incoming stratum (or the CFG sheet) rising from `z = -22` (`depthBrightness 0.55 → 1`, opacity `0 → 1`).
+    /// Incoming stratum rising from `z = -22` (`depthBrightness 0.55 → 1`, opacity `0 → 1`).
     /// Identity at `reveal == 1`, so a settled stratum is flat.
     static func stratumTransform(reveal: Float, panelHeight: Float) -> Transform3D {
         rising(reveal: reveal, panelHeight: panelHeight, shrink: 0.03)

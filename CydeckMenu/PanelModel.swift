@@ -10,15 +10,9 @@ import Foundation
     func refresh()
     func perform(_ action: AppModel.Action, _ target: AgentTarget)
     func refreshRegistrations()
-    func setMenuBarOptions(_ next: MenuBarOptions)
     func setOverlayOptions(_ next: OverlayHUDOptions)
     func setPanelAppearance(_ appearance: PanelAppearance)
-    func setCRTEffectEnabled(_ enabled: Bool)
     func setDebugZoneLabelsEnabled(_ enabled: Bool)
-    func setICEShield(_ level: ICEShieldLevel)
-    func setSoundEnabled(_ enabled: Bool)
-    func openLoginItemsSettings()
-    func setLaunchAtLogin(_ enabled: Bool)
     func setInspectedZone(_ zone: MetricID?)
 }
 

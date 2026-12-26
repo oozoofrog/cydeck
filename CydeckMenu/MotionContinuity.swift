@@ -7,13 +7,11 @@ import Swiftal
 /// process rows, window handles or GPU resources cross a process boundary.
 struct PanelMotion: Codable, Sendable {
     var stratum: PanelStratum
-    var settings: Bool
     var metric: MetricID
     var anatomy: AnatomyMode
     var implant: ImplantSlotID
     var tab: ProcessTab
     var scroll: [PanelStratum: Float]
-    var settingsScroll: Float
     var rotors: FanRotorBank
     var cameraReturns: [CameraTransition]
     var boot: Double?

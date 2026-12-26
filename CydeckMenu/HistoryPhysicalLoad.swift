@@ -200,26 +200,6 @@ enum HistoryPhysicalLoad {
                           color: F.ivory.opacity(alpha), diameter: 1.2 + stress * 0.6, glow: 0.35)
     }
 
-    /// Temper collar around a brass contact on a `CFG` control, with one copper bead on its rim.
-    static func drawNodeLoad(_ out: inout PrimitiveEmitter, at center: Point2D, radius: Float,
-                             load: Double, heat: Double, options: DisplayOptions) {
-        let load = min(1, max(0, load.isFinite ? load : 0))
-        let heat = effectiveHeat(sensorHeat: heat, load: load)
-        let temper = temperColor(heat: heat)
-        func disk(_ r: Float) -> Rect2D { Rect2D(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2) }
-        out.circle(disk(radius + 0.8), fill: F.rivetShadow.opacity(0.85))
-        out.circle(disk(radius), fill: F.sootCharcoal)
-        out.circle(disk(radius), fill: temper.opacity(Float(0.45 + 0.50 * max(load, heat))),
-                   ringWidth: max(1.0, radius * 0.22))
-        out.circle(disk(max(1.2, radius * 0.36)), fill: load > 0.72 ? temper : F.brass)
-        guard load > 0 else { return }
-        let rate = options.still ? 0 : GPUMotionClock.quantize(rate: 0.45 + load * 1.15)
-        out.spinningPoint(SIMD3(radius * 0.78, 0, 0), about: center, axis: SIMD3(0, 0, 1),
-                          rate: -Double(rate), focalDistance: 240,
-                          color: (heat > 0.60 ? F.amber : F.brassBright).opacity(alpha(options)),
-                          diameter: max(1.2, radius * 0.26), glow: 0.9 * alpha(options))
-    }
-
     // MARK: - Gear-mesh sparks and flames
 
     /// Load floor below which meshing gears stay calm and spark-free.

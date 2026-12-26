@@ -405,8 +405,7 @@ private struct LowPowerUpdateStatusRow: SwiftalView {
 }
 
 /// Static flat 2D Main Panel rendered when macOS Low Power Mode is active.
-/// Keeps the 3 strata (`SYS` / `PROC` / `AGT`), Settings sheet and inline updates
-/// while dropping all 3D viewports, cutaway schematics, gear trains, sparklines, CRT, glow, and animations.
+/// Keeps the 3 strata (`SYS` / `PROC` / `AGT`) and inline updates while dropping all 3D viewports, cutaway schematics, gear trains, sparklines, CRT, glow, and animations.
 struct SwiftalLowPowerPanelView: SwiftalView {
     let state: SwiftalPanelState
     let actions: SwiftalPanelActions
@@ -428,13 +427,12 @@ struct SwiftalLowPowerPanelView: SwiftalView {
     var body: some SwiftalView {
         L10n.withLocale(state.language.rawValue) {
             let hasUpdate = state.softwareUpdate != nil
-            let hasTabs = !state.showSettingsSheet
             let headerH: Float = 44
             let updateH: Float = hasUpdate ? 28 : 0
-            let tabsH: Float = hasTabs ? 28 : 0
+            let tabsH: Float = 28
             let footerH: Float = 30
             let verticalChrome = inset * 2 + headerH + updateH + tabsH + footerH
-                + (hasUpdate ? 6 : 0) + (hasTabs ? 6 : 0) + 12
+                + (hasUpdate ? 6 : 0) + 18
             let bodyH = max(80, height - verticalChrome)
 
             return AnySwiftalView(
@@ -451,10 +449,8 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                         if let notice = state.softwareUpdate {
                             updateRow(notice).frame(width: innerWidth, height: updateH)
                         }
-                        if hasTabs {
-                            tabBar.frame(width: innerWidth, height: tabsH)
-                        }
-                        Swiftal.ScrollView(.vertical, id: state.showSettingsSheet ? PanelStratum.settingsScrollRegion : state.stratum.scrollRegion) {
+                        tabBar.frame(width: innerWidth, height: tabsH)
+                        Swiftal.ScrollView(.vertical, id: state.stratum.scrollRegion) {
                             bodyContent
                         }
                         .frame(width: innerWidth, height: bodyH)
@@ -504,9 +500,8 @@ struct SwiftalLowPowerPanelView: SwiftalView {
             .accessibility(identifier: "panel.header",
                            label: titleText + ", " + L10n.text("lowPower.mode"), role: .header)
 
-            flatIconButton(PanelFocus.menuBarToggle.id, state.showSettingsSheet ? "×" : "⚙",
-                           label: L10n.text(state.showSettingsSheet ? "settings.done" : "settings.title"),
-                           selected: state.showSettingsSheet, action: actions.onToggleSettings)
+            flatIconButton(PanelFocus.menuBarToggle.id, "⚙", label: L10n.text("settings.title"),
+                           selected: false, action: actions.onOpenSettings)
             if showPin {
                 let locked = overlay.surfaceLock == .panel
                 flatIconButton("panel.pin", locked ? "●" : "○",
@@ -638,7 +633,6 @@ struct SwiftalLowPowerPanelView: SwiftalView {
     // MARK: - Body Routing
 
     private var bodyContent: AnySwiftalView {
-        if state.showSettingsSheet { return AnySwiftalView(settingsBody) }
         switch state.stratum {
         case .system: return AnySwiftalView(systemBody)
         case .processes: return AnySwiftalView(processesBody)
@@ -957,127 +951,6 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                 let title = L10n.text(btnSpec.key)
                 flatButton(PanelFocus.action(target, title).id, title, btnW, height: 36,
                            ink: btnSpec.ink, action: btnSpec.action)
-            }
-        }
-    }
-
-    // MARK: - Settings Body
-
-    private var settingsBody: some SwiftalView {
-        let options = screen.menuBarOptions
-        let overlay = screen.overlayOptions
-        let login = screen.launchAtLogin
-        let half = (innerWidth - 4) / 2
-        let quarter = (innerWidth - 12) / 4
-        let fifth = (innerWidth - 16) / 5
-        let corners = OverlayCorner.allCases
-        let cornerFont = palette.bodyFont(10.5, weight: .bold)
-        let cornerQuarterTextW = (innerWidth - 12) / 4 - 12
-        let cornerColumns = corners.allSatisfy {
-            CoreTextMeasurer.shared.measure($0.label, font: cornerFont).width <= cornerQuarterTextW
-        } ? 4 : 2
-        let cornerW = (innerWidth - Float(cornerColumns - 1) * 4) / Float(cornerColumns)
-        let cornerRows = stride(from: 0, to: corners.count, by: cornerColumns).map {
-            Array(corners[$0..<min($0 + cornerColumns, corners.count)])
-        }
-
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 4) {
-                sectionHeader(L10n.text("settings.title"), width: max(60, innerWidth - 74))
-                flatButton("lowPower.settings.done", L10n.text("settings.done"), 70, height: 22,
-                           selected: true, action: actions.onToggleSettings)
-            }
-            sectionHeader(L10n.text("settings.panelTheme"))
-            HStack(spacing: 4) {
-                ForEach(PanelAppearance.allCases, id: \.rawValue) { appearance in
-                    flatButton("cydeck.theme." + appearance.rawValue, appearance.title, half, height: 26,
-                               selected: screen.panelAppearance == appearance,
-                               action: { actions.setAppearance(appearance) })
-                }
-            }
-            sectionHeader(L10n.text("settings.menu"))
-            HStack(spacing: 4) {
-                ForEach(MenuBarMetric.allCases, id: \.rawValue) { metric in
-                    flatButton("cydeck.menuBar." + metric.rawValue, metric.tag, fifth, height: 24,
-                               selected: options.metrics.contains(metric),
-                               action: { actions.setMenuBarOptions(options.toggling(metric)) })
-                }
-            }
-            sectionHeader(L10n.text("settings.hud"))
-            flatButton("cydeck.overlayHUD", L10n.text("settings.hud"),
-                       innerWidth, height: 26, selected: overlay.isEnabled) {
-                var next = overlay
-                next.isEnabled.toggle()
-                actions.setOverlayOptions(next)
-            }
-            if overlay.isEnabled {
-                HStack(spacing: 4) {
-                    ForEach(OverlayStyle.allCases, id: \.rawValue) { style in
-                        let title = style == .strip ? L10n.text("style.minimal") : style.label
-                        flatButton("cydeck.overlayStyle." + style.rawValue, title, half, height: 24,
-                                   selected: overlay.style == style) {
-                            var next = overlay
-                            next.style = style
-                            actions.setOverlayOptions(next)
-                        }
-                    }
-                }
-                sectionHeader(L10n.text("settings.surfaceLock"))
-                let segW = (innerWidth - 8) / 3
-                HStack(spacing: 4) {
-                    ForEach(DeckSurfaceLock.allCases, id: \.rawValue) { lock in
-                        flatButton("cydeck.surfaceLock." + lock.rawValue, lock.title, segW, height: 24,
-                                   selected: overlay.surfaceLock == lock) {
-                            var next = overlay
-                            next.surfaceLock = lock
-                            actions.setOverlayOptions(next)
-                        }
-                    }
-                }
-                sectionHeader(L10n.text("settings.corner"))
-                ForEach(cornerRows.indices, id: \.self) { rowIdx in
-                    HStack(spacing: 4) {
-                        ForEach(cornerRows[rowIdx], id: \.rawValue) { corner in
-                            flatButton("cydeck.overlayCorner." + corner.rawValue, corner.label, cornerW, height: 24,
-                                       selected: overlay.preset == corner, help: corner.fullLabel) {
-                                actions.setOverlayOptions(overlay.pinned(to: corner))
-                            }
-                        }
-                    }
-                }
-            }
-            sectionHeader(L10n.text("settings.behavior"))
-            HStack(spacing: 4) {
-                flatButton("cydeck.crtEffect", L10n.text("settings.crt"), half, height: 26,
-                           selected: screen.crtEffectEnabled, action: { actions.setCRT(!screen.crtEffectEnabled) })
-                flatButton("cydeck.soundEffects", L10n.text("settings.sound"), half, height: 26,
-                           selected: screen.soundEnabled, action: { actions.setSound(!screen.soundEnabled) })
-            }
-            sectionHeader(L10n.text("settings.ice"))
-            HStack(spacing: 4) {
-                ForEach(ICEShieldLevel.allCases, id: \.rawValue) { level in
-                    flatButton("cydeck.ice." + level.rawValue, level.title, quarter, height: 24,
-                               selected: screen.iceShield == level, help: L10n.text("settings.iceHelp")) {
-                        actions.setICEShield(level)
-                    }
-                }
-            }
-            flatButton("cydeck.launchAtLogin", L10n.text("settings.login"), innerWidth, height: 26,
-                       selected: login.isEnabled, enabled: !login.busy,
-                       action: { actions.onSetLaunchAtLogin(!login.isEnabled) })
-            if let message = login.message {
-                let msgColor = login.messageIsError ? palette.critical : palette.warning
-                Canvas { f, out in
-                    palette.plate(&out, f, border: msgColor, borderWidth: palette.borderWidth)
-                    out.fitted(message, Rect2D(x: f.x + 8, y: f.y + 5, width: max(20, f.width - 16), height: max(12, f.height - 10)),
-                               palette.bodyFont(9.5, weight: .medium), msgColor, alignment: .leading)
-                }
-                .frame(width: innerWidth, height: 26)
-                .accessibility(identifier: "login.message", label: message, role: .staticText)
-            }
-            if login.offerSettings {
-                flatButton("cydeck.loginSettings", L10n.text("login.settings"), innerWidth, height: 26,
-                           action: actions.openLoginItemsSettings)
             }
         }
     }

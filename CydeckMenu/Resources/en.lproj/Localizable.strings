@@ -407,3 +407,19 @@
 "lowPower.badge" = "Low Power";
 "lowPower.mode" = "Low Power Mode";
 "lowPower.load" = "Load %@";
+
+/* DEM Process Bay */
+"bay.mech.cpu" = "Stepped Drum Rack";
+"bay.mech.gpu" = "Film Shutter Bank";
+"bay.mech.memory" = "Cam Piston Bank";
+"bay.mech.disk" = "Crossbar Relays";
+"bay.mech.network" = "Pneumatic Tubes";
+"bay.mech.power" = "Steam Governors";
+"bay.mech.battery" = "Fusee Barrel Bank";
+"bay.coupled" = "COUPLED";
+"bay.sampling" = "SAMPLING…";
+"bay.topProcesses" = "TOP 5 PROCESSES";
+"bay.stow" = "STOW";
+"bay.stowLabel" = "Fold process mechanism bay back into tile";
+"bay.tileHelp" = "Unfold or fold this zone's process mechanism";
+"bay.socketsUnit" = "conn";

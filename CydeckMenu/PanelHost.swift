@@ -319,6 +319,10 @@ final class PanelHost {
     private let openedAt = Date()
     private var quickUntil = 0.0
     private var quickTask: Task<Void, Never>?
+    private var historyBay: HistoryBayState?
+    private var pendingHistoryZone: MetricID?
+    private var bayTransitionTask: Task<Void, Never>?
+    private var historyBayGeneration: UInt64 = 0
     private var telemetryFrom: [MetricID: Float] = [:]
     private var telemetryTo: [MetricID: Float] = [:]
     private var strainFrom: Float = 0
@@ -353,6 +357,8 @@ final class PanelHost {
     var selectedImplant: ImplantSlotID { viewModel.selectedImplant }
     var stratum: PanelStratum { viewModel.stratum }
     var isSettingsSheetOpen: Bool { viewModel.showSettingsSheet }
+    var activeHistoryZone: MetricID? { historyBay?.zone }
+    var activeHistoryBay: HistoryBayState? { historyBay }
     var breadcrumbs: [PanelCrumb] { viewModel.crumbs }
     /// Remembered scroll offset of a stratum (live for the active one).
     func scrollOffset(for stratum: PanelStratum) -> Float {
@@ -598,9 +604,10 @@ final class PanelHost {
     }
 
     func resize(on screen: NSScreen?) {
-        // DEM shows the board alone. Its CFG sheet needs the full panel.
+        // DEM shows the board alone (or expanded with a B2 process bay). Its CFG sheet needs the full panel.
         let boardOnly = appearance == .dem && !viewModel.showSettingsSheet
-        resize(to: S.fit(CGSize(width: S.panelWidth, height: boardOnly ? HistoryBoard.panelHeight : S.panelHeight), on: screen))
+        let demHeight = historyBay != nil ? HistoryProcessBayGeometry.expandedPanelHeight : HistoryBoard.panelHeight
+        resize(to: S.fit(CGSize(width: S.panelWidth, height: boardOnly ? demHeight : S.panelHeight), on: screen))
     }
 
     /// The deck owns the window, so it applies the new content size and calls `resize(on:)` back.
@@ -778,6 +785,11 @@ final class PanelHost {
         quickTask?.cancel()
         quickTask = nil
         quickUntil = 0
+        bayTransitionTask?.cancel()
+        bayTransitionTask = nil
+        historyBay = nil
+        pendingHistoryZone = nil
+        viewModel.send(.inspectedZone(nil))
         heldRunaways.removeAll()
         timeline.removeAll()
         stratumCompletion = nil
@@ -817,6 +829,7 @@ final class PanelHost {
         state.softwareUpdate = altUpdate
         state.gitHubStarState = gitHubStarState
         state.focusedID = swiftalHostView?.focusedID
+        state.historyBay = historyBay
         state.transitions = transitions
         return state
     }
@@ -923,11 +936,13 @@ final class PanelHost {
         }
         host.frame = controller.view.bounds
         host.autoresizingMask = [.width, .height]
-        let glides = HistoryGlideDrive(), movements = HistoryMovementDrive(epoch: beatEpoch, runaways: heldRunaways), clock = HistoryClockDrive()
+        let glides = HistoryGlideDrive(), movements = HistoryMovementDrive(epoch: beatEpoch, runaways: heldRunaways),
+            clock = HistoryClockDrive(), bayDrive = HistoryProcessBayDrive()
         host.engine.onScenePublished = { [weak self, weak host, weak engine = host.engine] scene in
             guard let engine else { return }
             let now = GPUMotionClock.now(), changes = glides.advance(scene, at: now) + movements.advance(scene, at: now)
                 + clock.advance(scene, at: now, seconds: HistoryClock.seconds(at: Date()))
+                + bayDrive.advance(scene, at: now)
             for change in changes { engine.playSpatialTransition(change) }
             let end = changes.lazy.filter { !$0.timeline.repeats }.map { $0.timeline.startTime + Double($0.timeline.duration) }.max() ?? now
             if end > now {
@@ -1068,7 +1083,103 @@ final class PanelHost {
             onBack: { run { $0.goBack() } },
             onTraceProcess: { pid, token, metric in run { $0.traceProcess(pid, token: token, metric: metric) } },
             onJumpToAgent: { target in run { $0.jumpToAgent(target) } },
-            onTraceAgent: { target in run { $0.traceAgent(target) } })
+            onTraceAgent: { target in run { $0.traceAgent(target) } },
+            onToggleHistoryZone: { zone in run { $0.toggleHistoryZone(zone) } },
+            onCloseHistoryBay: { run { $0.closeHistoryBay() } })
+    }
+
+    private func applyHistoryBaySize() {
+        if let onContentSizeChange { onContentSizeChange() }
+        else { resize(on: window?.screen ?? NSScreen.main) }
+    }
+
+    /// Touches a B2 tile on the DEM board: unfolds its 4-stage Transformer process mechanism bay below the board,
+    /// folds it back on a second tap, or swaps cleanly via reverse fold when tapping another B2 tile.
+    func toggleHistoryZone(_ zone: MetricID) {
+        guard appearance == .dem, !viewModel.showSettingsSheet else { return }
+        bayTransitionTask?.cancel()
+        bayTransitionTask = nil
+        let instant = theme.options.reduceMotion || lowPower
+        if let current = historyBay {
+            if current.zone == zone {
+                if current.phase == .open {
+                    closeHistoryBay()
+                    return
+                }
+                // Re-tapped while closing: re-open cleanly.
+                pendingHistoryZone = nil
+                historyBayGeneration &+= 1
+                historyBay = HistoryBayState(zone: zone, phase: .open, generation: historyBayGeneration)
+                viewModel.send(.inspectedZone(zone))
+                playSound(.select)
+                render()
+                return
+            }
+            if instant {
+                pendingHistoryZone = nil
+                historyBayGeneration &+= 1
+                historyBay = HistoryBayState(zone: zone, phase: .open, generation: historyBayGeneration)
+                viewModel.send(.inspectedZone(zone))
+                playSound(.select)
+                render()
+                return
+            }
+            // Fold back into the previous tile, then unfold directly from the newly touched tile.
+            pendingHistoryZone = zone
+            historyBayGeneration &+= 1
+            let gen = historyBayGeneration
+            historyBay = HistoryBayState(zone: current.zone, phase: .swapping, generation: gen)
+            viewModel.send(.inspectedZone(zone))
+            playSound(.select)
+            render()
+            bayTransitionTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(Int(HistoryProcessBayGeometry.swapFoldDuration * 1000) + 20))
+                guard let self, !Task.isCancelled, self.historyBay?.generation == gen,
+                      let nextZone = self.pendingHistoryZone else { return }
+                self.bayTransitionTask = nil
+                self.pendingHistoryZone = nil
+                self.historyBayGeneration &+= 1
+                self.historyBay = HistoryBayState(zone: nextZone, phase: .open, generation: self.historyBayGeneration)
+                self.render()
+            }
+            return
+        }
+        pendingHistoryZone = nil
+        historyBayGeneration &+= 1
+        historyBay = HistoryBayState(zone: zone, phase: .open, generation: historyBayGeneration)
+        viewModel.send(.inspectedZone(zone))
+        playSound(.select)
+        applyHistoryBaySize()
+        render()
+    }
+
+    /// Folds the open DEM B2 process bay back into its tile and restores the compact board height.
+    func closeHistoryBay() {
+        guard let current = historyBay else { return }
+        bayTransitionTask?.cancel()
+        bayTransitionTask = nil
+        pendingHistoryZone = nil
+        if theme.options.reduceMotion || lowPower || current.phase == .closing {
+            historyBay = nil
+            viewModel.send(.inspectedZone(nil))
+            applyHistoryBaySize()
+            render()
+            return
+        }
+        historyBayGeneration &+= 1
+        let gen = historyBayGeneration
+        historyBay = HistoryBayState(zone: current.zone, phase: .closing, generation: gen)
+        playSound(.toggle)
+        render()
+        bayTransitionTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(HistoryProcessBayGeometry.foldDuration * 1000) + 20))
+            guard let self, !Task.isCancelled, self.historyBay?.generation == gen else { return }
+            self.bayTransitionTask = nil
+            self.historyBay = nil
+            self.viewModel.send(.inspectedZone(nil))
+            self.applyHistoryBaySize()
+            self.render()
+        }
     }
 
     func setAnatomyMode(_ mode: AnatomyMode, animated: Bool = true) {
@@ -1596,7 +1707,17 @@ final class PanelHost {
     func toggleSettings() {
         captureUpdatePose()
         let opening = !viewModel.showSettingsSheet
-        if opening { rememberScroll(); settingsOffset = 0 }
+        if opening {
+            rememberScroll()
+            settingsOffset = 0
+            if appearance == .dem, historyBay != nil {
+                bayTransitionTask?.cancel()
+                bayTransitionTask = nil
+                historyBay = nil
+                pendingHistoryZone = nil
+                viewModel.send(.inspectedZone(nil))
+            }
+        }
         viewModel.send(.settings(opening))
         transitions.settingsClosing = false
         if opening {
@@ -1614,10 +1735,12 @@ final class PanelHost {
         render()
     }
 
-    /// `Esc` closes the CFG sheet first, then the panel.
+    /// `Esc` closes the CFG sheet first, then folds an open DEM process bay, then closes the panel.
     func handleEscape() {
         guard !updateOwnsInput else { return }
-        if viewModel.showSettingsSheet { toggleSettings() } else { dismissPanel() }
+        if viewModel.showSettingsSheet { toggleSettings() }
+        else if appearance == .dem, historyBay != nil { closeHistoryBay() }
+        else { dismissPanel() }
     }
 
     private func dismissPanel() {
@@ -1913,6 +2036,22 @@ final class PanelHost {
         quickTask?.cancel()
         quickTask = nil
         quickUntil = 0
+        bayTransitionTask?.cancel()
+        bayTransitionTask = nil
+        if closing {
+            historyBay = nil
+            pendingHistoryZone = nil
+            viewModel.send(.inspectedZone(nil))
+        } else if let bay = historyBay, bay.phase != .open {
+            if let next = pendingHistoryZone {
+                historyBayGeneration &+= 1
+                historyBay = HistoryBayState(zone: next, phase: .open, generation: historyBayGeneration)
+                pendingHistoryZone = nil
+            } else {
+                historyBay = nil
+                viewModel.send(.inspectedZone(nil))
+            }
+        }
         cancelTransition()
         settleTransitions()
         transitions = .settled

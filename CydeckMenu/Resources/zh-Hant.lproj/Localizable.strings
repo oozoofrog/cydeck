@@ -407,3 +407,19 @@
 "lowPower.badge" = "低耗電";
 "lowPower.mode" = "低耗電模式";
 "lowPower.load" = "負載 %@";
+
+/* DEM Process Bay */
+"bay.mech.cpu" = "階梯鼓齒架";
+"bay.mech.gpu" = "放映機快門組";
+"bay.mech.memory" = "凸輪活塞組";
+"bay.mech.disk" = "縱橫繼電器組";
+"bay.mech.network" = "氣動管匯流排";
+"bay.mech.power" = "蒸氣調速器組";
+"bay.mech.battery" = "寶塔輪發條組";
+"bay.coupled" = "已聯動";
+"bay.sampling" = "取樣中…";
+"bay.topProcesses" = "前5個程序";
+"bay.stow" = "收納";
+"bay.stowLabel" = "將程序機械裝置折疊收納回模組";
+"bay.tileHelp" = "展開或收納此區域的程序機械裝置";
+"bay.socketsUnit" = "連線";

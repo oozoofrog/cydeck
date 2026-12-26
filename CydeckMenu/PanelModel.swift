@@ -19,10 +19,12 @@ import Foundation
     func setSoundEnabled(_ enabled: Bool)
     func openLoginItemsSettings()
     func setLaunchAtLogin(_ enabled: Bool)
+    func setInspectedZone(_ zone: MetricID?)
 }
 
 extension PanelModel {
     func setDebugZoneLabelsEnabled(_ enabled: Bool) {}
+    func setInspectedZone(_ zone: MetricID?) {}
 }
 
 extension AppModel: PanelModel {}

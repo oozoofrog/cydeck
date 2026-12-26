@@ -407,3 +407,19 @@
 "lowPower.badge" = "Éco";
 "lowPower.mode" = "Mode économie";
 "lowPower.load" = "Charge %@";
+
+/* DEM Process Bay */
+"bay.mech.cpu" = "Banc à cylindres";
+"bay.mech.gpu" = "Obturateur film";
+"bay.mech.memory" = "Banc à cames";
+"bay.mech.disk" = "Relais crossbar";
+"bay.mech.network" = "Tubes pneumatiques";
+"bay.mech.power" = "Régulateurs vapeur";
+"bay.mech.battery" = "Banc à fusées";
+"bay.coupled" = "COUPLÉ";
+"bay.sampling" = "MESURE…";
+"bay.topProcesses" = "TOP 5 PROCESSUS";
+"bay.stow" = "PLIER";
+"bay.stowLabel" = "Replier le mécanisme des processus";
+"bay.tileHelp" = "Déplier ou replier le mécanisme des processus";
+"bay.socketsUnit" = "cnx";

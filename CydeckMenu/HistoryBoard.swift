@@ -23,6 +23,13 @@ struct HistoryBoard: Equatable, Sendable {
         a.rotors == b.rotors && a.clusters == b.clusters && a.packages == b.packages && a.clock == b.clock
     }
 
+    init(packages: [MetricID: CGRect], base: HistoryBoard) {
+        self.rotors = base.rotors
+        self.clusters = base.clusters
+        self.packages = packages
+        self.clock = base.clock
+    }
+
     init(_ sample: Snapshot?) {
         let fans = sample?.sensors?.fans.count ?? 0
         let measured = sample?.isAvailable("cpu") == true && HistoryCoreDial.Reading(percent: sample?.cpu.pCorePercent) != nil
@@ -183,8 +190,13 @@ struct HistoryBoardView: SwiftalView {
     /// P first, then E.
     let cores: [HistoryMovement]
     let clock: HistoryClock
+    let bay: HistoryBayState?
+    let zoneProcesses: ZoneProcessSnapshot
+    let focusedID: String?
+    let onToggleZone: @Sendable (MetricID) -> Void
+    let onCloseBay: @Sendable () -> Void
 
-    init(state: SwiftalPanelState) {
+    init(state: SwiftalPanelState, actions: SwiftalPanelActions = .init()) {
         board = HistoryBoard(state.data.screen.sample)
         data = state.data
         readings = state.readings
@@ -201,6 +213,11 @@ struct HistoryBoardView: SwiftalView {
                                 gait: index == 0 ? pace.p : pace.e, trains: trains, contrast: options.increaseContrast)
             }
         }
+        bay = state.historyBay
+        zoneProcesses = state.data.screen.zoneProcesses
+        focusedID = state.focusedID
+        onToggleZone = actions.onToggleHistoryZone
+        onCloseBay = actions.onCloseHistoryBay
     }
 
     /// `B1` is one spoken instrument. It holds no controls.
@@ -213,7 +230,8 @@ struct HistoryBoardView: SwiftalView {
 
     var body: some SwiftalView {
         let size = HistoryBoard.size
-        var camera = PanelSpatial.nestedCamera(size, distance: PanelSpatial.distance(panelHeight: Float(S.panelHeight)))
+        let stage = bay == nil ? size : HistoryProcessBayGeometry.expandedStageSize
+        var camera = PanelSpatial.nestedCamera(stage, distance: PanelSpatial.distance(panelHeight: Float(S.panelHeight)))
         // Parallel edges keep near and far labels the same size.
         camera.orthographic = true
         return Viewport3D(id: HistoryBoard.viewportID, camera: camera, depthBuffer: .automatic) {
@@ -238,6 +256,11 @@ struct HistoryBoardView: SwiftalView {
                         traces(&out)
                         for (i, frame) in board.rotors.enumerated() { rotor(&out, frame, index: i) }
                         for id in MetricID.allCases { tiles.face(&out, id) }
+                        if let activeZone = bay?.zone, let box = board.packages[activeZone] {
+                            let rim = options.increaseContrast ? HistoryFoundry.ivory : HistoryFoundry.amber
+                            out.chamferRect(Rect2D(box).expanded(1.4), cut: 4.5, fill: .clear,
+                                            border: rim.opacity(0.92), borderWidth: 1.4)
+                        }
                     }
                     raised("registers.still", HistoryRegister.height) { out in
                         for id in MetricID.allCases { tiles.drawRegisterDigits(&out, id) }
@@ -254,16 +277,21 @@ struct HistoryBoardView: SwiftalView {
                     HistoryPartLayers(parts: clock.parts, still: options.still)
                     secondHand
                     layer { HistoryPhysicalLoad.drawTileContacts(&$0, board: board, readings: readings, options: options) }
+                    if let bay {
+                        HistoryProcessBayView(bay: bay, board: board, readings: readings,
+                                              snapshot: zoneProcesses, pressure: tiles.pressure,
+                                              options: options, focusedID: focusedID, onClose: onCloseBay)
+                    }
                     let b1 = board.instruments ?? CGRect(x: CGFloat(clock.center.x - clock.radius), y: CGFloat(clock.center.y - clock.radius),
                                                          width: CGFloat(clock.radius * 2), height: CGFloat(clock.radius * 2))
                     spoken("history.b1", spokenReading, in: b1)
                     ForEach(MetricID.allCases, id: \.self) { id in
-                        spoken("history.b2." + id.rawValue, tiles.spokenReading(id, data), in: board.packages[id] ?? .zero)
+                        tileTarget(id, label: tiles.spokenReading(id, data), in: board.packages[id] ?? .zero)
                     }
-                }.frame(width: size.width, height: size.height)
+                }.frame(width: stage.width, height: stage.height)
             }
         }
-        .frame(width: size.width, height: size.height)
+        .frame(width: stage.width, height: stage.height)
     }
 
     /// A still board has no second hand, because a hand that stands would show a wrong time.
@@ -364,6 +392,20 @@ struct HistoryBoardView: SwiftalView {
         Canvas(size: Size2D(width: Float(box.width), height: Float(box.height))) { _, _ in }
             .frame(width: Float(box.width), height: Float(box.height))
             .accessibility(identifier: id, label: label, role: .staticText)
+            .padding(EdgeInsets(top: Float(box.minY), leading: Float(box.minX)))
+    }
+
+    private func tileTarget(_ id: MetricID, label: String, in box: CGRect) -> some SwiftalView {
+        let nodeID = "history.b2." + id.rawValue
+        let selected = bay?.zone == id
+        let toggle = onToggleZone
+        return Canvas(size: Size2D(width: Float(box.width), height: Float(box.height))) { _, _ in }
+            .frame(width: Float(box.width), height: Float(box.height))
+            .onTap { toggle(id) }
+            .focusable(id: nodeID, action: { toggle(id) })
+            .cursor(.pointingHand)
+            .accessibility(identifier: nodeID, label: label, help: L10n.text("bay.tileHelp"),
+                           role: .button, isSelected: selected)
             .padding(EdgeInsets(top: Float(box.minY), leading: Float(box.minX)))
     }
 

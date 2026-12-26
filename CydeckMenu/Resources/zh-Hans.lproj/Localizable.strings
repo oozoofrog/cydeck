@@ -407,3 +407,19 @@
 "lowPower.badge" = "低电量";
 "lowPower.mode" = "低电量模式";
 "lowPower.load" = "负载 %@";
+
+/* DEM Process Bay */
+"bay.mech.cpu" = "阶梯鼓齿架";
+"bay.mech.gpu" = "放映机快门组";
+"bay.mech.memory" = "凸轮活塞组";
+"bay.mech.disk" = "纵横继电器组";
+"bay.mech.network" = "气动管汇流排";
+"bay.mech.power" = "蒸汽调速器组";
+"bay.mech.battery" = "宝塔轮发条组";
+"bay.coupled" = "已联动";
+"bay.sampling" = "采样中…";
+"bay.topProcesses" = "前5个进程";
+"bay.stow" = "收纳";
+"bay.stowLabel" = "将进程机械装置折叠收纳回模块";
+"bay.tileHelp" = "展开或收纳该区域的进程机械装置";
+"bay.socketsUnit" = "连接";

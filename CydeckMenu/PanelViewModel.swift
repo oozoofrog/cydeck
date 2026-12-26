@@ -54,6 +54,7 @@ import Foundation
         case sound(Bool)
         case loginSettings
         case launchAtLogin(Bool)
+        case inspectedZone(MetricID?)
     }
 
     func send(_ event: Event) {
@@ -73,6 +74,7 @@ import Foundation
         case let .sound(enabled): model.setSoundEnabled(enabled)
         case .loginSettings: model.openLoginItemsSettings()
         case let .launchAtLogin(enabled): model.setLaunchAtLogin(enabled)
+        case let .inspectedZone(zone): model.setInspectedZone(zone)
         }
     }
 

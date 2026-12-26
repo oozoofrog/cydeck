@@ -27,7 +27,7 @@ extension SwiftalMainPanelView {
 
     private func historyBoard(in size: Size2D) -> AnySwiftalView {
         guard state.data.screen.sample == nil else {
-            return AnySwiftalView(HistoryBoardView(state: state)
+            return AnySwiftalView(HistoryBoardView(state: state, actions: actions)
                 .frame(width: size.width, height: size.height, alignment: .center))
         }
         let text = L10n.text("metric.loading")

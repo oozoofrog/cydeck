@@ -181,6 +181,8 @@ struct SwiftalPanelState: Equatable, Sendable {
     var figures = HistoryFigures()
     /// Local time of the DEM clock (`HistoryClock.minute`). A state without a host shows 10:08.
     var minute = 608
+    /// Active B2 process bay unfolded below the DEM board (nil when stowed).
+    var historyBay: HistoryBayState? = nil
     var stratum: PanelStratum = .system
     /// `CFG` utility sheet (`⌘,`). While open it is the only mounted body, so Tab and VoiceOver stay inside it.
     var showSettingsSheet = false
@@ -241,6 +243,7 @@ struct SwiftalPanelState: Equatable, Sendable {
             && lhs.selectedMetric == rhs.selectedMetric && lhs.anatomyMode == rhs.anatomyMode
             && lhs.selectedImplant == rhs.selectedImplant && lhs.implantBlend == rhs.implantBlend
             && lhs.fanRotors == rhs.fanRotors && lhs.trains == rhs.trains && lhs.figures == rhs.figures && lhs.minute == rhs.minute
+            && lhs.historyBay == rhs.historyBay && a.screen.zoneProcesses == b.screen.zoneProcesses
             && lhs.stratum == rhs.stratum && lhs.showSettingsSheet == rhs.showSettingsSheet
             && lhs.canGoBack == rhs.canGoBack && lhs.processState == rhs.processState
             && lhs.focusedID == rhs.focusedID && lhs.bootEpoch == rhs.bootEpoch && lhs.pinnedPhase == rhs.pinnedPhase
@@ -300,6 +303,10 @@ struct SwiftalPanelActions: Sendable {
     var onJumpToAgent: @Sendable (AgentTarget) -> Void = { _ in }
     /// `L3`: agent row → `Z1/TRACE` filtered to its session.
     var onTraceAgent: @Sendable (AgentTarget) -> Void = { _ in }
+    /// DEM B2 tile tap: unfolds or folds that tile's per-zone process mechanism bay.
+    var onToggleHistoryZone: @Sendable (MetricID) -> Void = { _ in }
+    /// DEM process bay retract latch: folds the bay back into its tile.
+    var onCloseHistoryBay: @Sendable () -> Void = {}
 }
 
 /// Retain one pair per host. Ring writes notify the renderer independently of the view tree.

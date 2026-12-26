@@ -407,3 +407,19 @@
 "lowPower.badge" = "Oszczędz.";
 "lowPower.mode" = "Tryb oszczędny";
 "lowPower.load" = "Obc. %@";
+
+/* DEM Process Bay */
+"bay.mech.cpu" = "Zespół bębnów";
+"bay.mech.gpu" = "Migawka filmowa";
+"bay.mech.memory" = "Blok krzywek";
+"bay.mech.disk" = "Przekaźniki krzyż.";
+"bay.mech.network" = "Poczta pneumat.";
+"bay.mech.power" = "Regulatory pary";
+"bay.mech.battery" = "Bębny ślimakowe";
+"bay.coupled" = "SPRZĘŻONY";
+"bay.sampling" = "POMIAR…";
+"bay.topProcesses" = "TOP 5 PROCESÓW";
+"bay.stow" = "ZŁÓŻ";
+"bay.stowLabel" = "Złóż mechanizm procesów";
+"bay.tileHelp" = "Rozwiń lub złóż mechanizm procesów";
+"bay.socketsUnit" = "poł.";

@@ -407,3 +407,19 @@
 "lowPower.badge" = "Ahorro";
 "lowPower.mode" = "Modo ahorro";
 "lowPower.load" = "Carga %@";
+
+/* DEM Process Bay */
+"bay.mech.cpu" = "Bastidor de tambor";
+"bay.mech.gpu" = "Obturador de cine";
+"bay.mech.memory" = "Banco de levas";
+"bay.mech.disk" = "Relés de barras";
+"bay.mech.network" = "Tubos neumáticos";
+"bay.mech.power" = "Reguladores vapor";
+"bay.mech.battery" = "Banco de caracol";
+"bay.coupled" = "ACOPLADO";
+"bay.sampling" = "MIDIENDO…";
+"bay.topProcesses" = "TOP 5 PROCESOS";
+"bay.stow" = "PLEGAR";
+"bay.stowLabel" = "Plegar mecanismo de procesos";
+"bay.tileHelp" = "Desplegar o plegar el mecanismo de procesos";
+"bay.socketsUnit" = "con.";

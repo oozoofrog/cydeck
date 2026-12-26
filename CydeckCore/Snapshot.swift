@@ -176,6 +176,9 @@ public struct ProcessUsage: Codable, Sendable, Hashable {
     var readBytes: UInt64?
     var writtenBytes: UInt64?
     var diskRate: Double?
+    public var readBytesPerSecond: Double?
+    public var writeBytesPerSecond: Double?
+    public var energyWatts: Double?
     public var startToken: String?
     public var ppid: Int32?
     public var pid: Int32

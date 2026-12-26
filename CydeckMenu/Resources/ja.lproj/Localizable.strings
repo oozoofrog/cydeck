@@ -407,3 +407,19 @@
 "lowPower.badge" = "省電力";
 "lowPower.mode" = "低電力モード";
 "lowPower.load" = "負荷 %@";
+
+/* DEM Process Bay */
+"bay.mech.cpu" = "段付歯車ラック";
+"bay.mech.gpu" = "映写機シャッター";
+"bay.mech.memory" = "カムピストン群";
+"bay.mech.disk" = "クロスバー継電器";
+"bay.mech.network" = "気送管マニホールド";
+"bay.mech.power" = "蒸気調速機群";
+"bay.mech.battery" = "フュゼ香箱群";
+"bay.coupled" = "連動中";
+"bay.sampling" = "計測中…";
+"bay.topProcesses" = "上位5プロセス";
+"bay.stow" = "格納";
+"bay.stowLabel" = "プロセス機構をタイルへ格納";
+"bay.tileHelp" = "この領域のプロセス機構を展開または格納";
+"bay.socketsUnit" = "接続";

@@ -15,6 +15,7 @@ struct ScreenSnapshot {
     var gpuHistory: [CPUPoint] = []
     var cpuHistory: [CPUPoint] = []
     var topProcesses: [ProcessUsage] = []
+    var zoneProcesses = ZoneProcessSnapshot.empty
     var tree: ProcessTree?
     var orphans: OrphanReport?
     var externalDevices: ExternalDeviceReport?
@@ -159,12 +160,15 @@ final class AppModel {
         let home: URL
         /// True at most once in 10 s while a Host is exposed.
         let readsOrphans: Bool
+        /// Active DEM B2 zone being inspected; nil when closed (zero supplementary GPU/NET work).
+        let inspectedZone: ZoneProcessMetric?
     }
 
     struct ProcessScanResult: Sendable {
         /// False when the scan only primed per-process CPU counters, or the Host closed during the scan.
         var fresh = false
         var top: [ProcessUsage] = []
+        var zoneProcesses: ZoneProcessSnapshot?
         var tree: ProcessTree?
         var orphans: OrphanReport?
         var alerts: [AgentSessions.Busy] = []
@@ -203,6 +207,7 @@ final class AppModel {
         // Its system metrics are discarded: cache disk and battery for good so the scan pays only for the
         // process table plus the cheap host counters.
         private let sampler = SystemSampler(slowMetricsInterval: .greatestFiniteMagnitude, includeImportantDiskUsage: false)
+        private let zoneSampler = ZoneProcessSampler()
         private let crossings = OriginCrossings()
         private let gate: ProcessGeneration
 
@@ -217,6 +222,7 @@ final class AppModel {
             let readAt = ProcessInfo.processInfo.systemUptime
             var started = Proc.nowNs()
             let table = read?.0, entries = table ?? []
+            let pids = table?.map(\.pid) ?? []
             let snapshot = sampler.sample { _ in table?.map(\.pid) }
             let processes = snapshot.topProcesses ?? []
             var result = ProcessScanResult()
@@ -228,6 +234,13 @@ final class AppModel {
                 return result
             }
             result.fresh = sampler.processCPUIsFresh && current
+            if current, let zone = request.inspectedZone {
+                result.zoneProcesses = await zoneSampler.sample(
+                    active: zone, processes: processes, pids: pids,
+                    logicalCores: snapshot.cpu.logicalCores, memoryTotal: snapshot.memory.totalBytes,
+                    cpuFresh: result.fresh, at: snapshot.timestamp
+                )
+            }
             let crossed = crossings.crossed(processes: result.fresh ? processes : [], rule: request.rule, generation: generation)
             guard result.fresh else { return timed() }
             result.top = sampler.topProcesses(sortedBy: .cpu, limit: 3, from: processes, includeParent: false)
@@ -262,6 +275,8 @@ final class AppModel {
     private var fastPending = false
     private var processInFlight = false
     private var processRescan = false
+    private var inspectedZone: ZoneProcessMetric?
+    private var primeFollowUp: Task<Void, Never>?
     private(set) var scanPolicy = HighLoadPolicy()
     private var activityInFlight = false
     private var devicesInFlight = false
@@ -316,14 +331,36 @@ final class AppModel {
         return false
     }
 
-    /// The Deus Ex board shows no process, so there only an alert rule needs the scan.
-    private var needsProcesses: Bool { screen.panelAppearance != .dem || OriginAlertRule.current(defaults) != nil }
+    /// The Deus Ex board shows no process while collapsed, so only an alert rule or an open B2 bay needs the scan.
+    private var needsProcesses: Bool {
+        screen.panelAppearance != .dem || OriginAlertRule.current(defaults) != nil || inspectedZone != nil
+    }
+
+    func setInspectedZone(_ zone: MetricID?) {
+        let next = zone.map(\.zoneProcessMetric)
+        guard inspectedZone != next else { return }
+        inspectedZone = next
+        primeFollowUp?.cancel()
+        primeFollowUp = nil
+        if next != nil {
+            scanPolicy.reset()
+            if processInFlight { processRescan = true }
+            else { refreshProcesses() }
+        } else if !needsProcesses {
+            let had = screen.zoneProcesses != .empty
+            forgetProcesses()
+            if had { publishScreen() }
+        }
+    }
 
     private func forgetProcesses() {
+        primeFollowUp?.cancel()
+        primeFollowUp = nil
         lastOrphanRead = -.infinity
         screen.tree = nil
         screen.orphans = nil
         screen.topProcesses = []
+        screen.zoneProcesses = .empty
     }
 
     private func publishScreen() {
@@ -396,6 +433,7 @@ final class AppModel {
 
     deinit {
         timer?.invalidate()
+        primeFollowUp?.cancel()
         if let activityToken { activityLease.release(activityToken) }
     }
 
@@ -474,7 +512,8 @@ final class AppModel {
         let readsOrphans = now - lastOrphanRead >= 10
         if readsOrphans { lastOrphanRead = now }
         let request = ProcessScanRequest(generation: generation, sessions: screen.agents,
-                                         rule: OriginAlertRule.current(), home: history.directory, readsOrphans: readsOrphans)
+                                         rule: OriginAlertRule.current(), home: history.directory,
+                                         readsOrphans: readsOrphans, inspectedZone: inspectedZone)
         Task(priority: .utility) { @concurrent [weak self, lanes] in
             let started = Proc.nowNs()
             let result = await lanes.processes(request)
@@ -489,6 +528,23 @@ final class AppModel {
         else { scanPolicy.finished(duration: duration) }
         // The first scan only primes the counters: the next one reads the orphans.
         if request.readsOrphans, result.orphans == nil { lastOrphanRead = -.infinity }
+        var published = false
+        if let zone = result.zoneProcesses, processGate.allows(request.generation), inspectedZone != nil {
+            screen.zoneProcesses = zone
+            published = true
+            // Right after a priming pass while a DEM bay is unfolding, schedule one fast follow-up so real deltas
+            // land right as the mechanical shutters open.
+            if !zone.isPrimed, primeFollowUp == nil {
+                primeFollowUp = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(400))
+                    guard let self, !Task.isCancelled else { return }
+                    self.primeFollowUp = nil
+                    guard self.inspectedZone != nil else { return }
+                    self.scanPolicy.reset()
+                    self.refreshProcesses()
+                }
+            }
+        }
         if result.fresh, processGate.allows(request.generation) {
             screen.tree = result.tree
             if let orphans = result.orphans { screen.orphans = orphans }
@@ -496,8 +552,9 @@ final class AppModel {
             if !result.alerts.isEmpty, let rule = request.rule {
                 notify(result.alerts, rule: rule, generation: request.generation)
             }
-            publishScreen()
+            published = true
         }
+        if published { publishScreen() }
         // A Host was exposed again while a stale scan ran: scan for the new generation now.
         if processRescan {
             processRescan = false

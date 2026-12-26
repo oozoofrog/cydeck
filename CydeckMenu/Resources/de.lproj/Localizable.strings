@@ -407,3 +407,19 @@
 "lowPower.badge" = "Stromspar";
 "lowPower.mode" = "Stromsparmodus";
 "lowPower.load" = "Last %@";
+
+/* DEM Process Bay */
+"bay.mech.cpu" = "Staffelwalzen-Gestell";
+"bay.mech.gpu" = "Blenden-Filmwerk";
+"bay.mech.memory" = "Nockenkolben-Bank";
+"bay.mech.disk" = "Kreuzschienen-Relais";
+"bay.mech.network" = "Rohrpost-Verteiler";
+"bay.mech.power" = "Dampfregler-Bank";
+"bay.mech.battery" = "Schnecken-Federhaus";
+"bay.coupled" = "GEKOPPELT";
+"bay.sampling" = "MESSUNG…";
+"bay.topProcesses" = "TOP 5 PROZESSE";
+"bay.stow" = "FALTEN";
+"bay.stowLabel" = "Prozessmechanik einklappen";
+"bay.tileHelp" = "Prozessmechanik dieses Bereichs aus- oder einklappen";
+"bay.socketsUnit" = "Verb.";

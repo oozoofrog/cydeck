@@ -58,7 +58,7 @@ struct DeusExBoardTests {
         let scene = scene(state)
         #expect(identifiers(scene) == Self.identifiers)
         #expect(scene.meshes3D.map(\.id) == Self.meshes)
-        #expect(scene.hitRegions.isEmpty && scene.scrollRegions.isEmpty)
+        #expect(scene.hitRegions.count == MetricID.allCases.count && scene.scrollRegions.isEmpty)
         #expect(!scene.primitives.isEmpty && scene.textRuns.contains { $0.text.contains("RPM") })
         expectUntruncated(scene, width: width)
     }

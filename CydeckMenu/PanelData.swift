@@ -3,6 +3,17 @@ import CydeckCore
 
 enum MetricID: String, CaseIterable, Codable {
     case cpu, gpu, memory, disk, network, battery
+
+    var zoneProcessMetric: ZoneProcessMetric {
+        switch self {
+        case .cpu: .cpu
+        case .gpu: .gpu
+        case .memory: .memory
+        case .disk: .disk
+        case .network: .network
+        case .battery: .battery
+        }
+    }
 }
 
 struct MetricDisplay: Equatable {

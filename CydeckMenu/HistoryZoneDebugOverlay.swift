@@ -25,16 +25,24 @@ struct HistoryZoneDebugOverlay: SwiftalView {
                     Zone(title: ko ? "CFG 설정 본문" : "CFG Body",
                          rect: Rect2D(x: inset, y: head, width: state.contentWidth, height: height - head), color: copper, badgeY: head + 1)]
         }
-        let board = HistoryBoard(state.data.screen.sample), size = HistoryBoard.size
+        let board = HistoryBoard(state.data.screen.sample)
+        let stage = state.historyBay == nil ? HistoryBoard.size : HistoryProcessBayGeometry.expandedStageSize
         // The solids cover flat drawing. Keep the outline and its title clear of them.
-        func zone(_ title: String, _ box: CGRect, badge: (Rect2D) -> Float) -> Zone {
+        func zone(_ title: String, _ box: CGRect, color: ColorRGBA = copper, badge: (Rect2D) -> Float) -> Zone {
             var rect = Rect2D(box).expanded(4)
-            rect.x += (width - size.width) / 2
-            rect.y += (height - size.height) / 2
-            return Zone(title: title, rect: rect, color: copper, badgeY: badge(rect))
+            rect.x += (width - stage.width) / 2
+            rect.y += (height - stage.height) / 2
+            return Zone(title: title, rect: rect, color: color, badgeY: badge(rect))
         }
-        return (board.instruments.map { [zone(ko ? "B1 로터·코어" : "B1 Rotor·Cores", $0) { $0.y - 14 }] } ?? [])
+        var result = (board.instruments.map { [zone(ko ? "B1 로터·코어" : "B1 Rotor·Cores", $0) { $0.y - 14 }] } ?? [])
             + [zone(ko ? "B2 다이 타일" : "B2 Die Tiles", board.tiles) { $0.maxY + 1 }]
+        if let bay = state.historyBay {
+            let g = HistoryProcessBayGeometry(zone: bay.zone, board: board)
+            let bayCG = CGRect(x: CGFloat(g.bayRect.x), y: CGFloat(g.bayRect.y),
+                               width: CGFloat(g.bayRect.width), height: CGFloat(g.bayRect.height))
+            result.append(zone(ko ? "B3 프로세스 기구" : "B3 Process Bay", bayCG, color: gold) { $0.maxY + 1 })
+        }
+        return result
     }
 
     var body: some SwiftalView {

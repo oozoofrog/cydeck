@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.oozoofrog/cydeck",
   "title": "Cydeck",
-  "description": "Monitor CPU, GPU, memory and agent process trees locally on macOS 14+. Find orphaned processes.",
-  "version": "1.19.1",
+  "description": "Monitor CPU, GPU, memory and agent process trees locally on macOS 26+. Find orphaned processes.",
+  "version": "1.20.0",
   "websiteUrl": "https://oozoofrog.dev/cydeck/#connect",
   "repository": {
     "url": "https://github.com/oozoofrog/cydeck",

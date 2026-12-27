@@ -17,6 +17,7 @@ struct UpdatePreparationTests {
         var failPreparation = false
         var failCommit: UpdateFailure?
         var duringLookup: (() async throws -> Void)?
+        var duringPrepare: (() async throws -> Void)?
         var afterVerification: (() -> Void)?
         var lastProgress: UpdateInstaller.Progress?
         var lastFolder: URL?
@@ -57,6 +58,7 @@ struct UpdatePreparationTests {
                 if let duringCheck = subject.notice {
                     #expect(subject.act(duringCheck) == nil)
                 }
+                try await duringPrepare?()
                 if failPreparation { throw UpdateFailure.invalid }
                 let folder = root.appendingPathComponent(UUID().uuidString)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -148,7 +150,7 @@ struct UpdatePreparationTests {
         if expected != .ready { f.offer = nil }
         let (started, start) = AsyncStream<Void>.makeStream()
         let (response, finish) = AsyncStream<Void>.makeStream()
-        let diagnostic = "GitHub · HTTP 503 / Cydeck · DNS"
+        let diagnostic = "GitHub · HTTP 503"
         f.duringLookup = {
             start.finish()
             for await _ in response {}
@@ -208,78 +210,16 @@ struct UpdatePreparationTests {
         #expect(updates.notice == nil)
     }
 
-    @Test(arguments: [2.0, 10.0])
-    func releaseSignalStartsBeforeLookupButCannotAuthorizeInstallation(lookup: Double) async throws {
-        let f = try Fixture(animated: true)
-        let updates = try #require(f.subject)
-        let start = f.clock
-        f.duringLookup = {
-            let pending = try #require(updates.notice)
-            #expect(pending.phase == .checking && pending.signalAt == start)
-            #expect(pending.verifiedAt == nil && pending.ownsInput && !pending.canInstall)
-            #expect(UpdateSound(pending)?.start == start)
-            #expect(updates.act(pending) == nil)
-            f.clock += lookup
-            updates.refreshAssembly()
-            #expect(updates.notice?.motion?.limit == 0.0625)
-        }
-        f.afterVerification = {
-            #expect(updates.notice?.phase == .verifying)
-            #expect(updates.notice?.verifiedAt == nil && updates.notice?.signalAt == start)
-            #expect(updates.notice?.motion?.limit == 0.80)
-        }
-        await updates.receiveReleaseHint("9.0.0")
-        let staged = try #require(updates.notice)
-        let end = start + max(0, lookup - 0.5) + UpdateEcho.assemblyDuration
-        #expect(staged.verifiedAt == start + lookup)
-        #expect(staged.assemblyStart == end - UpdateEcho.assemblyDuration)
-        #expect(staged.assembling && !staged.canInstall)
-        #expect(UpdateSound(staged)?.start == start)
-        await updates.receiveReleaseHint("9.0.0")
-        #expect(f.checks == 1 && f.stages == 1 && updates.notice == staged)
-        f.clock = end - 0.01
-        updates.refreshAssembly()
-        #expect(updates.act(staged) == nil)
-        f.clock = end + 0.01
-        updates.refreshAssembly()
-        let ready = try #require(updates.notice)
-        #expect(ready.canInstall && f.commits == 0 && updates.act(staged) == nil)
-        await updates.act(ready)?.value
-        #expect(f.commits == 1)
-    }
-
-    @Test func failedOrWithdrawnReleaseCannotLeaveTheSignalInControl() async throws {
-        for fail in [true, false] {
-            let f = try Fixture(animated: true)
-            let updates = try #require(f.subject)
-            f.offer = nil
-            f.duringLookup = {
-                #expect(updates.notice?.isGathering == true)
-                if fail { throw URLError(.notConnectedToInternet) }
-            }
-            await updates.receiveReleaseHint("9.0.0")
-            #expect(updates.notice?.phase == (fail ? .unavailable : nil))
-            #expect(updates.notice?.ownsInput != true && updates.notice?.signalAt == nil)
-            #expect(f.stages == 0 && f.commits == 0)
-            await updates.shutdown()
-        }
-    }
-
-    @Test func onlyPushStartsTheDisplayBeforeMetadataReturns() async throws {
+    @Test func pollWaitsForMetadataBeforeStartingDisplay() async throws {
         for appearance in PanelAppearance.allCases {
             let f = try Fixture(animated: true)
             let defaults = try #require(UserDefaults(suiteName: f.suite))
             defaults.set(appearance.rawValue, forKey: "panelAppearance")
             let updates = try #require(f.subject)
             f.duringLookup = {
-                if appearance == .dem {
-                    #expect(updates.notice?.phase == .checking)
-                    #expect(updates.notice?.signalAt == f.clock)
-                    #expect(updates.notice?.canInstall == false)
-                } else { #expect(updates.notice == nil) }
+                #expect(updates.notice == nil)
             }
-            if appearance == .dem { await updates.receiveReleaseHint("9.0.0") }
-            else { await updates.check() }
+            await updates.check()
             let staged = try #require(updates.notice)
             #expect(staged.signalAt != nil)
             #expect(staged.canInstall == (appearance == .dem))
@@ -288,38 +228,144 @@ struct UpdatePreparationTests {
         }
     }
 
-    @Test func unsupportedHintChecksSilentlyWithoutTakingOverInput() async throws {
-        let fixture = try Fixture(animated: true)
-        let updates = try #require(fixture.subject)
-        fixture.offer = nil
-        fixture.duringLookup = { #expect(updates.notice == nil) }
-        await updates.receiveReleaseHint("9.0.0", minimum: "26.0",
-                                         system: .init(majorVersion: 14, minorVersion: 7, patchVersion: 0))
-        #expect(fixture.checks == 1 && fixture.stages == 0 && updates.notice == nil)
-        fixture.clock += 61
-        fixture.duringLookup = { #expect(updates.notice?.phase == .checking) }
-        await updates.receiveReleaseHint("9.0.0", minimum: "26.0",
-                                         system: .init(majorVersion: 26, minorVersion: 0, patchVersion: 0))
-        #expect(fixture.checks == 2 && fixture.stages == 0 && updates.notice == nil)
-    }
-
-    @Test func releaseHintsPrepareOnceAndWaitForTheDisplayedCube() async throws {
+    @Test func checkIfDueThrottlesRecentLookupsAndDidWakeRespectsAutomaticChecks() async throws {
         let f = try Fixture()
         let updates = try #require(f.subject)
-        await updates.receiveReleaseHint("1.0.0")
-        await updates.receiveReleaseHint("99.0.0/other")
-        await updates.receiveReleaseHint(CydeckVersion.current)
         await updates.checkIfDue()
-        #expect(f.checks == 0)
-        await updates.receiveReleaseHint("88.0.0")
-        let ready = try #require(updates.notice)
-        await updates.receiveReleaseHint("88.0.0")
-        #expect(ready.phase == .ready && ready.release == f.offer)
-        #expect(updates.notice == ready)
-        #expect(f.checks == 1 && f.stages == 1 && f.commits == 0 && f.terminations == 0)
-        await updates.act(ready)?.value
-        #expect(f.commits == 1 && f.terminations == 1)
-        #expect(updates.notice == nil)
+        #expect(f.checks == 1 && f.stages == 1)
+        f.clock += 59
+        await updates.checkIfDue()
+        #expect(f.checks == 1)
+        f.clock += 1
+        await updates.didWake()
+        #expect(f.checks == 2 && f.stages == 1 && f.commits == 0)
+        await updates.shutdown()
+    }
+
+    @Test func dueWakesDuringStagingCoalesceIntoOnePostStagingLookup() async throws {
+        let f = try Fixture()
+        let updates = try #require(f.subject)
+        let (enteredPrepare, markEntered) = AsyncStream<Void>.makeStream()
+        let (releasePrepare, markRelease) = AsyncStream<Void>.makeStream()
+        f.duringPrepare = {
+            markEntered.finish()
+            for await _ in releasePrepare {}
+        }
+        let initial = Task { await updates.check() }
+        for await _ in enteredPrepare {}
+        #expect(f.checks == 1 && f.stages == 1)
+
+        f.clock += 61
+        let wake1 = Task { await updates.didWake() }
+        let wake2 = Task { await updates.didWake() }
+        await Task.yield()
+        markRelease.finish()
+        await initial.value
+        await wake1.value
+        await wake2.value
+
+        #expect(f.checks == 2)
+        #expect(f.stages == 1)
+        #expect(f.commits == 0)
+        #expect(updates.notice?.phase == .ready)
+        await updates.shutdown()
+    }
+
+    @Test(arguments: [false, true])
+    func optOutDuringStagingCancelsQueuedPostStagingLookup(manualInitial: Bool) async throws {
+        let f = try Fixture()
+        let updates = try #require(f.subject)
+        let (enteredPrepare, markEntered) = AsyncStream<Void>.makeStream()
+        let (releasePrepare, markRelease) = AsyncStream<Void>.makeStream()
+        f.duringPrepare = {
+            markEntered.finish()
+            for await _ in releasePrepare {}
+        }
+        let initial = Task { await updates.check(manual: manualInitial) }
+        for await _ in enteredPrepare {}
+
+        f.clock += 61
+        let wake = Task { await updates.didWake() }
+        await Task.yield()
+        updates.automaticChecks = false
+        markRelease.finish()
+        await initial.value
+        await wake.value
+
+        #expect(f.checks == 1)
+        #expect(f.commits == 0)
+        await updates.shutdown()
+    }
+
+    @Test(arguments: [false, true])
+    func shutdownOrTerminateDuringStagingCancelsQueuedPostStagingLookup(viaTerminate: Bool) async throws {
+        let f = try Fixture()
+        let updates = try #require(f.subject)
+        let (enteredPrepare, markEntered) = AsyncStream<Void>.makeStream()
+        let (releasePrepare, markRelease) = AsyncStream<Void>.makeStream()
+        f.duringPrepare = {
+            markEntered.finish()
+            for await _ in releasePrepare {}
+        }
+        let initial = Task { await updates.check() }
+        for await _ in enteredPrepare {}
+
+        f.clock += 61
+        let wake = Task { await updates.didWake() }
+        await Task.yield()
+        var replied: Bool?
+        var stopTask: Task<Void, Never>?
+        if viaTerminate {
+            let (repliedStream, markReplied) = AsyncStream<Bool>.makeStream()
+            let reply = updates.shouldTerminate(finish: {}, reply: { value in
+                replied = value
+                markReplied.yield(value)
+                markReplied.finish()
+            })
+            #expect(reply == .terminateLater)
+            markRelease.finish()
+            for await _ in repliedStream {}
+        } else {
+            stopTask = Task { await updates.shutdown() }
+            await Task.yield()
+            markRelease.finish()
+            await stopTask?.value
+        }
+        await initial.value
+        await wake.value
+
+        #expect(f.checks == 1)
+        #expect(f.commits == 0)
+        if viaTerminate { #expect(replied == true) }
+    }
+
+    @Test func idleShouldTerminateBlocksDueWakeDuringFinishDrain() async throws {
+        let f = try Fixture()
+        let updates = try #require(f.subject)
+        let (finishEntered, markFinishEntered) = AsyncStream<Void>.makeStream()
+        let (releaseFinish, markReleaseFinish) = AsyncStream<Void>.makeStream()
+        let (repliedStream, markReplied) = AsyncStream<Bool>.makeStream()
+        var replied: Bool?
+
+        let reply = updates.shouldTerminate(finish: {
+            markFinishEntered.finish()
+            for await _ in releaseFinish {}
+        }, reply: { value in
+            replied = value
+            markReplied.yield(value)
+            markReplied.finish()
+        })
+        #expect(reply == .terminateLater)
+        for await _ in finishEntered {}
+
+        f.clock += 61
+        await updates.didWake()
+        await updates.checkIfDue()
+        #expect(f.checks == 0 && f.stages == 0 && replied == nil)
+
+        markReleaseFinish.finish()
+        for await _ in repliedStream {}
+        #expect(replied == true && f.checks == 0)
     }
 
     @Test func togglingAutomaticChecksNeverConfirmsTheCube() async throws {
@@ -328,7 +374,7 @@ struct UpdatePreparationTests {
         await updates.check()
         let ready = try #require(updates.notice)
         updates.automaticChecks = false
-        await updates.receiveReleaseHint("10.0.0")
+        f.clock += 61
         await updates.didWake()
         #expect(f.checks == 1 && f.commits == 0)
         updates.automaticChecks = true

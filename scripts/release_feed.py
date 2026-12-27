@@ -74,7 +74,7 @@ def validate(feed):
 
 def _read(url, accept, limit):
     request = urllib.request.Request(url, headers={
-        "Accept": accept, "User-Agent": "Cydeck-Release-Server", "Cache-Control": "no-cache",
+        "Accept": accept, "User-Agent": "Cydeck-Release-Feed", "Cache-Control": "no-cache",
     })
     with urllib.request.urlopen(request, timeout=15) as response:
         target = urlsplit(response.geturl())
@@ -89,7 +89,7 @@ def _read(url, accept, limit):
 
 
 def published(tag=None):
-    """Use the asset API so the fallback never reconstructs a flat feed from the latest DMG."""
+    """Read the published cydeck-update.json asset via the GitHub release asset API."""
     if tag is not None:
         version(tag)
     url = API + ("/latest" if tag is None else "/tags/" + tag)

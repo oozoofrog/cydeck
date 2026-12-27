@@ -1,10 +1,8 @@
-import asyncio
 import hashlib
 import importlib.util
 import json
 import os
 import plistlib
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,35 +22,23 @@ def load(name):
     return module
 
 
-server = load("release-server")
-
-
-class ServerTests(unittest.IsolatedAsyncioTestCase):
+class ReleaseFeedTests(unittest.TestCase):
     def test_registry_description_fits_the_limit(self):
         path = Path(__file__).resolve().parents[2] / "server.json"
         description = json.loads(path.read_text(encoding="utf-8"))["description"]
         self.assertLessEqual(len(description), 100)
-
-    def test_isolated_deployment(self):
-        with tempfile.TemporaryDirectory() as root:
-            scripts = Path(__file__).resolve().parents[1]
-            for name in ("release-server.py", "release_feed.py"):
-                shutil.copyfile(scripts / name, Path(root) / name)
-            subprocess.run(["python3", "-I", "-B", "-c",
-                            "import runpy; runpy.run_path('release-server.py')"], cwd=root, check=True)
-            self.assertEqual(sorted(os.listdir(root)), ["release-server.py", "release_feed.py"])
 
     def test_only_public_official_images(self):
         with tempfile.TemporaryDirectory() as root:
             image = Path(root) / "Cydeck-1.11.0-universal.dmg"
             image.write_bytes(b"image")
             release = load("release-manifest").manifest(image)
-        self.assertEqual(server.manifest_from_feed(dict(release, body="excluded")), release)
+        self.assertEqual(release_feed.manifest_from_feed(dict(release, body="excluded")), release)
         for field in ("draft", "prerelease"):
-            self.assertIsNone(server.manifest_from_feed(dict(release, **{field: True})))
+            self.assertIsNone(release_feed.manifest_from_feed(dict(release, **{field: True})))
         for field, invalid in (("size", 0), ("digest", "bad"), ("browser_download_url", "https://other.example/")):
             asset = dict(release["assets"][0], **{field: invalid})
-            self.assertIsNone(server.manifest_from_feed(dict(release, assets=[asset])))
+            self.assertIsNone(release_feed.manifest_from_feed(dict(release, assets=[asset])))
 
     def releases_for_test(self, root):
         generator = load("release-manifest")
@@ -107,37 +93,6 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 generator.preflight("v1.20.0", "26.0", "v1.19.1")
 
-    def test_dual_feed_requires_an_updated_or_unavailable_fallback(self):
-        generator = load("release-manifest")
-        with tempfile.TemporaryDirectory() as root:
-            bridge, dual = self.releases_for_test(Path(root))
-        with patch("http.client.HTTPConnection") as connect:
-            generator.check_fallback(bridge)
-            connect.assert_not_called()
-            server = connect.return_value
-            response = server.getresponse.return_value
-            response.status = 200
-            response.read.return_value = release_feed.encode(bridge)
-            generator.check_fallback(dual)
-            connect.assert_called_once_with("127.0.0.1", 48562, timeout=5)
-            server.request.assert_called_once_with("GET", "/v1/releases", headers={"Accept": "application/json"})
-            response.read.return_value = b'{"tag_name":"v1.19.0"}'
-            with self.assertRaisesRegex(ValueError, "Update or stop"):
-                generator.check_fallback(dual)
-            response.status = 503
-            with self.assertRaises(ValueError) as caught:
-                generator.check_fallback(dual)
-            self.assertEqual(str(caught.exception), "The local release server has no current feed. "
-                             "Update it, refresh it with SIGUSR1 or stop it, then publish again.")
-            response.status = 404
-            with self.assertRaises(ValueError):
-                generator.check_fallback(dual)
-            server.request.side_effect = ConnectionRefusedError()
-            generator.check_fallback(dual)
-            server.request.side_effect = TimeoutError()
-            with self.assertRaises(TimeoutError):
-                generator.check_fallback(dual)
-
     def test_bridge_cannot_flatten_a_live_dual_feed(self):
         generator = load("release-manifest")
         with tempfile.TemporaryDirectory() as root:
@@ -148,33 +103,54 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
     def test_publish_check_recomputes_the_staged_feed(self):
         with tempfile.TemporaryDirectory() as root:
             folder = Path(root)
+            bridge, _ = self.releases_for_test(folder)
             image = folder / "Cydeck-1.19.1-universal.dmg"
             image.write_bytes(b"bridge")
             plist = folder / "Info.plist"
             info = dict(CFBundleShortVersionString="1.19.1", LSMinimumSystemVersion="14.0")
             plist.write_bytes(plistlib.dumps(info))
+            bridge_json = json.dumps(bridge)
             # Exercise argument parsing and file checks without consulting the public release.
-            runner = ("import runpy,sys; sys.argv.pop(0); sys.path.insert(0,sys.argv.pop(0)); "
-                      "import release_feed; release_feed.published=lambda: {}; "
+            runner = ("import json,runpy,sys; sys.argv.pop(0); sys.path.insert(0,sys.argv.pop(0)); "
+                      "bridge=json.loads(sys.argv.pop(0)); import release_feed; "
+                      "release_feed.published=lambda tag=None: bridge if tag=='v1.19.1' else {}; "
                       "runpy.run_path(sys.argv[0],run_name='__main__')")
             scripts = Path(__file__).resolve().parents[1]
-            command = [sys.executable, "-B", "-c", runner, str(scripts), str(scripts / "release-manifest.py"),
-                       str(image), str(plist)]
+            base = [sys.executable, "-B", "-c", runner, str(scripts), bridge_json, str(scripts / "release-manifest.py")]
+            command = base + [str(image), str(plist)]
 
-            def check(*args):
-                return subprocess.run(command + list(args), env=dict(os.environ, CYDECK_BRIDGE_TAG=""),
+            def check(*args, bridge_tag=""):
+                return subprocess.run(command + list(args), env=dict(os.environ, CYDECK_BRIDGE_TAG=bridge_tag),
                                       capture_output=True).returncode
 
-            self.assertEqual(subprocess.run(command[:-2] + ["--preflight", str(plist)]).returncode, 0)
+            self.assertEqual(subprocess.run(base + ["--preflight", str(plist)],
+                                            env=dict(os.environ, CYDECK_BRIDGE_TAG="")).returncode, 0)
             self.assertEqual(check(), 0)
             self.assertEqual(check("--check-tag", "v1.19.1"), 0)
             self.assertNotEqual(check("--check-tag", "v1.19.2"), 0)
+            self.assertNotEqual(check("--check-tag", "v1.19.1", "--check-server"), 0)
             image.write_bytes(b"changed")
             self.assertNotEqual(check("--check-tag", "v1.19.1"), 0)
             image.write_bytes(b"bridge")
             plist.write_bytes(plistlib.dumps(dict(info, LSMinimumSystemVersion="26.0")))
             self.assertNotEqual(check("--check-tag", "v1.19.1"), 0)
             self.assertNotEqual(check(), 0)
+
+            next_image = folder / "Cydeck-1.20.0-universal.dmg"
+            next_image.write_bytes(b"next")
+            plist.write_bytes(plistlib.dumps(dict(CFBundleShortVersionString="1.20.0", LSMinimumSystemVersion="26.0")))
+            dual_cmd = base + [str(next_image), str(plist)]
+            self.assertEqual(subprocess.run(base + ["--preflight", str(plist)],
+                                            env=dict(os.environ, CYDECK_BRIDGE_TAG="v1.19.1"),
+                                            capture_output=True).returncode, 0)
+            self.assertEqual(subprocess.run(dual_cmd, env=dict(os.environ, CYDECK_BRIDGE_TAG="v1.19.1"),
+                                            capture_output=True).returncode, 0)
+            self.assertEqual(subprocess.run(dual_cmd + ["--check-tag", "v1.20.0"],
+                                            env=dict(os.environ, CYDECK_BRIDGE_TAG="v1.19.1"),
+                                            capture_output=True).returncode, 0)
+            self.assertNotEqual(subprocess.run(dual_cmd + ["--check-tag", "v1.20.0"],
+                                               env=dict(os.environ, CYDECK_BRIDGE_TAG=""),
+                                               capture_output=True).returncode, 0)
 
     def test_asset_api_verifies_both_public_images_and_never_flattens_latest(self):
         with tempfile.TemporaryDirectory() as root:
@@ -214,64 +190,6 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                     with self.subTest(path=path, missing=missing), self.assertRaises(ValueError):
                         release_feed.published()
                 replies[api + path] = original
-
-    async def test_new_hint_preserves_the_bridge_for_json_clients(self):
-        with tempfile.TemporaryDirectory() as root:
-            bridge, feed = self.releases_for_test(Path(root))
-        self.releases.publish(bridge)
-        stream, _ = await self.connect()
-        self.assertEqual(await asyncio.wait_for(stream.readuntil(b"\n\n"), 1), b": macOS 14.0\ndata: 1.19.1\n\n")
-        self.releases.publish(feed)
-        self.assertEqual(await asyncio.wait_for(stream.readuntil(b"\n\n"), 1), b": macOS 26.0\ndata: 1.20.0\n\n")
-        client, _ = await self.connect(accept=b"application/json")
-        self.assertEqual(json.loads(await asyncio.wait_for(client.read(), 1)), feed)
-
-    async def asyncSetUp(self):
-        self.releases = server.Releases()
-        self.local = await asyncio.start_server(self.releases.client, "127.0.0.1", 0)
-        self.port = self.local.sockets[0].getsockname()[1]
-        self.writers = []
-
-    async def asyncTearDown(self):
-        for writer in self.writers:
-            writer.close()
-            await writer.wait_closed()
-        self.local.close()
-        await self.local.wait_closed()
-
-    async def connect(self, request=b"GET /v1/releases", accept=b"text/event-stream"):
-        r, w = await asyncio.open_connection("127.0.0.1", self.port)
-        self.writers.append(w)
-        w.write(request + b" HTTP/1.1\r\nHost: localhost\r\nAccept: " + accept + b"\r\n\r\n")
-        return r, await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), 1)
-
-    async def test_fanout_deduplication_and_reconnect(self):
-        self.releases.publish({"tag_name": "v1.11.0"})
-        readers = []
-        for _ in range(25):
-            reader, headers = await self.connect()
-            self.assertIn(b"text/event-stream", headers)
-            self.assertEqual(await asyncio.wait_for(reader.readuntil(b"\n\n"), 1), b"data: 1.11.0\n\n")
-            readers.append(reader)
-        self.releases.publish({"tag_name": "v1.11.0"})
-        self.releases.publish({"tag_name": "v1.12.0"})
-        reader, _ = await self.connect()
-        for client in [reader] + readers:
-            self.assertEqual(await asyncio.wait_for(client.readuntil(b"\n\n"), 1), b"data: 1.12.0\n\n")
-
-    async def test_no_publication_or_admin_route(self):
-        for request in (b"GET /", b"GET /v1/releases?x=1", b"POST /v1/releases", b"GET /admin"):
-            _, headers = await self.connect(request)
-            self.assertIn(b"404", headers)
-
-    async def test_metadata_fallback_expires(self):
-        self.releases.publish({"tag_name": "v1.12.0"})
-        client, headers = await self.connect(accept=b"application/json")
-        self.assertIn(b"application/json", headers)
-        self.assertEqual(await asyncio.wait_for(client.read(), 1), b'{"tag_name":"v1.12.0"}')
-        self.releases.fetched -= 1801
-        _, headers = await self.connect(accept=b"application/json")
-        self.assertIn(b"503", headers)
 
 
 if __name__ == "__main__":

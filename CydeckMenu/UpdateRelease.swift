@@ -146,32 +146,25 @@ struct UpdateRelease: Equatable, Sendable, Codable {
             throw failure
         } catch {
             try Task.checkCancellation()
-            let primary = LookupFailure.reason(error)
-            do {
-                return try select(try await read(UpdateStream.endpoint), current: current, system: system)
-            } catch let requirement as SystemRequirement {
-                throw requirement
-            } catch let failure as UpdateFailure {
-                throw failure
-            } catch {
-                try Task.checkCancellation()
-                throw LookupFailure(detail: "GitHub · \(primary) / Cydeck · \(LookupFailure.reason(error))")
-            }
+            throw LookupFailure(detail: "GitHub · \(LookupFailure.reason(error))")
         }
     }
 
-    static func metadata(at source: URL, current: String) async throws -> Data {
+    static func isTrustedFeedResponse(_ url: URL?) -> Bool {
+        guard url?.scheme == "https", let host = url?.host else { return false }
+        return host == "github.com" || host == "release-assets.githubusercontent.com"
+    }
+
+    static func metadata(at source: URL = feed, current: String, session: URLSession = .shared) async throws -> Data {
+        guard source == feed else { throw URLError(.badServerResponse) }
         var request = URLRequest(url: source, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.setValue("Cydeck/\(current)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (stream, response) = try await URLSession.shared.bytes(for: request)
+        let (stream, response) = try await session.bytes(for: request)
         defer { stream.task.cancel() }
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         guard http.statusCode == 200 else { throw LookupFailure(detail: "HTTP \(http.statusCode)") }
-        guard response.url?.scheme == "https", let host = response.url?.host,
-              source == feed ? (host == "github.com" || host == "release-assets.githubusercontent.com")
-                             : response.url == UpdateStream.endpoint && response.mimeType == "application/json"
-        else { throw URLError(.badServerResponse) }
+        guard isTrustedFeedResponse(response.url) else { throw URLError(.badServerResponse) }
         var data = Data()
         for try await byte in stream {
             guard data.count < 4096 else { throw UpdateFailure.invalid }

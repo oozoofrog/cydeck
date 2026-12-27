@@ -177,12 +177,10 @@ final class SoftwareUpdate {
     private var attemptID: UUID?
     private var preparation: Task<Void, Never>?
     private var automaticPreparation = false
+    private var pendingRefresh = false
     private var stopping = false
     private var polling: Task<Void, Never>?
-    private var stream: Task<Void, Never>?
-    private var lastHint: Double?
     private var lastLookup: Double?
-    private var currentSignalAt: Double?
     private var expiry: Task<Void, Never>?
     private var displayObserver: AnyCancellable?
     private(set) var notice: UpdateNotice?
@@ -207,8 +205,10 @@ final class SoftwareUpdate {
         get { !defaults.bool(forKey: "update.disableChecks") }
         set {
             defaults.set(!newValue, forKey: "update.disableChecks")
-            if !newValue && automaticPreparation { preparation?.cancel() }
-            if polling != nil { restartStream() }
+            if !newValue {
+                pendingRefresh = false
+                if automaticPreparation { preparation?.cancel() }
+            }
         }
     }
 
@@ -272,65 +272,34 @@ final class SoftwareUpdate {
                 do { try await Task.sleep(for: .seconds(Int.random(in: 20_700...22_500))) } catch { return }
             }
         }
-        restartStream()
-    }
-
-    private func restartStream() {
-        stream?.cancel()
-        stream = nil
-        guard automaticChecks, !stopping else { return }
-        stream = Task { [weak self] in
-            await UpdateStream.listen { [weak self] version, minimum in
-                await self?.receiveReleaseHint(version, minimum: minimum)
-            }
-        }
     }
 
     func didWake() async {
         refreshAssembly()
         guard automaticChecks, !stopping else { return }
-        restartStream()
         await checkIfDue()
     }
 
     func checkIfDue() async {
-        // The server sends the current version on connect. Skip the redundant
-        // launch lookup, but never let a stale stream suppress the periodic audit.
-        if prepared == nil, let signal = currentSignalAt, now() - signal < 60 {
-            currentSignalAt = nil
+        guard automaticChecks, !stopping, !replacing else { return }
+        guard lastLookup.map({ now() - $0 < 60 }) != true else { return }
+        if let running = preparation, !running.isCancelled {
+            pendingRefresh = true
+            await running.value
             return
         }
-        guard lastLookup.map({ now() - $0 < 60 }) != true else { return }
         await check()
     }
 
-    func receiveReleaseHint(_ version: String, minimum: String? = nil,
-                            system: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) async {
-        guard automaticChecks, !stopping, !replacing, !Task.isCancelled else { return }
-        if version == CydeckVersion.current {
-            currentSignalAt = now()
-            return
+    private func drainPendingRefresh() async {
+        while pendingRefresh {
+            pendingRefresh = false
+            guard automaticChecks, !stopping, !replacing, !Task.isCancelled,
+                  notice?.transit == nil, notice?.phase != .failed(.recovery),
+                  lastLookup.map({ now() - $0 < 60 }) != true else { return }
+            automaticPreparation = true
+            await prepareLatest(previous: offer)
         }
-        guard let current = UpdateRelease.components(CydeckVersion.current),
-              let next = UpdateRelease.components(version), current.lexicographicallyPrecedes(next),
-              prepared?.release.version != version, lastHint.map({ now() - $0 < 60 }) != true else { return }
-        lastHint = now()
-        // A newer hint may name only the nested release. Still check for a compatible
-        // outer update, but do not take over the display until metadata confirms it.
-        let eligible = minimum.map { (try? UpdateRelease.supports($0, on: system)) == true } ?? true
-        // Present the signal before awaiting the network. A hint can join a silent
-        // lookup but must never displace an already prepared or in-flight release.
-        if eligible, prepared == nil, notice?.transit == nil, notice?.phase != .failed(.recovery),
-           notice?.phase.busy != true, signalAt == nil {
-            signalAt = now()
-            if preparation == nil { manualOffer = false }
-            show(.checking)
-        }
-        if let pending = preparation {
-            await pending.value
-            guard !Task.isCancelled, prepared?.release.version != version else { return }
-        }
-        await check()
     }
 
     private static func acknowledge(_ token: UUID) {
@@ -494,6 +463,7 @@ final class SoftwareUpdate {
                 if error is URLError { show(.unavailable) }
                 else { show(.failed(error as? UpdateFailure ?? .install)) }
             }
+            await drainPendingRefresh()
         }
         preparation = task
         return task
@@ -528,6 +498,7 @@ final class SoftwareUpdate {
         let task = Task {
             defer { preparation = nil }
             await prepareLatest(previous: previous)
+            await drainPendingRefresh()
         }
         preparation = task
         return task
@@ -703,6 +674,7 @@ final class SoftwareUpdate {
         guard presented.phase == .ready else { return beginCheck(manual: true) }
         guard presented.canInstall, assemblyRemaining == 0,
               let prepared, prepared.release == presented.release else { return nil }
+        pendingRefresh = false
         preparation?.cancel() // A background metadata refresh may still be in flight.
         self.prepared = nil
         handoff = nil
@@ -758,22 +730,27 @@ final class SoftwareUpdate {
 
     /// `finish` also ends before the app quits. The reply needs a main-actor job: see `terminateFromRunLoop()`.
     func shouldTerminate(_ sender: NSApplication, finish: @escaping @MainActor () async -> Void) -> NSApplication.TerminateReply {
+        shouldTerminate(finish: finish) { sender.reply(toApplicationShouldTerminate: $0) }
+    }
+
+    func shouldTerminate(finish: @escaping @MainActor () async -> Void,
+                         reply: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply {
         guard !replacing else { return .terminateCancel }
-        let staged = prepared != nil || preparation != nil
-        if staged { stopping = true }
+        stopping = true
+        pendingRefresh = false
         Task {
-            if staged { await shutdown() }
+            await shutdown()
             await finish()
-            sender.reply(toApplicationShouldTerminate: true)
+            reply(true)
         }
         return .terminateLater
     }
 
     func shutdown() async {
         stopping = true
+        pendingRefresh = false
         updateSound?.setNotice(nil)
         polling?.cancel()
-        stream?.cancel()
         expiry?.cancel()
         displayObserver = nil
         preparation?.cancel()

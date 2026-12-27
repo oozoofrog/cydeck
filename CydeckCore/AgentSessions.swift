@@ -83,8 +83,10 @@ public struct AgentSessions: Encodable {
         var report = AgentSessions(observedAt: Date(), caller: caller, sessions: sessions, recentCalls: recent)
         report.callerPeer = callerPeer.flatMap { id in sessions.contains { $0.peerID == id } ? id : nil }
         // A session with a peer id waits while its own deadline lies ahead. Only a record without one falls back to
-        // its name: to its own deadline when it has one, and to the log when it is older than deadlines.
-        let logged = Set(log.filter { $0.tool == "wait_for" && report.observedAt.timeIntervalSince($0.date) < 56 }.map(\.agent))
+        // its name: to its own deadline when it has one, and to the log when it is older than deadlines. That log
+        // counts only the calls of sessions without a peer id: a wait of a session with one says nothing about a
+        // session of an older build that has its name.
+        let logged = Set(log.filter { $0.tool == "wait_for" && $0.peer == nil && report.observedAt.timeIntervalSince($0.date) < 56 }.map(\.agent))
         for presence in presences {
             if let id = presence.peerID {
                 if let deadline = presence.waitUntil, deadline > report.observedAt { report.waitingPeers.insert(id) }

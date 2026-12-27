@@ -52,7 +52,8 @@ struct ImpulseBufferTests {
         var buffer = ImpulseBuffer(peerID: UUID())
         for _ in 0..<70_000 { buffer.record(.inboundRequest(.ping), uptimeNS: 1) }
         #expect(buffer.slots.map(\.count) == [.max] && buffer.sequence == 70_000)
-        buffer.acknowledge(buffer.slots, through: buffer.sequence)
+        buffer.acknowledge(buffer.snapshot())
+        #expect(buffer.slots.map(\.count) == [.max], "what is on disk stays in its slot")
         buffer.record(.inboundRequest(.ping), uptimeNS: 2)
         #expect(buffer.slots.map(\.count) == [1], "the exchanges before the write were reported with it")
         buffer.record(.inboundRequest(.ping), uptimeNS: 3)
@@ -66,27 +67,102 @@ struct ImpulseBufferTests {
         for i in 1...5 { buffer.record(.inboundRequest(.tool), uptimeNS: UInt64(i)) }
         buffer.record(.handshake, uptimeNS: 5)
         // A write starts with these slots. Three more exchanges arrive while it is with the disk.
-        let carried = buffer.slots, through = buffer.sequence
+        let carried = buffer.snapshot()
+        #expect(carried.impulses == buffer.slots && carried.sequence == 6)
         for i in 6...8 { buffer.record(.inboundRequest(.tool), uptimeNS: UInt64(i)) }
         #expect(buffer.slots.map(\.count) == [8, 1], "a write that failed is never acknowledged: the next one carries all eight")
 
-        buffer.acknowledge(carried, through: through)
+        buffer.acknowledge(carried)
         #expect(buffer.slots.map(\.count) == [3, 1], "a reader got five of them with the write, and three are new to it")
-        #expect(buffer.slots[0].sequence == 9 && buffer.slots[1] == carried[1], "a slot that did not change stays as the reader knows it")
-        buffer.acknowledge(carried, through: through)
+        #expect(buffer.slots[0].sequence == 9 && buffer.slots[1] == carried.impulses[1], "a slot that did not change stays as the reader knows it")
+        buffer.acknowledge(carried)
         #expect(buffer.slots.map(\.count) == [3, 1], "one write is acknowledged once")
         buffer.record(.inboundRequest(.tool), uptimeNS: 9)
         #expect(buffer.slots.map(\.count) == [4, 1])
 
         // The next write carries the four and works: the count after it starts at one.
-        buffer.acknowledge(buffer.slots, through: buffer.sequence)
+        buffer.acknowledge(buffer.snapshot())
         #expect(buffer.slots.map(\.count) == [4, 1], "what is on disk stays in its slot")
         buffer.record(.inboundRequest(.tool), uptimeNS: 10)
         buffer.record(.handshake, uptimeNS: 10)
         #expect(buffer.slots.map(\.count) == [1, 1] && buffer.sequence == 12)
-        // An acknowledgement of nothing that was sent changes nothing.
-        buffer.acknowledge([], through: 3)
+        // A write that started before one that worked says nothing new, and neither does one that carried nothing.
+        buffer.acknowledge(carried)
+        buffer.acknowledge(ImpulseBuffer(peerID: id).snapshot())
         #expect(buffer.slots.map(\.count) == [1, 1])
+    }
+
+    /// A count that shows its limit is still exact inside: 65,534 exchanges went with a write and one more came
+    /// while it ran. When the write worked that one is the count, and when it failed all of them stay.
+    @Test(arguments: [true, false]) func aFullCountLosesExactlyWhatItsWriteCarried(worked: Bool) {
+        let id = UUID()
+        var buffer = ImpulseBuffer(peerID: id)
+        for _ in 0..<65_534 { buffer.record(.inboundRequest(.ping), uptimeNS: 1) }
+        let carried = buffer.snapshot()
+        #expect(carried.impulses.map(\.count) == [65_534])
+        buffer.record(.inboundRequest(.ping), uptimeNS: 2)
+        #expect(buffer.slots.map(\.count) == [.max], "65,534 and one")
+
+        if worked { buffer.acknowledge(carried) }
+        #expect(buffer.slots.map(\.count) == [worked ? 1 : .max], "the limit is never shown a second time for exchanges a reader has")
+        #expect(buffer.slots[0].sequence == 65_535 && buffer.slots[0].uptimeNS == 2)
+        // The write after it carries what is left, and one more exchange counts from there.
+        buffer.record(.inboundRequest(.ping), uptimeNS: 3)
+        #expect(buffer.slots.map(\.count) == [worked ? 2 : .max])
+        let next = buffer.snapshot()
+        buffer.acknowledge(next)
+        buffer.record(.inboundRequest(.ping), uptimeNS: 4)
+        #expect(buffer.slots.map(\.count) == [1] && buffer.sequence == 65_537)
+
+        // Far beyond the limit the count is exact too: 70,000 went with a write, 70,000 came while it ran.
+        var wide = ImpulseBuffer(peerID: id)
+        for _ in 0..<70_000 { wide.record(.inboundRequest(.tool), uptimeNS: 1) }
+        let first = wide.snapshot()
+        for _ in 0..<70_000 { wide.record(.inboundRequest(.tool), uptimeNS: 2) }
+        if worked { wide.acknowledge(first) }
+        #expect(wide.slots.map(\.count) == [.max], "70,000 or 140,000: more than a count shows")
+        let second = wide.snapshot()
+        for _ in 0..<3 { wide.record(.inboundRequest(.tool), uptimeNS: 3) }
+        wide.acknowledge(second)
+        #expect(wide.slots.map(\.count) == [3])
+    }
+
+    /// A slot that was given up while a write ran and made again for the same exchange is another slot: the write
+    /// carried nothing of it, so nothing of it is taken away, whether the write worked or failed.
+    @Test(arguments: [true, false]) func aSlotThatWasMadeAgainKeepsAllOfItsOwn(worked: Bool) {
+        let id = UUID()
+        var buffer = ImpulseBuffer(peerID: id)
+        let ordinary: [Exchange] = ExchangeKind.allCases.map { .inboundRequest($0) } + ExchangeKind.allCases.map { .outboundTelemetry($0) }
+        let first = ordinary[0]
+        // The slot that will go: the oldest ordinary one, with three exchanges.
+        for i in 1...3 { buffer.record(first, uptimeNS: UInt64(i)) }
+        for (i, exchange) in ordinary[1..<8].enumerated() { buffer.record(exchange, uptimeNS: UInt64(4 + i)) }
+        #expect(buffer.slots.count == ImpulseBuffer.capacity && buffer.slots[0].count == 3)
+
+        // A write starts and carries the three.
+        let carried = buffer.snapshot()
+        #expect(carried.impulses.first { $0.exchange == first }?.count == 3)
+        // While it runs a ninth exchange takes the place of the oldest slot ...
+        buffer.record(ordinary[8], uptimeNS: 20)
+        #expect(!buffer.slots.contains { $0.exchange == first })
+        // ... and the exchange of that slot arrives twice again: it takes the place of the slot that is oldest now.
+        buffer.record(first, uptimeNS: 21)
+        buffer.record(first, uptimeNS: 22)
+        #expect(buffer.slots.count == ImpulseBuffer.capacity)
+        #expect(buffer.slots.first { $0.exchange == first }?.count == 2)
+
+        if worked { buffer.acknowledge(carried) }
+        let again = buffer.slots.first { $0.exchange == first }
+        #expect(again?.count == 2 && again?.sequence == buffer.sequence, "the write carried the slot before it, not this one")
+        // A slot the write did carry lost its count only when the write worked: one more exchange then starts at one.
+        let kept = ordinary[7]
+        buffer.record(kept, uptimeNS: 23)
+        #expect(buffer.slots.first { $0.exchange == kept }?.count == (worked ? 1 : 2))
+
+        // The next write carries the two, and then they are with a reader.
+        buffer.acknowledge(buffer.snapshot())
+        buffer.record(first, uptimeNS: 24)
+        #expect(buffer.slots.first { $0.exchange == first }?.count == 1)
     }
 
     @Test func eightSlotsKeepAFaultAndDropTheOldestOrdinaryExchange() {
@@ -340,8 +416,8 @@ struct CollaborationReducerTests {
         var gone = c
         gone.proof = .dead
         let short = reducer.reduce(input([a, gone], uptime: 3 * second, coverage: partial))
-        #expect(short.peers.map(\.peerID) == [seen, hidden, ended])
-        #expect(short.peers.map(\.phase) == [.connected, .connected, .disconnected], "only what the pass proved")
+        #expect(short.peers.map(\.peerID) == [seen, ended, hidden], "a row that the pass did not read comes behind the ones it read")
+        #expect(short.peers.map(\.phase) == [.connected, .disconnected, .connected], "only what the pass proved")
         #expect(short.impulses == [impulse(ended, 1, .peerDetached, at: 3 * second)])
         #expect(!short.scanComplete && short.registryAvailable && short.activePeerCount == 2)
         #expect(short.layout != whole.layout)
@@ -360,6 +436,158 @@ struct CollaborationReducerTests {
         let left = reducer.reduce(input([a], uptime: 11 * second))
         #expect(left.impulses == [impulse(hidden, 9, .peerDetached, at: 11 * second)])
         #expect(left.peers.map(\.phase) == [.connected, .disconnected])
+    }
+
+    /// A peer that a scan proved dead detaches in that pass, also when the pass covered a part of the registry only
+    /// and gave no row for it.
+    @Test func aPeerThatIsProvenDeadDetachesInAnIncompletePass() {
+        let stays = UUID(), dead = UUID(), hidden = UUID()
+        var reducer = Reducer()
+        let a = verified(presence(stays, pid: 101, connected: 1))
+        let b = verified(presence(dead, pid: 102, connected: 2, impulses: [impulse(dead, 4, .handshake)]))
+        let c = verified(presence(hidden, pid: 103, connected: 3))
+        _ = reducer.reduce(input([a, b, c]))
+
+        let partial = ScanCoverage(complete: false, omitted: 0, unreadableCount: 1)
+        let pass = reducer.reduce(Reducer.Input(bootID: "boot", uptimeNS: 3 * second, records: [a], coverage: partial, endedPeerIDs: [dead, UUID()]))
+        #expect(pass.impulses == [impulse(dead, 5, .peerDetached, at: 3 * second)], "an id that was never live detaches nothing")
+        #expect(pass.peers.map(\.peerID) == [stays, dead, hidden] && pass.peers.map(\.phase) == [.connected, .disconnected, .connected])
+        #expect(pass.activePeerCount == 2 && !pass.scanComplete && reducer.retained.peers == 2)
+        // Once: the next pass names it again and nothing happens, and its row is gone.
+        let next = reducer.reduce(Reducer.Input(bootID: "boot", uptimeNS: 4 * second, records: [a], coverage: partial, endedPeerIDs: [dead]))
+        #expect(next.impulses.isEmpty && next.peers.map(\.peerID) == [stays, hidden])
+        // A row that the scan still gives for a process it proved dead does not bring the peer back.
+        let both = reducer.reduce(Reducer.Input(bootID: "boot", uptimeNS: 5 * second, records: [a, c], coverage: partial, endedPeerIDs: [hidden]))
+        #expect(both.impulses == [impulse(hidden, 1, .peerDetached, at: 5 * second)] && both.activePeerCount == 1)
+        #expect(reducer.retained.peers == 1 && reducer.retained.marks == 0)
+        // A pass that does not know its boot judges no process: what it names as ended stays.
+        let blind = reducer.reduce(Reducer.Input(bootID: "", uptimeNS: 6 * second, records: [], coverage: partial, endedPeerIDs: [stays]))
+        #expect(blind.impulses.isEmpty && blind.peers.map(\.peerID) == [stays] && blind.peers[0].phase == .connected)
+    }
+
+    /// A peer that passes do not read is not healthy for ever: its last answer ages by the clock of the passes, and
+    /// after `recentNS` without a proof its row names no process and counts as no active link.
+    @Test func aPeerThatPassesDoNotReadAgesAndLosesItsProof() {
+        let seen = UUID(), hidden = UUID()
+        var reducer = Reducer()
+        let a = verified(presence(seen, pid: 101, connected: 1, reply: 2 * second))
+        let b = verified(presence(hidden, pid: 102, connected: 2, impulses: [impulse(hidden, 7, .handshake)], reply: 2 * second))
+        let whole = reducer.reduce(input([a, b], uptime: 3 * second))
+        #expect(whole.peers.map(\.evidence) == [.healthy, .healthy] && whole.activePeerCount == 2)
+
+        let partial = ScanCoverage(complete: false, omitted: 0, unreadableCount: 1)
+        func pass(_ at: UInt64, read: Bool = true) -> CollaborationSnapshot {
+            // `seen` answers again and again, `hidden` is not read.
+            var fresh = a
+            fresh.presence.lastReplyUptimeNS = at * second
+            return reducer.reduce(input(read ? [fresh] : nil, uptime: at * second, coverage: partial))
+        }
+        // Its answer is 10 s old: still recent.
+        let recent = pass(12)
+        #expect(recent.peers.map(\.peerID) == [seen, hidden] && recent.peers.map(\.evidence) == [.healthy, .healthy])
+        #expect(recent.peers[1].server == ProcessKey(pid: 102, startToken: "7") && recent.activePeerCount == 2)
+        // One nanosecond more than 10 s since its answer.
+        let aged = reducer.reduce(input([a], uptime: 12 * second + 1, coverage: partial))
+        #expect(aged.peers.map(\.evidence) == [.unknown, .unknown], "neither has an answer of the last 10 s")
+        #expect(aged.peers[1].phase == .connected && aged.peers[1].server != nil && aged.activePeerCount == 2, "read 9 s ago: the proof holds")
+        // More than 10 s since the pass that read its record: nothing proves its process now.
+        let unproven = pass(14)
+        #expect(unproven.peers.map(\.evidence) == [.healthy, .unknown] && unproven.peers[1].server == nil && unproven.peers[1].parent == nil)
+        #expect(unproven.activePeerCount == 1 && unproven.layout != recent.layout && unproven.impulses.isEmpty)
+        // It stays so however many passes follow, and a read that failed or an unknown boot ages it the same way.
+        for at in 15..<40 { #expect(pass(UInt64(at)).peers.map(\.evidence) == [.healthy, .unknown]) }
+        let failed = pass(41, read: false)
+        #expect(!failed.registryAvailable && failed.peers.map(\.peerID) == [seen, hidden] && failed.peers.map(\.evidence) == [.healthy, .unknown])
+        #expect(failed.peers[0].server != nil && failed.peers[1].server == nil && failed.activePeerCount == 1)
+        let late = pass(60, read: false)
+        #expect(late.peers.map(\.evidence) == [.unknown, .unknown] && late.activePeerCount == 0, "a registry that stays unreadable proves nobody")
+        #expect(late.impulses.isEmpty && reducer.retained.peers == 2 && reducer.retained.marks == 1)
+
+        // It shows again with what it reported before: nothing is replayed, and its row is proven again.
+        let back = reducer.reduce(input([a, b], uptime: 61 * second))
+        #expect(back.impulses.isEmpty && back.scanComplete && back.activePeerCount == 2 && back.peers[1].server != nil)
+    }
+
+    /// With a process check a peer that an incomplete pass did not read is settled at once: it detaches when its
+    /// process ended and keeps its proof while it runs.
+    @Test func aProcessCheckSettlesAPeerThatAPassDidNotRead() {
+        let seen = UUID(), running = UUID(), ended = UUID(), unproven = UUID()
+        var reducer = Reducer()
+        let a = verified(presence(seen, pid: 101, connected: 1))
+        let b = verified(presence(running, pid: 102, token: "22", connected: 2, reply: 2 * second))
+        let c = verified(presence(ended, pid: 103, token: "33", connected: 3, impulses: [impulse(ended, 2, .handshake)]))
+        // A record whose process could not be read has no process to check.
+        let d = Reducer.Record(presence: presence(unproven, pid: 104, token: "44", connected: 4), proof: .unverified)
+        _ = reducer.reduce(input([a, b, c, d], uptime: 3 * second))
+
+        let partial = ScanCoverage(complete: false, omitted: 2, unreadableCount: 0)
+        var asked: [ProcessKey] = []
+        let pass = reducer.reduce(input([a], uptime: 4 * second, coverage: partial)) { key in
+            asked.append(key)
+            return key.pid != 103
+        }
+        #expect(Set(asked) == [ProcessKey(pid: 102, startToken: "22"), ProcessKey(pid: 103, startToken: "33")])
+        #expect(pass.impulses == [impulse(ended, 3, .peerDetached, at: 4 * second)])
+        #expect(pass.peers.map(\.peerID) == [seen, ended, running, unproven])
+        #expect(pass.peers.map(\.phase) == [.connected, .disconnected, .connected, .connected] && pass.activePeerCount == 2)
+
+        // While its process runs its row keeps the process, long after the last pass that read its record. Its last
+        // answer ages all the same.
+        asked = []
+        let later = reducer.reduce(input([a], uptime: 60 * second, coverage: partial)) { asked.append($0); return true }
+        #expect(asked == [ProcessKey(pid: 102, startToken: "22")])
+        #expect(later.peers.map(\.peerID) == [seen, running, unproven] && later.impulses.isEmpty)
+        #expect(later.peers[1].server == ProcessKey(pid: 102, startToken: "22") && later.peers[1].evidence == .unknown && later.activePeerCount == 2)
+        // A read that failed still lets a process that ended detach.
+        asked = []
+        let failed = reducer.reduce(input(nil, uptime: 61 * second)) { asked.append($0); return $0.pid != 102 }
+        #expect(Set(asked) == [ProcessKey(pid: 101, startToken: "7"), ProcessKey(pid: 102, startToken: "22")])
+        #expect(failed.impulses == [impulse(running, 1, .peerDetached, at: 61 * second)] && !failed.registryAvailable)
+        #expect(failed.peers.map(\.peerID) == [running, seen, unproven] && failed.activePeerCount == 1)
+        // A pass that does not know its boot and one that covered everything ask nothing.
+        var other = Reducer()
+        _ = other.reduce(input([a, b], uptime: 3 * second))
+        asked = []
+        let blind = other.reduce(input([a], boot: "", uptime: 4 * second)) { asked.append($0); return false }
+        let whole = other.reduce(input([a], uptime: 5 * second)) { asked.append($0); return true }
+        #expect(asked.isEmpty && blind.impulses.isEmpty && whole.impulses.map(\.exchange) == [.peerDetached])
+    }
+
+    /// Passes that never cover the registry do not make the reducer grow: it keeps a fixed number of peers it did not
+    /// read, gives up the ones read longest ago without a detach, and says how many.
+    @Test func recurringPartialPassesKeepABoundedState() {
+        var reducer = Reducer()
+        let partial = ScanCoverage(complete: false, omitted: 0, unreadableCount: 1)
+        let stays = UUID()
+        let a = verified(presence(stays, pid: 50, connected: 0, impulses: [impulse(stays, 1, .handshake)]))
+        var given = 0, checks = 0
+        for round in 0..<200 {
+            // Every pass reads four peers that no pass reads again.
+            let wave = (0..<4).map { i -> Reducer.Record in
+                let id = UUID()
+                return verified(presence(id, pid: Int32(1000 + round * 4 + i), token: "\(round)", connected: TimeInterval(1 + round),
+                                         impulses: [impulse(id, 1, .handshake, at: second)]))
+            }
+            let now = UInt64(2 + round) * second
+            // Every second pass has a process check, and every process still runs.
+            let pass = input([a] + wave, uptime: now, coverage: partial)
+            let snapshot = round % 2 == 0 ? reducer.reduce(pass) : reducer.reduce(pass, revalidate: { _ in checks += 1; return true })
+            given += snapshot.omittedPeers - max(0, min(1 + 4 + Reducer.maxRetainedPeers, 1 + 4 * (round + 1)) - Reducer.defaultPeerLimit)
+            #expect(reducer.retained.peers <= 1 + 4 + Reducer.maxRetainedPeers && reducer.retained.marks <= reducer.retained.peers)
+            #expect(!snapshot.impulses.contains { $0.exchange == .peerDetached }, "nobody is known to have left")
+            #expect(snapshot.peers.first?.peerID == stays && snapshot.peers.count == min(Reducer.defaultPeerLimit, 5 + 4 * round))
+        }
+        #expect(reducer.retained.peers == 1 + 4 + Reducer.maxRetainedPeers)
+        #expect(given == 200 * 4 - 4 - Reducer.maxRetainedPeers, "every peer that was given up was counted once")
+        #expect(checks <= 100 * Reducer.maxRetainedPeers && checks > 0)
+
+        // A pass that covers the registry settles it: every peer that is kept and absent detaches, once.
+        let whole = reducer.reduce(input([a], uptime: 300 * second))
+        #expect(whole.impulses.count + whole.omittedImpulses == 4 + Reducer.maxRetainedPeers && whole.scanComplete)
+        #expect(whole.impulses.allSatisfy { $0.exchange == .peerDetached })
+        #expect(reducer.retained.peers == 1 && reducer.retained.marks == 1)
+        let after = reducer.reduce(input([a], uptime: 301 * second))
+        #expect(after.impulses.isEmpty && after.peers.map(\.peerID) == [stays] && after.omittedPeers == 0)
     }
 
     /// An exchange counts once. One with a time that cannot be right is not accepted, and it does not move the mark

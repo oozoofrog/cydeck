@@ -71,6 +71,28 @@ private func isFault(_ event: PresenceDisk.Event) -> Bool {
 
 private func structured(_ response: Object?) -> Object? { (response?["result"] as? Object)?["structuredContent"] as? Object }
 
+/// Runs `body`, then `cleanup`, whatever `body` did: a requirement that failed leaves nothing waiting in a barrier of
+/// the test.
+private func always(_ cleanup: () async -> Void, _ body: () async throws -> Void) async throws {
+    let result: Result<Void, Error>
+    do { result = .success(try await body()) } catch { result = .failure(error) }
+    await cleanup()
+    try result.get()
+}
+
+/// A line that the reader of stdin answers by itself and that is no message of the session: when its answer is
+/// there, the reader took every line before it.
+private func mark(_ h: MCPHarness, _ id: Int) async -> Bool {
+    h.sendRaw(#"{"jsonrpc":"1.0","id":\#(id),"method":"ping"}"#)
+    return await h.response(id, timeout: 10) != nil
+}
+
+/// What a reader of the registry makes of the one record in `home` now.
+private func linkOnDisk(_ home: URL) -> PeerLink? {
+    var reducer = CollaborationReducer()
+    return reducer.reduce(.init(bootID: Alerts.bootID(), uptimeNS: Proc.nowNs(), scan: ActivityStore(directory: home).scanPeers(prune: false))).peers.first
+}
+
 /// Where `get_health` reads in a test that holds the work lane: the first read of the clock blocks until `gate` opens.
 private func heldHealth(_ home: URL, _ gate: Gate) -> HealthSources {
     HealthSources(installedApp: home.appendingPathComponent("no-such/Cydeck.app", isDirectory: true), now: {
@@ -369,61 +391,64 @@ private func heldHealth(_ home: URL, _ gate: Gate) -> HealthSources {
         let home = TestTemp.dir()
         let gone = Flag(), failed = Counter(), disk = PresenceDisk(), hop = Hop()
         let h = MCPHarness(home: home, outputFailed: { failed.add() }, accept: { _ in !gone.isOn }, disk: disk, admitted: { await hop.pass($0) })
-        let child = try Child("/bin/sleep", ["30"])
-        defer { child.kill() }
-        await h.initialize()
-        await h.ready()
-        #expect(await hop.seen == ["initialize"])
-        await disk.hold { $0.evidence == .degraded(.outputFailed) }
-        gone.turnOn()
-        h.send(["jsonrpc": "2.0", "id": 2, "method": "ping"])
-        // The answer could not be written. The write of the fault is with the disk and stays there.
-        try #require(await eventually(10) { await disk.waiting == 1 })
-        #expect(await h.server.session.load.waiting == 1, "the fault waits for its write")
+        // Whatever fails below, nothing stays in the barriers of this test.
+        try await always({ await disk.release(); await hop.release(); h.close() }) {
+            let child = try Child("/bin/sleep", ["30"])
+            defer { child.kill() }
+            await h.initialize()
+            await h.ready()
+            #expect(await hop.seen == ["initialize"])
+            await disk.hold { $0.evidence == .degraded(.outputFailed) }
+            gone.turnOn()
+            h.send(["jsonrpc": "2.0", "id": 2, "method": "ping"])
+            // The answer could not be written. The write of the fault is with the disk and stays there.
+            try #require(await eventually(10) { await disk.waiting == 1 })
+            #expect(await h.server.session.load.waiting == 1, "the fault waits for its write")
 
-        // What arrives now: a track, a wait, a call, a list and a handshake.
-        h.call(10, "track_processes", ["action": "start", "pid": Int(child.pid), "durationSeconds": 60])
-        h.call(11, "wait_for", ["condition": "process_exit", "pid": Int(child.pid), "timeoutSeconds": 50])
-        h.call(12, "get_environment", ["includeToolchain": false])
-        h.send(["jsonrpc": "2.0", "id": 13, "method": "tools/list"])
-        initialize(h, id: 14)
-        // Three more callers of the end, as a signal is one.
-        let joined = Counter()
-        let callers = (0..<3).map { _ in Task { await h.server.shutdown(); joined.add() } }
-        // The end drained the work lane, stopped the tracks and closed the record: the fault no longer waits for
-        // its write. The write itself is still with the disk.
-        try #require(await eventually(10) { await h.server.session.load.waiting == 0 })
-        #expect(await disk.waiting == 1)
-        #expect(await hop.seen == ["initialize"], "nothing was admitted after the failure")
-        #expect(await h.tracks.activeCount == 0)
-        #expect(await h.tracks.list().isEmpty, "no track started")
-        #expect(ActivityStore(directory: home).recentCalls(limit: 50).isEmpty, "no call ran")
-        let held = await disk.events
-        #expect(!held.contains(.remove), "the record is not removed before the write that runs")
-        #expect(held.allSatisfy { $0 != .remove && !isFault($0) }, "and that write has not ended")
-        #expect(joined.value == 0 && failed.value == 0, "the end waits for the one write that runs")
-        #expect(peerFiles(home).count == 1)
+            // What arrives now: a track, a wait, a call, a list and a handshake.
+            h.call(10, "track_processes", ["action": "start", "pid": Int(child.pid), "durationSeconds": 60])
+            h.call(11, "wait_for", ["condition": "process_exit", "pid": Int(child.pid), "timeoutSeconds": 50])
+            h.call(12, "get_environment", ["includeToolchain": false])
+            h.send(["jsonrpc": "2.0", "id": 13, "method": "tools/list"])
+            initialize(h, id: 14)
+            // Three more callers of the end, as a signal is one.
+            let joined = Counter()
+            let callers = (0..<3).map { _ in Task { await h.server.shutdown(); joined.add() } }
+            // The end drained the work lane, stopped the tracks and closed the record: the fault no longer waits for
+            // its write. The write itself is still with the disk.
+            try #require(await eventually(10) { await h.server.session.load.waiting == 0 })
+            #expect(await disk.waiting == 1)
+            #expect(await hop.seen == ["initialize"], "nothing was admitted after the failure")
+            #expect(await h.tracks.activeCount == 0)
+            #expect(await h.tracks.list().isEmpty, "no track started")
+            #expect(ActivityStore(directory: home).recentCalls(limit: 50).isEmpty, "no call ran")
+            let held = await disk.events
+            #expect(!held.contains(.remove), "the record is not removed before the write that runs")
+            #expect(held.allSatisfy { $0 != .remove && !isFault($0) }, "and that write has not ended")
+            #expect(joined.value == 0 && failed.value == 0, "the end waits for the one write that runs")
+            #expect(peerFiles(home).count == 1)
 
-        await disk.release()
-        for caller in callers { await caller.value }
-        #expect(joined.value == 3, "every caller of the end returned")
-        try #require(await eventually(10) { failed.value == 1 })
-        #expect(await h.ended(within: 10), "and so did the reader of the input")
-        let events = await disk.events
-        #expect(events.last == .remove && events.count { $0 == .remove } == 1)
-        let faults = await disk.writes.filter { $0.evidence == .degraded(.outputFailed) }
-        #expect(faults.count == 1 && faults[0].impulses?.contains { $0.exchange == .degradedFault(.outputFailed) } == true)
-        #expect(events.dropLast().last == .write(faults[0]), "the fault, then the removal, and nothing after it")
-        #expect(peerFiles(home).isEmpty)
-        // No late job did anything: no request was admitted, no track runs, no call was logged, nothing was answered.
-        #expect(await hop.seen == ["initialize"])
-        #expect(await h.tracks.activeCount == 0)
-        #expect(await h.tracks.list().isEmpty)
-        #expect(ActivityStore(directory: home).recentCalls(limit: 50).isEmpty)
-        #expect(await h.rawLines.count == 1, "only the answer to initialize ever went out")
-        #expect(failed.value == 1)
-        #expect(await disk.events == events)
-        h.close()
+            await disk.release()
+            for caller in callers { await caller.value }
+            #expect(joined.value == 3, "every caller of the end returned")
+            try #require(await eventually(10) { failed.value == 1 })
+            #expect(await h.ended(within: 10), "and so did the reader of the input")
+            let events = await disk.events
+            #expect(events.last == .remove && events.count { $0 == .remove } == 1)
+            let faults = await disk.writes.filter { $0.evidence == .degraded(.outputFailed) }
+            #expect(faults.count == 1 && faults[0].impulses?.contains { $0.exchange == .degradedFault(.outputFailed) } == true)
+            #expect(events.dropLast().last == .write(faults[0]), "the fault, then the removal, and nothing after it")
+            #expect(peerFiles(home).isEmpty)
+            // No late job did anything: no request was admitted, no track runs, no call was logged, nothing was answered.
+            #expect(await hop.seen == ["initialize"])
+            #expect(await h.tracks.activeCount == 0)
+            #expect(await h.tracks.list().isEmpty)
+            #expect(ActivityStore(directory: home).recentCalls(limit: 50).isEmpty)
+            #expect(await h.rawLines.count == 1, "only the answer to initialize ever went out")
+            #expect(failed.value == 1)
+            #expect(await disk.events == events)
+            h.close()
+        }
     }
 
     /// The end begins while the reader of stdin stands right behind an admission, where a request once waited to be
@@ -433,45 +458,48 @@ private func heldHealth(_ home: URL, _ gate: Gate) -> HealthSources {
         let home = TestTemp.dir()
         let disk = PresenceDisk(), hop = Hop()
         let h = MCPHarness(home: home, disk: disk, admitted: { await hop.pass($0) })
-        let child = try Child("/bin/sleep", ["30"])
-        defer { child.kill() }
-        await h.initialize()
-        await h.ready()
-        await hop.hold("tools/call")
-        let start: Object = ["action": "start", "pid": Int(child.pid), "durationSeconds": 60]
-        h.call(1, "track_processes", start)
-        // These are in the input behind it.
-        h.call(2, "track_processes", start)
-        h.call(3, "wait_for", ["condition": "process_exit", "pid": Int(child.pid), "timeoutSeconds": 50])
-        try #require(await eventually(10) { await hop.waiting == 1 })
-        #expect(await hop.seen == ["initialize", "tools/call"])
+        // Whatever fails below, nothing stays in the barriers of this test.
+        try await always({ await hop.release(); await disk.release(); h.close() }) {
+            let child = try Child("/bin/sleep", ["30"])
+            defer { child.kill() }
+            await h.initialize()
+            await h.ready()
+            await hop.hold("tools/call")
+            let start: Object = ["action": "start", "pid": Int(child.pid), "durationSeconds": 60]
+            h.call(1, "track_processes", start)
+            // These are in the input behind it.
+            h.call(2, "track_processes", start)
+            h.call(3, "wait_for", ["condition": "process_exit", "pid": Int(child.pid), "timeoutSeconds": 50])
+            try #require(await eventually(10) { await hop.waiting == 1 })
+            #expect(await hop.seen == ["initialize", "tools/call"])
 
-        // The end runs from its start to its end while the reader stands there.
-        let joined = Counter()
-        let callers = (0..<3).map { _ in Task { await h.server.shutdown(); joined.add() } }
-        for caller in callers { await caller.value }
-        #expect(joined.value == 3)
-        #expect(await hop.waiting == 1, "the reader has not moved")
-        // The admitted request ran before the drain: it was answered, its track started, and the end stopped it.
-        let started = try #require(structured(await h.response(1, timeout: 1)))
-        let id = try #require(started["trackId"] as? String)
-        #expect(TrackManager.load(id, home: h.server.tracksHome)?.endReason == "session_ended")
-        #expect(await h.tracks.activeCount == 0)
-        #expect(ActivityStore(directory: home).recentCalls(limit: 50).map(\.tool) == ["track_processes"])
-        let events = await disk.events
-        #expect(events.last == .remove && peerFiles(home).isEmpty)
+            // The end runs from its start to its end while the reader stands there.
+            let joined = Counter()
+            let callers = (0..<3).map { _ in Task { await h.server.shutdown(); joined.add() } }
+            for caller in callers { await caller.value }
+            #expect(joined.value == 3)
+            #expect(await hop.waiting == 1, "the reader has not moved")
+            // The admitted request ran before the drain: it was answered, its track started, and the end stopped it.
+            let started = try #require(structured(await h.response(1, timeout: 1)))
+            let id = try #require(started["trackId"] as? String)
+            #expect(TrackManager.load(id, home: h.server.tracksHome)?.endReason == "session_ended")
+            #expect(await h.tracks.activeCount == 0)
+            #expect(ActivityStore(directory: home).recentCalls(limit: 50).map(\.tool) == ["track_processes"])
+            let events = await disk.events
+            #expect(events.last == .remove && peerFiles(home).isEmpty)
 
-        // The reader goes on: it admits nothing more and ends.
-        await hop.release()
-        #expect(await h.ended(within: 10))
-        #expect(await hop.seen == ["initialize", "tools/call"], "nothing was admitted after the end began")
-        #expect(await !h.hasResponse(2))
-        #expect(await !h.hasResponse(3))
-        #expect(await h.tracks.activeCount == 0)
-        #expect(await h.tracks.list().count == 1, "no second track")
-        #expect(ActivityStore(directory: home).recentCalls(limit: 50).map(\.tool) == ["track_processes"])
-        #expect(await disk.events == events, "and nothing wrote the record again")
-        h.close()
+            // The reader goes on: it admits nothing more and ends.
+            await hop.release()
+            #expect(await h.ended(within: 10))
+            #expect(await hop.seen == ["initialize", "tools/call"], "nothing was admitted after the end began")
+            #expect(await !h.hasResponse(2))
+            #expect(await !h.hasResponse(3))
+            #expect(await h.tracks.activeCount == 0)
+            #expect(await h.tracks.list().count == 1, "no second track")
+            #expect(ActivityStore(directory: home).recentCalls(limit: 50).map(\.tool) == ["track_processes"])
+            #expect(await disk.events == events, "and nothing wrote the record again")
+            h.close()
+        }
     }
 
     /// `initialize` and what follows it arrive together, while a call from before holds the work lane. What the
@@ -481,6 +509,8 @@ private func heldHealth(_ home: URL, _ gate: Gate) -> HealthSources {
         let home = TestTemp.dir(), gate = Gate(), disk = PresenceDisk(), hop = Hop()
         let h = MCPHarness(home: home, health: heldHealth(home, gate), disk: disk, admitted: { await hop.pass($0) })
         defer { h.close() }
+        // A requirement that fails before the gate opens leaves no thread blocked in it.
+        defer { gate.open() }
         // A health check before any handshake stands on the work lane.
         h.call(1, "get_health")
         try #require(await eventually(10) { gate.arrivals == 1 })
@@ -529,6 +559,8 @@ private func heldHealth(_ home: URL, _ gate: Gate) -> HealthSources {
         let home = TestTemp.dir(), gate = Gate(), disk = PresenceDisk()
         let h = MCPHarness(home: home, health: heldHealth(home, gate), disk: disk)
         defer { h.close() }
+        // A requirement that fails before the gate opens leaves no thread blocked in it.
+        defer { gate.open() }
         h.call(1, "get_health")
         try #require(await eventually(10) { gate.arrivals == 1 })
         initialize(h)
@@ -560,11 +592,194 @@ private func heldHealth(_ home: URL, _ gate: Gate) -> HealthSources {
         #expect(await h.record?.phase == .connected)
     }
 
+    /// `initialize` A, its confirmation and a ping arrive while a call holds the work lane. A is cancelled, and
+    /// `initialize` B with its own confirmation follows at once, before the lane moves. B is a handshake of its own:
+    /// it has its own place for its confirmation, takes over nothing that came for A, and nothing that A left on the
+    /// lane touches it.
+    @Test func aHandshakeBehindACancelledOneOnAHeldLaneIsItsOwn() async throws {
+        let home = TestTemp.dir(), gate = Gate(), disk = PresenceDisk(), hop = Hop()
+        let h = MCPHarness(home: home, health: heldHealth(home, gate), disk: disk, admitted: { await hop.pass($0) })
+        defer { h.close() }
+        defer { gate.open() }
+        h.call(1, "get_health")
+        try #require(await eventually(10) { gate.arrivals == 1 })
+
+        initialize(h, id: 100, client: ["name": "first", "version": "1.0"])
+        h.send(confirmation)
+        h.send(["jsonrpc": "2.0", "id": 5, "method": "ping"])
+        try #require(await h.response(5, timeout: 10) != nil)
+        h.cancel(100)
+        initialize(h, id: 200, client: ["name": "second", "version": "2.0"])
+        h.send(confirmation)
+        // The reader took all of it. The lane has not moved: the call from before still holds it.
+        try #require(await mark(h, 77))
+        #expect(await hop.seen == ["tools/call", "initialize", "initialize"])
+        #expect(await h.record == nil)
+        #expect(await !h.hasResponse(100))
+        #expect(await !h.hasResponse(200))
+        #expect(await disk.events.isEmpty && gate.arrivals == 1)
+
+        gate.open()
+        #expect((await h.response(200)?["result"] as? Object)?["protocolVersion"] as? String == "2025-06-18", "B is the handshake that ran")
+        try #require(await eventually(10) { await h.server.session.link.phase == .connected }, "the confirmation of B had a place of its own")
+        try #require(await settled(h))
+        #expect(await !h.hasResponse(100), "a cancelled request is not answered")
+        let writes = await disk.writes
+        let first = try #require(writes.first)
+        #expect(first.client == "second" && first.clientVersion == "2.0" && first.phase == .checking && first.readyAt == nil)
+        #expect(first.impulses == [] && first.lastReplyAt == nil, "nothing that came for A is in the record of B")
+        #expect(writes.allSatisfy { $0.client == "second" } && writes.map(\.phase) == [.checking, .connected])
+        let record = try #require(await h.record)
+        #expect(record.phase == .connected && record.readyAt != nil && record.impulses?.map(\.exchange) == [.handshake])
+        #expect(record.lastReplyAt == nil && record.lastReplyUptimeNS == nil, "the answer to the ping of A is no answer of this link")
+        #expect(onDisk(home).map(\.phase) == [.connected] && peerFiles(home).count == 1)
+        #expect(linkOnDisk(home)?.evidence == .unknown)
+
+        // The link works from here on as any other: an answer is one of it, and a further initialize is refused.
+        h.send(["jsonrpc": "2.0", "id": 6, "method": "ping"])
+        try #require(await h.response(6) != nil)
+        try #require(await eventually(10) { await h.record?.lastReplyUptimeNS != nil })
+        #expect(await h.record?.impulses?.first { $0.exchange == .inboundRequest(.ping) }?.count == 1, "the ping of A was never counted")
+        initialize(h, id: 300)
+        #expect((await h.response(300)?["error"] as? Object)?["message"] as? String == "Invalid Request: initialize was already answered in this session")
+        #expect(await h.record?.phase == .connected)
+    }
+
+    /// An `initialize` that arrives while another one stands takes no part in a handshake. When the one that stood is
+    /// cancelled before it ran, the second one is refused with a reason that says what to do, and the next one works.
+    @Test func anInitializeBehindOneThatWasCancelledIsRefusedAndTheNextOneWorks() async throws {
+        let home = TestTemp.dir(), gate = Gate(), disk = PresenceDisk()
+        let h = MCPHarness(home: home, health: heldHealth(home, gate), disk: disk)
+        defer { h.close() }
+        defer { gate.open() }
+        h.call(1, "get_health")
+        try #require(await eventually(10) { gate.arrivals == 1 })
+        initialize(h, id: 100, client: ["name": "first"])
+        initialize(h, id: 200, client: ["name": "second"])
+        h.send(confirmation)
+        h.cancel(100)
+        try #require(await mark(h, 77))
+        gate.open()
+        let refusal = try #require(await h.response(200)?["error"] as? Object)
+        #expect(refusal["code"] as? Int == -32600)
+        #expect(refusal["message"] as? String == "Invalid Request: another initialize was pending when this one arrived; send initialize again")
+        #expect(await !h.hasResponse(100))
+        #expect(await h.record == nil)
+        #expect(await disk.events.isEmpty && peerFiles(home).isEmpty)
+
+        initialize(h, id: 300, client: ["name": "third"])
+        #expect((await h.response(300)?["result"] as? Object)?["protocolVersion"] as? String == "2025-06-18")
+        let first = try #require(await disk.writes.first)
+        #expect(first.client == "third" && first.phase == .checking && first.impulses == [], "the confirmation from before is not its own")
+        await h.ready()
+        #expect(await h.record?.phase == .connected)
+    }
+
+    /// A cancellation that arrives after the handshake started changes nothing: the handshake is answered, so the
+    /// client never holds a session that it got no answer for, and a retry is refused for the right reason.
+    @Test func aCancellationAfterTheHandshakeStartedIsIgnored() async throws {
+        let home = TestTemp.dir(), disk = PresenceDisk()
+        let h = MCPHarness(home: home, disk: disk)
+        try await always({ await disk.release(); h.close() }) {
+            // The handshake runs and stands in the first write of its record.
+            await disk.hold { $0.phase == .checking }
+            initialize(h)
+            try #require(await eventually(10) { await disk.waiting == 1 })
+            h.cancel(0)
+            try #require(await mark(h, 77))
+            #expect(await !h.hasResponse(0))
+            await disk.release()
+            #expect((await h.response(0)?["result"] as? Object)?["protocolVersion"] as? String == "2025-06-18", "a handshake that ran is answered")
+            #expect(await h.record?.phase == .checking)
+            initialize(h, id: 1)
+            #expect((await h.response(1)?["error"] as? Object)?["message"] as? String == "Invalid Request: initialize was already answered in this session")
+            await h.ready()
+            #expect(await h.record?.phase == .connected && onDisk(home).map(\.phase) == [.connected])
+        }
+    }
+
+    /// The answer to a ping is written before the client confirms the handshake. The note of that write gets its
+    /// turn only after the link is complete. What counts is when the write ended: it is no answer of the completed
+    /// link, and the link is not healthy for it.
+    @Test func anAnswerWrittenBeforeTheConfirmationIsNoReplyHoweverLateItIsNoted() async throws {
+        let home = TestTemp.dir(), noted = Hop()
+        let h = MCPHarness(home: home, stamped: { await noted.pass("written") })
+        try await always({ await noted.release(); h.close() }) {
+            await h.initialize()
+            try #require(await settled(h))
+            await noted.hold("written")
+            h.send(["jsonrpc": "2.0", "id": 1, "method": "ping"])
+            // The client has the answer. Its write ended and its time was taken, and the session has not heard of it.
+            try #require(await h.response(1, timeout: 10) != nil)
+            try #require(await eventually(10) { await noted.waiting == 1 })
+            let written = Proc.nowNs()
+
+            await h.ready()
+            var record = try #require(await h.record)
+            #expect(record.phase == .connected && record.lastReplyAt == nil && record.lastReplyUptimeNS == nil)
+            #expect(record.impulses?.contains { $0.exchange == .outboundTelemetry(.ping) } == false, "the note is still held up")
+            await noted.release()
+            try #require(await eventually(10) { await h.record?.impulses?.contains { $0.exchange == .outboundTelemetry(.ping) } == true })
+            record = try #require(await h.record)
+            #expect(record.phase == .connected && record.lastReplyAt == nil && record.lastReplyUptimeNS == nil,
+                    "it was written before the client confirmed, whenever it was noted")
+            try #require(await settled(h))
+            #expect(onDisk(home).first?.lastReplyUptimeNS == nil && linkOnDisk(home)?.evidence == .unknown, "no reader calls this link healthy")
+
+            // An answer that is written now is one of the completed link.
+            h.send(["jsonrpc": "2.0", "id": 2, "method": "ping"])
+            try #require(await h.response(2) != nil)
+            try #require(await eventually(10) { await h.record?.lastReplyUptimeNS != nil })
+            record = try #require(await h.record)
+            let reply = try #require(record.lastReplyUptimeNS)
+            #expect(reply > written && record.lastReplyAt != nil)
+            try #require(await settled(h))
+            #expect(linkOnDisk(home)?.evidence == .healthy)
+        }
+    }
+
+    /// The other order: the client confirms, and the confirmation waits on the work lane behind a call. The answer
+    /// to a ping is written meanwhile, after the confirmation arrived. It is the first answer of the completed link,
+    /// with the time its write ended, although the link was not complete when it was noted.
+    @Test func anAnswerWrittenAfterTheConfirmationCountsWhenTheLinkCompletes() async throws {
+        let home = TestTemp.dir(), gate = Gate()
+        let h = MCPHarness(home: home, health: heldHealth(home, gate))
+        defer { h.close() }
+        defer { gate.open() }
+        await h.initialize()
+        try #require(await settled(h))
+        h.call(1, "get_health")
+        try #require(await eventually(10) { gate.arrivals == 1 })
+        let before = Proc.nowNs()
+        h.send(confirmation)
+        h.send(["jsonrpc": "2.0", "id": 2, "method": "ping"])
+        try #require(await h.response(2, timeout: 10) != nil)
+        try #require(await eventually(10) { await h.record?.impulses?.contains { $0.exchange == .outboundTelemetry(.ping) } == true })
+        let after = Proc.nowNs()
+        var record = try #require(await h.record)
+        #expect(record.phase == .observedWithoutReady && record.readyAt == nil, "the confirmation has not had its turn")
+        #expect(record.lastReplyAt == nil && record.lastReplyUptimeNS == nil, "no link is complete yet")
+        // The call that holds the lane is cancelled: it gets no answer, so no later answer stands in for the ping's.
+        h.cancel(1)
+        try #require(await mark(h, 77))
+        gate.open()
+        try #require(await eventually(10) { await h.server.session.link.phase == .connected })
+        record = try #require(await h.record)
+        let reply = try #require(record.lastReplyUptimeNS)
+        #expect(reply > before && reply < after, "the time its write ended, not the time the link completed")
+        #expect(record.lastReplyAt != nil && record.readyAt != nil)
+        #expect(await !h.hasResponse(1))
+        try #require(await settled(h))
+        #expect(onDisk(home).first?.lastReplyUptimeNS == reply && linkOnDisk(home)?.evidence == .healthy)
+    }
+
     /// A call is dated by its arrival, not by its turn on the work lane: it never looks newer than the last message.
     @Test func aToolCallIsDatedByItsArrival() async throws {
         let home = TestTemp.dir(), gate = Gate(), hop = Hop()
         let h = MCPHarness(home: home, health: heldHealth(home, gate), admitted: { await hop.pass($0) })
         defer { h.close() }
+        // A requirement that fails before the gate opens leaves no thread blocked in it.
+        defer { gate.open() }
         await h.initialize()
         await h.ready()
         // The first call holds the lane. The second one arrives and waits for its turn.

@@ -170,56 +170,103 @@ public struct CollaborationImpulse: Sendable, Equatable, Hashable, Codable {
 
 /// The exchanges of one peer since its last presence write: the latest per direction and kind, in at most `capacity`
 /// slots. A burst costs one slot and a count, not one record per call.
+///
+/// A count is exact inside the buffer and stops at `UInt16.max` only where it is shown. A write takes a `snapshot`, and
+/// `acknowledge` takes away exactly what that snapshot carried, slot by slot: what came while the write ran stays.
 public struct ImpulseBuffer: Sendable, Equatable {
     public static let capacity = 8
 
+    /// What one write carries: the slots as a reader sees them, and what each of them stood for at that moment.
+    public struct Snapshot: Sendable, Equatable {
+        public let impulses: [CollaborationImpulse]
+        /// The last sequence the buffer had given out.
+        public let sequence: UInt64
+        fileprivate let sent: [Sent]
+    }
+
+    fileprivate struct Sent: Sendable, Equatable {
+        var slotID: UInt64
+        var count: UInt64
+    }
+
+    private struct Slot: Sendable, Equatable {
+        /// Names this slot once. A slot that was given up and made again for the same exchange is another slot: a
+        /// write that carried the old one says nothing about the new one.
+        var id: UInt64
+        var exchange: Exchange
+        var sequence: UInt64
+        var uptimeNS: UInt64
+        /// Exchanges that no write that worked has carried. Exact, also beyond what a count can show.
+        var unsent: UInt64
+        /// What the last write that worked carried, shown while nothing new came.
+        var shown: UInt16
+    }
+
     public let peerID: UUID
-    public private(set) var slots: [CollaborationImpulse] = []
+    private var entries: [Slot] = []
     public private(set) var sequence: UInt64 = 0
-    /// Sequences up to this one are on disk. A later equal exchange starts a new count.
+    /// The sequence of the last snapshot that a write carried to disk.
     private var written: UInt64 = 0
+    private var lastSlotID: UInt64 = 0
 
     public init(peerID: UUID) { self.peerID = peerID }
 
-    public mutating func record(_ exchange: Exchange, uptimeNS: UInt64) {
-        sequence &+= 1
-        if let index = slots.firstIndex(where: { $0.exchange == exchange }) {
-            let old = slots[index]
-            let count = old.sequence > written ? (old.count == .max ? .max : old.count + 1) : 1
-            slots[index] = .init(peerID: peerID, sequence: sequence, uptimeNS: uptimeNS, exchange: exchange, count: count)
-            return
+    /// The slots as a write carries them. A count above `UInt16.max` shows as that limit.
+    public var slots: [CollaborationImpulse] {
+        entries.map {
+            CollaborationImpulse(peerID: peerID, sequence: $0.sequence, uptimeNS: $0.uptimeNS, exchange: $0.exchange,
+                                 count: $0.unsent > 0 ? UInt16(clamping: $0.unsent) : $0.shown)
         }
-        let impulse = CollaborationImpulse(peerID: peerID, sequence: sequence, uptimeNS: uptimeNS, exchange: exchange)
-        guard slots.count >= Self.capacity else { return slots.append(impulse) }
-        // Full: the oldest slot of the lowest priority goes, unless the new exchange ranks below all of them.
-        let weakest = slots.indices.min { (slots[$0].exchange.priority, slots[$0].sequence) < (slots[$1].exchange.priority, slots[$1].sequence) }!
-        if slots[weakest].exchange.priority <= exchange.priority { slots[weakest] = impulse }
     }
 
-    /// A write that carried `carried` (the slots at `sequence`) worked. Call it then and not before: until a write
-    /// worked, every count stays and the next write carries it. A slot that took more exchanges while that write ran
-    /// keeps only those, because a reader already got the others.
-    public mutating func acknowledge(_ carried: [CollaborationImpulse], through sequence: UInt64) {
-        guard sequence > written else { return }
-        for index in slots.indices where slots[index].sequence > sequence && slots[index].count != .max {
-            let slot = slots[index]
-            guard let sent = carried.first(where: { $0.exchange == slot.exchange }), sent.sequence > written,
-                  sent.sequence <= sequence, sent.count < slot.count else { continue }
-            slots[index] = .init(peerID: peerID, sequence: slot.sequence, uptimeNS: slot.uptimeNS, exchange: slot.exchange,
-                                 count: slot.count - sent.count)
+    public mutating func record(_ exchange: Exchange, uptimeNS: UInt64) {
+        sequence &+= 1
+        if let index = entries.firstIndex(where: { $0.exchange == exchange }) {
+            // After a write that worked `unsent` is 0, so the count starts again at 1.
+            entries[index].sequence = sequence
+            entries[index].uptimeNS = uptimeNS
+            if entries[index].unsent < .max { entries[index].unsent += 1 }
+            return
         }
-        written = min(sequence, self.sequence)
+        lastSlotID &+= 1
+        let slot = Slot(id: lastSlotID, exchange: exchange, sequence: sequence, uptimeNS: uptimeNS, unsent: 1, shown: 1)
+        guard entries.count >= Self.capacity else { return entries.append(slot) }
+        // Full: the oldest slot of the lowest priority goes, unless the new exchange ranks below all of them.
+        let weakest = entries.indices.min { (entries[$0].exchange.priority, entries[$0].sequence) < (entries[$1].exchange.priority, entries[$1].sequence) }!
+        if entries[weakest].exchange.priority <= exchange.priority { entries[weakest] = slot }
+    }
+
+    /// The state of this moment, for one write.
+    public func snapshot() -> Snapshot {
+        Snapshot(impulses: slots, sequence: sequence, sent: entries.map { Sent(slotID: $0.id, count: $0.unsent) })
+    }
+
+    /// The write that carried `snapshot` worked. Call it then and not before: until a write worked, every count stays
+    /// and the next write carries it. Each slot loses exactly what the snapshot carried of it. A slot that took more
+    /// exchanges while the write ran keeps those, also when its count showed the limit. A slot that was given up
+    /// meanwhile is gone, and one that was made again for its exchange keeps all of its own.
+    public mutating func acknowledge(_ snapshot: Snapshot) {
+        // An older snapshot than the last one that worked carried nothing that still counts.
+        guard snapshot.sequence > written else { return }
+        for sent in snapshot.sent where sent.count > 0 {
+            guard let index = entries.firstIndex(where: { $0.id == sent.slotID }) else { continue }
+            entries[index].unsent -= min(entries[index].unsent, sent.count)
+            if entries[index].unsent == 0 { entries[index].shown = UInt16(clamping: sent.count) }
+        }
+        written = snapshot.sequence
     }
 }
 
 /// How much of the registry one read covered.
 public struct ScanCoverage: Sendable, Equatable, Hashable, Codable {
     /// False when a record can be missing although its peer lives: the folder was not read to its end, it holds more
-    /// records than one pass reads, or the system refused the read of a record.
+    /// records than one pass reads, the system refused the read of a record, or a peer file holds no record of its
+    /// peer (it is damaged).
     public var complete: Bool
     /// Records that were counted and not read.
     public var omitted: Int
-    /// Records that exist and could not be read.
+    /// Records that exist and gave no record: the system refused the read, or a peer file is damaged. The peer of
+    /// such a file is not known to have left.
     public var unreadableCount: Int
 
     public init(complete: Bool = true, omitted: Int = 0, unreadableCount: Int = 0) {
@@ -265,11 +312,14 @@ public struct PeerLink: Sendable, Equatable, Codable {
     /// A proven server that completed the handshake.
     public var isActive: Bool { server != nil && phase == .connected }
 
-    func with(phase: LinkPhase, evidence: LinkEvidence) -> PeerLink {
-        PeerLink(peerID: peerID, server: server, parent: parent, clientName: clientName, clientVersion: clientVersion,
-                 protocolVersion: protocolVersion, managed: managed, phase: phase, evidence: evidence, pathMatch: pathMatch,
-                 buildMatch: buildMatch, connectedAt: connectedAt, lastSeenAt: lastSeenAt, lastToolCallAt: lastToolCallAt,
-                 reverseReplyAt: reverseReplyAt, target: target, lastReplyAt: lastReplyAt)
+    func with(phase: LinkPhase, evidence: LinkEvidence) -> PeerLink { with(phase: phase, evidence: evidence, proven: true) }
+
+    /// `proven` false: the processes are not proven now, so the row names none.
+    func with(phase: LinkPhase, evidence: LinkEvidence, proven: Bool) -> PeerLink {
+        PeerLink(peerID: peerID, server: proven ? server : nil, parent: proven ? parent : nil, clientName: clientName,
+                 clientVersion: clientVersion, protocolVersion: protocolVersion, managed: managed, phase: phase, evidence: evidence,
+                 pathMatch: pathMatch, buildMatch: buildMatch, connectedAt: connectedAt, lastSeenAt: lastSeenAt,
+                 lastToolCallAt: lastToolCallAt, reverseReplyAt: reverseReplyAt, target: target, lastReplyAt: lastReplyAt)
     }
 }
 
@@ -302,8 +352,11 @@ public struct TargetLinks: Sendable, Equatable, Hashable, Codable {
 public struct CollaborationSnapshot: Sendable, Equatable, Codable {
     public let bootID: String
     public let peers: [PeerLink]
-    /// Distinct proven peers with a completed handshake, counted before `peers` was cut.
+    /// Distinct proven peers with a completed handshake, counted before `peers` was cut. A peer that this pass did
+    /// not read counts only while its proof is at most `CollaborationReducer.recentNS` old.
     public let activePeerCount: Int
+    /// Rows that `peers` leaves out, and peers that this pass gave up without knowing what became of them (see
+    /// `CollaborationReducer.maxRetainedPeers`).
     public let omittedPeers: Int
     /// Exchanges not reported before: the highest `Exchange.priority` first, within one priority those of the rows in
     /// `peers` first, and then the newest first.
@@ -315,7 +368,8 @@ public struct CollaborationSnapshot: Sendable, Equatable, Codable {
     /// False when the last registry read failed. The peers are then the last known ones.
     public let registryAvailable: Bool
     /// False when the last pass did not cover the whole registry, or could not tell which boot this is. A peer that
-    /// it did not see is then shown as it was last known, and is not gone.
+    /// it did not see is then not gone: its row stays behind the rows that were read, `healthy` for as long as its
+    /// last answer is recent and with its processes for as long as its proof is.
     public let scanComplete: Bool
 
     public init(bootID: String, peers: [PeerLink] = [], activePeerCount: Int = 0, omittedPeers: Int = 0,
@@ -428,10 +482,13 @@ public struct CollaborationReducer: Sendable, Equatable {
         public var bootID: String
         /// `Proc.nowNs()` of this pass.
         public var uptimeNS: UInt64
-        /// Nil when the registry could not be read. A failed read never detaches a peer.
+        /// Nil when the registry could not be read. A failed read alone never detaches a peer.
         public var records: [Record]?
         /// How much of the registry `records` covers. A peer that an incomplete pass did not see is not gone.
         public var coverage: ScanCoverage
+        /// The rows whose process this pass proved to have ended (`ActivityStore.Scan.endedPeerIDs`). They detach at
+        /// once, also when the pass covered a part of the registry only.
+        public var endedPeerIDs: Set<UUID>
         public var registrations: [RegistrationHint]
         /// `LC_UUID` of the `cydeck` CLI that ships beside the reader, as `HealthSources.siblingCLIBuildID` reads it.
         /// A peer is such a CLI, so this is the one id that compares with `Presence.serverBuildID`. Never the id of
@@ -440,23 +497,28 @@ public struct CollaborationReducer: Sendable, Equatable {
         public var siblingCLIBuildID: String?
 
         public init(bootID: String, uptimeNS: UInt64, records: [Record]?, coverage: ScanCoverage = ScanCoverage(),
-                    registrations: [RegistrationHint] = [], siblingCLIBuildID: String? = nil) {
+                    endedPeerIDs: Set<UUID> = [], registrations: [RegistrationHint] = [], siblingCLIBuildID: String? = nil) {
             self.bootID = bootID; self.uptimeNS = uptimeNS; self.records = records; self.coverage = coverage
-            self.registrations = registrations; self.siblingCLIBuildID = siblingCLIBuildID
+            self.endedPeerIDs = endedPeerIDs; self.registrations = registrations; self.siblingCLIBuildID = siblingCLIBuildID
         }
 
         /// The input for one registry read. A read that failed (`scan` nil) covers nothing.
         public init(bootID: String, uptimeNS: UInt64, scan: ActivityStore.Scan?, registrations: [RegistrationHint] = [],
                     siblingCLIBuildID: String? = nil) {
             self.init(bootID: bootID, uptimeNS: uptimeNS, records: scan?.records, coverage: scan?.coverage ?? ScanCoverage(complete: false),
-                      registrations: registrations, siblingCLIBuildID: siblingCLIBuildID)
+                      endedPeerIDs: scan?.endedPeerIDs ?? [], registrations: registrations, siblingCLIBuildID: siblingCLIBuildID)
         }
     }
 
     public static let defaultPeerLimit = 16
     public static let defaultImpulseLimit = 32
-    /// An answer that was written within this awake time makes a completed link `healthy`.
+    /// An answer that was written within this awake time makes a completed link `healthy`. A peer that a pass did
+    /// not read keeps its processes in its row for as long, counted from the last pass that proved them.
     public static let recentNS: UInt64 = 10_000_000_000
+    /// Peers kept from earlier passes while no pass reads their record. With more of them, the ones whose record was
+    /// read longest ago are given up: their rows and marks go, without a `peerDetached`, and the snapshot of that
+    /// pass counts them in `omittedPeers`. Per pass, at most this many processes are checked again.
+    public static let maxRetainedPeers = 128
 
     public var peerLimit: Int
     public var impulseLimit: Int
@@ -467,15 +529,29 @@ public struct CollaborationReducer: Sendable, Equatable {
     /// The last boot that was known. Nil before the first pass that knew one.
     private var bootID: String?
     private var seeded = false
-    /// The newest exchange accepted per peer: later ones must have a higher sequence and no earlier time.
+    /// The newest exchange accepted per peer: later ones must have a higher sequence and no earlier time. Only for
+    /// peers in `live`.
     private var seen: [UUID: Mark] = [:]
-    /// The links of the last pass that can detach, by peer.
-    private var live: [UUID: PeerLink] = [:]
+    /// The peers that can detach: read in the last pass, or kept from an earlier one.
+    private var live: [UUID: Kept] = [:]
     /// Rows shown once after their peer left.
     private var leaving: [UUID: PeerLink] = [:]
-    private var last: CollaborationSnapshot?
 
     private struct Mark: Sendable, Equatable { var sequence: UInt64, uptimeNS: UInt64 }
+
+    private struct Kept: Sendable, Equatable {
+        /// The row as the last pass that read its record made it.
+        var link: PeerLink
+        /// When the peer wrote its last answer after the handshake, by the clock that `Input.uptimeNS` has.
+        var replyUptimeNS: UInt64?
+        /// The pass that last read the record.
+        var readUptimeNS: UInt64
+        /// The pass that last read the record or found its process alive.
+        var provenUptimeNS: UInt64
+    }
+
+    /// How many peers and marks the reducer holds (tests).
+    var retained: (peers: Int, marks: Int) { (live.count, seen.count) }
 
     public init(peerLimit: Int = CollaborationReducer.defaultPeerLimit, impulseLimit: Int = CollaborationReducer.defaultImpulseLimit,
                 replaysFirstPass: Bool = false) {
@@ -512,59 +588,68 @@ public struct CollaborationReducer: Sendable, Equatable {
         return trimmed.isEmpty ? "unknown" : trimmed
     }
 
-    /// The last snapshot again, with no exchange and nobody detached: this pass knows less than the last one did.
-    private mutating func keep(_ input: Input, registryAvailable: Bool) -> CollaborationSnapshot {
-        let kept = last ?? CollaborationSnapshot(bootID: bootID ?? input.bootID)
-        let snapshot = CollaborationSnapshot(bootID: kept.bootID, peers: kept.peers, activePeerCount: kept.activePeerCount,
-                                             omittedPeers: kept.omittedPeers, impulses: [], omittedImpulses: 0, targets: kept.targets,
-                                             registryAvailable: registryAvailable, scanComplete: false)
-        last = snapshot
-        return snapshot
+    private static func recent(_ then: UInt64?, _ now: UInt64) -> Bool {
+        then.map { $0 <= now && now - $0 <= recentNS } ?? false
     }
 
-    public mutating func reduce(_ input: Input) -> CollaborationSnapshot {
-        if input.bootID.isEmpty {
-            // The boot could not be read. That is no new boot: what is known of a boot stays, and no record is judged
-            // against an empty one. The first pass that counts is the first one that knows its boot.
-            return keep(input, registryAvailable: input.records != nil)
-        } else if let known = bootID, known != input.bootID {
-            // Two known boots that differ: sequences and pids of the other one mean nothing. Nothing of it detaches.
-            seeded = false; seen = [:]; live = [:]; leaving = [:]; last = nil
-            bootID = input.bootID
-        } else {
+    /// The row of a peer that this pass did not read. `healthy` holds only while the last answer is recent, and the
+    /// row names its processes only while their proof is: an old proof is no proof of now.
+    private static func unread(_ kept: Kept, now: UInt64) -> PeerLink {
+        let proven = recent(kept.provenUptimeNS, now)
+        let healthy = kept.link.evidence == .healthy && proven && recent(kept.replyUptimeNS, now)
+        return kept.link.with(phase: kept.link.phase, evidence: kept.link.evidence == .healthy && !healthy ? .unknown : kept.link.evidence,
+                              proven: proven)
+    }
+
+    /// One pass. `revalidate` says whether the process with that pid and Start Token still runs: false only when it
+    /// is proven to have ended (`ProcessProbe.runs`). It is asked for peers that an incomplete pass did not read, at
+    /// most `maxRetainedPeers` times: a peer whose record went away while the registry could not be read whole
+    /// detaches when its process ended, and stays when it runs. Without it such a peer stays, and its row loses its
+    /// processes after `recentNS`. The reducer has no clock, no file and no process table of its own: the same
+    /// inputs and the same answers in the same order give the same snapshots.
+    public mutating func reduce(_ input: Input, revalidate: ((ProcessKey) -> Bool)? = nil) -> CollaborationSnapshot {
+        // Without its boot a pass judges no record and no process: what is known of a boot stays, and only ages.
+        let known = !input.bootID.isEmpty
+        if known {
+            if let old = bootID, old != input.bootID {
+                // Two known boots that differ: sequences and pids of the other one mean nothing. Nothing of it detaches.
+                seeded = false; seen = [:]; live = [:]; leaving = [:]
+            }
             bootID = input.bootID
         }
-        // Unknown, not gone: keep the last facts, report no exchange, detach nobody.
-        guard let records = input.records else { return keep(input, registryAvailable: false) }
+        // A read that failed is a pass that read no record: unknown, not gone.
+        let records = known ? input.records : nil
+        let complete = records != nil && input.coverage.complete
+        let now = input.uptimeNS
 
-        var links: [UUID: PeerLink] = [:]
+        var read: [UUID: Kept] = [:]
         var fresh: [CollaborationImpulse] = []
-        // Peers that this pass saw and proved to have ended. A scan leaves them out, another caller may pass them.
-        let ended = Set(records.filter { $0.proof == .dead }.map(Self.peerID(of:)))
-        for record in records where record.proof != .dead {
+        // Peers that this pass proved to have ended. A scan names them apart, another caller may pass their rows.
+        let ended = known ? input.endedPeerIDs.union((records ?? []).filter { $0.proof == .dead }.map(Self.peerID(of:))) : []
+        for record in records ?? [] where record.proof != .dead {
             let p = record.presence
             // A record of another boot that a reader still let through proves nothing here.
             if let boot = p.bootID, !boot.isEmpty, boot != input.bootID { continue }
             let id = Self.peerID(of: record)
-            guard links[id] == nil else { continue }
+            guard read[id] == nil, !ended.contains(id) else { continue }
             let proven = record.proof == .verified || record.proof == .legacy
             let phase: LinkPhase = record.proof == .legacy ? .observedWithoutReady : p.phase ?? .checking
             var evidence = p.evidence ?? .unknown
             if evidence == .unknown || evidence == .healthy {
                 // Healthy needs an answer that went out after the handshake was confirmed, a short while ago by the
                 // clock both sides share. A handshake, a request that only arrived and an old answer prove less.
-                let replied = p.lastReplyUptimeNS.map { $0 <= input.uptimeNS && input.uptimeNS - $0 <= Self.recentNS } ?? false
-                evidence = record.proof == .verified && phase == .connected && replied ? .healthy : .unknown
+                evidence = record.proof == .verified && phase == .connected && Self.recent(p.lastReplyUptimeNS, now) ? .healthy : .unknown
             }
             var build = p.buildMatch ?? .unknown
             if build == .unknown, let mine = input.siblingCLIBuildID, let theirs = p.serverBuildID { build = mine == theirs ? .same : .different }
-            links[id] = PeerLink(
+            let link = PeerLink(
                 peerID: id, server: proven ? p.startToken.map { ProcessKey(pid: p.pid, startToken: $0) } : nil,
                 parent: proven ? record.parent : nil, clientName: Self.label(p.client ?? p.name),
                 clientVersion: p.clientVersion.map(Self.label), protocolVersion: Self.label(p.protocolVersion),
                 managed: p.managed ?? false, phase: phase, evidence: evidence, pathMatch: p.pathMatch ?? .unknown, buildMatch: build,
                 connectedAt: p.connectedAt, lastSeenAt: p.lastSeenAt ?? p.lastSeen, lastToolCallAt: p.lastToolCallAt,
                 reverseReplyAt: p.reverseReplyAt, target: record.target, lastReplyAt: phase == .connected ? p.lastReplyAt : nil)
+            read[id] = Kept(link: link, replyUptimeNS: p.lastReplyUptimeNS, readUptimeNS: now, provenUptimeNS: now)
 
             // In the order of the writer: an exchange counts once, when its sequence is above the last accepted one,
             // its time is not in the future and not before that one's. One that fails leaves the mark where it is,
@@ -573,7 +658,7 @@ public struct CollaborationReducer: Sendable, Equatable {
             let candidates = (p.impulses ?? []).prefix(ImpulseBuffer.capacity)
                 .filter { $0.peerID == id && $0.exchange != .peerDetached }
                 .sorted { ($0.sequence, $0.uptimeNS) < ($1.sequence, $1.uptimeNS) }
-            for impulse in candidates where impulse.sequence > mark.sequence && impulse.uptimeNS <= input.uptimeNS
+            for impulse in candidates where impulse.sequence > mark.sequence && impulse.uptimeNS <= now
                 && impulse.uptimeNS >= mark.uptimeNS {
                 mark = Mark(sequence: impulse.sequence, uptimeNS: impulse.uptimeNS)
                 fresh.append(impulse)
@@ -582,27 +667,53 @@ public struct CollaborationReducer: Sendable, Equatable {
         }
 
         // A row that left in the last pass is gone now. A peer that was live and is absent from a pass that read the
-        // whole registry detaches once. A pass that read a part of it proves no absence: such a peer stays as it was
-        // last known, with its mark, so nothing of it is reported again when it shows again.
+        // whole registry detaches once, and so does one whose process is proven to have ended, whatever the pass
+        // covered. Every other peer that a pass did not read is unknown, not gone: it stays with its mark, so
+        // nothing of it is reported again when it shows again. It is kept at a cost that has a limit.
         leaving = [:]
-        for (id, link) in live where links[id] == nil {
-            guard input.coverage.complete || ended.contains(id) else { links[id] = link; continue }
+        var kept: [UUID: Kept] = [:]
+        var dropped = 0, checks = 0
+        func detach(_ id: UUID, _ link: PeerLink) {
             let sequence = (seen[id]?.sequence ?? 0) &+ 1
-            fresh.append(.init(peerID: id, sequence: sequence, uptimeNS: input.uptimeNS, exchange: .peerDetached))
+            fresh.append(.init(peerID: id, sequence: sequence, uptimeNS: now, exchange: .peerDetached))
             leaving[id] = link.with(phase: .disconnected, evidence: .unknown)
             seen[id] = nil
         }
-        live = links
+        // The ones whose record was read last come first: they are the ones worth a check and a place.
+        let absent = live.filter { read[$0.key] == nil }.sorted {
+            ($0.value.readUptimeNS, $0.key.uuidString) > ($1.value.readUptimeNS, $1.key.uuidString)
+        }
+        for (id, old) in absent {
+            if complete || ended.contains(id) { detach(id, old.link); continue }
+            guard kept.count < Self.maxRetainedPeers else {
+                // Too many to keep. What became of this one is not known: no exchange says that it left.
+                seen[id] = nil
+                dropped += 1
+                continue
+            }
+            var entry = old
+            if known, let revalidate, let server = old.link.server, checks < Self.maxRetainedPeers {
+                checks += 1
+                guard revalidate(server) else { detach(id, old.link); continue }
+                entry.provenUptimeNS = now
+            }
+            kept[id] = entry
+        }
+        live = read.merging(kept) { first, _ in first }
 
-        if !seeded {
+        if records != nil, !seeded {
             seeded = true
             if !replaysFirstPass { fresh = [] }
         }
 
-        let shown = (Array(links.values) + Array(leaving.values)).sorted {
-            ($0.connectedAt, $0.peerID.uuidString) < ($1.connectedAt, $1.peerID.uuidString)
-        }
-        let active = links.values.count(where: \.isActive)
+        // The rows that this pass read and the ones that just left, in the order of connection. Behind them the rows
+        // that it did not read: they never take the place of a row that is proven now.
+        func byConnection(_ a: PeerLink, _ b: PeerLink) -> Bool { (a.connectedAt, a.peerID.uuidString) < (b.connectedAt, b.peerID.uuidString) }
+        let current = read.values.map(\.link)
+        let stale = kept.values.map { Self.unread($0, now: now) }
+        let shown = (current + Array(leaving.values)).sorted(by: byConnection) + stale.sorted(by: byConnection)
+        let links = current + stale
+        let active = links.count(where: \.isActive)
         // What matters most goes first, then what belongs to a row that is shown, then what is newest: a short list
         // drops the oldest ordinary traffic, and first that of rows nobody sees.
         let visible = Set(shown.prefix(peerLimit).map(\.peerID))
@@ -614,7 +725,7 @@ public struct CollaborationReducer: Sendable, Equatable {
             return (a.peerID.uuidString, a.sequence) < (b.peerID.uuidString, b.sequence)
         }
         var counts: [String: (all: Int, active: Int)] = [:]
-        for link in links.values {
+        for link in links {
             guard let target = link.target else { continue }
             counts[target, default: (0, 0)].all += 1
             if link.isActive { counts[target]!.active += 1 }
@@ -624,11 +735,9 @@ public struct CollaborationReducer: Sendable, Equatable {
         let targets = Set(counts.keys).union(hints.keys).sorted().map {
             TargetLinks(target: $0, registration: hints[$0] ?? .unknown, peerCount: counts[$0]?.all ?? 0, activePeerCount: counts[$0]?.active ?? 0)
         }
-        let snapshot = CollaborationSnapshot(bootID: input.bootID, peers: Array(shown.prefix(peerLimit)), activePeerCount: active,
-                                             omittedPeers: max(0, shown.count - peerLimit), impulses: Array(ordered.prefix(impulseLimit)),
-                                             omittedImpulses: max(0, ordered.count - impulseLimit), targets: targets,
-                                             registryAvailable: true, scanComplete: input.coverage.complete)
-        last = snapshot
-        return snapshot
+        return CollaborationSnapshot(bootID: bootID ?? input.bootID, peers: Array(shown.prefix(peerLimit)), activePeerCount: active,
+                                     omittedPeers: max(0, shown.count - peerLimit) + dropped, impulses: Array(ordered.prefix(impulseLimit)),
+                                     omittedImpulses: max(0, ordered.count - impulseLimit), targets: targets,
+                                     registryAvailable: input.records != nil, scanComplete: complete)
     }
 }

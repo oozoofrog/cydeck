@@ -83,11 +83,12 @@ final class MCPHarness: Sendable {
     /// `health`: where `get_health` reads. The default names an app that does not exist, so no test reads the installed
     /// one. `accept`: false for a message means that the client no longer reads; `outputFailed` runs after that end.
     /// `disk`: the presence file goes through it, so a test can hold a write. `admitted`: runs on the reader of stdin
-    /// right after it admitted a request, with the method of that request.
+    /// right after it admitted a request, with the method of that request. `stamped`: runs after the write of an
+    /// answer that the session notes ended and its time was taken, before the session is told.
     init(home: URL = tempDir(), durations: DurationStore? = nil, name: String? = "test-agent", launch: LaunchIdentity = .capture(),
          health: HealthSources? = nil, outputFailed: (@Sendable () -> Void)? = nil,
          accept: @escaping @Sendable (Data) -> Bool = { _ in true }, disk: PresenceDisk? = nil,
-         admitted: (@Sendable (String) async -> Void)? = nil) {
+         admitted: (@Sendable (String) async -> Void)? = nil, stamped: (@Sendable () async -> Void)? = nil) {
         let (lines, input) = AsyncStream<String>.makeStream()
         self.input = input
         let sources = health ?? HealthSources(installedApp: home.appendingPathComponent("no-such/Cydeck.app", isDirectory: true))
@@ -102,7 +103,7 @@ final class MCPHarness: Sendable {
         }
         server = MCPServer(history: HistoryStore(directory: home), activity: activity, tracks: tracks, name: name, health: sources,
                            outputFailed: outputFailed, session: PeerSession(store: activity, launch: launch, write: write, remove: remove),
-                           admitted: admitted,
+                           admitted: admitted, stamped: stamped,
                            write: { [received] in
                                guard accept($0) else { return false }
                                await received.add($0)
@@ -320,6 +321,52 @@ private func structured(_ r: [String: Any]?) -> [String: Any]? {
         #expect(mixed.waiting == ["worker"] && mixed.waitingPeers.isEmpty)
         mixed.fit { $0.sessions.count <= 2 }
         #expect(mixed.sessions.map(\.peerID) == [caller.peerID, nil], "the old record waits, the idle peer with its name does not")
+    }
+
+    /// A record of an older build has no deadline of its own and waits by the log. Only a wait that a session
+    /// without a peer id logged counts there: the wait of a session of this build with the same name says nothing
+    /// about it.
+    @Test func aWaitLoggedByAPeerSaysNothingAboutAnOldSessionWithItsName() async throws {
+        let home = tempDir(), store = ActivityStore(directory: home)
+        let start = try #require(Proc.usage(getpid())?.start)
+        let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
+        var modern = ActivityStore.Presence(name: "worker", pid: getpid(), client: "worker", connectedAt: now.addingTimeInterval(-20),
+                                            lastSeen: now.addingTimeInterval(-20), startToken: String(start))
+        modern.schema = ActivityStore.Presence.schemaVersion
+        modern.peerID = UUID().uuidString
+        modern.bootID = Alerts.bootID()
+        modern.phase = .connected
+        modern.waitUntil = Date().addingTimeInterval(50)
+        let peer = try #require(modern.peerID)
+        #expect(store.writePeer(modern))
+        // Two sessions of a build before deadlines: no `waitUntil`, no peer id. One has the name of the peer.
+        store.updatePresence(ActivityStore.Presence(name: "worker", pid: getpid(), client: nil, connectedAt: now.addingTimeInterval(-40),
+                                                    lastSeen: now.addingTimeInterval(-40)))
+        store.updatePresence(ActivityStore.Presence(name: "elder", pid: getpid(), client: nil, connectedAt: now.addingTimeInterval(-30),
+                                                    lastSeen: now.addingTimeInterval(-30)))
+
+        // The peer logged its wait, with its id.
+        store.record(.init(agent: "worker", tool: "wait_for", peer: peer))
+        var report = await AgentSessions.collect(store: store, attribute: false)
+        #expect(report.sessions.map(\.name) == ["worker", "elder", "worker"] && report.sessions.map(\.peerID) == [nil, nil, peer])
+        #expect(report.waitingPeers == [peer], "the peer waits by its own deadline")
+        #expect(report.waiting.isEmpty, "and the old session with its name does not wait for that")
+
+        // An old session logged a wait of its own, without an id: that one waits, by its name.
+        store.record(.init(agent: "elder", tool: "wait_for"))
+        report = await AgentSessions.collect(store: store, attribute: false)
+        #expect(report.waiting == ["elder"] && report.waitingPeers == [peer])
+        store.record(.init(agent: "worker", tool: "wait_for"))
+        report = await AgentSessions.collect(store: store, attribute: false)
+        #expect(report.waiting == ["elder", "worker"] && report.waitingPeers == [peer])
+
+        // A wait that was logged longer ago than a wait can last counts for nobody, with or without an id.
+        let other = ActivityStore(directory: tempDir())
+        other.updatePresence(ActivityStore.Presence(name: "worker", pid: getpid(), client: nil, connectedAt: now, lastSeen: now))
+        other.record(.init(date: Date().addingTimeInterval(-60), agent: "worker", tool: "wait_for"))
+        other.record(.init(agent: "worker", tool: "wait_for", peer: peer))
+        other.record(.init(agent: "worker", tool: "get_environment"))
+        #expect(await AgentSessions.collect(store: other, attribute: false).waiting.isEmpty)
     }
 
     @Test func listsAllToolsAndAnswersCompactly() async throws {

@@ -131,7 +131,10 @@ struct PeerFileTests {
         #expect(PrivateFile.read(file).error == ELOOP && PrivateFile.read(file).data == nil)
         #expect(folder.read(file.lastPathComponent).error == ELOOP && folder.read(file.lastPathComponent).data == nil)
         let scan = try #require(store.scanPeers(prune: true, probe: probe([100: running(7)])))
-        #expect(scan.records.isEmpty && scan.skipped == 2 && scan.complete, "a link is no record, and none that is missing")
+        #expect(scan.records.isEmpty && scan.skipped == 2 && scan.endedPeerIDs.isEmpty, "a link is no record")
+        // The link under the name of a peer file stands where the record of that peer would be: that peer is not
+        // known to have left. The link under an old name is nobody's.
+        #expect(scan.unreadableCount == 1 && !scan.complete)
         #expect(!store.removePeer(id))
         store.removePresence(name: "linked", pid: 100)
 
@@ -205,7 +208,10 @@ struct PeerFileTests {
         try Data("ignored".utf8).write(to: store.agentsURL.appendingPathComponent("notes.txt"))
         // No process of these records runs: a reader that believed one of them would prune it.
         let scan = try #require(store.scanPeers(prune: true, probe: probe()))
-        #expect(scan.records.isEmpty && scan.skipped == files.count && scan.complete)
+        #expect(scan.records.isEmpty && scan.skipped == files.count && scan.endedPeerIDs.isEmpty)
+        // Four of them have the name of a peer file and hold no record of that peer: damaged, the record of another
+        // peer, a later schema, no schema. Their peers are not known to have left, so the pass is not complete.
+        #expect(scan.unreadableCount == 4 && !scan.complete && scan.omitted == 0)
         #expect(names(store.agentsURL) == (files.keys + ["notes.txt"]).sorted(), "what is no record of its name is never deleted")
         #expect(store.scanPeers(prune: true, probe: probe([100: running(7)]))?.records.isEmpty == true, "and never listed")
         // The file of one launch goes only with the id of that launch inside.
@@ -570,6 +576,230 @@ struct PeerFileTests {
         #expect(snapshot.peers.count == 2 && snapshot.impulses.isEmpty && snapshot.scanComplete)
     }
 
+    /// From the scanner to the reducer, with a file in the registry that this reader can never read: every pass is
+    /// incomplete. A peer whose process ended still detaches in the pass that proved it, whether the pass deletes
+    /// its file or leaves it. A peer whose record cannot be read is not healthy for ever. And however many such
+    /// passes follow, the reducer holds no more than the peers that live.
+    @Test(.enabled(if: geteuid() != 0, "permissions do not apply to root"), arguments: [true, false])
+    func aPeerThatEndedDetachesAtOnceWhileEveryPassIsIncomplete(prune: Bool) throws {
+        let second: UInt64 = 1_000_000_000
+        let home = TestTemp.dir(), store = ActivityStore(directory: home)
+        let stays = UUID(), leaves = UUID(), silent = UUID()
+        var a = peer(stays, name: "stays", pid: 100, connected: 1), b = peer(leaves, name: "leaves", pid: 101, connected: 2)
+        var c = peer(silent, name: "silent", pid: 102, connected: 3)
+        a.impulses = [CollaborationImpulse(peerID: stays, sequence: 2, uptimeNS: second, exchange: .handshake)]
+        b.impulses = [CollaborationImpulse(peerID: leaves, sequence: 4, uptimeNS: second, exchange: .handshake)]
+        c.impulses = [CollaborationImpulse(peerID: silent, sequence: 6, uptimeNS: second, exchange: .handshake)]
+        // `silent` wrote its last answer at 2 s.
+        (c.lastReplyUptimeNS, c.lastReplyAt) = (2 * second, Date(timeIntervalSince1970: 1002))
+        #expect(store.writePeer(a) && store.writePeer(b) && store.writePeer(c))
+        // The record of somebody else, under an old name, that the system never lets this reader read.
+        store.updatePresence(old("stranger", pid: 900))
+        let stranger = store.agentsURL.appendingPathComponent("stranger.json"), hidden = store.agentsURL.appendingPathComponent(ActivityStore.peerFileName(silent))
+        #expect(chmod(stranger.path, 0) == 0)
+        defer { _ = chmod(stranger.path, 0o600); _ = chmod(hidden.path, 0o600) }
+
+        var table: [Int32: Proc.Observation] = [100: running(7), 101: running(7), 102: running(7)]
+        var reducer = CollaborationReducer()
+        func pass(_ uptime: UInt64) throws -> (scan: ActivityStore.Scan, snapshot: CollaborationSnapshot) {
+            let live = probe(table)
+            let scan = try #require(store.scanPeers(prune: prune, probe: live))
+            #expect(!scan.complete && scan.unreadableCount >= 1, "the file of the stranger")
+            return (scan, reducer.reduce(.init(bootID: "boot", uptimeNS: uptime, scan: scan), revalidate: live.runs))
+        }
+
+        var (scan, snapshot) = try pass(3 * second)
+        #expect(scan.records.map(\.presence.name) == ["stays", "leaves", "silent"] && scan.endedPeerIDs.isEmpty)
+        #expect(snapshot.peers.map(\.clientName) == ["stays", "leaves", "silent"] && snapshot.activePeerCount == 3 && !snapshot.scanComplete)
+        #expect(snapshot.peers.map(\.evidence) == [.unknown, .unknown, .healthy] && snapshot.impulses.isEmpty)
+
+        // The process of `leaves` ended. The pass is incomplete as every pass here, and still proves that.
+        table[101] = nil
+        (scan, snapshot) = try pass(4 * second)
+        #expect(scan.endedPeerIDs == [leaves] && scan.records.map(\.presence.name) == ["stays", "silent"])
+        #expect(FileManager.default.fileExists(atPath: store.agentsURL.appendingPathComponent(ActivityStore.peerFileName(leaves)).path) == !prune)
+        #expect(snapshot.impulses == [CollaborationImpulse(peerID: leaves, sequence: 5, uptimeNS: 4 * second, exchange: .peerDetached)],
+                "in the pass that proved it, not after a pass that covers everything")
+        #expect(snapshot.peers.map(\.phase) == [.connected, .disconnected, .connected] && snapshot.activePeerCount == 2)
+        // Once: a reader that may not delete its file meets it in every pass, and nothing follows.
+        (scan, snapshot) = try pass(5 * second)
+        #expect(scan.endedPeerIDs == (prune ? [] : [leaves]) && snapshot.impulses.isEmpty)
+        #expect(snapshot.peers.map(\.clientName) == ["stays", "silent"] && reducer.retained.peers == 2)
+
+        // The record of `silent` cannot be read from here on. Its process runs: it stays, behind the row that was
+        // read, and is healthy only while its last answer is at most 10 s old.
+        #expect(chmod(hidden.path, 0) == 0)
+        (scan, snapshot) = try pass(12 * second)
+        #expect(scan.records.map(\.presence.name) == ["stays"] && scan.unreadableCount == 2 && scan.endedPeerIDs.subtracting([leaves]).isEmpty)
+        #expect(snapshot.peers.map(\.clientName) == ["stays", "silent"] && snapshot.peers[1].evidence == .healthy && snapshot.impulses.isEmpty)
+        (scan, snapshot) = try pass(12 * second + 1)
+        #expect(snapshot.peers[1].evidence == .unknown && snapshot.peers[1].phase == .connected, "its answer is older than 10 s now")
+        #expect(snapshot.peers[1].server == ProcessKey(pid: 102, startToken: "7") && snapshot.activePeerCount == 2, "its process was found alive")
+
+        // 200 more such passes. In each one a peer connects whose process is gone by the next: it detaches at once,
+        // every time, and nothing of it stays behind.
+        var before: UUID?
+        for round in 0..<200 {
+            let id = UUID(), pid = Int32(1000 + round)
+            #expect(store.writePeer(peer(id, name: "short", pid: pid, connected: Double(10 + round))))
+            table[pid] = running(7)
+            table[pid - 1] = nil
+            let now = UInt64(13 + round) * second
+            (scan, snapshot) = try pass(now)
+            #expect(snapshot.impulses == (before.map { [CollaborationImpulse(peerID: $0, sequence: 1, uptimeNS: now, exchange: .peerDetached)] } ?? []))
+            #expect(snapshot.peers.filter { $0.phase != .disconnected }.map(\.clientName) == ["stays", "short", "silent"])
+            #expect(snapshot.peers.last?.evidence == .unknown && snapshot.peers.last?.server != nil, "never healthy again without an answer")
+            #expect(reducer.retained.peers == 3 && reducer.retained.marks == 2 && snapshot.omittedPeers == 0)
+            before = id
+        }
+        #expect(names(store.agentsURL).count == (prune ? 4 : 4 + 200), "a reader that may delete leaves the file of no ended peer")
+
+        // The process of `silent` ends while its record still cannot be read: no scan can prove that from the file,
+        // and the process check does.
+        table[102] = nil
+        (scan, snapshot) = try pass(300 * second)
+        #expect(!scan.endedPeerIDs.contains(silent) && !scan.complete)
+        #expect(snapshot.impulses == [CollaborationImpulse(peerID: silent, sequence: 7, uptimeNS: 300 * second, exchange: .peerDetached)],
+                "one above what it reported last")
+        #expect(snapshot.activePeerCount == 2 && reducer.retained.peers == 2 && reducer.retained.marks == 1)
+        (scan, snapshot) = try pass(301 * second)
+        #expect(snapshot.peers.map(\.clientName) == ["stays", "short"] && snapshot.impulses.isEmpty)
+    }
+
+    /// The file of a known, live peer is damaged for a while: a writer that crashed, a disk that filled. Its data is
+    /// refused, the pass is incomplete, and its peer neither detaches nor replays what it reported when the file is
+    /// whole again with the same sequence.
+    @Test func aDamagedPeerFileDetachesNobodyAndReplaysNothing() throws {
+        let home = TestTemp.dir(), store = ActivityStore(directory: home)
+        let a = UUID(), b = UUID()
+        var first = peer(a, name: "first", pid: 100, connected: 1), second = peer(b, name: "second", pid: 101, connected: 2)
+        first.impulses = [CollaborationImpulse(peerID: a, sequence: 4, uptimeNS: 10, exchange: .inboundRequest(.tool))]
+        second.impulses = [CollaborationImpulse(peerID: b, sequence: 9, uptimeNS: 10, exchange: .inboundRequest(.tool))]
+        #expect(store.writePeer(first) && store.writePeer(second))
+        let table = probe([100: running(7), 101: running(7)])
+        var reducer = CollaborationReducer()
+        var snapshot = reducer.reduce(.init(bootID: "boot", uptimeNS: 20, scan: store.scanPeers(prune: true, probe: table)), revalidate: table.runs)
+        #expect(snapshot.peers.map(\.clientName) == ["first", "second"] && snapshot.scanComplete && snapshot.impulses.isEmpty)
+
+        let file = store.agentsURL.appendingPathComponent(ActivityStore.peerFileName(b))
+        let whole = try Data(contentsOf: file)
+        var later = second, foreign = second
+        later.schema = Presence.schemaVersion + 1
+        foreign.peerID = UUID().uuidString
+        // Half a record, nothing, a record of a later schema, and the record of another peer.
+        let damage = [Data(whole.prefix(whole.count / 2)), Data(), try encoded(later), try encoded(foreign)]
+        for (index, bytes) in damage.enumerated() {
+            try bytes.write(to: file)
+            let partial = try #require(store.scanPeers(prune: true, probe: table))
+            #expect(partial.records.map(\.presence.name) == ["first"] && partial.skipped == 1, "its data is not believed")
+            #expect(partial.unreadableCount == 1 && !partial.complete && partial.endedPeerIDs.isEmpty, "and its peer is not known to have left")
+            #expect(FileManager.default.fileExists(atPath: file.path), "a damaged file is not pruned")
+            #expect(store.connectedRecords(pruneStale: true, probe: table).map(\.presence.name) == ["first"])
+            snapshot = reducer.reduce(.init(bootID: "boot", uptimeNS: UInt64(30 + index), scan: partial), revalidate: table.runs)
+            #expect(snapshot.peers.map(\.clientName) == ["first", "second"] && !snapshot.scanComplete && snapshot.registryAvailable)
+            #expect(snapshot.impulses.isEmpty && snapshot.activePeerCount == 2 && snapshot.peers[1].phase == .connected, "nobody detached")
+        }
+
+        // The same record with the same sequence is back: nothing of it is reported a second time.
+        try whole.write(to: file)
+        var scan = try #require(store.scanPeers(prune: true, probe: table))
+        #expect(scan.complete && scan.records.count == 2 && scan.skipped == 0)
+        snapshot = reducer.reduce(.init(bootID: "boot", uptimeNS: 40, scan: scan), revalidate: table.runs)
+        #expect(snapshot.peers.count == 2 && snapshot.impulses.isEmpty && snapshot.scanComplete && reducer.retained.marks == 2)
+        // What it reports after that counts once, as ever.
+        let next = CollaborationImpulse(peerID: b, sequence: 10, uptimeNS: 41, exchange: .inboundRequest(.ping))
+        second.impulses?.append(next)
+        #expect(store.writePeer(second))
+        scan = try #require(store.scanPeers(prune: true, probe: table))
+        #expect(reducer.reduce(.init(bootID: "boot", uptimeNS: 50, scan: scan)).impulses == [next])
+
+        // A file that is damaged while its process ends: the file proves nothing, and the process check settles it.
+        try damage[0].write(to: file)
+        let gone = probe([100: running(7)])
+        scan = try #require(store.scanPeers(prune: true, probe: gone))
+        #expect(scan.endedPeerIDs.isEmpty && !scan.complete && FileManager.default.fileExists(atPath: file.path))
+        snapshot = reducer.reduce(.init(bootID: "boot", uptimeNS: 60, scan: scan), revalidate: gone.runs)
+        #expect(snapshot.impulses == [CollaborationImpulse(peerID: b, sequence: 11, uptimeNS: 60, exchange: .peerDetached)])
+    }
+
+    /// "The one old record of a process" needs the whole registry. A pass that read a part of it hides no old record,
+    /// and the list of agents and the reducer get the same rows from it.
+    @Test func anIncompletePassHidesNoOldRecordFromEitherReader() throws {
+        let home = TestTemp.dir(), store = ActivityStore(directory: home)
+        let proven = UUID()
+        #expect(store.writePeer(peer(proven, name: "renamed", connected: 700)))
+        store.updatePresence(old("codex", connected: 500))
+        store.updatePresence(old("other", connected: 501))
+        let table = probe([100: running(7)])
+        let codex = CollaborationReducer.legacyPeerID(pid: 100, startToken: "7", key: "codex.json")
+        let other = CollaborationReducer.legacyPeerID(pid: 100, startToken: "7", key: "other.json")
+
+        // The pass did not get to `other.json`: the folder read stopped before it. One old record of the process of
+        // the proven peer is in sight, and it is not the only one.
+        let listed = [ActivityStore.peerFileName(proven), "codex.json"]
+        let partial = try #require(store.scanPeers(prune: false, probe: table, list: { _ in (listed, false) }))
+        #expect(!partial.complete && partial.records.map(\.presence.name) == ["codex", "renamed"])
+        #expect(partial.records.map(\.proof) == [.legacy, .verified] && partial.records.map(\.fileName) == ["codex.json", nil])
+        var reducer = CollaborationReducer()
+        var snapshot = reducer.reduce(.init(bootID: "boot", uptimeNS: 1, scan: partial), revalidate: table.runs)
+        #expect(snapshot.peers.map(\.peerID) == [codex, proven] && snapshot.activePeerCount == 1 && !snapshot.scanComplete)
+
+        // The whole registry: two old records of one process are two sessions of an older host, and none is hidden.
+        // The row that the short pass showed is the same row, so nothing detaches and nothing appears twice.
+        let whole = try #require(store.scanPeers(prune: false, probe: table))
+        #expect(whole.complete && whole.records.map(\.presence.name) == ["codex", "other", "renamed"])
+        snapshot = reducer.reduce(.init(bootID: "boot", uptimeNS: 2, scan: whole), revalidate: table.runs)
+        #expect(snapshot.peers.map(\.peerID) == [codex, other, proven] && snapshot.impulses.isEmpty)
+        #expect(store.connectedRecords(pruneStale: false, probe: table).map(\.presence.name) == ["codex", "other", "renamed"])
+
+        // One old record is left and the whole registry was read: it is the session of the proven peer from before it
+        // had a peer file. It is hidden from both readers, and its row leaves once.
+        store.removePresence(name: "other", pid: 100)
+        let single = try #require(store.scanPeers(prune: false, probe: table))
+        #expect(single.complete && single.records.map(\.presence.name) == ["renamed"])
+        #expect(store.connectedRecords(pruneStale: false, probe: table).map(\.presence.name) == ["renamed"])
+        snapshot = reducer.reduce(.init(bootID: "boot", uptimeNS: 3, scan: single), revalidate: table.runs)
+        #expect(Set(snapshot.impulses.map(\.peerID)) == [codex, other] && snapshot.peers.filter { $0.phase == .connected }.map(\.peerID) == [proven])
+        // The same registry in a pass that was cut short keeps the old record in sight.
+        let cut = try #require(store.scanPeers(prune: false, probe: table, list: { _ in (listed, false) }))
+        #expect(cut.records.map(\.presence.name) == ["codex", "renamed"] && !cut.complete)
+    }
+
+    /// The same with a real file that the system does not let the reader read: one proven peer and two old records
+    /// of its process, one of them unreadable. `connectedRecords`, `connectedAgents` and the reducer read the same rows.
+    @Test(.enabled(if: geteuid() != 0, "permissions do not apply to root"))
+    func anOldRecordBesideAnUnreadableOneIsKeptForEveryReader() throws {
+        let store = ActivityStore(directory: TestTemp.dir())
+        let proven = UUID()
+        var own = try ownPeer(proven, name: "renamed")
+        own.connectedAt = Date(timeIntervalSince1970: 700)
+        #expect(store.writePeer(own))
+        let token = try #require(own.startToken)
+        store.updatePresence(old("codex", pid: getpid(), token: token, connected: 500))
+        store.updatePresence(old("other", pid: getpid(), token: token, connected: 501))
+        let blocked = store.agentsURL.appendingPathComponent("other.json")
+        #expect(chmod(blocked.path, 0) == 0)
+        defer { _ = chmod(blocked.path, 0o600) }
+
+        let scan = try #require(store.scanPeers(prune: false))
+        #expect(!scan.complete && scan.unreadableCount == 1 && scan.records.map(\.presence.name) == ["codex", "renamed"])
+        #expect(scan.records.map(\.proof) == [.legacy, .verified])
+        #expect(store.connectedRecords(pruneStale: false).map(\.presence.name) == ["codex", "renamed"])
+        #expect(store.connectedAgents(pruneStale: false).map(\.name) == ["codex", "renamed"])
+        #expect(store.connectedAgents(pruneStale: true).map(\.name) == ["codex", "renamed"])
+        var reducer = CollaborationReducer()
+        let rows = reducer.reduce(.init(bootID: Alerts.bootID(), uptimeNS: Proc.nowNs(), scan: scan)).peers
+        #expect(rows.map(\.peerID) == [CollaborationReducer.legacyPeerID(pid: getpid(), startToken: token, key: "codex.json"), proven])
+        #expect(rows.map(\.clientName) == store.connectedRecords(pruneStale: false).map { CollaborationReducer.label($0.presence.client ?? $0.presence.name) })
+
+        // Readable again: two old records of one process, and both readers show both.
+        #expect(chmod(blocked.path, 0o600) == 0)
+        let whole = try #require(store.scanPeers(prune: false))
+        #expect(whole.complete && whole.records.map(\.presence.name) == ["codex", "other", "renamed"])
+        #expect(store.connectedAgents(pruneStale: false).map(\.name) == ["codex", "other", "renamed"])
+        #expect(reducer.reduce(.init(bootID: Alerts.bootID(), uptimeNS: Proc.nowNs(), scan: whole)).peers.count == 3)
+    }
+
     /// A folder that was not read to its end, and one with more names than a pass looks at.
     @Test func anInterruptedOrOverfullFolderIsAnIncompletePass() throws {
         let home = TestTemp.dir(), store = ActivityStore(directory: home)
@@ -837,9 +1067,9 @@ private func handshake(requested: String = "2025-06-18", negotiated: String = "2
           rootsListChanged: false, parent: (pid: 50, token: "5", name: "launcher"), pathMatch: .different, at: Date(timeIntervalSince1970: 2000))
 }
 
-/// Admits and runs a handshake. Returns its generation.
+/// Admits and runs a handshake. Returns its ticket.
 @discardableResult
-private func begin(_ session: PeerSession, _ hello: PeerSession.Handshake = handshake()) async -> Int {
+private func begin(_ session: PeerSession, _ hello: PeerSession.Handshake = handshake()) async -> UInt64 {
     let generation = await session.admitInitialize()
     await session.begin(hello, generation: generation)
     return generation
@@ -885,8 +1115,9 @@ struct PeerSessionTests {
             #expect(first.pathMatch == .different && first.buildMatch == .unknown && first.reverseReplyAt == nil && first.lastReplyAt == nil)
             #expect(first.initializeAt == at(2000) && first.lastSeen == at(2000))
 
-            // A second initialize of the handshake that stands gets the same generation and changes nothing.
-            #expect(await session.admitInitialize() == generation)
+            // A second initialize while the handshake stands gets no ticket and changes nothing.
+            #expect(await session.admitInitialize() == 0)
+            #expect(await !session.begin(handshake(requested: "2024-11-05", negotiated: "2024-11-05"), generation: 0))
             #expect(await !session.begin(handshake(requested: "2024-11-05", negotiated: "2024-11-05"), generation: generation))
             #expect(await session.current == first && registry.written == 1)
 
@@ -1077,24 +1308,31 @@ struct PeerSessionTests {
         }
     }
 
-    /// An `initialize` that was cancelled before it ran never happened: the next one inherits neither its
-    /// confirmation nor its traffic.
+    /// An `initialize` that was cancelled before it ran never happened: its ticket is retired at once, and the next
+    /// one inherits neither its confirmation nor its traffic.
     @Test func aCancelledHandshakeLeavesNothingBehind() async throws {
-        try await withSession { session, registry, _ in
+        let uptime = Uptime(5_000)
+        try await withSession(uptime) { session, registry, _ in
             let first = await session.admitInitialize()
+            #expect(first == 1)
             #expect(await session.noteReady(first))
             await session.observe(.inboundRequest(.discovery), at: at(2100), generation: first)
-            await session.initializeEnded(first)
+            await session.observe(.inboundRequest(.ping), at: at(2101), generation: first)
+            // An answer that was written after that confirmation.
+            uptime.set(5_500)
+            await session.observe(.outboundTelemetry(.ping), at: at(2102), generation: first, completed: 5_400)
+            await session.retire(first)
             #expect(await !session.noteReady(first), "the confirmation of a handshake that never ran means nothing")
             #expect(await !session.begin(handshake(), generation: first))
             #expect(await !session.ready(at: at(2101), generation: first))
             #expect(await session.current == nil && registry.started.value == 0)
 
             let second = await session.admitInitialize()
-            #expect(second == first + 1)
-            // An answer of the cancelled handshake is written late.
-            await session.observe(.outboundTelemetry(.discovery), at: at(2150), generation: first)
-            #expect(await !session.begin(handshake(), generation: first), "only the generation that stands begins")
+            #expect(second == first + 1, "a ticket is never given twice")
+            // An answer of the cancelled handshake is written late, and its ticket is retired once more.
+            await session.observe(.outboundTelemetry(.discovery), at: at(2150), generation: first, completed: 5_450)
+            await session.retire(first)
+            #expect(await !session.begin(handshake(), generation: first), "only the ticket that stands begins")
             #expect(await session.begin(handshake(), generation: second))
             let record = try #require(await session.current)
             #expect(record.phase == .checking && record.impulses == [] && record.lastSeenAt == at(2000))
@@ -1103,18 +1341,29 @@ struct PeerSessionTests {
             #expect(await session.current?.phase == .observedWithoutReady)
             await session.observe(.outboundTelemetry(.ping), at: at(2201), generation: first)
             #expect(await session.current?.impulses?.map(\.exchange) == [.inboundRequest(.ping)])
+            // Its own confirmation completes it, and the answer of the first handshake is no answer of this link.
+            #expect(await session.noteReady(second))
+            #expect(await session.ready(at: at(2300), generation: second))
+            let ready = try #require(await session.current)
+            #expect(ready.phase == .connected && ready.lastReplyAt == nil && ready.lastReplyUptimeNS == nil)
+            let writes = await registry.journal.writes
+            #expect(writes.first?.phase == .checking && writes.last?.phase == .connected && writes.allSatisfy { $0.lastReplyAt == nil })
         }
 
-        // Two were admitted before one ran, and the first is cancelled: the second still makes the record.
+        // A second `initialize` while one stands is no handshake: it has no ticket, so its end retires nothing, and a
+        // handshake that began is not retired by anything.
         try await withSession { session, _, _ in
             let one = await session.admitInitialize(), two = await session.admitInitialize()
-            #expect(one == two)
-            await session.initializeEnded(one)
-            #expect(await session.noteReady(two))
-            #expect(await session.begin(handshake(), generation: two))
-            await session.initializeEnded(two)
+            #expect(one == 1 && two == 0)
+            await session.retire(two)
+            #expect(await !session.noteReady(two))
+            #expect(await !session.begin(handshake(), generation: two))
+            #expect(await session.noteReady(one))
+            #expect(await session.begin(handshake(), generation: one))
+            await session.retire(one)
             #expect(await session.current?.phase == .checking)
-            #expect(await session.admitInitialize() == two)
+            #expect(await session.admitInitialize() == 0)
+            #expect(await session.ready(at: at(2100), generation: one))
         }
     }
 
@@ -1275,6 +1524,107 @@ struct PeerSessionTests {
             await session.fault(.clientCheckFailed)
             record = try #require(await session.current)
             #expect(record.lastReplyUptimeNS == 9_500 && record.impulses?.count == ImpulseBuffer.capacity)
+        }
+    }
+
+    /// What decides is when the write of an answer ended, by the clock the writer read right after it, against the
+    /// moment the reader saw the confirmation. When the note of that write gets its turn decides nothing.
+    @Test func anAnswerCountsByWhenItsWriteEndedNotByWhenItIsNoted() async throws {
+        // Written before the confirmation, noted after the link was complete: no answer of the completed link.
+        let uptime = Uptime(5_000)
+        try await withSession(uptime) { session, _, _ in
+            let generation = await begin(session)
+            await session.observe(.inboundRequest(.ping), at: at(2100), generation: generation)
+            // The write of the answer ends at 5,100. Its note is held up.
+            uptime.set(5_200)
+            #expect(await session.noteReady(generation))
+            uptime.set(5_250)
+            #expect(await session.ready(at: at(2200), generation: generation))
+            uptime.set(5_300)
+            await session.observe(.outboundTelemetry(.ping), at: at(2101), generation: generation, completed: 5_100)
+            var record = try #require(await session.current)
+            #expect(record.phase == .connected && record.lastReplyAt == nil && record.lastReplyUptimeNS == nil, "it was written before the confirmation")
+            #expect(record.impulses?.contains { $0.exchange == .outboundTelemetry(.ping) } == true, "the exchange itself still counts")
+            // One nanosecond before the confirmation is before it, and the moment of it is not.
+            await session.observe(.outboundTelemetry(.ping), at: at(2102), generation: generation, completed: 5_199)
+            #expect(await session.current?.lastReplyUptimeNS == nil)
+            await session.observe(.outboundTelemetry(.ping), at: at(2103), generation: generation, completed: 5_200)
+            record = try #require(await session.current)
+            #expect(record.lastReplyAt == at(2103) && record.lastReplyUptimeNS == 5_200)
+            // The time of the write is kept, not the time of the note, and an older write never moves it back.
+            uptime.set(9_000)
+            await session.observe(.outboundTelemetry(.tool), at: at(2300), generation: generation, completed: 6_000)
+            await session.observe(.outboundTelemetry(.tool), at: at(2250), generation: generation, completed: 5_900)
+            record = try #require(await session.current)
+            #expect(record.lastReplyAt == at(2300) && record.lastReplyUptimeNS == 6_000)
+        }
+
+        // Written after the reader saw the confirmation, noted before `ready` got its turn: the first answer of the
+        // completed link, credited when the link completes.
+        let other = Uptime(5_000)
+        try await withSession(other) { session, registry, _ in
+            let generation = await begin(session)
+            other.set(5_200)
+            #expect(await session.noteReady(generation))
+            other.set(5_300)
+            await session.observe(.inboundRequest(.ping), at: at(2100), generation: generation)
+            await session.observe(.outboundTelemetry(.ping), at: at(2101), generation: generation, completed: 5_250)
+            // An answer from before the confirmation that is noted in between changes nothing.
+            await session.observe(.outboundTelemetry(.discovery), at: at(2050), generation: generation, completed: 5_150)
+            var record = try #require(await session.current)
+            #expect(record.phase == .checking && record.lastReplyAt == nil && record.lastReplyUptimeNS == nil, "no link is complete yet")
+            other.set(5_400)
+            #expect(await session.ready(at: at(2200), generation: generation))
+            record = try #require(await session.current)
+            #expect(record.phase == .connected && record.lastReplyAt == at(2101) && record.lastReplyUptimeNS == 5_250)
+            #expect(await registry.journal.writes.last?.lastReplyUptimeNS == 5_250, "the write of the completed link carries it")
+        }
+
+        // The same before the record exists: `initialize`, the confirmation and a ping arrive together.
+        let early = Uptime(5_000)
+        try await withSession(early) { session, _, _ in
+            let generation = await session.admitInitialize()
+            await session.observe(.outboundTelemetry(.ping), at: at(2090), generation: generation, completed: 5_000)
+            early.set(5_100)
+            #expect(await session.noteReady(generation))
+            await session.observe(.outboundTelemetry(.ping), at: at(2101), generation: generation, completed: 5_150)
+            early.set(5_200)
+            #expect(await session.begin(handshake(), generation: generation))
+            #expect(await session.current?.lastReplyUptimeNS == nil)
+            #expect(await session.ready(at: at(2200), generation: generation))
+            let record = try #require(await session.current)
+            #expect(record.lastReplyAt == at(2101) && record.lastReplyUptimeNS == 5_150)
+        }
+    }
+
+    /// A write is with the disk and carries 65,534 exchanges of one kind. One more arrives while it runs: after a
+    /// write that worked the count is that one, and after one that failed nothing was taken away.
+    @Test(arguments: [true, false]) func aFullCountInFlightLosesExactlyWhatTheWriteCarried(worked: Bool) async throws {
+        try await withSession { session, registry, gate in
+            let generation = await begin(session)
+            await session.ready(at: at(2001), generation: generation)
+            for _ in 0..<65_534 { await session.observe(.inboundRequest(.tool), at: at(3000), generation: generation) }
+            try #require(await planned(gate, 1))
+            await registry.stall.hold()
+            registry.refuse(!worked)
+            await gate.open()
+            try #require(await eventually(10) { await registry.stall.waiting == 1 })
+            await session.observe(.inboundRequest(.tool), at: at(3001), generation: generation)
+            func tools(_ record: Presence?) -> UInt16? { record?.impulses?.first { $0.exchange == .inboundRequest(.tool) }?.count }
+            #expect(await tools(session.current) == .max, "65,534 and one")
+
+            await registry.stall.release()
+            try #require(await eventually(10) { registry.written == 3 })
+            try #require(await eventually(10) { await !session.load.writing })
+            #expect(await tools(registry.journal.writes[2]) == 65_534)
+            #expect(await tools(session.current) == (worked ? 1 : .max), "a write that worked took its 65,534 and no more")
+            // The write after it carries what a reader does not have.
+            registry.refuse(false)
+            await session.observe(nil, at: at(3002), generation: generation)
+            try #require(await planned(gate, 2))
+            await gate.open()
+            try #require(await eventually(10) { registry.written >= 4 })
+            #expect(await tools(registry.journal.writes[3]) == (worked ? 1 : .max))
         }
     }
 

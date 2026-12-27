@@ -230,6 +230,15 @@ public struct ProcessProbe: Sendable {
     }
 }
 
+extension ProcessProbe {
+    /// False only when the process with that pid and Start Token is proven to have ended: it is gone, a zombie, or
+    /// its pid belongs to another process now. A process that cannot be read still counts as running. This is what
+    /// `CollaborationReducer.reduce` asks for a peer whose record a pass did not read.
+    public func runs(_ process: ProcessKey) -> Bool {
+        proof(pid: process.pid, token: process.startToken, bootID: nil, legacy: true) != .dead
+    }
+}
+
 extension ActivityStore.Presence {
     /// A record of a build before peer files: no schema and no peer id.
     public var isLegacy: Bool { peerID == nil && (schema ?? 0) < ActivityStore.Presence.schemaVersion }
@@ -263,13 +272,18 @@ extension ActivityStore {
         /// record under another name than its own.
         public var skipped = 0
         public var coverage = ScanCoverage()
+        /// The rows whose process this pass proved to have ended, by the id that `CollaborationReducer.peerID(of:)`
+        /// gives them: the peer id of a peer file, the stable id of a record under an old name. Their records are
+        /// not in `records`, whether the pass deleted the file or left it. A reducer detaches them at once, also
+        /// when `complete` is false: this is proof of an end, not an absence.
+        public var endedPeerIDs: Set<UUID> = []
 
         /// False when a record can be missing from `records` although its peer lives: nobody may conclude from this
         /// pass that a peer left.
         public var complete: Bool { coverage.complete }
         /// Records beyond `maxPresenceFiles`, counted and not read.
         public var omitted: Int { coverage.omitted }
-        /// Records that exist and that the system did not let this reader read.
+        /// Records that exist and gave this reader no record: the system refused the read, or a peer file is damaged.
         public var unreadableCount: Int { coverage.unreadableCount }
     }
 
@@ -333,12 +347,18 @@ extension ActivityStore {
             let record: Presence
             switch Self.load(folder, name, peer: id) {
             case .record(let found): record = found
-            case .invalid: scan.skipped += 1; continue
+            case .invalid:
+                scan.skipped += 1
+                // The file of a known peer that holds no record of it: the data is refused as before, but the peer
+                // is not known to have left. The pass is incomplete, so nobody detaches for this.
+                if id != nil { scan.coverage.unreadableCount += 1 }
+                continue
             case .unreadable: scan.coverage.unreadableCount += 1; continue
             case .gone: continue
             }
             let proof = record.proof(probe)
             if proof == .dead {
+                scan.endedPeerIDs.insert(id ?? CollaborationReducer.legacyPeerID(pid: record.pid, startToken: record.startToken, key: name))
                 if prune, let id { Self.prune(folder, name, expecting: record, peer: id, probe: probe) }
                 continue
             }
@@ -351,13 +371,17 @@ extension ActivityStore {
         // session. Several old records of one process are several sessions of an older host. Which of them the peer
         // file continues is not known, and a name decides nothing, so none of them is hidden. Nothing less than the
         // proof hides a record: not a peer file that could not be checked, and not one without a Start Token.
-        struct Process: Hashable { var pid: Int32, token: String }
-        func process(_ row: CollaborationReducer.Record) -> Process? {
-            row.presence.startToken.map { Process(pid: row.presence.pid, token: $0) }
+        // "The one record" needs the whole registry: a pass that read a part of it cannot tell one old record from
+        // one of several, so it hides none. Every reader of this scan then sees the same rows.
+        if scan.coverage.complete {
+            struct Process: Hashable { var pid: Int32, token: String }
+            func process(_ row: CollaborationReducer.Record) -> Process? {
+                row.presence.startToken.map { Process(pid: row.presence.pid, token: $0) }
+            }
+            let proven = Set(peers.filter { $0.proof == .verified }.compactMap(process))
+            let aliases = Dictionary(grouping: legacy.compactMap(process)) { $0 }.mapValues(\.count)
+            legacy.removeAll { row in process(row).map { proven.contains($0) && aliases[$0] == 1 } ?? false }
         }
-        let proven = Set(peers.filter { $0.proof == .verified }.compactMap(process))
-        let aliases = Dictionary(grouping: legacy.compactMap(process)) { $0 }.mapValues(\.count)
-        legacy.removeAll { row in process(row).map { proven.contains($0) && aliases[$0] == 1 } ?? false }
         scan.records = (peers + legacy).sorted {
             ($0.presence.connectedAt, $0.presence.name, $0.presence.peerID ?? "", $0.fileName ?? "")
                 < ($1.presence.connectedAt, $1.presence.name, $1.presence.peerID ?? "", $1.fileName ?? "")
@@ -368,7 +392,8 @@ extension ActivityStore {
 
     private enum Loaded {
         case record(Presence)
-        /// No usable record, and never one of a live peer of this build.
+        /// No usable record. Under an old name it is nobody's. Under the name of a peer file it is that peer's file
+        /// without its record: damaged, replaced by something else, or of another schema.
         case invalid
         /// The file is there and the system did not let this reader read it.
         case unreadable
@@ -525,12 +550,16 @@ actor PeerSession {
     private var registry = Registry.pending
 
     // The handshake as the reader of stdin admitted it. The reader calls in the order of the lines.
-    /// Counts the admitted handshakes. 0: no `initialize` yet.
-    private var generation = 0
-    /// `initialize` jobs of `generation` that were admitted and have not ended.
-    private var expecting = 0
-    /// The reader saw `notifications/initialized` for `generation`.
-    private var readyNoted = false
+    /// Counts the `initialize` requests that got a ticket. A ticket names one of them and is never given twice.
+    private var lastTicket: UInt64 = 0
+    /// The ticket of the handshake that stands: admitted and not retired. 0: none. Everything below belongs to it,
+    /// and goes with it when it is retired.
+    private var ticket: UInt64 = 0
+    /// When the reader saw `notifications/initialized` for `ticket`, by `uptime`. An answer counts as written after
+    /// the confirmation when its write ended at or after this. Nil: not confirmed.
+    private var readyUptimeNS: UInt64?
+    /// The latest answer that was written after the confirmation and before `ready` ran.
+    private var earlyReply: (at: Date, uptimeNS: UInt64)?
     private var pending: [(exchange: Exchange, uptimeNS: UInt64)] = []
     private var pendingSeenAt: Date?
     private var pendingWithoutReady = false
@@ -571,51 +600,48 @@ actor PeerSession {
 
     // MARK: Handshake
 
-    /// The reader admitted an `initialize`. What the peer sends from here on belongs to the record that `begin` makes,
-    /// and is kept until then. Returns the generation that names this handshake: every observation carries it, and
-    /// one of another generation is dropped. A second `initialize` of a handshake that stands gets the same one.
-    func admitInitialize() -> Int {
-        guard !closed else { return generation }
-        if record == nil {
-            if expecting == 0 {
-                generation += 1
-                readyNoted = false
-                forgetPending()
-            }
-            expecting += 1
-        }
-        return generation
+    /// The reader admitted an `initialize` while no handshake stood. What the peer sends from here on belongs to the
+    /// record that `begin` makes, and is kept until then. Returns the ticket that names this handshake: its
+    /// confirmation, its buffered traffic and every observation carry it, and one with another ticket is dropped.
+    /// Returns 0 while a handshake stands, begun or not: a second `initialize` is no handshake and gets no ticket.
+    func admitInitialize() -> UInt64 {
+        guard !closed, ticket == 0 else { return 0 }
+        lastTicket &+= 1
+        ticket = lastTicket
+        forgetProvisional()
+        return ticket
     }
 
-    /// An admitted `initialize` ended without `begin`: it was cancelled, or refused after all. When none is left, the
-    /// handshake never happened: its confirmation and what was kept for it are forgotten.
-    func initializeEnded(_ generation: Int) {
-        guard generation == self.generation, record == nil, expecting > 0 else { return }
-        expecting -= 1
-        guard expecting == 0 else { return }
-        readyNoted = false
-        forgetPending()
+    /// The `initialize` with this ticket ended before `begin`: it was cancelled or not admitted after all. Its
+    /// handshake never happened: the confirmation and the traffic that were kept for it are gone at once, and the
+    /// next `initialize` gets a ticket of its own. A handshake that began is not retired.
+    func retire(_ ticket: UInt64) {
+        guard ticket != 0, ticket == self.ticket, record == nil else { return }
+        self.ticket = 0
+        forgetProvisional()
     }
 
-    /// The reader saw `notifications/initialized`. False when no `initialize` of `generation` stands: then it means
-    /// nothing.
-    func noteReady(_ generation: Int) -> Bool {
-        guard !closed, generation > 0, generation == self.generation, record != nil || expecting > 0 else { return false }
-        readyNoted = true
+    /// The reader saw `notifications/initialized`. False when no handshake with this ticket stands: then it means
+    /// nothing. The first one for a ticket sets the time from which an answer counts as one after the confirmation.
+    func noteReady(_ ticket: UInt64) -> Bool {
+        guard !closed, ticket != 0, ticket == self.ticket else { return false }
+        if readyUptimeNS == nil { readyUptimeNS = uptime() }
         return true
     }
 
-    private func forgetPending() {
+    private func forgetProvisional() {
+        readyUptimeNS = nil
+        earlyReply = nil
         pending = []
         pendingSeenAt = nil
         pendingWithoutReady = false
     }
 
     /// The first `initialize` that runs: the record exists from here on and a write of it has ended before this
-    /// returns. False for a second one and for one whose generation was given up, which change nothing.
+    /// returns. False for a second one and for one whose ticket was retired, which change nothing.
     @discardableResult
-    func begin(_ handshake: Handshake, generation: Int) async -> Bool {
-        guard record == nil, !closed, generation == self.generation, expecting > 0 else { return false }
+    func begin(_ handshake: Handshake, generation: UInt64) async -> Bool {
+        guard record == nil, !closed, generation != 0, generation == ticket else { return false }
         var p = ActivityStore.Presence(name: handshake.name, pid: launch.pid, client: handshake.client, connectedAt: connectedAt,
                                        lastSeen: max(connectedAt, handshake.at), startToken: launch.startToken)
         p.waitUntil = Date(timeIntervalSince1970: 0)
@@ -643,8 +669,9 @@ actor PeerSession {
         if let seen = pendingSeenAt { p.lastSeenAt = max(handshake.at, seen) }
         if pendingWithoutReady { p.phase = .observedWithoutReady }
         for item in pending { buffer.record(item.exchange, uptimeNS: item.uptimeNS) }
-        forgetPending()
-        expecting = 0
+        pending = []
+        pendingSeenAt = nil
+        pendingWithoutReady = false
         // The client asked for a version this build does not speak and got another one. It may still accept it.
         if !handshake.requestedProtocol.isEmpty, handshake.requestedProtocol != handshake.protocolVersion {
             p.evidence = .degraded(.protocolMismatch)
@@ -655,14 +682,22 @@ actor PeerSession {
         return true
     }
 
-    /// `notifications/initialized`: the handshake is complete. A second one changes nothing.
+    /// `notifications/initialized`: the handshake is complete. A second one changes nothing. An answer whose write
+    /// ended after the reader saw the confirmation and before this ran is the first answer of the completed link.
     @discardableResult
-    func ready(at date: Date, generation: Int) async -> Bool {
-        guard generation == self.generation, var p = record, !closed, p.phase != .connected else { return false }
+    func ready(at date: Date, generation: UInt64) async -> Bool {
+        guard generation != 0, generation == ticket, var p = record, !closed, p.phase != .connected else { return false }
         p.phase = .connected
         p.readyAt = date
         p.lastSeenAt = max(p.lastSeenAt ?? date, date)
         if p.evidence == .degraded(.protocolMismatch) { p.evidence = .unknown }
+        // A direct caller that skipped `noteReady` confirms here.
+        if readyUptimeNS == nil { readyUptimeNS = uptime() }
+        if let reply = earlyReply {
+            p.lastReplyAt = max(p.lastReplyAt ?? reply.at, reply.at)
+            p.lastReplyUptimeNS = max(p.lastReplyUptimeNS ?? reply.uptimeNS, reply.uptimeNS)
+            earlyReply = nil
+        }
         record = p
         buffer.record(.handshake, uptimeNS: uptime())
         await force()
@@ -672,23 +707,31 @@ actor PeerSession {
     // MARK: Traffic
 
     /// One accepted message (`exchange` nil or an inbound request) or one answer that was written. `generation` is the
-    /// handshake that stood when the message came. It reads no file and writes none: the write, if any, runs later
-    /// and at most once a second. A ping before any `notifications/initialized` marks a peer that works without one.
-    func observe(_ exchange: Exchange?, at date: Date, generation: Int) {
-        guard !closed, generation > 0, generation == self.generation else { return }
-        let inbound: Bool
+    /// ticket of the handshake that stood when the message came. `completed`: when the write of an answer ended, by
+    /// `uptime`, taken by the writer right after the write and not when this call got its turn (nil: now). It reads
+    /// no file and writes none: the write, if any, runs later and at most once a second. A ping before any
+    /// `notifications/initialized` marks a peer that works without one.
+    ///
+    /// An answer is one of the completed link only when its write ended at or after the moment the reader saw the
+    /// confirmation. The phase at the time of this call decides nothing: a call can be late, and `ready` can be.
+    func observe(_ exchange: Exchange?, at date: Date, generation: UInt64, completed: UInt64? = nil) {
+        guard !closed, generation != 0, generation == ticket else { return }
+        let inbound: Bool, answer: Bool
         switch exchange {
-        case .none, .some(.inboundRequest): inbound = true
-        default: inbound = false
+        case .none, .some(.inboundRequest): (inbound, answer) = (true, false)
+        case .some(.outboundTelemetry), .some(.mutualHealthCheck): (inbound, answer) = (false, true)
+        default: (inbound, answer) = (false, false)
         }
-        let withoutReady = exchange == .inboundRequest(.ping) && !readyNoted
+        let withoutReady = exchange == .inboundRequest(.ping) && readyUptimeNS == nil
+        let ended = completed ?? uptime()
+        let afterReady = answer && readyUptimeNS.map { ended >= $0 } == true
         guard var p = record else {
             // `initialize` is admitted and has not run: keep it for `begin`.
-            guard expecting > 0 else { return }
             if inbound {
                 pendingSeenAt = max(pendingSeenAt ?? date, date)
                 if withoutReady { pendingWithoutReady = true }
             }
+            if afterReady, ended >= earlyReply?.uptimeNS ?? 0 { earlyReply = (date, ended) }
             if let exchange, pending.count < Self.maxPending { pending.append((exchange, uptime())) }
             return
         }
@@ -696,13 +739,14 @@ actor PeerSession {
         if inbound {
             p.lastSeenAt = max(p.lastSeenAt ?? date, date)
             if withoutReady, p.phase == .checking { p.phase = .observedWithoutReady; now = true }
-        } else if p.phase == .connected {
-            switch exchange {
-            case .some(.outboundTelemetry), .some(.mutualHealthCheck):
+        } else if afterReady {
+            if p.phase == .connected {
                 // An answer went out after the client confirmed the handshake: the link carried traffic both ways.
                 p.lastReplyAt = max(p.lastReplyAt ?? date, date)
-                p.lastReplyUptimeNS = uptime()
-            default: break
+                p.lastReplyUptimeNS = max(p.lastReplyUptimeNS ?? ended, ended)
+            } else if ended >= earlyReply?.uptimeNS ?? 0 {
+                // Written after the confirmation, noted before `ready` ran: `ready` takes it.
+                earlyReply = (date, ended)
             }
         }
         record = p
@@ -823,7 +867,8 @@ actor PeerSession {
     /// write the same state again right after.
     private func start() {
         guard !writing, dirty, !closed, var snapshot = record else { return }
-        snapshot.impulses = buffer.slots
+        let sent = buffer.snapshot()
+        snapshot.impulses = sent.impulses
         dirty = false
         urgent = false
         writing = true
@@ -831,19 +876,19 @@ actor PeerSession {
         timer?.cancel()
         timer = nil
         lastWrite = uptime()
-        let carried = buffer.slots, sequence = buffer.sequence, revision = revision
+        let revision = revision
         io.add { [write, snapshot] in
             let ok = await write(snapshot)
-            await self.wrote(ok, carried: carried, sequence: sequence, revision: revision)
+            await self.wrote(ok, sent: sent, revision: revision)
         }
     }
 
-    private func wrote(_ ok: Bool, carried: [CollaborationImpulse], sequence: UInt64, revision: UInt64) {
+    private func wrote(_ ok: Bool, sent: ImpulseBuffer.Snapshot, revision: UInt64) {
         writing = false
         settled = max(settled, revision)
         if ok {
-            // Only now do the counts that this write carried start again.
-            buffer.acknowledge(carried, through: sequence)
+            // Only now do the counts that this write carried start again, and only by what it carried.
+            buffer.acknowledge(sent)
         } else {
             // Nothing reached the disk: the state and its counts stay for the next write.
             dirty = true

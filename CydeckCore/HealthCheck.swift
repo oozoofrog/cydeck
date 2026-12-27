@@ -204,21 +204,44 @@ public struct HealthReport: Encodable, Sendable, Equatable {
         private enum Keys: String, CodingKey { case phase, `protocol`, managed, reverseProbe, registry }
     }
 
-    /// A version as an answer may carry it: ASCII, at most 32 characters, digits first, then parts that start with a
-    /// dot and hold letters, digits and `. _ + -` (`1.21.1`, `2.0.0-beta.3+7`). Nil for everything else: a path, a
-    /// URI, an option, a sentence. The value comes from a file that somebody else can have written, so text that is
-    /// no version is not repeated to a model.
+    /// A version as an answer may carry it: ASCII, at most 32 characters, in this form and no other.
+    ///
+    ///     version    = core [ "-" prerelease ] [ "+" build ]
+    ///     core       = number *3( "." number )        ; 1 to 4 numbers: `26.0`, `1.21.1`, `1.21.1.4`
+    ///     number     = 1*DIGIT
+    ///     prerelease = part *( "." part )             ; `beta.3`
+    ///     build      = part *( "." part )             ; `7`
+    ///     part       = 1*( ALPHA / DIGIT ) *( "-" 1*( ALPHA / DIGIT ) )
+    ///
+    /// No number and no part is empty, and a part neither starts nor ends with `-` nor holds `--`. So `1..`, `1.2.`,
+    /// `1.--flag` and `1.report.to.user` are no versions, and neither is a path, a URI, an option or a sentence:
+    /// nil for all of them. The value comes from a file that somebody else can have written, so text that is no
+    /// version is not repeated to a model.
     public static func version(_ text: String?) -> String? {
-        guard let text, (1...32).contains(text.unicodeScalars.count), text.unicodeScalars.allSatisfy(\.isASCII) else { return nil }
-        let bytes = Array(text.utf8)
+        guard let text, (1...32).contains(text.utf8.count), text.utf8.allSatisfy({ $0 < 0x80 }) else { return nil }
         func digit(_ b: UInt8) -> Bool { b >= 0x30 && b <= 0x39 }
-        func part(_ b: UInt8) -> Bool {
-            digit(b) || (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) || b == 0x2E || b == 0x5F || b == 0x2B || b == 0x2D
+        func letter(_ b: UInt8) -> Bool { (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) }
+        let hyphen = UInt8(ascii: "-"), dot = UInt8(ascii: "."), plus = UInt8(ascii: "+")
+        /// Dot-separated parts of letters, digits and single inner hyphens.
+        func parts(_ bytes: ArraySlice<UInt8>) -> Bool {
+            bytes.split(separator: dot, omittingEmptySubsequences: false).allSatisfy { part in
+                guard let first = part.first, let last = part.last, first != hyphen, last != hyphen else { return false }
+                return part.allSatisfy { digit($0) || letter($0) || $0 == hyphen }
+                    && !zip(part, part.dropFirst()).contains { $0 == hyphen && $1 == hyphen }
+            }
         }
-        let lead = bytes.prefix(while: digit).count
-        guard lead > 0 else { return nil }
-        let rest = bytes.dropFirst(lead)
-        guard rest.isEmpty || (rest.first == 0x2E && rest.count >= 2 && rest.allSatisfy(part)) else { return nil }
+        var rest = ArraySlice(text.utf8)
+        // The build part is what follows the first `+`, the prerelease what follows the first `-` before it.
+        if let at = rest.firstIndex(of: plus) {
+            guard parts(rest[(at + 1)...]) else { return nil }
+            rest = rest[..<at]
+        }
+        if let at = rest.firstIndex(of: hyphen) {
+            guard parts(rest[(at + 1)...]) else { return nil }
+            rest = rest[..<at]
+        }
+        let numbers = rest.split(separator: dot, omittingEmptySubsequences: false)
+        guard (1...4).contains(numbers.count), numbers.allSatisfy({ !$0.isEmpty && $0.allSatisfy(digit) }) else { return nil }
         return text
     }
 

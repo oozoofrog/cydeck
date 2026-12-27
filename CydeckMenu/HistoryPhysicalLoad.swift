@@ -100,10 +100,10 @@ enum HistoryPhysicalLoad {
     }
 
     /// Heat halo around each tile, the CPU, GPU and SSD vents, and the traffic on the pins between the tiles.
-    static func drawTileHeat(_ out: inout PrimitiveEmitter, board: HistoryBoard, readings: CutawayReadings,
+    static func drawTileHeat(_ out: inout PrimitiveEmitter, board: HistoryBoard, tiles: [MetricID], readings: CutawayReadings,
                              pressure: Double?, options: DisplayOptions) {
         let alpha = alpha(options)
-        for id in MetricID.allCases {
+        for id in tiles {
             guard let rect = board.packages[id] else { continue }
             let heat = effectiveHeat(sensorHeat: readings.componentHeat(id), load: drive(id, readings))
             guard heat > 0 else { continue }
@@ -118,9 +118,9 @@ enum HistoryPhysicalLoad {
         }
         let squeeze = (pressure ?? 0) >= 0.9 ? 1 : (pressure ?? 0) >= 0.4 ? 0.75 : 0.0
         let memory = drive(.memory, readings)
-        pins(&out, board.pins(left: true), load: memory + squeeze * (1 - memory),
+        pins(&out, tiles.contains(.memory) ? board.pins(left: true) : [], load: memory + squeeze * (1 - memory),
              color: squeeze == 1 ? F.rustBright : squeeze > 0 ? F.amber : F.steamBright, direction: 1, options: options)
-        pins(&out, board.pins(left: false), load: drive(.disk, readings), color: F.verdigrisBright, direction: -1, options: options)
+        pins(&out, tiles.contains(.disk) ? board.pins(left: false) : [], load: drive(.disk, readings), color: F.verdigrisBright, direction: -1, options: options)
     }
 
     private static func pins(_ out: inout PrimitiveEmitter, _ pins: [CGRect], load: Double, color: ColorRGBA,
@@ -137,10 +137,10 @@ enum HistoryPhysicalLoad {
     }
 
     /// Copper shoes under CPU, GPU and power, the desktop filament, and the network spark gap.
-    static func drawTileContacts(_ out: inout PrimitiveEmitter, board: HistoryBoard, readings: CutawayReadings,
+    static func drawTileContacts(_ out: inout PrimitiveEmitter, board: HistoryBoard, tiles: [MetricID], readings: CutawayReadings,
                                  options: DisplayOptions) {
         let alpha = alpha(options), pace = pace(options)
-        for id in [MetricID.cpu, .gpu, .battery] {
+        for id in [MetricID.cpu, .gpu, .battery] where tiles.contains(id) {
             let load = drive(id, readings)
             guard let rect = board.packages[id].map(Rect2D.init), load >= 0.15 else { continue }
             let intensity = Float(load)
@@ -154,7 +154,7 @@ enum HistoryPhysicalLoad {
                               diameter: 1.1 + intensity * 0.6, trail: 0.15)
             }
         }
-        if !readings.hasBattery, let power = board.packages[.battery].map(Rect2D.init),
+        if tiles.contains(.battery), !readings.hasBattery, let power = board.packages[.battery].map(Rect2D.init),
            let watts = readings.systemWatts, watts.isFinite, watts > 0 {
             let c = Point2D(x: power.maxX - 25, y: power.maxY + 3.5)
             let t = min(1, max(0, (watts - 15) / 80))
@@ -168,7 +168,7 @@ enum HistoryPhysicalLoad {
                      color: filament.opacity(alpha * Float(0.45 + 0.55 * t)), width: 1.25, glow: Float(t) * 1.6 * alpha)
         }
         let network = drive(.network, readings)
-        guard let net = board.packages[.network].map(Rect2D.init), network > 0.02 else { return }
+        guard tiles.contains(.network), let net = board.packages[.network].map(Rect2D.init), network > 0.02 else { return }
         let inset = min(net.width * 0.22, 16), y = net.maxY + 2.5, intensity = Float(network)
         for x in [net.midX - inset, net.midX + inset] { ring(&out, .init(x: x, y: y), 1.7, F.copper.opacity(alpha), 1.4) }
         out.flowPoint(at: .init(x: net.midX, y: y), travel: SIMD2(inset * 1.44, 0), rate: pace * (0.85 + intensity * 1.75),

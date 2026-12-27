@@ -191,6 +191,8 @@ struct HistoryBoardView: SwiftalView {
     let cores: [HistoryMovement]
     let clock: HistoryClock
     let bay: HistoryBayState?
+    /// Set while a theme change builds the machine up or folds it.
+    let assembly: HistoryAssembly?
     let zoneProcesses: ZoneProcessSnapshot
     let focusedID: String?
     let onToggleZone: @Sendable (MetricID) -> Void
@@ -214,6 +216,7 @@ struct HistoryBoardView: SwiftalView {
             }
         }
         bay = state.historyBay
+        assembly = state.assembly
         zoneProcesses = state.data.screen.zoneProcesses
         focusedID = state.focusedID
         onToggleZone = actions.onToggleHistoryZone
@@ -237,61 +240,104 @@ struct HistoryBoardView: SwiftalView {
         return Viewport3D(id: HistoryBoard.viewportID, camera: camera, depthBuffer: .automatic) {
             Surface3D(id: PanelSpatial.coreLayer, transform: .identity) {
                 ZStack(alignment: .topLeading) {
-                    // The rear train lies in two planes behind the faces of the tiles, so they stand over it when the board tilts.
-                    raised("rear.large", -34, brightness: 0.82) { rearPlate(&$0) }
-                    raised("rear.small", -18) { rearTrain(&$0) }
-                    layer { out in
-                        for (i, frame) in board.rotors.enumerated() {
-                            HistoryPhysicalLoad.drawExhaust(&out, frame: frame, fan: readings.fans[i],
-                                                            heat: readings.thermalHeat, options: options)
-                        }
-                        HistoryPhysicalLoad.drawTileHeat(&out, board: board, readings: readings,
-                                                         pressure: tiles.pressure, options: options)
-                    }
-                    Scene3D(id: "history.b1") { frame in solids(at: frame) }
-                        .frame(width: size.width, height: size.height)
-                    Scene3D(id: "history.b2") { frame in tiles.solids(at: frame) }
-                        .frame(width: size.width, height: size.height)
-                    layer { out in
-                        traces(&out)
-                        for (i, frame) in board.rotors.enumerated() { rotor(&out, frame, index: i) }
-                        for id in MetricID.allCases { tiles.face(&out, id) }
-                        if let activeZone = bay?.zone, let box = board.packages[activeZone] {
-                            let rim = options.increaseContrast ? HistoryFoundry.ivory : HistoryFoundry.amber
-                            out.chamferRect(Rect2D(box).expanded(1.4), cut: 4.5, fill: .clear,
-                                            border: rim.opacity(0.92), borderWidth: 1.4)
-                        }
-                    }
-                    raised("registers.still", HistoryRegister.height) { out in
-                        for id in MetricID.allCases { tiles.drawRegisterDigits(&out, id) }
-                        for i in board.rotors.indices { tachometer(i).register.drawDigits(&out) }
-                    }
-                    tiles.works
-                    HistoryPartLayers(parts: board.rotors.indices.flatMap { tachometer($0).parts }, still: options.still)
-                    raised("registers.bezel", HistoryRegister.bezelHeight) { out in
-                        for id in MetricID.allCases { tiles.drawRegisterBezels(&out, id) }
-                        for i in board.rotors.indices { tachometer(i).drawBezel(&out) }
-                    }
-                    ForEach(cores, id: \.isP) { movement($0) }
-                    raised("clock", 8) { clock.drawCase(&$0) }
-                    HistoryPartLayers(parts: clock.parts, still: options.still)
-                    secondHand
-                    layer { HistoryPhysicalLoad.drawTileContacts(&$0, board: board, readings: readings, options: options) }
-                    if let bay {
-                        HistoryProcessBayView(bay: bay, board: board, readings: readings,
-                                              snapshot: zoneProcesses, pressure: tiles.pressure,
-                                              options: options, focusedID: focusedID, onClose: onCloseBay)
-                    }
-                    let b1 = board.instruments ?? CGRect(x: CGFloat(clock.center.x - clock.radius), y: CGFloat(clock.center.y - clock.radius),
-                                                         width: CGFloat(clock.radius * 2), height: CGFloat(clock.radius * 2))
-                    spoken("history.b1", spokenReading, in: b1)
-                    ForEach(MetricID.allCases, id: \.self) { id in
-                        tileTarget(id, label: tiles.spokenReading(id, data), in: board.packages[id] ?? .zero)
-                    }
+                    if let assembly { pieces(assembly, stage) } else { layers(.whole(board)) }
                 }.frame(width: stage.width, height: stage.height)
             }
         }
         .frame(width: stage.width, height: stage.height)
+    }
+
+    /// The same board in the sections that a theme change moves.
+    private func pieces(_ assembly: HistoryAssembly, _ stage: Size2D) -> some SwiftalView {
+        func light(_ id: String, cool: Bool) -> some SwiftalView {
+            Surface3D(id: id, transform: HistoryAssembly.light(board, stage: stage, stands: assembly.stands)) {
+                layer { HistoryAssembly.drawLight(&$0, at: board.shaft, cool: cool) }
+            }.frame(width: stage.width, height: stage.height, alignment: .topLeading)
+        }
+        return ZStack(alignment: .topLeading) {
+            ForEach(HistoryAssembly.sections(board, bay: bay != nil), id: \.id) { section in
+                Surface3D(id: HistoryAssembly.frameID(section),
+                          transform: HistoryAssembly.frame(section, board, stage: stage, stands: assembly.stands)) {
+                    Surface3D(id: HistoryAssembly.seatID(section),
+                              transform: HistoryAssembly.seat(section, board, stage: stage, stands: assembly.stands)) {
+                        layers(section).frame(width: stage.width, height: stage.height, alignment: .topLeading)
+                    }.frame(width: stage.width, height: stage.height)
+                }.frame(width: stage.width, height: stage.height)
+                if section.train { light(HistoryAssembly.ember, cool: false) }
+            }
+            ForEach(MetricID.allCases, id: \.self) { id in
+                Surface3D(id: HistoryAssembly.sparksID(id),
+                          transform: HistoryAssembly.sparks(id, board, stage: stage, stands: assembly.stands)) {
+                    layer { HistoryAssembly.drawSparks(&$0, id, board) }
+                }.frame(width: stage.width, height: stage.height, alignment: .topLeading)
+            }
+            light(HistoryAssembly.spark, cool: true)
+        }.frame(width: stage.width, height: stage.height)
+    }
+
+    /// All layers of a section, from the back to the front.
+    private func layers(_ s: HistorySection) -> some SwiftalView {
+        let size = HistoryBoard.size, tail = s.id.isEmpty ? "" : "." + s.id
+        return ZStack(alignment: .topLeading) {
+            // The rear train lies in two planes behind the faces of the tiles, so they stand over it when the board tilts.
+            if s.train { raised("rear.large" + tail, -34, brightness: 0.82) { rearPlate(&$0) } }
+            raised("rear.small" + tail, -18) { rearTrain(&$0, s) }
+            layer { out in
+                for i in s.rotors {
+                    HistoryPhysicalLoad.drawExhaust(&out, frame: board.rotors[i], fan: readings.fans[i],
+                                                    heat: readings.thermalHeat, options: options)
+                }
+                HistoryPhysicalLoad.drawTileHeat(&out, board: board, tiles: s.tiles, readings: readings,
+                                                 pressure: tiles.pressure, options: options)
+            }
+            Scene3D(id: "history.b1" + tail) { frame in solids(at: frame, s) }
+                .frame(width: size.width, height: size.height)
+            Scene3D(id: "history.b2" + tail) { frame in tiles.solids(at: frame, only: s.tiles) }
+                .frame(width: size.width, height: size.height)
+            layer { out in
+                if s.dials { traces(&out) }
+                for (i, frame) in board.rotors.enumerated() {
+                    if s.rotors.contains(i) { rotor(&out, frame, index: i) }
+                    if s.dials { speedometer(&out, frame, index: i) }
+                }
+                for id in s.tiles { tiles.face(&out, id) }
+                if let activeZone = bay?.zone, s.tiles.contains(activeZone), let box = board.packages[activeZone] {
+                    let rim = options.increaseContrast ? HistoryFoundry.ivory : HistoryFoundry.amber
+                    out.chamferRect(Rect2D(box).expanded(1.4), cut: 4.5, fill: .clear,
+                                    border: rim.opacity(0.92), borderWidth: 1.4)
+                }
+            }
+            raised("registers.still" + tail, HistoryRegister.height) { out in
+                for id in s.tiles { tiles.drawRegisterDigits(&out, id) }
+                if s.dials { for i in board.rotors.indices { tachometer(i).register.drawDigits(&out) } }
+            }
+            tiles.works(s.tiles)
+            if s.dials { HistoryPartLayers(parts: board.rotors.indices.flatMap { tachometer($0).parts }, still: options.still) }
+            raised("registers.bezel" + tail, HistoryRegister.bezelHeight) { out in
+                for id in s.tiles { tiles.drawRegisterBezels(&out, id) }
+                if s.dials { for i in board.rotors.indices { tachometer(i).drawBezel(&out) } }
+            }
+            if s.dials {
+                ForEach(cores, id: \.isP) { movement($0) }
+                raised("clock", 8) { clock.drawCase(&$0) }
+                HistoryPartLayers(parts: clock.parts, still: options.still)
+                secondHand
+            }
+            layer { HistoryPhysicalLoad.drawTileContacts(&$0, board: board, tiles: s.tiles, readings: readings, options: options) }
+            if s.bay, let bay {
+                HistoryProcessBayView(bay: bay, board: board, readings: readings,
+                                      snapshot: zoneProcesses, pressure: tiles.pressure,
+                                      options: options, focusedID: focusedID, onClose: onCloseBay)
+            }
+            if s.dials {
+                let b1 = board.instruments ?? CGRect(x: CGFloat(clock.center.x - clock.radius), y: CGFloat(clock.center.y - clock.radius),
+                                                     width: CGFloat(clock.radius * 2), height: CGFloat(clock.radius * 2))
+                spoken("history.b1", spokenReading, in: b1)
+            }
+            ForEach(s.tiles, id: \.self) { id in
+                tileTarget(id, label: tiles.spokenReading(id, data), in: board.packages[id] ?? .zero)
+            }
+        }
     }
 
     /// A still board has no second hand, because a hand that stands would show a wrong time.
@@ -330,18 +376,23 @@ struct HistoryBoardView: SwiftalView {
         for w in caliber.wheels where w.isLarge { rearWheel(&out, w) }
     }
 
-    private func rearTrain(_ out: inout PrimitiveEmitter) {
+    private func rearTrain(_ out: inout PrimitiveEmitter, _ s: HistorySection) {
         let caliber = HistoryCaliber(board)
-        for w in caliber.wheels where !w.isLarge { rearWheel(&out, w) }
-        for bridge in caliber.bridges { HistoryFoundry.bridge(&out, bridge.points, width: bridge.width) }
-        for w in caliber.hubs { HistoryFoundry.jewel(&out, at: w.center, radius: w.r > 12 ? 1.6 : 1.2) }
-        for (i, screw) in caliber.bridges.flatMap(\.screws).enumerated() { HistoryFoundry.screw(&out, at: screw, slot: Float(i) * 0.7) }
+        if s.train {
+            for w in caliber.wheels where !w.isLarge { rearWheel(&out, w) }
+            for bridge in caliber.bridges { HistoryFoundry.bridge(&out, bridge.points, width: bridge.width) }
+            for w in caliber.hubs { HistoryFoundry.jewel(&out, at: w.center, radius: w.r > 12 ? 1.6 : 1.2) }
+            for (i, screw) in caliber.bridges.flatMap(\.screws).enumerated() { HistoryFoundry.screw(&out, at: screw, slot: Float(i) * 0.7) }
+        }
         // The tiles, rotors and dials stand high above the train.
-        for id in MetricID.allCases {
+        for id in s.tiles {
             if let box = board.packages[id] { HistoryFoundry.cast(&out, Rect2D(box).expanded(1), cornerRadius: 4, height: 9, 0.85) }
         }
-        for rect in board.rotors { HistoryFoundry.cast(&out, Rect2D(rect).center, Float(min(rect.width, rect.height)) / 2, height: 9, 0.85) }
-        for core in cores { HistoryFoundry.cast(&out, core.axle, HistoryCoreDial.toothRadius, height: 9, 0.8) }
+        for rect in s.rotors.map({ board.rotors[$0] }) {
+            HistoryFoundry.cast(&out, Rect2D(rect).center, Float(min(rect.width, rect.height)) / 2, height: 9, 0.85)
+        }
+        if s.dials { for core in cores { HistoryFoundry.cast(&out, core.axle, HistoryCoreDial.toothRadius, height: 9, 0.8) } }
+        guard s.train else { return }
         // Sparks & embers erupt from visible rear-train gear-mesh contacts as active system load climbs.
         let pressureBoost: Double = (tiles.pressure ?? 0) >= 0.9 ? 0.92 : (tiles.pressure ?? 0) >= 0.4 ? 0.65 : 0
         let rearLoad = max(
@@ -425,15 +476,17 @@ struct HistoryBoardView: SwiftalView {
         }.frame(width: HistoryBoard.size.width, height: HistoryBoard.size.height)
     }
 
-    private func solids(at frame: Rect2D) -> Mesh3D {
+    private func solids(at frame: Rect2D, _ s: HistorySection) -> Mesh3D {
         var mesh = Mesh3D()
         for (i, rect) in board.rotors.enumerated() {
-            let d = Float(min(rect.width, rect.height)) - 6
-            let mount = Rect2D(x: frame.x + Float(rect.midX) - d / 2, y: frame.y + Float(rect.midY) - d / 2, width: d, height: d)
-            mesh.block(mount, cut: d * 0.29, bottom: -36, top: -0.4, face: HistoryFoundry.castIron,
-                       wall: HistoryFoundry.rivetShadow, rim: HistoryFoundry.brass)
+            if s.rotors.contains(i) {
+                let d = Float(min(rect.width, rect.height)) - 6
+                let mount = Rect2D(x: frame.x + Float(rect.midX) - d / 2, y: frame.y + Float(rect.midY) - d / 2, width: d, height: d)
+                mesh.block(mount, cut: d * 0.29, bottom: -36, top: -0.4, face: HistoryFoundry.castIron,
+                           wall: HistoryFoundry.rivetShadow, rim: HistoryFoundry.brass)
+            }
             let tacho = tachometer(i)
-            if tacho.hub == nil {
+            if s.dials, tacho.hub == nil {
                 // Solid backing block under hanging tachometer registers on narrow fan banks so Pass 1 depth-clips departing digits.
                 let reg = tacho.register.frame.expanded(1.4)
                 let shifted = Rect2D(x: frame.x + reg.x, y: frame.y + reg.y, width: reg.width, height: reg.height)
@@ -441,7 +494,7 @@ struct HistoryBoardView: SwiftalView {
                            wall: HistoryFoundry.rivetShadow, rim: HistoryFoundry.brass)
             }
         }
-        for core in cores {
+        for core in s.dials ? cores : [] {
             let r = HistoryCoreDial.ringRadius - 1
             mesh.block(Rect2D(x: frame.x + core.center.x - r, y: frame.y + core.center.y - r, width: 2 * r, height: 2 * r), cut: r * 0.58,
                        bottom: -30, top: -0.5, face: HistoryFoundry.sootCharcoal, wall: HistoryFoundry.castIron, rim: HistoryFoundry.brass)
@@ -484,9 +537,14 @@ struct HistoryBoardView: SwiftalView {
                 out.trace([point(0.38, -0.045), point(0.68, 0.04), point(0.81, 0.3)], HistoryFoundry.mix(metal, HistoryFoundry.ivory, 0.45), Float(r * 0.03))
             }
         }
+    }
+
+    /// The speedometer on a rotor. It does not turn with the blades.
+    private func speedometer(_ out: inout PrimitiveEmitter, _ rect: CGRect, index: Int) {
         tachometer(index).drawScale(&out)
         tachometer(index).drawHousing(&out)
-        HistoryPhysicalLoad.drawBearing(&out, frame: rect, fan: reading, rotor: spin,
+        HistoryPhysicalLoad.drawBearing(&out, frame: rect, fan: readings.fans[index],
+                                        rotor: rotors.indices.contains(index) ? rotors[index] : GPURotor(),
                                         rate: readings.rotorRate(at: index), options: options)
     }
 

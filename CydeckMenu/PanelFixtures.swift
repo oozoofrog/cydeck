@@ -461,6 +461,28 @@ enum PanelFixtures {
         sample.panelAppearance = .dem
         let board = SwiftalPanelState(data: PanelData(sample), size: CGSize(width: S.panelWidth, height: HistoryBoard.panelHeight))
         try write(try renderPanel(board), "dem_board.png")
+
+        // The machine rises and folds in a theme change, on Macs with one, no and two fans.
+        for mac in [sample, try screen(formFactor: .macBookAir), try screen(formFactor: .macBookPro)] {
+            var state = board
+            var moment = mac
+            moment.panelAppearance = .dem
+            state.data = PanelData(moment)
+            let layout = HistoryBoard(moment.sample)
+            for rising in [true, false] {
+                state.assembly = HistoryAssembly(stands: !rising)
+                let flights = HistoryAssembly.flights(rising: rising, board: layout, bay: false, at: start)
+                let length = rising ? HistoryAssembly.riseDuration : HistoryAssembly.foldDuration
+                for step in 0...8 {
+                    let now = start + length * Double(step) / 8
+                    let places = Dictionary(uniqueKeysWithValues: flights.map { ($0.id, $0.transform(at: now)) })
+                    let image = try SwiftalSnapshot.render(root: SwiftalMainPanelView(state: state, streams: charts),
+                                                           viewport: Size2D(width: Float(S.panelWidth), height: Float(HistoryBoard.panelHeight)),
+                                                           clearColor: Ink.ground.rgba, animationClock: now, spatialTransforms: places).image
+                    try write(image, "dem_\(rising ? "rise" : "fold")_fans\(layout.rotors.count)_\(step).png")
+                }
+            }
+        }
     }
 
     static func renderPanel(_ state: SwiftalPanelState, phase: CRTPhase = .on, effect: CRTScreenEffect = .off,

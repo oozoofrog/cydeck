@@ -178,6 +178,8 @@ struct SwiftalPanelState: Equatable, Sendable {
     var minute = 608
     /// Active B2 process bay unfolded below the DEM board (nil when stowed).
     var historyBay: HistoryBayState? = nil
+    /// The machine builds up or folds (nil at rest).
+    var assembly: HistoryAssembly? = nil
     var stratum: PanelStratum = .system
     /// A causal drill-down breadcrumb exists (`‹` / `⌘[` steps back).
     var canGoBack = false
@@ -236,7 +238,7 @@ struct SwiftalPanelState: Equatable, Sendable {
             && lhs.selectedMetric == rhs.selectedMetric && lhs.anatomyMode == rhs.anatomyMode
             && lhs.selectedImplant == rhs.selectedImplant && lhs.implantBlend == rhs.implantBlend
             && lhs.fanRotors == rhs.fanRotors && lhs.trains == rhs.trains && lhs.figures == rhs.figures && lhs.minute == rhs.minute
-            && lhs.historyBay == rhs.historyBay && a.screen.zoneProcesses == b.screen.zoneProcesses
+            && lhs.historyBay == rhs.historyBay && lhs.assembly == rhs.assembly && a.screen.zoneProcesses == b.screen.zoneProcesses
             && lhs.stratum == rhs.stratum && lhs.canGoBack == rhs.canGoBack && lhs.processState == rhs.processState
             && lhs.focusedID == rhs.focusedID && lhs.bootEpoch == rhs.bootEpoch && lhs.pinnedPhase == rhs.pinnedPhase
             && lhs.standalone == rhs.standalone && lhs.bezelless == rhs.bezelless

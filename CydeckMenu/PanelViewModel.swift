@@ -15,10 +15,14 @@ import Foundation
     private(set) var appliedData: PanelData?
     /// Causal drill-down breadcrumb (`L1`–`L4` push, `⌘[` pops).
     private(set) var crumbs: [PanelCrumb] = []
-    var appearance: PanelAppearance { model.screen.panelAppearance }
+    /// The theme that the panel shows. It follows `chosenAppearance` as soon as the old screen has left.
+    private(set) var appearance: PanelAppearance
+    var chosenAppearance: PanelAppearance { model.screen.panelAppearance }
+    var hasSample: Bool { model.screen.sample != nil }
 
     init(model: any PanelModel) {
         self.model = model
+        appearance = model.screen.panelAppearance
     }
 
     var snapshots: AnyPublisher<ScreenSnapshot, Never> {
@@ -62,12 +66,15 @@ import Foundation
         }
     }
 
-    /// A paused stream may not publish the updated appearance synchronously.
-    func chooseAppearance(_ next: PanelAppearance) -> ScreenSnapshot? {
-        guard next != appearance else { return nil }
-        model.setPanelAppearance(next)
-        guard let screen = appliedData?.screen, screen.panelAppearance != next else { return nil }
-        return screen
+    func chooseAppearance(_ next: PanelAppearance) {
+        if next != chosenAppearance { model.setPanelAppearance(next) }
+    }
+
+    /// Shows the chosen theme from the next `apply` on. `false` when the panel already shows it.
+    @discardableResult func adoptAppearance() -> Bool {
+        guard appearance != chosenAppearance else { return false }
+        appearance = chosenAppearance
+        return true
     }
 
     @discardableResult func apply(_ snapshot: ScreenSnapshot) -> PanelData {

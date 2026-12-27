@@ -21,7 +21,7 @@ struct AppSettings: Equatable {
 
 extension AppSettings {
     @MainActor init(model: AppModel, panel: PanelHost) {
-        self.init(appearance: panel.appearance, menuBar: model.menuBarOptions, overlay: model.overlayOptions,
+        self.init(appearance: panel.chosenAppearance, menuBar: model.menuBarOptions, overlay: model.overlayOptions,
                   soundEnabled: model.soundEnabled, crtEffectEnabled: model.crtEffectEnabled, iceShield: model.iceShield,
                   zoneLabelsEnabled: model.debugZoneLabelsEnabled, login: model.screen.launchAtLogin,
                   process: panel.processController.state.peek())

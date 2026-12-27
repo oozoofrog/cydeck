@@ -226,7 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         automatic.target = self
         automatic.state = updates.automaticChecks ? .on : .off
         // DEM draws no update of its own, so the status menu reports it and offers the install.
-        if !deck.panel.appearance.usesAltUpdates, let notice = updates.notice {
+        if !deck.panel.chosenAppearance.usesAltUpdates, let notice = updates.notice {
             menu.addItem(Self.updateItem(notice, target: self, action: #selector(installUpdate(_:))))
         }
         menu.addItem(withTitle: L10n.text("update.check"), action: #selector(checkForUpdates), keyEquivalent: "").target = self
@@ -301,7 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     @objc private func checkForUpdates() {
-        if deck.panel.appearance.usesAltUpdates { deck.presentUpdate() }
+        if deck.panel.chosenAppearance.usesAltUpdates { deck.presentUpdate() }
         Task { await updates.check(manual: true) }
     }
 

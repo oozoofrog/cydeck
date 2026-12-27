@@ -231,7 +231,7 @@ struct DeusExBoardTests {
 
     /// PERF-005. A calm board draws half the frames, and all of them while a part or a figure moves.
     @Test func aCalmBoardDrawsHalfTheFramesUntilSomethingMoves() async throws {
-        let calm = FrameRatePolicy.capped(Int(HistoryCadence.calmFPS)), full = FrameRatePolicy.capped(Int(Motion.loopFPS))
+        let calm = FrameRatePolicy.capped(30), full = FrameRatePolicy.capped(60)
         let fixture = try ThemeHostFixture(.dem)
         defer { fixture.tearDown() }
         var screen = try PanelFixtures.screen(formFactor: .macBookPro)

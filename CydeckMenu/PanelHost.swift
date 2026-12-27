@@ -340,6 +340,7 @@ final class PanelHost {
     private var transitions = SwiftalPanelTransitions.settled
     private var timeline = PanelTransitionTimeline()
     private var transitionTask: Task<Void, Never>?
+    private let panelFPSOverride: Int?
     /// The DEM board only turns its slow wheels.
     private var calmBoard = false
     /// The clock of the DEM board counts its minutes from this day.
@@ -441,11 +442,13 @@ final class PanelHost {
          starRepository: @escaping (@escaping @MainActor @Sendable (GitHubStarOutcome) -> Void) -> Void = { GitHubStarService.live.star(completion: $0) },
          starDefaults: UserDefaults = .standard,
          clock: @escaping () -> Double = { GPUMotionClock.now() },
+         environment: [String: String] = ProcessInfo.processInfo.environment,
          context: SwiftalMetalContext? = nil,
          openSettings: @escaping () -> Void = {},
          confirm: @escaping (PanelHost, AgentTarget) -> Void,
          terminate: @escaping (PanelHost, OrphanReport.Row) -> Void = { _, _ in }) {
         self.clock = clock
+        panelFPSOverride = Self.configuredPanelFPS(from: environment)
         self.context = context
         self.standalone = standalone
         self.bezelless = standalone || bezelless
@@ -762,15 +765,28 @@ final class PanelHost {
         updateFrameRate()
     }
 
+    static func configuredPanelFPS(from environment: [String: String] = ProcessInfo.processInfo.environment) -> Int? {
+        guard let raw = environment["CYDECK_PANEL_FPS"], let fps = Int(raw), (1...120).contains(fps) else { return nil }
+        return fps
+    }
+
     private func updateFrameRate() {
         guard let host = swiftalHostView, !deck.isCompact else { return }
         let suspended = theme.options.reduceMotion || lowPower && !runsAway
         host.animationSuspended = suspended
-        // Stasis holds no unbounded loop, so the display link wakes only for its transitions. Only a calm DEM board
-        // draws its loops at a reduced rate.
-        let calm = calmBoard && shift == nil && transition == nil && timeline.isIdle && GPUMotionClock.now() >= quickUntil
-        host.frameRatePolicy = deck.isFlying ? .capped(120) : suspended ? .onDemand
-            : .capped(Int(calm ? HistoryCadence.calmFPS : Motion.loopFPS))
+        if deck.isFlying {
+            host.frameRatePolicy = .capped(Int(Motion.oneShotFPS))
+        } else if suspended {
+            host.frameRatePolicy = .onDemand
+        } else if let panelFPSOverride {
+            host.frameRatePolicy = .capped(panelFPSOverride)
+        } else if appearance == .dem {
+            // Fast wheels and moving parts need the full cadence to avoid aliasing.
+            let calm = calmBoard && shift == nil && transition == nil && timeline.isIdle && GPUMotionClock.now() >= quickUntil
+            host.frameRatePolicy = .capped(Int(calm ? HistoryCadence.calmFPS : Motion.loopFPS))
+        } else {
+            host.frameRatePolicy = .capped(Int(Motion.openPanelFPS))
+        }
     }
 
     /// Holds the full frame rate of a calm DEM board while a part, a figure or the camera moves.

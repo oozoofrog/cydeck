@@ -203,13 +203,52 @@ struct LowLoadVisualLanguageTests {
         #expect(!endless(try #require(host.engine.latestScene)))
     }
 
+    @Test func panelCadenceAndOverrideRange() {
+        #expect(Motion.openPanelFPS == 30)
+        #expect(Motion.transitionFPS == 30)
+        #expect(Motion.loopFPS == 60)
+        #expect(PanelHost.configuredPanelFPS(from: ["CYDECK_OVERLAY_FPS": "45"]) == nil)
+        for fps in [1, 30, 45, 60, 120] {
+            #expect(PanelHost.configuredPanelFPS(from: ["CYDECK_PANEL_FPS": String(fps)]) == fps)
+        }
+        for raw in ["", "abc", "30.5", "-1", "0", "121"] {
+            #expect(PanelHost.configuredPanelFPS(from: ["CYDECK_PANEL_FPS": raw]) == nil)
+        }
+    }
+
+    @Test(arguments: PanelAppearance.allCases)
+    func panelOverrideYieldsToFlightAndSuspension(_ appearance: PanelAppearance) throws {
+        let fixture = try ThemeHostFixture(appearance)
+        defer { fixture.tearDown() }
+        let panel = PanelHost(id: "fps", model: fixture.model, theme: Theme(),
+                              environment: ["CYDECK_PANEL_FPS": "45"], confirm: { _, _ in })
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(try screen(appearance))
+        panel.open(on: nil)
+        defer { panel.close() }
+        panel.crt.snapOpen()
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        let host = try #require(panel.swiftalHostView)
+        #expect(host.frameRatePolicy == .capped(45))
+        if appearance == .cydeck {
+            panel.setDeck(SwiftalDeckLayer(expansion: 0.5, hud: try hudState(options(.active)),
+                                           targets: panel.extractMorphTargets()))
+            #expect(host.frameRatePolicy == .capped(120))
+            panel.setDeck(SwiftalDeckLayer())
+            #expect(host.frameRatePolicy == .capped(45))
+        }
+        panel.lowPower = true
+        #expect(host.frameRatePolicy == .onDemand)
+        panel.lowPower = false
+        panel.settings(Theme(options: .init(reduceMotion: true)))
+        #expect(host.frameRatePolicy == .onDemand)
+    }
+
     @Test(arguments: PanelAppearance.allCases)
     func mainPanelFollowsTheSamePaceAndLocksOnlyInLowPower(_ appearance: PanelAppearance) async throws {
-        _ = NSApplication.shared
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = try ThemeHostFixture(appearance)
+        defer { fixture.tearDown() }
         let clock = PaceClock()
-        let panel = PanelHost(id: "low-load", model: AppModel(directory: directory), theme: Theme(),
+        let panel = PanelHost(id: "low-load", model: fixture.model, theme: Theme(),
                               clock: { clock.now }, confirm: { _, _ in })
         var revision: UInt64 = 0
         let source = CurrentValueSubject<ScreenSnapshot, Never>(try screen(appearance, cpu: 62, gpu: 54))
@@ -230,14 +269,15 @@ struct LowLoadVisualLanguageTests {
         let host = try #require(panel.swiftalHostView)
         #expect(panel.loadTier == .active && panel.paceLevel == LoadPace.nominal)
 
-        // The load falls: one level per sample down to idle, at the same loop rate, and the loops stay on.
+        // The load falls one level per sample down to idle, and the loops stay on.
         var levels: [Int] = []
         for _ in 0..<9 {
             try await sample(cpu: 6, gpu: 5)
             levels.append(panel.paceLevel)
         }
         #expect(levels == [7, 6, 5, 4, 3, 2, 1, 0, 0])
-        #expect(panel.loadTier == .active && host.frameRatePolicy == .capped(Int(Motion.loopFPS)))
+        #expect(panel.loadTier == .active)
+        try await waitUntil { host.frameRatePolicy == .capped(30) }
         await host.engine.waitUntilIdle()
         #expect(endless(try #require(host.engine.latestScene)))
 
@@ -247,6 +287,7 @@ struct LowLoadVisualLanguageTests {
         try await sample(cpu: 100, gpu: 100)
         try await sample(cpu: 100, gpu: 100)
         #expect(panel.paceLevel == LoadPace.nominal)
+        #expect(host.frameRatePolicy == .capped(appearance == .dem ? 60 : 30))
 
         // Low Power Mode locks the panel at once, and lifts back to the active tier.
         panel.lowPower = true

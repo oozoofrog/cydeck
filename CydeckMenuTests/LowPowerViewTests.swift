@@ -175,8 +175,7 @@ struct LowPowerViewTests {
         panel.lowPower = false
         #expect(panel.loadTier == .active)
         #expect(!host.animationSuspended)
-        // A calm DEM board draws half the frames.
-        #expect(host.frameRatePolicy == .capped(Int(appearance == .dem ? HistoryCadence.calmFPS : Motion.loopFPS)))
+        #expect(host.frameRatePolicy == .capped(30))
     }
 
     @Test func lowPowerPaletteHonorsIncreaseContrastAndReduceTransparency() throws {

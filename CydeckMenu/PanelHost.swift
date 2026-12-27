@@ -286,6 +286,12 @@ final class PanelHost {
     /// Exposed-only collaboration cue tracker. Nil at zero exposure (zero streams/allocations while closed).
     private var collaborationTracker: CollaborationCueTracker?
     private var collaborationCues = CollaborationCueBatch.empty
+    /// True only while at least one GPU collaboration motion transition has been played and not yet cleared.
+    private var collaborationLayersActive = false
+    /// Diagnostic counters/records for deterministic regression verification (zero overhead in production).
+    private(set) var lastPlayedCollaborationTransitions: [SpatialTransition] = []
+    private(set) var collaborationLayerClearCount = 0
+    private(set) var rootReplacementCount = 0
     private let viewModel: PanelViewModel
     struct EmbeddedActions {
         let collapse: @MainActor () -> Void
@@ -882,10 +888,14 @@ final class PanelHost {
                 collaborationCues.lastExchange = result.batch.lastExchange
                 clearCollaborationMotionLayers()
             } else {
-                // Live animated impulses drive GPU spatial opacity layers directly without replacing root state.
+                // Live animated impulses drive mounted GPU spatial opacity layers directly without replacing root state.
                 collaborationCues.lastExchange = result.batch.lastExchange
                 if result.acceptedNewCue {
-                    pendingCollaborationTransitions = CollaborationMotionSlot.transitions(for: result.batch)
+                    pendingCollaborationTransitions = CollaborationMotionSlot.transitions(
+                        for: result.batch,
+                        appearance: next.screen.panelAppearance,
+                        demChamberOpen: historyPlinth?.screen == .agents
+                    )
                 }
             }
         }
@@ -897,6 +907,8 @@ final class PanelHost {
             for transition in pendingCollaborationTransitions {
                 host.playSpatialTransition(transition)
             }
+            lastPlayedCollaborationTransitions = pendingCollaborationTransitions
+            collaborationLayersActive = true
         }
         hangHeaviest()
         // Both callbacks may retire the surface or start a new presentation.
@@ -968,13 +980,20 @@ final class PanelHost {
         return state
     }
 
-    /// Clears all host-owned collaboration GPU opacity layers immediately with zero layout or root rebuild.
+    /// Clears host-owned collaboration GPU opacity layers once when active, avoiding redundant wakeups on static ticks.
     private func clearCollaborationMotionLayers() {
+        guard collaborationLayersActive else { return }
+        collaborationLayersActive = false
         guard let host = swiftalHostView else { return }
         let hidden = Transform3D(opacity: 0, interactive: false)
-        for id in CollaborationMotionSlot.allLayerIDs {
+        let activeIDs = Set(lastPlayedCollaborationTransitions.map(\.id))
+        let targetIDs = activeIDs.isEmpty
+            ? CollaborationMotionSlot.mountedLayerIDs(appearance: appearance, demChamberOpen: historyPlinth?.screen == .agents)
+            : Array(activeIDs)
+        for id in targetIDs {
             host.setSpatialTransform(hidden, forLayer: id)
         }
+        collaborationLayerClearCount += 1
     }
 
     /// Low-Load Visual Language: stamps the tier and the drive pace into the scene's options. Preserves an upstream
@@ -1032,6 +1051,7 @@ final class PanelHost {
             let entering = root.peek() == nil
             root.value = SwiftalMainPanelView(state: state, actions: actions(for: exposure), streams: streams,
                                               numericStreams: numericStreams, processes: processes)
+            rootReplacementCount += 1
             if entering {
                 restoreScroll(on: host)
                 if !cameraReturns.isEmpty { resumeCameras(on: host) }
@@ -2565,6 +2585,9 @@ final class PanelHost {
         resultEpochs.removeAll()
         collaborationTracker = nil
         collaborationCues = .empty
+        collaborationLayersActive = false
+        lastPlayedCollaborationTransitions = []
+        rootReplacementCount = 0
         hideSharedElements = false
         if wasExposed { PanelTrace.event("Exposure end", id) }
     }

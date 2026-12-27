@@ -77,33 +77,33 @@ extension SwiftalMainPanelView {
         )
         return VStack(alignment: .leading, spacing: 6) {
             heading("AGENTS", "section.agents")
-            ZStack(alignment: .topLeading) {
-                Canvas { f, out in
-                    out.chamferRect(f, cut: 4, fill: Ink.surface.rgba,
-                                    border: state.theme.options.increaseContrast ? Ink.text.rgba : headerInk.opacity(0.65),
-                                    borderWidth: Float(state.theme.boundary))
-                    let glyphRect = Rect2D(x: f.x + 6, y: f.y + 6, width: 14, height: 12)
-                    collaboration.status.drawChamberBadge(&out, glyphRect, ctx)
-                    let trailingW: Float = staticLast == nil ? 0 : 76
-                    let textRect = Rect2D(x: f.x + 24, y: f.y + 5, width: max(40, f.width - 30 - trailingW), height: 14)
-                    out.fitted(primaryLine, textRect, FontSpec(size: 11, weight: .semibold), headerInk, alignment: .leading)
-                    if let staticLast {
-                        out.fitted(staticLast, Rect2D(x: f.maxX - 76, y: f.y + 5, width: 70, height: 14),
-                                   FontSpec(size: 10, weight: .medium, monospacedDigits: true), Ink.text.rgba, alignment: .trailing)
-                    }
-                    if let secondaryLine {
-                        let subInk = state.theme.options.increaseContrast ? Ink.text.rgba : Ink.amber.rgba
-                        out.fitted(secondaryLine, Rect2D(x: f.x + 24, y: f.y + 20, width: max(40, f.width - 30), height: 13),
-                                   FontSpec(size: 10, weight: .medium), subInk, alignment: .leading)
-                    }
+            Canvas { f, out in
+                out.chamferRect(f, cut: 4, fill: Ink.surface.rgba,
+                                border: state.theme.options.increaseContrast ? Ink.text.rgba : headerInk.opacity(0.65),
+                                borderWidth: Float(state.theme.boundary))
+                let glyphRect = Rect2D(x: f.x + 6, y: f.y + 6, width: 14, height: 12)
+                collaboration.status.drawChamberBadge(&out, glyphRect, ctx)
+                let trailingW: Float = staticLast == nil ? 0 : 76
+                let textRect = Rect2D(x: f.x + 24, y: f.y + 5, width: max(40, f.width - 30 - trailingW), height: 14)
+                out.fitted(primaryLine, textRect, FontSpec(size: 11, weight: .semibold), headerInk, alignment: .leading)
+                if let staticLast {
+                    out.fitted(staticLast, Rect2D(x: f.maxX - 76, y: f.y + 5, width: 70, height: 14),
+                               FontSpec(size: 10, weight: .medium, monospacedDigits: true), Ink.text.rgba, alignment: .trailing)
                 }
-                .frame(width: width, height: bannerH)
+                if let secondaryLine {
+                    let subInk = state.theme.options.increaseContrast ? Ink.text.rgba : Ink.amber.rgba
+                    out.fitted(secondaryLine, Rect2D(x: f.x + 24, y: f.y + 20, width: max(40, f.width - 30), height: 13),
+                               FontSpec(size: 10, weight: .medium), subInk, alignment: .leading)
+                }
+                // Draw deterministic snapshot-pinned chamber traces directly on Canvas (0 extra Surface3D layers so
+                // regular CYDECK AGT stays strictly <= 51 spatial entries even with Back + 5 path-update rows).
                 if let motion = collaboration.motion {
-                    motion.overlayLayers(slot: .chamber, size: Size2D(width: width, height: bannerH),
-                                         frame: Rect2D(width: width, height: bannerH))
+                    for channel in CollaborationMotionChannel.allCases where motion.pinnedOpacity(slot: .chamber, channel: channel) > 0 {
+                        motion.drawChannel(&out, f, .chamber, channel)
+                    }
                 }
             }
-            .frame(width: width, height: bannerH, alignment: .topLeading)
+            .frame(width: width, height: bannerH)
             .accessibility(identifier: "agent.sessions", label: [spokenSummary, staticLast].compactMap { $0 }.joined(separator: ", "),
                            role: .staticText)
             AgentTarget.allCases.map { target in

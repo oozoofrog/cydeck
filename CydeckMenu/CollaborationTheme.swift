@@ -571,6 +571,8 @@ struct CollaborationCueTracker: Sendable, Equatable {
                 let prev = highWater[impulse.peerID] ?? 0
                 if impulse.sequence > prev { highWater[impulse.peerID] = impulse.sequence }
             }
+            boundHighWater(livePeers: Set(snapshot.peers.map(\.peerID)),
+                           impulsePeers: Set(snapshot.impulses.map(\.peerID)))
             if let top = Self.selectBest(snapshot.impulses) {
                 lastExchange = CollaborationExchangeSummary(peerID: top.peerID, target: targetByPeer[top.peerID],
                                                             exchange: top.exchange, count: top.count)
@@ -594,25 +596,15 @@ struct CollaborationCueTracker: Sendable, Equatable {
             freshByPeer[impulse.peerID, default: []].append(impulse)
         }
 
-        // Evict marks of peers absent from a complete authoritative scan and bound total retained marks.
-        if snapshot.scanComplete && snapshot.registryAvailable {
-            let keep = Set(snapshot.peers.map(\.peerID)).union(freshByPeer.keys)
-            highWater = highWater.filter { keep.contains($0.key) }
+        // Evict marks of absent peers ONLY when the scan is complete, authoritative, AND untruncated (`omittedPeers == 0`),
+        // and NEVER evict any peer still referenced by `snapshot.impulses` (prevents 17th-peer replay inside the 4 s window).
+        let livePeerIDs = Set(snapshot.peers.map(\.peerID))
+        let impulsePeerIDs = Set(snapshot.impulses.map(\.peerID))
+        let protectedIDs = livePeerIDs.union(impulsePeerIDs)
+        if snapshot.scanComplete && snapshot.registryAvailable && snapshot.omittedPeers == 0 {
+            highWater = highWater.filter { protectedIDs.contains($0.key) }
         }
-        if highWater.count > Self.maxHighWaterMarks {
-            let liveSet = Set(snapshot.peers.map(\.peerID))
-            let dropCandidates = highWater.keys.filter { !liveSet.contains($0) }.sorted { $0.uuidString < $1.uuidString }
-            for key in dropCandidates {
-                guard highWater.count > Self.maxHighWaterMarks else { break }
-                highWater.removeValue(forKey: key)
-            }
-            if highWater.count > Self.maxHighWaterMarks {
-                let overflow = highWater.count - Self.maxHighWaterMarks
-                for key in highWater.keys.sorted(by: { (highWater[$0] ?? 0, $0.uuidString) < (highWater[$1] ?? 0, $1.uuidString) }).prefix(overflow) {
-                    highWater.removeValue(forKey: key)
-                }
-            }
-        }
+        boundHighWater(livePeers: livePeerIDs, impulsePeers: impulsePeerIDs)
 
         // Update static last-exchange summary from the highest-priority newly seen impulse (same selection rule as animated).
         let allFresh = freshByPeer.values.flatMap { $0 }
@@ -669,6 +661,27 @@ struct CollaborationCueTracker: Sendable, Equatable {
             if let target = cue.target, rowCues[target] == nil { rowCues[target] = cue }
         }
         return CollaborationCueBatch(railCue: railCue, rowCues: rowCues, peerCues: peerCues, lastExchange: lastExchange)
+    }
+
+    /// Enforces `maxHighWaterMarks` cleanly across both initial seed and steady-state ticks:
+    /// drops absent stale IDs first, then non-live impulse IDs, preserving visible `livePeers` last.
+    private mutating func boundHighWater(livePeers: Set<UUID>, impulsePeers: Set<UUID>) {
+        guard highWater.count > Self.maxHighWaterMarks else { return }
+        let protected = livePeers.union(impulsePeers)
+        for key in highWater.keys.filter({ !protected.contains($0) }).sorted(by: { $0.uuidString < $1.uuidString }) {
+            guard highWater.count > Self.maxHighWaterMarks else { return }
+            highWater.removeValue(forKey: key)
+        }
+        for key in highWater.keys.filter({ !livePeers.contains($0) }).sorted(by: { (highWater[$0] ?? 0, $0.uuidString) < (highWater[$1] ?? 0, $1.uuidString) }) {
+            guard highWater.count > Self.maxHighWaterMarks else { return }
+            highWater.removeValue(forKey: key)
+        }
+        if highWater.count > Self.maxHighWaterMarks {
+            let overflow = highWater.count - Self.maxHighWaterMarks
+            for key in highWater.keys.sorted(by: { (highWater[$0] ?? 0, $0.uuidString) < (highWater[$1] ?? 0, $1.uuidString) }).prefix(overflow) {
+                highWater.removeValue(forKey: key)
+            }
+        }
     }
 
     /// Selects the single highest-priority Core impulse without ever fabricating or promoting `.mutualHealthCheck`.
@@ -728,14 +741,33 @@ enum CollaborationMotionSlot: Sendable, Hashable {
         allSlots.flatMap { slot in CollaborationMotionChannel.allCases.map { slot.layerID($0) } }
     }
 
-    /// Builds exact linear `1 -> 0` GPU opacity `SpatialTransition`s for a coalesced batch (`weight = max(0, 1 - elapsed / 0.6)`).
-    static func transitions(for batch: CollaborationCueBatch) -> [SpatialTransition] {
+    /// Exact collaboration `Surface3D` slots mounted by the active scene so emitted transitions maintain 1:1 parity
+    /// and regular CYDECK stays strictly within Swiftal's 51-entry (`4080 <= 4096` byte) inline spatial table limit.
+    static func mountedSlots(appearance: PanelAppearance, demChamberOpen: Bool) -> [Self] {
+        switch appearance {
+        case .cydeck:
+            [.rail]
+        case .dem:
+            demChamberOpen ? ([.rail, .chamber, .tape] + AgentTarget.allCases.map(Self.row)) : [.rail]
+        }
+    }
+
+    static func mountedLayerIDs(appearance: PanelAppearance, demChamberOpen: Bool) -> [String] {
+        mountedSlots(appearance: appearance, demChamberOpen: demChamberOpen)
+            .flatMap { slot in CollaborationMotionChannel.allCases.map { slot.layerID($0) } }
+    }
+
+    /// Builds exact linear `1 -> 0` GPU opacity `SpatialTransition`s strictly for the slots mounted in the active scene
+    /// (`weight = max(0, 1 - elapsed / 0.6)`), guaranteeing 1:1 mounted layer parity.
+    static func transitions(for batch: CollaborationCueBatch, appearance: PanelAppearance,
+                            demChamberOpen: Bool) -> [SpatialTransition] {
         var result: [SpatialTransition] = []
+        let mounted = Set(mountedSlots(appearance: appearance, demChamberOpen: demChamberOpen))
         func append(_ cue: CollaborationCue, slots: [Self]) {
             let timeline = GPUTimeline(startTime: cue.startTime, duration: cue.duration, curve: .linear)
             let from = Transform3D(opacity: 1, interactive: false)
             let to = Transform3D(opacity: 0, interactive: false)
-            for slot in slots {
+            for slot in slots where mounted.contains(slot) {
                 for channel in CollaborationMotionChannel.channels(for: cue.exchange) {
                     result.append(SpatialTransition(id: slot.layerID(channel), from: from, to: to, timeline: timeline))
                 }
@@ -1149,9 +1181,11 @@ struct DEMCollaboration: CollaborationTheme {
     func exchange(_ value: CollaborationCueBatch) -> CollaborationMotionDrawing {
         CollaborationMotionDrawing(
             appearance: .dem, batch: value,
-            drawRailImpulse: { out, _, ctx in
+            drawRailImpulse: { out, frame, ctx in
                 guard !ctx.still, !ctx.lowPower, !ctx.reduceMotion, !ctx.contrast, let cue = value.railCue else { return }
-                Self.drawHorologicalImpulse(&out, in: Self.railRightFlank, cue: cue)
+                let targetBox = Rect2D(x: frame.x + Self.railRightFlank.x, y: frame.y + Self.railRightFlank.y,
+                                       width: Self.railRightFlank.width, height: Self.railRightFlank.height)
+                Self.drawHorologicalImpulse(&out, in: targetBox, cue: cue)
             },
             drawRowImpulse: { out, frame, target, ctx in
                 guard !ctx.still, !ctx.lowPower, !ctx.reduceMotion, !ctx.contrast, let cue = value.rowCues[target] else { return }
@@ -1161,9 +1195,9 @@ struct DEMCollaboration: CollaborationTheme {
                 guard !ctx.still, !ctx.lowPower, !ctx.reduceMotion, !ctx.contrast, let cue = value.railCue else { return }
                 Self.drawHorologicalImpulse(&out, in: frame, cue: cue)
             },
-            drawChannel: { out, frame, slot, channel in
-                let targetBox = slot == .rail ? Self.railRightFlank : frame
-                Self.drawHorologicalChannel(&out, in: targetBox, channel: channel)
+            drawChannel: { out, frame, _, channel in
+                // `overlayLayers` already translates `frame` by the placed Canvas origin (`f.origin + slotFrame.origin`).
+                Self.drawHorologicalChannel(&out, in: frame, channel: channel)
             }
         )
     }

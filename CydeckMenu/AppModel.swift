@@ -1076,6 +1076,17 @@ final class AppModel {
 /// Remembers the last activity change token, cached scan, reconciled verified connected sessions, and
 /// `CollaborationReducer`; used only on `AppModel.store`.
 final class ActivityPoll: @unchecked Sendable {
+    /// Mirrors `CollaborationReducer.recentNS` (10 s) so an unread peer whose process proof becomes `.unverified`
+    /// (e.g. `.denied`) expires out of `connectedAgents` instead of remaining cached indefinitely.
+    static let proofExpiryNS: UInt64 = 10_000_000_000
+    /// Mirrors `CollaborationReducer.maxRetainedPeers` (128) so unread recovery cache stays strictly bounded.
+    static let maxRetainedConnected = 128
+
+    private struct CachedAgent {
+        var presence: ActivityStore.Presence
+        var lastProvenNS: UInt64
+    }
+
     private var token: String?
     private var lastRead = Date.distantPast
     private var lastBootID: String?
@@ -1083,8 +1094,9 @@ final class ActivityPoll: @unchecked Sendable {
     private var lastHints: [RegistrationHint] = []
     private var lastSnapshot: CollaborationSnapshot?
     /// Reconciled live verified/legacy presences for `screen.agents` (`StatusItem`, `OverlayPresentation`, `ProcessTree`).
-    /// Never includes `.unverified`/denied rows; preserves unread peers across partial scans; removes proven exits immediately.
-    private var connectedByID: [UUID: ActivityStore.Presence] = [:]
+    /// Never includes `.unverified`/denied rows; preserves unread peers while proven (or within 10 s expiry, max 128);
+    /// removes proven exits immediately.
+    private var connectedByID: [UUID: CachedAgent] = [:]
     private var reducer = CollaborationReducer()
 
     func due(token new: String, recheck: TimeInterval) -> Bool {
@@ -1107,16 +1119,17 @@ final class ActivityPoll: @unchecked Sendable {
                                                registrations: registrations, siblingCLIBuildID: siblingCLIBuildID)
         let snapshot = reducer.reduce(input, revalidate: probe.check)
         lastSnapshot = snapshot
-        let agents = reconcileConnected(scan: scan, snapshot: snapshot, probe: probe)
+        let agents = reconcileConnected(scan: scan, snapshot: snapshot, uptimeNS: uptimeNS, probe: probe)
         return (agents, snapshot)
     }
 
-    /// Reconciles `connectedByID` with proof, scan coverage, `endedPeerIDs`, and live `probe` revalidation so:
-    /// - `.unverified` / denied records never leak into `screen.agents`,
-    /// - incomplete scans retain unread verified peers without dropping/re-adding them on recovery,
+    /// Reconciles `connectedByID` with proof, scan coverage, `endedPeerIDs`, 10 s denial expiry, 128 cap, and live
+    /// `probe` revalidation so:
+    /// - `.unverified` / denied records read from disk never leak into `screen.agents`,
+    /// - unread peers stay connected while verified, expire after 10 s when denied/unverified, and stay capped at 128,
     /// - proven-dead peers are evicted immediately even on `nil` scans or unchanged-token ticks.
     private func reconcileConnected(scan: ActivityStore.Scan?, snapshot: CollaborationSnapshot,
-                                    probe: ProcessProbe) -> [ActivityStore.Presence] {
+                                    uptimeNS: UInt64, probe: ProcessProbe) -> [ActivityStore.Presence] {
         var ended = scan?.endedPeerIDs ?? []
         for peer in snapshot.peers where peer.phase == .disconnected {
             ended.insert(peer.peerID)
@@ -1129,7 +1142,7 @@ final class ActivityPoll: @unchecked Sendable {
                 let id = CollaborationReducer.peerID(of: record)
                 switch record.proof {
                 case .verified, .legacy:
-                    connectedByID[id] = record.presence
+                    connectedByID[id] = CachedAgent(presence: record.presence, lastProvenNS: uptimeNS)
                     seenProven.insert(id)
                 case .unverified, .dead:
                     // A read record whose proof is denied/unverified or dead must never remain in connectedAgents.
@@ -1139,20 +1152,45 @@ final class ActivityPoll: @unchecked Sendable {
             if scan.coverage.complete {
                 connectedByID = connectedByID.filter { seenProven.contains($0.key) }
             } else {
-                // Incomplete scan: keep unread peers unless live probe proves them dead.
-                for (id, presence) in connectedByID where !seenProven.contains(id) {
-                    if presence.proof(probe) == .dead { connectedByID.removeValue(forKey: id) }
-                }
+                // Incomplete scan: keep unread peers while live probe confirms them, evict dead immediately,
+                // and expire denied/unverified peers after `proofExpiryNS` (10 s).
+                reconcileUnread(excluding: seenProven, uptimeNS: uptimeNS, probe: probe)
             }
         } else {
-            // Failed/nil scan: never fabricate disconnects, but evict peers proven dead by process table.
-            for (id, presence) in connectedByID {
-                if presence.proof(probe) == .dead { connectedByID.removeValue(forKey: id) }
-            }
+            // Failed/nil scan: evict dead immediately and expire denied/unverified peers after `proofExpiryNS` (10 s).
+            reconcileUnread(excluding: [], uptimeNS: uptimeNS, probe: probe)
         }
 
-        return connectedByID.values.sorted {
+        if connectedByID.count > Self.maxRetainedConnected {
+            let keptKeys = Set(connectedByID.sorted { lhs, rhs in
+                if lhs.value.lastProvenNS != rhs.value.lastProvenNS {
+                    return lhs.value.lastProvenNS > rhs.value.lastProvenNS
+                }
+                if lhs.value.presence.connectedAt != rhs.value.presence.connectedAt {
+                    return lhs.value.presence.connectedAt > rhs.value.presence.connectedAt
+                }
+                return lhs.key.uuidString < rhs.key.uuidString
+            }.prefix(Self.maxRetainedConnected).map(\.key))
+            connectedByID = connectedByID.filter { keptKeys.contains($0.key) }
+        }
+
+        return connectedByID.values.map(\.presence).sorted {
             ($0.connectedAt, $0.name, $0.peerID ?? "") < ($1.connectedAt, $1.name, $1.peerID ?? "")
+        }
+    }
+
+    private func reconcileUnread(excluding seenProven: Set<UUID>, uptimeNS: UInt64, probe: ProcessProbe) {
+        for (id, cached) in connectedByID where !seenProven.contains(id) {
+            switch cached.presence.proof(probe) {
+            case .verified, .legacy:
+                connectedByID[id]?.lastProvenNS = uptimeNS
+            case .dead:
+                connectedByID.removeValue(forKey: id)
+            case .unverified:
+                if uptimeNS < cached.lastProvenNS || uptimeNS - cached.lastProvenNS > Self.proofExpiryNS {
+                    connectedByID.removeValue(forKey: id)
+                }
+            }
         }
     }
 

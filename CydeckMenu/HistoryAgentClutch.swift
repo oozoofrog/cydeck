@@ -142,7 +142,7 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthBody {
         let collabBadge = state.collaboration?.badgeText()
         let enrichedStatus = [state.status, collabBadge].compactMap { $0 }.joined(separator: " · ")
         let status = state.operation ?? enrichedStatus
-        let liveSessions = max(state.share?.sessions ?? 0, state.collaboration?.activePeerCount ?? 0)
+        let liveSessions = state.collaboration?.activePeerCount ?? 0
         let hasCollab = state.collaboration.map { $0.peerCount > 0 || $0.hasDrift || $0.fault != nil } ?? false
         return Row(target: target, id: PanelFocus.row(target).id, name: target.displayName, line: state.message ?? status, spoken: status, help: state.help, ink: ink,
                    clutch: clutch, sessions: liveSessions, heat: HistoryPlinthLoad.heat(state.share?.cpu, .cpu), y: y,

@@ -539,6 +539,11 @@ public final class ActivityStore: @unchecked Sendable {
         public var lastToolCallAt: Date?
         /// The last reply to a request of the server. No build sends such a request yet.
         public var reverseReplyAt: Date?
+        /// The last answer that was written to the peer after it confirmed the handshake, and `Proc.nowNs()` of the
+        /// writer at that moment. A reader ages the second one with the same clock. Absent until such an answer went
+        /// out: a handshake alone, a request that only arrived and an answer that still waits to be written set neither.
+        public var lastReplyAt: Date?
+        public var lastReplyUptimeNS: UInt64?
         public var pathMatch: IdentityMatch?
         public var buildMatch: IdentityMatch?
         /// At most `ImpulseBuffer.capacity` exchanges since the writes before.
@@ -573,13 +578,14 @@ public final class ActivityStore: @unchecked Sendable {
             evidence = extra(.evidence); initializeAt = extra(.initializeAt); readyAt = extra(.readyAt)
             lastSeenAt = extra(.lastSeenAt); lastToolCallAt = extra(.lastToolCallAt); reverseReplyAt = extra(.reverseReplyAt)
             pathMatch = extra(.pathMatch); buildMatch = extra(.buildMatch)
+            lastReplyAt = extra(.lastReplyAt); lastReplyUptimeNS = extra(.lastReplyUptimeNS)
             let rows: [Tolerant<CollaborationImpulse>]? = extra(.impulses)
             impulses = rows.map { Array($0.compactMap(\.value).prefix(ImpulseBuffer.capacity)) }
         }
 
         /// Who the session is and what state it is in. The times and impulses that change with every exchange
-        /// (`initializeAt`, `readyAt`, `lastSeenAt`, `lastToolCallAt`, `reverseReplyAt`, `impulses`) are left out, so a
-        /// reader that compares two lists of sessions does not see a change in every ping.
+        /// (`initializeAt`, `readyAt`, `lastSeenAt`, `lastToolCallAt`, `reverseReplyAt`, `lastReplyAt`, `lastReplyUptimeNS`,
+        /// `impulses`) are left out, so a reader that compares two lists of sessions does not see a change in every ping.
         public static func == (a: Presence, b: Presence) -> Bool { a.stable == b.stable }
         public func hash(into hasher: inout Hasher) { hasher.combine(stable) }
 
@@ -645,27 +651,20 @@ public final class ActivityStore: @unchecked Sendable {
         return stamp(directory.appendingPathComponent("activity.jsonl").path) + "|" + stamp(agentsURL.path)
     }
 
-    /// Writes a record by name, as builds before peer files did. A server writes `writePeer` instead.
-    public func updatePresence(_ presence: Presence) {
-        guard let data = try? JSONLinesFile.encoder.encode(presence) else { return }
-        PrivateFile.replace(data, at: presenceURL(presence.name), realDirectory: true)
-    }
-
-    public func removePresence(name: String, pid: Int32) {
-        let url = presenceURL(name)
-        if let data = PrivateFile.read(url).data,
-           let p = try? JSONLinesFile.decoder.decode(Presence.self, from: data), p.pid == pid {
-            unlink(url.path)
-        }
-    }
-
-    /// Agents whose process is still running. Records of processes that are proven to have ended are deleted.
+    /// Agents whose process is still running. The peer file of a process that is proven to have ended is deleted. A
+    /// record under an old name of such a process is left out and stays on disk: its name can be taken again.
     public func connectedAgents() -> [Presence] { connectedAgents(pruneStale: true) }
 
     /// A read-only consumer can skip stale records without modifying a shared directory. A record whose process could
-    /// not be read is neither listed nor deleted.
-    public func connectedAgents(pruneStale: Bool) -> [Presence] {
-        (scanPeers(prune: pruneStale)?.records ?? []).filter { $0.proof == .verified || $0.proof == .legacy }.map(\.presence)
+    /// not be read is neither listed nor deleted. The records are as their writers left them: `agentPid` and
+    /// `agentStartToken` are what a session claimed when it started. `connectedRecords` says whether that parent
+    /// still stands.
+    public func connectedAgents(pruneStale: Bool) -> [Presence] { connectedRecords(pruneStale: pruneStale).map(\.presence) }
+
+    /// The same sessions with what the reader proved: `parent` is set only while the recorded parent runs as this user
+    /// with the recorded Start Token.
+    public func connectedRecords(pruneStale: Bool, probe: ProcessProbe = .live) -> [CollaborationReducer.Record] {
+        (scanPeers(prune: pruneStale, probe: probe)?.records ?? []).filter { $0.proof == .verified || $0.proof == .legacy }
     }
 
     /// `base`, or `base-2`, `base-3`… when another live agent already uses the name.
@@ -677,12 +676,6 @@ public final class ActivityStore: @unchecked Sendable {
         var n = 2
         while taken.contains("\(root)-\(n)") { n += 1 }
         return "\(root)-\(n)"
-    }
-
-    /// `peer-` names belong to `writePeer`: a session that is called so gets another file name.
-    private func presenceURL(_ name: String) -> URL {
-        let file = Self.sanitize(name)
-        return agentsURL.appendingPathComponent((file.hasPrefix(Self.peerPrefix) ? "_" : "") + file + ".json")
     }
 
     static func isAlive(_ pid: Int32) -> Bool {

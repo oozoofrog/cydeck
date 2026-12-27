@@ -27,16 +27,30 @@ enum MachOImage {
         return nil
     }
 
+    /// The CPU of this process: the type, and the subtype without its capability bits.
+    static var hostCPU: (type: UInt32, subtype: UInt32) {
+        guard let header = _dyld_get_image_header(0) else { return (cpu, 0) }
+        return (UInt32(bitPattern: header.pointee.cputype), UInt32(bitPattern: header.pointee.cpusubtype) & subtypeMask)
+    }
+
+    private static let subtypeMask: UInt32 = 0x00FF_FFFF
+
     /// The id of the slice for this CPU in the file at `url`: a 64-bit image or a universal file. Nil when the file is
-    /// something else or cannot be read. It reads the headers only.
-    static func buildID(file url: URL) -> String? {
+    /// something else, cannot be read, is cut short, or holds no slice or more than one that could be meant. It reads
+    /// the headers only, and nothing outside the file and outside the slice that the file declares.
+    static func buildID(file url: URL, host: (type: UInt32, subtype: UInt32) = hostCPU) -> String? {
         let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var st = stat()
-        guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { return nil }
-        func bytes(_ offset: UInt64, _ count: Int) -> [UInt8]? {
-            guard count > 0, offset <= UInt64(Int64.max) else { return nil }
+        guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size > 0 else { return nil }
+        let fileSize = UInt64(st.st_size)
+        /// `count` bytes at `offset`, when that range lies inside `bounds`. Every limit is checked by subtraction, so
+        /// no sum can overflow.
+        func bytes(_ offset: UInt64, _ count: Int, in bounds: (offset: UInt64, size: UInt64)) -> [UInt8]? {
+            guard count > 0, bounds.offset <= fileSize, bounds.size <= fileSize - bounds.offset, offset >= bounds.offset,
+                  offset - bounds.offset <= bounds.size, UInt64(count) <= bounds.size - (offset - bounds.offset),
+                  offset <= UInt64(Int64.max) - UInt64(count) else { return nil }
             var buffer = [UInt8](repeating: 0, count: count)
             var done = 0
             while done < count {
@@ -49,27 +63,44 @@ enum MachOImage {
             let v = UInt32(b[at]) | UInt32(b[at + 1]) << 8 | UInt32(b[at + 2]) << 16 | UInt32(b[at + 3]) << 24
             return big ? v.byteSwapped : v
         }
-        guard let magic = bytes(0, 4) else { return nil }
-        var start: UInt64 = 0
+        let whole = (offset: UInt64(0), size: fileSize)
+        guard let magic = bytes(0, 4, in: whole) else { return nil }
+        var slice = whole
+        var declared: UInt32?
         let fat = word(magic, 0, big: true)
         if fat == 0xCAFE_BABE || fat == 0xCAFE_BABF {
             let wide = fat == 0xCAFE_BABF
-            guard let head = bytes(0, 8) else { return nil }
+            guard let head = bytes(0, 8, in: whole) else { return nil }
             let count = Int(word(head, 4, big: true)), size = wide ? 32 : 20
-            guard (1...32).contains(count), let table = bytes(8, count * size) else { return nil }
-            guard let slice = (0..<count).first(where: { word(table, $0 * size, big: true) == cpu }) else { return nil }
-            let at = slice * size + 8
-            start = wide ? UInt64(word(table, at, big: true)) << 32 | UInt64(word(table, at + 4, big: true)) : UInt64(word(table, at, big: true))
+            guard (1...32).contains(count), let table = bytes(8, count * size, in: whole) else { return nil }
+            // The slice of this CPU: the one with the subtype of this process, or the only one of its type.
+            let mine = (0..<count).filter { word(table, $0 * size, big: true) == host.type }
+            let exact = mine.filter { word(table, $0 * size + 4, big: true) & subtypeMask == host.subtype }
+            guard let index = exact.count == 1 ? exact[0] : (mine.count == 1 ? mine[0] : nil) else { return nil }
+            let at = index * size + 8
+            if wide {
+                slice = (UInt64(word(table, at, big: true)) << 32 | UInt64(word(table, at + 4, big: true)),
+                         UInt64(word(table, at + 8, big: true)) << 32 | UInt64(word(table, at + 12, big: true)))
+            } else {
+                slice = (UInt64(word(table, at, big: true)), UInt64(word(table, at + 4, big: true)))
+            }
+            // A slice starts after the table and ends inside the file.
+            guard slice.offset >= UInt64(8 + count * size), slice.offset <= fileSize, slice.size <= fileSize - slice.offset else { return nil }
+            declared = word(table, index * size + 4, big: true) & subtypeMask
         }
-        guard let header = bytes(start, 32), word(header, 0, big: false) == MH_MAGIC_64 else { return nil }
+        // The image itself must say that it is for this CPU, also when no table named it.
+        guard let header = bytes(slice.offset, 32, in: slice), word(header, 0, big: false) == MH_MAGIC_64,
+              word(header, 4, big: false) == host.type else { return nil }
+        if let declared, word(header, 8, big: false) & subtypeMask != declared { return nil }
         let size = Int(word(header, 20, big: false))
-        guard size >= 8, size <= maxCommandBytes, let commands = bytes(start + 32, size) else { return nil }
+        guard size >= 8, size <= maxCommandBytes, let commands = bytes(slice.offset + 32, size, in: slice) else { return nil }
         var at = 0
         for _ in 0..<word(header, 16, big: false) {
-            guard at + 8 <= commands.count else { return nil }
+            guard commands.count - at >= 8 else { return nil }
             let length = Int(word(commands, at + 4, big: false))
-            guard length >= 8, at + length <= commands.count else { return nil }
-            if word(commands, at, big: false) == uuidCommand, length >= 24 {
+            guard length >= 8, length % 8 == 0, length <= commands.count - at else { return nil }
+            if word(commands, at, big: false) == uuidCommand {
+                guard length >= 24 else { return nil }
                 let u = Array(commands[(at + 8)..<(at + 24)])
                 return UUID(uuid: (u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15])).uuidString
             }
@@ -80,7 +111,7 @@ enum MachOImage {
 }
 
 /// The newest complete sample of `history.jsonl`, from its last bytes. It takes no lock, creates nothing and never reads
-/// the whole file: when the tail holds no complete sample, there is none.
+/// the whole file: when the tail holds no complete sample, there is none. One read of at most `window` bytes.
 enum HistoryTail {
     static let window = 8192
 
@@ -103,8 +134,9 @@ enum HistoryTail {
         var lines = buffer[..<done].split(separator: 10, omittingEmptySubsequences: false)
         // The writer ends every sample with a newline: what follows the last one is a sample that is not complete.
         lines.removeLast()
-        // The window starts inside a sample unless it starts with the file.
-        if size > count, !lines.isEmpty { lines.removeFirst() }
+        // The window can start inside a sample or exactly at the start of one. Nothing before the window is read to
+        // find out, and nothing needs to be: a sample is one JSON object on one line, and a piece of one that lacks
+        // its start is no JSON object. So the first line counts when it decodes, like every other line.
         for line in lines.reversed() where !line.isEmpty {
             if let point = try? JSONLinesFile.decoder.decode(HistoryPoint.self, from: Data(line)) { return (point, 0) }
         }
@@ -135,6 +167,15 @@ public struct HealthSources: Sendable {
 
     /// The CLI inside an app bundle.
     static func cli(in app: URL) -> URL { app.appendingPathComponent("Contents/MacOS/cydeck") }
+
+    /// `LC_UUID` of the `cydeck` CLI inside the app bundle of this process, for `CollaborationReducer.Input`. Every
+    /// peer is such a CLI, so this is the id that compares with the build a peer reports. Nil when this process is no
+    /// app bundle or the CLI cannot be read. The id of the app's own image is another executable and never a stand-in.
+    public static func siblingCLIBuildID(bundle: Bundle = .main) -> String? {
+        let app = bundle.bundleURL
+        guard app.pathExtension == "app" else { return nil }
+        return imageBuildID(cli(in: app))
+    }
 }
 
 /// What `get_health` answers: this link, the running and the installed build, the menu app, the collector and the
@@ -163,6 +204,24 @@ public struct HealthReport: Encodable, Sendable, Equatable {
         private enum Keys: String, CodingKey { case phase, `protocol`, managed, reverseProbe, registry }
     }
 
+    /// A version as an answer may carry it: ASCII, at most 32 characters, digits first, then parts that start with a
+    /// dot and hold letters, digits and `. _ + -` (`1.21.1`, `2.0.0-beta.3+7`). Nil for everything else: a path, a
+    /// URI, an option, a sentence. The value comes from a file that somebody else can have written, so text that is
+    /// no version is not repeated to a model.
+    public static func version(_ text: String?) -> String? {
+        guard let text, (1...32).contains(text.unicodeScalars.count), text.unicodeScalars.allSatisfy(\.isASCII) else { return nil }
+        let bytes = Array(text.utf8)
+        func digit(_ b: UInt8) -> Bool { b >= 0x30 && b <= 0x39 }
+        func part(_ b: UInt8) -> Bool {
+            digit(b) || (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) || b == 0x2E || b == 0x5F || b == 0x2B || b == 0x2D
+        }
+        let lead = bytes.prefix(while: digit).count
+        guard lead > 0 else { return nil }
+        let rest = bytes.dropFirst(lead)
+        guard rest.isEmpty || (rest.first == 0x2E && rest.count >= 2 && rest.allSatisfy(part)) else { return nil }
+        return text
+    }
+
     public struct Server: Encodable, Sendable, Equatable {
         public var version: String
         /// The running CLI is the one inside the installed app.
@@ -174,7 +233,8 @@ public struct HealthReport: Encodable, Sendable, Equatable {
 
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: Keys.self)
-            try c.encode(version, forKey: .version); try c.encode(pathMatch, forKey: .pathMatch); try c.encode(buildMatch, forKey: .buildMatch)
+            try c.encode(HealthReport.version(version) ?? "unknown", forKey: .version)
+            try c.encode(pathMatch, forKey: .pathMatch); try c.encode(buildMatch, forKey: .buildMatch)
             try c.encodeIfPresent(replaced, forKey: .replaced)
         }
         private enum Keys: String, CodingKey { case version, pathMatch, buildMatch, replaced }
@@ -182,11 +242,12 @@ public struct HealthReport: Encodable, Sendable, Equatable {
 
     public struct Installed: Encodable, Sendable, Equatable {
         public var state: InstalledState
+        /// Whatever is stored here, only `HealthReport.version` of it is ever encoded or printed.
         public var version: String?
 
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: Keys.self)
-            try c.encode(state, forKey: .state); try c.encode(version, forKey: .version)
+            try c.encode(state, forKey: .state); try c.encode(HealthReport.version(version), forKey: .version)
         }
         private enum Keys: String, CodingKey { case state, version }
     }
@@ -194,11 +255,13 @@ public struct HealthReport: Encodable, Sendable, Equatable {
     public struct Menu: Encodable, Sendable, Equatable {
         public var state: MenuInstance.State
         public var pid: Int32?
+        /// Whatever is stored here, only `HealthReport.version` of it is ever encoded or printed.
         public var version: String?
 
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: Keys.self)
-            try c.encode(state, forKey: .state); try c.encode(pid, forKey: .pid); try c.encode(version, forKey: .version)
+            try c.encode(state, forKey: .state); try c.encode(pid, forKey: .pid)
+            try c.encode(HealthReport.version(version), forKey: .version)
         }
         private enum Keys: String, CodingKey { case state, pid, version }
     }
@@ -259,7 +322,7 @@ public struct HealthReport: Encodable, Sendable, Equatable {
         let age = collector.ageSeconds.map { ", \($0) s" } ?? ""
         let counts = alerts.open.map { ", \($0) open" } ?? ""
         return "Link \(link.phase.rawValue), protocol \(link.protocol ?? "unknown"), registry \(link.registry). "
-            + "CLI \(server.version), installed \(installed.version ?? "unknown") (\(installed.state.rawValue)), "
+            + "CLI \(Self.version(server.version) ?? "unknown"), installed \(Self.version(installed.version) ?? "unknown") (\(installed.state.rawValue)), "
             + "path match \(known(server.pathMatch)), build match \(known(server.buildMatch)). "
             + "Menu \(menu.state.rawValue). Collector \(collector.state.rawValue)\(age). "
             + "Permissions \(permissions.state.rawValue). Reviews \(alerts.state.rawValue)\(counts)."
@@ -284,8 +347,9 @@ public enum HealthCheck {
         }
         guard let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               info["CFBundleIdentifier"] as? String == CydeckPaths.appBundleIdentifier,
-              let version = info["CFBundleShortVersionString"] as? String, !version.isEmpty else { return (.ambiguous, nil) }
-        return (.readable, String(MCPServer.cleanName(version).prefix(32)))
+              let version = info["CFBundleShortVersionString"] as? String else { return (.ambiguous, nil) }
+        // The bundle is Cydeck by its identifier. A version that is no version is not known, and never passed on.
+        return (.readable, HealthReport.version(version))
     }
 
     static func installation(_ app: URL, launch: LaunchIdentity) -> Installation {
@@ -306,11 +370,18 @@ public enum HealthCheck {
         return IdentityMatch(path == (ProcessSelector.realPath(cli) ?? cli))
     }
 
-    /// The live writer of `alerts.json` in this boot, when there is one.
+    /// The live writer of `alerts.json` in this boot, when there is one: a process of this user with the recorded pid
+    /// and Start Token. A process of somebody else under that pid is not the writer.
     static func alertWriter(home: URL, probe: ProcessProbe) -> LineageIdentity? {
         guard let state = try? AlertFile.load(home: home), !probe.bootID.isEmpty, state.boot == probe.bootID,
-              case .running(let start?, _) = probe.observe(state.writer.pid), String(start) == state.writer.startToken else { return nil }
+              liveToken(state.writer.pid, probe: probe) == state.writer.startToken else { return nil }
         return state.writer
+    }
+
+    /// The Start Token of `pid` when it runs as this user, nil for every other answer.
+    static func liveToken(_ pid: Int32, probe: ProcessProbe) -> String? {
+        guard pid > 0, case .running(let start?, let owner) = probe.observe(pid), owner == probe.uid else { return nil }
+        return String(start)
     }
 
     static func denied(_ error: Int32) -> Bool { error == EACCES || error == EPERM }
@@ -338,9 +409,8 @@ public enum HealthCheck {
 
         let status = MenuInstance.status(home: home, probe: probe, alertWriter: alertWriter(home: home, probe: probe))
         refused = refused || status.denied
-        // The record is a file of this user, not a trusted value: its version is cut like a client's.
-        let menu = HealthReport.Menu(state: status.state, pid: status.instance?.pid,
-                                     version: status.instance.map { String(MCPServer.cleanName($0.version).prefix(32)) })
+        // The record is a file of this user, not a trusted value: a version in it that is no version is not known.
+        let menu = HealthReport.Menu(state: status.state, pid: status.instance?.pid, version: HealthReport.version(status.instance?.version))
 
         let tail = HistoryTail.latest((history ?? home).appendingPathComponent("history.jsonl"))
         refused = refused || denied(tail.error)
@@ -359,10 +429,7 @@ public enum HealthCheck {
         }
 
         if access(Alerts.fileURL(home: home).path, R_OK) != 0, denied(errno) { refused = true }
-        let reviews = AlertReport.read(home: home, boot: probe.bootID, awake: sources.awake()) { pid in
-            if case .running(let start?, _) = probe.observe(pid) { return String(start) }
-            return nil
-        }
+        let reviews = AlertReport.read(home: home, boot: probe.bootID, awake: sources.awake()) { liveToken($0, probe: probe) }
         var alerts = HealthReport.Alerts(state: .unavailable)
         switch reviews.reason {
         case .off: alerts.state = .off

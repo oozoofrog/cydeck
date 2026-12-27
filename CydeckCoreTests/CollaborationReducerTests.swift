@@ -9,7 +9,7 @@ private let second: UInt64 = 1_000_000_000
 /// A record as a server of this build writes it.
 private func presence(_ id: UUID, name: String = "client", pid: Int32 = 100, token: String? = "7", boot: String? = "boot",
                       phase: LinkPhase? = .connected, connected: TimeInterval = 1000,
-                      impulses: [CollaborationImpulse] = []) -> ActivityStore.Presence {
+                      impulses: [CollaborationImpulse] = [], reply: UInt64? = nil) -> ActivityStore.Presence {
     let at = Date(timeIntervalSince1970: connected)
     var p = ActivityStore.Presence(name: name, pid: pid, client: name, connectedAt: at, lastSeen: at, startToken: token)
     p.schema = ActivityStore.Presence.schemaVersion
@@ -19,6 +19,9 @@ private func presence(_ id: UUID, name: String = "client", pid: Int32 = 100, tok
     p.evidence = .unknown
     p.protocolVersion = "2025-06-18"
     p.impulses = impulses
+    // The awake time of the last answer that was written after the client confirmed the handshake.
+    p.lastReplyUptimeNS = reply
+    p.lastReplyAt = reply.map { Date(timeIntervalSince1970: TimeInterval($0 / second)) }
     return p
 }
 
@@ -27,9 +30,11 @@ private func impulse(_ id: UUID, _ sequence: UInt64, _ exchange: Exchange, at up
 }
 
 private func input(_ records: [Reducer.Record]?, boot: String = "boot", uptime: UInt64 = 2 * second,
-                   registrations: [RegistrationHint] = [], build: String? = nil) -> Reducer.Input {
-    Reducer.Input(bootID: boot, uptimeNS: uptime, records: records, registrations: registrations, referenceBuildID: build)
+                   coverage: ScanCoverage = ScanCoverage(), registrations: [RegistrationHint] = [], build: String? = nil) -> Reducer.Input {
+    Reducer.Input(bootID: boot, uptimeNS: uptime, records: records, coverage: coverage, registrations: registrations, siblingCLIBuildID: build)
 }
+
+private func verified(_ presence: ActivityStore.Presence) -> Reducer.Record { .init(presence: presence, proof: .verified) }
 
 struct ImpulseBufferTests {
     @Test func aBurstCostsOneSlotAndACount() {
@@ -47,11 +52,41 @@ struct ImpulseBufferTests {
         var buffer = ImpulseBuffer(peerID: UUID())
         for _ in 0..<70_000 { buffer.record(.inboundRequest(.ping), uptimeNS: 1) }
         #expect(buffer.slots.map(\.count) == [.max] && buffer.sequence == 70_000)
-        buffer.markWritten()
+        buffer.acknowledge(buffer.slots, through: buffer.sequence)
         buffer.record(.inboundRequest(.ping), uptimeNS: 2)
         #expect(buffer.slots.map(\.count) == [1], "the exchanges before the write were reported with it")
         buffer.record(.inboundRequest(.ping), uptimeNS: 3)
         #expect(buffer.slots.map(\.count) == [2] && buffer.slots[0].sequence == 70_002)
+    }
+
+    /// A count starts again only when the write that carried it worked, and then only by what that write carried.
+    @Test func countsRestartOnlyByWhatAWriteThatWorkedCarried() {
+        let id = UUID()
+        var buffer = ImpulseBuffer(peerID: id)
+        for i in 1...5 { buffer.record(.inboundRequest(.tool), uptimeNS: UInt64(i)) }
+        buffer.record(.handshake, uptimeNS: 5)
+        // A write starts with these slots. Three more exchanges arrive while it is with the disk.
+        let carried = buffer.slots, through = buffer.sequence
+        for i in 6...8 { buffer.record(.inboundRequest(.tool), uptimeNS: UInt64(i)) }
+        #expect(buffer.slots.map(\.count) == [8, 1], "a write that failed is never acknowledged: the next one carries all eight")
+
+        buffer.acknowledge(carried, through: through)
+        #expect(buffer.slots.map(\.count) == [3, 1], "a reader got five of them with the write, and three are new to it")
+        #expect(buffer.slots[0].sequence == 9 && buffer.slots[1] == carried[1], "a slot that did not change stays as the reader knows it")
+        buffer.acknowledge(carried, through: through)
+        #expect(buffer.slots.map(\.count) == [3, 1], "one write is acknowledged once")
+        buffer.record(.inboundRequest(.tool), uptimeNS: 9)
+        #expect(buffer.slots.map(\.count) == [4, 1])
+
+        // The next write carries the four and works: the count after it starts at one.
+        buffer.acknowledge(buffer.slots, through: buffer.sequence)
+        #expect(buffer.slots.map(\.count) == [4, 1], "what is on disk stays in its slot")
+        buffer.record(.inboundRequest(.tool), uptimeNS: 10)
+        buffer.record(.handshake, uptimeNS: 10)
+        #expect(buffer.slots.map(\.count) == [1, 1] && buffer.sequence == 12)
+        // An acknowledgement of nothing that was sent changes nothing.
+        buffer.acknowledge([], through: 3)
+        #expect(buffer.slots.map(\.count) == [1, 1])
     }
 
     @Test func eightSlotsKeepAFaultAndDropTheOldestOrdinaryExchange() {
@@ -121,31 +156,64 @@ struct CollaborationReducerTests {
         let late = impulse(id, 6, .inboundRequest(.ping), at: 99 * second)
         let record = Reducer.Record(presence: presence(id, impulses: [impulse(id, 1, .handshake), request, answer, health, fault, forged, late]), proof: .verified)
         let next = reducer.reduce(input([record], uptime: 7 * second))
-        #expect(next.impulses == [fault, health, request, answer], "no old one, no impulse of another peer, none from the future")
+        #expect(next.impulses == [fault, health, answer, request], "no old one, no impulse of another peer, none from the future")
+        #expect(next.omittedImpulses == 0)
         #expect(reducer.reduce(input([record], uptime: 8 * second)).impulses.isEmpty, "reported once")
+        #expect(reducer.reduce(input([record], uptime: 100 * second)).impulses == [late], "it counts when its time has come")
     }
 
-    @Test func evidenceNeedsProofACompletedHandshakeAndRecentTraffic() {
-        let a = UUID(), b = UUID(), c = UUID(), d = UUID(), e = UUID()
-        var faulty = presence(d, pid: 104, connected: 4)
+    /// `healthy` is a live proven server, a handshake that the client confirmed, and an answer that was written after
+    /// it a short while ago. Anything less is `unknown`.
+    @Test func healthyNeedsProofACompletedHandshakeAndARecentAnswer() {
+        let ids = (0..<10).map { _ in UUID() }
+        let now = 100 * second
+        var faulty = presence(ids[3], pid: 104, connected: 4, reply: 99 * second)
         faulty.evidence = .degraded(.protocolMismatch)
+        var claims = presence(ids[9], pid: 110, connected: 10)
+        claims.evidence = .healthy
+        let old = ActivityStore.Presence(name: "old", pid: 109, client: nil, connectedAt: Date(timeIntervalSince1970: 9), lastSeen: Date(timeIntervalSince1970: 9), startToken: "7")
+        var legacy = Reducer.Record(presence: old, proof: .legacy, fileName: "old.json")
+        legacy.presence.lastReplyUptimeNS = 99 * second
         let records: [Reducer.Record] = [
-            .init(presence: presence(a, pid: 101, connected: 1, impulses: [impulse(a, 1, .inboundRequest(.ping), at: 95 * second)]), proof: .verified),
-            .init(presence: presence(b, pid: 102, connected: 2, impulses: [impulse(b, 1, .inboundRequest(.ping), at: 80 * second)]), proof: .verified),
-            .init(presence: presence(c, pid: 103, phase: .checking, connected: 3, impulses: [impulse(c, 1, .inboundRequest(.ping), at: 99 * second)]), proof: .verified),
-            .init(presence: faulty, proof: .verified),
-            .init(presence: presence(e, pid: 105, connected: 5, impulses: [impulse(e, 1, .inboundRequest(.ping), at: 99 * second)]), proof: .unverified,
-                  parent: ProcessKey(pid: 1, startToken: "1")),
+            // An answer five seconds ago.
+            verified(presence(ids[0], pid: 101, connected: 1, reply: 95 * second)),
+            // The last answer is twenty seconds old.
+            verified(presence(ids[1], pid: 102, connected: 2, reply: 80 * second)),
+            // No confirmed handshake, whatever the record says about answers.
+            verified(presence(ids[2], pid: 103, phase: .checking, connected: 3, reply: 99 * second)),
+            verified(faulty),
+            // The process could not be read.
+            .init(presence: presence(ids[4], pid: 105, connected: 5, reply: 99 * second), proof: .unverified, parent: ProcessKey(pid: 1, startToken: "1")),
+            // The handshake alone.
+            verified(presence(ids[5], pid: 106, connected: 6, impulses: [impulse(ids[5], 1, .handshake, at: 99 * second)])),
+            // Requests that arrived, a ping among them, and no answer written yet: the output is blocked.
+            verified(presence(ids[6], pid: 107, connected: 7, impulses: [impulse(ids[6], 1, .inboundRequest(.ping), at: 99 * second),
+                                                                        impulse(ids[6], 2, .inboundRequest(.tool), at: 99 * second)])),
+            // An answer from a time that has not come.
+            verified(presence(ids[7], pid: 108, connected: 8, reply: 101 * second)),
+            legacy,
+            // A record that calls itself healthy and names no answer.
+            verified(claims),
         ]
         var reducer = Reducer()
-        let snapshot = reducer.reduce(input(records, uptime: 100 * second))
-        #expect(snapshot.peers.map(\.evidence) == [.healthy, .unknown, .unknown, .degraded(.protocolMismatch), .unknown])
-        #expect(snapshot.peers.map(\.phase) == [.connected, .connected, .checking, .connected, .connected])
+        let snapshot = reducer.reduce(input(records, uptime: now))
+        #expect(snapshot.peers.map(\.evidence) == [.healthy, .unknown, .unknown, .degraded(.protocolMismatch), .unknown, .unknown, .unknown, .unknown, .unknown, .unknown])
+        #expect(snapshot.peers.map(\.phase) == [.connected, .connected, .checking, .connected, .connected, .connected, .connected, .connected,
+                                                .observedWithoutReady, .connected])
+        #expect(snapshot.peers.map { $0.lastReplyAt != nil } == [true, true, false, true, true, false, false, true, false, false],
+                "an answer is shown only for a handshake that the client confirmed")
         // A process that could not be read is neither alive nor a completed link.
         #expect(snapshot.peers[4].server == nil && snapshot.peers[4].parent == nil && !snapshot.peers[4].isActive)
         #expect(snapshot.peers[0].server == ProcessKey(pid: 101, startToken: "7"))
-        #expect(snapshot.activePeerCount == 3)
-        #expect(snapshot.layout.peers.map(\.verified) == [true, true, true, true, false])
+        #expect(snapshot.activePeerCount == 7)
+        #expect(snapshot.layout.peers.map(\.verified) == [true, true, true, true, false, true, true, true, true, true])
+
+        // The same link ten seconds after its answer and one nanosecond later.
+        let edge = verified(presence(ids[0], pid: 101, connected: 1, reply: 95 * second))
+        #expect(reducer.reduce(input([edge], uptime: 105 * second)).peers.first { $0.peerID == ids[0] }?.evidence == .healthy)
+        #expect(reducer.reduce(input([edge], uptime: 105 * second + 1)).peers.first { $0.peerID == ids[0] }?.evidence == .unknown,
+                "an old answer says nothing about now")
+        #expect(Reducer.recentNS == 10 * second)
     }
 
     @Test func aRecordOfAnOlderBuildIsObservedWithoutReady() {
@@ -153,15 +221,40 @@ struct CollaborationReducerTests {
         let old = ActivityStore.Presence(name: "old-client", pid: 77, client: nil, connectedAt: at, lastSeen: at, startToken: "9")
         let bare = ActivityStore.Presence(name: "", pid: 78, client: nil, connectedAt: at.addingTimeInterval(1), lastSeen: at)
         var reducer = Reducer()
-        let snapshot = reducer.reduce(input([.init(presence: old, proof: .legacy), .init(presence: bare, proof: .legacy)]))
+        let snapshot = reducer.reduce(input([.init(presence: old, proof: .legacy, fileName: "old-client.json"), .init(presence: bare, proof: .legacy)]))
         #expect(snapshot.peers.map(\.phase) == [.observedWithoutReady, .observedWithoutReady])
         #expect(snapshot.peers.map(\.clientName) == ["old-client", "unknown"])
         #expect(snapshot.peers.map(\.protocolVersion) == ["unknown", "unknown"])
-        #expect(snapshot.peers[0].peerID == Reducer.legacyPeerID(pid: 77, startToken: "9"))
+        #expect(snapshot.peers[0].peerID == Reducer.legacyPeerID(pid: 77, startToken: "9", key: "old-client.json"))
+        #expect(snapshot.peers[1].peerID == Reducer.legacyPeerID(pid: 78, startToken: nil, key: ""), "without a file, the name inside")
         #expect(snapshot.peers[0].server == ProcessKey(pid: 77, startToken: "9") && snapshot.peers[1].server == nil)
         #expect(snapshot.activePeerCount == 0, "never a completed handshake")
-        #expect(Reducer.legacyPeerID(pid: 77, startToken: "9") != Reducer.legacyPeerID(pid: 77, startToken: "10"))
-        #expect(Reducer.legacyPeerID(pid: 77, startToken: nil) != Reducer.legacyPeerID(pid: 78, startToken: nil))
+        #expect(Reducer.legacyPeerID(pid: 77, startToken: "9", key: "a") != Reducer.legacyPeerID(pid: 77, startToken: "10", key: "a"))
+        #expect(Reducer.legacyPeerID(pid: 77, startToken: nil, key: "a") != Reducer.legacyPeerID(pid: 78, startToken: nil, key: "a"))
+    }
+
+    /// Two records of an older build that name one process are two sessions, here as in a list of agents. Each has an
+    /// id that depends on nothing but the record, so every reader and every pass gives the same one.
+    @Test func recordsOfAnOlderBuildWithOneProcessStayApartWithStableIds() {
+        let at = Date(timeIntervalSince1970: 50)
+        let one = Reducer.Record(presence: .init(name: "review", pid: 77, client: nil, connectedAt: at, lastSeen: at, startToken: "9"),
+                                 proof: .legacy, fileName: "review.json")
+        let two = Reducer.Record(presence: .init(name: "build", pid: 77, client: nil, connectedAt: at.addingTimeInterval(1), lastSeen: at, startToken: "9"),
+                                 proof: .legacy, fileName: "build.json")
+        // The same label inside, under another file.
+        let alias = Reducer.Record(presence: one.presence, proof: .legacy, fileName: "review-2.json")
+        var reducer = Reducer(), other = Reducer()
+        let snapshot = reducer.reduce(input([one, two, alias]))
+        #expect(snapshot.peers.count == 3 && Set(snapshot.peers.map(\.peerID)).count == 3)
+        #expect(Set(snapshot.peers.map(\.peerID)) == Set(["review.json", "build.json", "review-2.json"].map { Reducer.legacyPeerID(pid: 77, startToken: "9", key: $0) }))
+        #expect(other.reduce(input([alias, two, one], uptime: 9 * second)).peers.map(\.peerID) == snapshot.peers.map(\.peerID), "another reader, another order")
+        #expect(reducer.reduce(input([one, two, alias], uptime: 3 * second)).impulses.isEmpty, "nobody detached and came back")
+        #expect(Reducer.peerID(of: one) == Reducer.legacyPeerID(pid: 77, startToken: "9", key: "review.json"))
+        // Such an id is of UUID version 8, which no launch draws.
+        let id = Reducer.peerID(of: one)
+        #expect(id.uuid.6 >> 4 == 8 && id.uuid.8 >> 6 == 2)
+        // One file read twice in a pass is one row.
+        #expect(reducer.reduce(input([one, one], uptime: 4 * second)).peers.filter { $0.phase != .disconnected }.count == 1)
     }
 
     @Test func clientLabelsArePrintableShortAndNeverEmpty() {
@@ -192,6 +285,145 @@ struct CollaborationReducerTests {
         // A record that still names the boot before proves nothing in this one.
         let stale = reducer.reduce(input([.init(presence: presence(id, boot: "boot"), proof: .verified)], boot: "boot-2"))
         #expect(!stale.peers.contains { $0.peerID == id })
+        // The same peer id in the new boot starts below the mark it had in the boot before, and counts.
+        let again = impulse(id, 2, .inboundRequest(.ping))
+        let reused = reducer.reduce(input([.init(presence: presence(id, boot: "boot-2", impulses: [again]), proof: .verified)], boot: "boot-2", uptime: 3 * second))
+        #expect(reused.impulses.contains(again) && reused.peers.contains { $0.peerID == id && $0.phase == .connected })
+    }
+
+    /// A boot that could not be read is no new boot: nothing is forgotten, nobody detaches, nothing is reported, and
+    /// nothing of this pass is used up.
+    @Test func aBootThatCannotBeReadChangesNothing() {
+        let id = UUID()
+        var reducer = Reducer()
+        let handshake = impulse(id, 5, .handshake), request = impulse(id, 6, .inboundRequest(.tool))
+        let known = reducer.reduce(input([verified(presence(id, impulses: [handshake]))]))
+        let busy = verified(presence(id, impulses: [handshake, request]))
+
+        let blind = reducer.reduce(input([busy], boot: ""))
+        #expect(blind.bootID == "boot" && blind.peers == known.peers && blind.activePeerCount == 1 && blind.impulses.isEmpty)
+        #expect(!blind.scanComplete && blind.registryAvailable)
+        // An empty registry in such a pass proves no absence either, and a read that failed says so.
+        let empty = reducer.reduce(input([], boot: ""))
+        #expect(empty.peers == known.peers && empty.impulses.isEmpty && empty.activePeerCount == 1)
+        #expect(!reducer.reduce(input(nil, boot: "")).registryAvailable)
+        // A record of another boot in such a pass resets nothing.
+        let foreign = reducer.reduce(input([verified(presence(UUID(), boot: "boot-9"))], boot: ""))
+        #expect(foreign.peers == known.peers && foreign.bootID == "boot")
+
+        // The boot is known again and is the same: the marks stood, so the handshake is not replayed and the request
+        // counts once.
+        let back = reducer.reduce(input([busy], uptime: 3 * second))
+        #expect(back.impulses == [request] && back.scanComplete && back.peers.map(\.peerID) == [id])
+
+        // A reducer that never knew a boot learns nothing from such a pass, and its first real pass is its first.
+        var fresh = Reducer()
+        let nothing = fresh.reduce(input([busy], boot: ""))
+        #expect(nothing.peers.isEmpty && nothing.bootID.isEmpty && !nothing.scanComplete && nothing.impulses.isEmpty)
+        let first = fresh.reduce(input([busy]))
+        #expect(first.peers.map(\.peerID) == [id] && first.impulses.isEmpty && first.bootID == "boot" && first.scanComplete)
+    }
+
+    /// A pass that did not cover the whole registry proves no absence: a peer it did not see stays as it was last
+    /// known, keeps its mark, and is not reported a second time when it shows again.
+    @Test func anIncompletePassDetachesNobodyAndReplaysNothing() {
+        let seen = UUID(), hidden = UUID(), ended = UUID()
+        var reducer = Reducer()
+        let a = verified(presence(seen, pid: 101, connected: 1, impulses: [impulse(seen, 3, .handshake)]))
+        let b = verified(presence(hidden, pid: 102, connected: 2, impulses: [impulse(hidden, 7, .handshake)]))
+        let c = verified(presence(ended, pid: 103, connected: 3))
+        let whole = reducer.reduce(input([a, b, c]))
+        #expect(whole.scanComplete && whole.peers.map(\.peerID) == [seen, hidden, ended])
+
+        // The pass could not read the record of `hidden`. It read the one of `ended` and proved that process dead.
+        let partial = ScanCoverage(complete: false, omitted: 0, unreadableCount: 1)
+        var gone = c
+        gone.proof = .dead
+        let short = reducer.reduce(input([a, gone], uptime: 3 * second, coverage: partial))
+        #expect(short.peers.map(\.peerID) == [seen, hidden, ended])
+        #expect(short.peers.map(\.phase) == [.connected, .connected, .disconnected], "only what the pass proved")
+        #expect(short.impulses == [impulse(ended, 1, .peerDetached, at: 3 * second)])
+        #expect(!short.scanComplete && short.registryAvailable && short.activePeerCount == 2)
+        #expect(short.layout != whole.layout)
+
+        for pass in 0..<5 {
+            let again = reducer.reduce(input([a], uptime: UInt64(4 + pass) * second, coverage: ScanCoverage(complete: false, omitted: 3)))
+            #expect(again.peers.map(\.peerID) == [seen, hidden] && again.impulses.isEmpty && again.activePeerCount == 2 && !again.scanComplete)
+        }
+
+        // It shows again, with what it reported before and one new exchange.
+        let request = impulse(hidden, 8, .inboundRequest(.tool), at: 9 * second)
+        let busy = verified(presence(hidden, pid: 102, connected: 2, impulses: [impulse(hidden, 7, .handshake), request]))
+        let back = reducer.reduce(input([a, busy], uptime: 10 * second))
+        #expect(back.impulses == [request] && back.scanComplete)
+        // Only a pass that covered everything proves that it left.
+        let left = reducer.reduce(input([a], uptime: 11 * second))
+        #expect(left.impulses == [impulse(hidden, 9, .peerDetached, at: 11 * second)])
+        #expect(left.peers.map(\.phase) == [.connected, .disconnected])
+    }
+
+    /// An exchange counts once. One with a time that cannot be right is not accepted, and it does not move the mark
+    /// that later ones are held against.
+    @Test func anExchangeCountsOnceAndOnlyWithAValidTime() {
+        let id = UUID()
+        var reducer = Reducer(replaysFirstPass: true)
+        let first = impulse(id, 3, .inboundRequest(.tool), at: 5 * second)
+        // The same sequence a second time, as a damaged record has it.
+        let twin = impulse(id, 3, .outboundTelemetry(.tool), at: 6 * second)
+        // A high sequence from a time that has not come.
+        let future = impulse(id, 90, .degradedFault(.outputFailed), at: 500 * second)
+        // A later sequence from before the exchange that was accepted last.
+        let early = impulse(id, 4, .inboundRequest(.ping), at: 2 * second)
+        let pass = reducer.reduce(input([verified(presence(id, impulses: [future, twin, first, first, early]))], uptime: 10 * second))
+        #expect(pass.impulses == [first] && pass.omittedImpulses == 0)
+
+        // The one from the future moved no mark: a valid exchange with a lower sequence still counts.
+        let next = impulse(id, 5, .inboundRequest(.ping), at: 11 * second)
+        let record = verified(presence(id, impulses: [future, next, first, early]))
+        #expect(reducer.reduce(input([record], uptime: 12 * second)).impulses == [next])
+        #expect(reducer.reduce(input([record], uptime: 13 * second)).impulses.isEmpty)
+        // Its time came: it counts, once.
+        #expect(reducer.reduce(input([record], uptime: 600 * second)).impulses == [future])
+        #expect(reducer.reduce(input([record], uptime: 601 * second)).impulses.isEmpty)
+        // Below the mark now, valid or not.
+        let below = impulse(id, 89, .handshake, at: 550 * second)
+        #expect(reducer.reduce(input([verified(presence(id, impulses: [below]))], uptime: 602 * second)).impulses.isEmpty)
+    }
+
+    /// A list that is too long is cut after it is ordered: what matters most stays, then what belongs to a row that
+    /// is shown, then what is newest. What is cut is counted and not reported later.
+    @Test func aShortListKeepsWhatMattersMostAndCountsTheRest() {
+        let a = UUID(), b = UUID(), c = UUID()
+        let aFault = impulse(a, 1, .degradedFault(.outputFailed), at: 1 * second), aIn = impulse(a, 2, .inboundRequest(.tool), at: 2 * second)
+        let aOut = impulse(a, 3, .outboundTelemetry(.tool), at: 9 * second)
+        let bReady = impulse(b, 1, .handshake, at: 3 * second), bPing = impulse(b, 2, .inboundRequest(.ping), at: 8 * second)
+        let cFault = impulse(c, 1, .degradedFault(.registryUnavailable), at: 4 * second), cHealth = impulse(c, 2, .mutualHealthCheck, at: 9 * second)
+        let cIn = impulse(c, 3, .inboundRequest(.tool), at: 9 * second)
+        // The row of `c` does not fit the list of peers.
+        let records = [verified(presence(a, pid: 101, connected: 1, impulses: [aIn, aOut, aFault])),
+                       verified(presence(b, pid: 102, connected: 2, impulses: [bPing, bReady])),
+                       verified(presence(c, pid: 103, connected: 3, impulses: [cIn, cHealth, cFault]))]
+        var reducer = Reducer(peerLimit: 2, impulseLimit: 6, replaysFirstPass: true)
+        let snapshot = reducer.reduce(input(records, uptime: 10 * second))
+        #expect(snapshot.impulses == [aFault, cFault, bReady, cHealth, aOut, bPing])
+        #expect(snapshot.omittedImpulses == 2, "the oldest ordinary exchange of a shown row, and the ordinary one of a row nobody sees")
+        let after = reducer.reduce(input(records, uptime: 11 * second))
+        #expect(after.impulses.isEmpty && after.omittedImpulses == 0, "what was cut is not reported later")
+
+        // Forty new exchanges and room for thirty-two: every fault stays, and the oldest ordinary ones go.
+        var wide = Reducer(replaysFirstPass: true)
+        let many = (0..<5).map { index -> Reducer.Record in
+            let id = UUID()
+            let ordinary = (1...7).map { impulse(id, UInt64($0), .inboundRequest(.tool), at: UInt64($0) * second) }
+            return verified(presence(id, pid: Int32(200 + index), connected: TimeInterval(index),
+                                     impulses: ordinary + [impulse(id, 8, .degradedFault(.outputFailed), at: 8 * second)]))
+        }
+        let cut = wide.reduce(input(many, uptime: 10 * second))
+        #expect(cut.impulses.count == Reducer.defaultImpulseLimit && cut.omittedImpulses == 8)
+        #expect(cut.impulses.prefix(5).allSatisfy { $0.exchange == .degradedFault(.outputFailed) })
+        #expect(cut.impulses.count(where: { $0.uptimeNS == 1 * second }) == 0 && cut.impulses.count(where: { $0.uptimeNS == 2 * second }) == 2)
+        #expect(cut.impulses.count(where: { $0.uptimeNS >= 3 * second }) == 30)
+        #expect(Reducer(impulseLimit: 0).impulseLimit == 0)
     }
 
     @Test func aQuietPeerKeepsItsLayout() {
@@ -267,7 +499,9 @@ struct CollaborationReducerTests {
             r.presence.impulses = [impulse(id, 1, .handshake)]
             return r
         }
-        #expect(reducer.reduce(input(Array(busy))).impulses.count == 1)
+        // Two handshakes and three peers that left, with room for one.
+        let cut = reducer.reduce(input(Array(busy)))
+        #expect(cut.impulses.count == 1 && cut.omittedImpulses == 4)
     }
 
     @Test func aTargetWithoutAHintIsUnknownAndOneIdIsOnePeer() {
@@ -279,7 +513,9 @@ struct CollaborationReducerTests {
         #expect(snapshot.targets == [TargetLinks(target: "antigravity", registration: .unknown, peerCount: 1, activePeerCount: 1)])
     }
 
-    @Test func theBuildOfTheReaderSettlesAnUnknownBuildMatch() {
+    /// `siblingCLIBuildID` is the build id of the `cydeck` CLI beside the reader, the one id that compares with the
+    /// build id of a peer. Without it nothing is compared.
+    @Test func theBuildOfTheSiblingCLISettlesAnUnknownBuildMatch() {
         let a = UUID(), b = UUID(), c = UUID()
         var same = presence(a, pid: 1, connected: 1), other = presence(b, pid: 2, connected: 2), known = presence(c, pid: 3, connected: 3)
         same.serverBuildID = "BUILD-1"
@@ -323,10 +559,14 @@ struct CollaborationReducerTests {
         object["impulses"] = impulses
         object["registryAvailable"] = nil
         object["activePeerCount"] = nil
+        object["scanComplete"] = nil
+        object["omittedImpulses"] = nil
         let read = try decoder.decode(CollaborationSnapshot.self, from: JSONSerialization.data(withJSONObject: object))
         #expect(read.peers.count == 1 && read.omittedPeers == 1, "the row it cannot read is counted")
         #expect(read.peers[0].evidence == .unknown && read.peers[0].phase == .connected)
         #expect(read.impulses == snapshot.impulses && read.registryAvailable && read.activePeerCount == 1)
+        #expect(read.omittedImpulses == 1 && read.scanComplete, "the exchange it cannot read is counted too")
+        #expect(snapshot.omittedImpulses == 0 && snapshot.scanComplete)
         #expect(try decoder.decode(CollaborationSnapshot.self, from: Data("{}".utf8)) == CollaborationSnapshot(bootID: ""))
     }
 }

@@ -129,42 +129,59 @@ public enum Proc {
     }
 
     /// What the kernel says about a pid now. Only `gone` and `zombie` prove that a recorded process ended. A read that
-    /// was refused proves nothing, in either direction.
+    /// was refused, or two reads that disagree, prove nothing in either direction.
     public enum Observation: Sendable, Equatable {
-        /// A process that runs. `start` is nil when its Start Token could not be read.
+        /// A process that runs. `start` is nil when its Start Token is not known (`observe` never returns that: a
+        /// process whose Start Token it cannot read is `denied`).
         case running(start: UInt64?, uid: UInt32)
-        /// Ended and not reaped yet. `kill(pid, 0)` still succeeds for it.
+        /// Ended and not reaped yet: the kernel reported the status `SZOMB` for it.
         case zombie
-        /// No process has this pid.
+        /// No process has this pid: the process table and a signal check both say so.
         case gone
-        /// The kernel refused the read, or it failed for another reason than a missing process.
+        /// The kernel refused a read, a read failed for another reason than a missing process, or the reads did not
+        /// agree while the process changed.
         case denied
     }
 
     public static func observe(_ pid: Int32) -> Observation {
+        observe(pid, info: { pid, info in
+            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+            errno = 0
+            // A nonzero argument makes the kernel report a zombie too.
+            return proc_pidinfo(pid, PROC_PIDTBSDINFO, 1, &info, size) == size ? 0 : (errno == 0 ? EIO : errno)
+        }, usage: { pid, usage in
+            errno = 0
+            let ok = withUnsafeMutablePointer(to: &usage) { ptr in
+                ptr.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) == 0 }
+            }
+            return ok ? 0 : (errno == 0 ? EIO : errno)
+        }, signal: { pid in
+            errno = 0
+            return kill(pid, 0) == 0 ? 0 : (errno == 0 ? EIO : errno)
+        })
+    }
+
+    /// `observe` with the three kernel reads as parameters (tests). Each returns 0 or the `errno` of its call.
+    static func observe(_ pid: Int32, info read: (Int32, inout proc_bsdinfo) -> Int32,
+                        usage measure: (Int32, inout rusage_info_v4) -> Int32, signal: (Int32) -> Int32) -> Observation {
         guard pid > 0 else { return .gone }
+        // No readable process: only a signal check that finds nothing either proves a free pid. A pid that takes a
+        // signal and has no entry is in a change (an exit, a reuse): that is no proof of an end.
+        func missing() -> Observation { signal(pid) == ESRCH ? .gone : .denied }
         var info = proc_bsdinfo()
-        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-        errno = 0
-        // A nonzero argument makes the kernel report a zombie too.
-        // The kernel found no readable process: a signal check tells a zombie from a free pid.
-        func unreadable() -> Observation {
-            if kill(pid, 0) == 0 { return .zombie }
-            return errno == ESRCH ? .gone : .denied
-        }
-        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 1, &info, size) == size else {
-            return errno == ESRCH ? unreadable() : .denied
-        }
+        var code = read(pid, &info)
+        guard code == 0 else { return code == ESRCH ? missing() : .denied }
         if info.pbi_status == UInt32(SZOMB) { return .zombie }
         var usage = rusage_info_v4()
-        errno = 0
-        let ok = withUnsafeMutablePointer(to: &usage) { ptr in
-            ptr.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) == 0 }
-        }
-        if ok { return .running(start: usage.ri_proc_start_abstime, uid: info.pbi_uid) }
-        // It ended between the two reads.
-        if errno == ESRCH { return unreadable() }
-        return .running(start: nil, uid: info.pbi_uid)
+        code = measure(pid, &usage)
+        if code == 0 { return .running(start: usage.ri_proc_start_abstime, uid: info.pbi_uid) }
+        // A refusal says nothing about the process: never a running process without a Start Token.
+        guard code == ESRCH else { return .denied }
+        // It ended between the two reads. Read once more: a zombie only with its status, gone only without an entry.
+        var again = proc_bsdinfo()
+        code = read(pid, &again)
+        if code == 0 { return again.pbi_status == UInt32(SZOMB) ? .zombie : .denied }
+        return code == ESRCH ? missing() : .denied
     }
 
     /// Direct children of `pid`. Costs a walk of the kernel process list (~0.1 ms), so callers rate-limit it.

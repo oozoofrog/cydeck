@@ -6,43 +6,13 @@ import Foundation
 enum PrivateFile {
     static let maxBytes = 64 * 1024
 
-    /// Replaces the file at `url`. Returns 0, or the `errno` of the step that failed. `realDirectory` refuses a folder
-    /// that is a symbolic link.
+    /// Replaces the file at `url` through its folder as `PrivateDirectory` opens it. Returns 0, or the `errno` of the
+    /// step that failed.
     @discardableResult
-    static func replace(_ data: Data, at url: URL, realDirectory: Bool = false) -> Int32 {
-        guard data.count <= maxBytes else { return EFBIG }
-        let folder = url.deletingLastPathComponent().path
-        var st = stat()
-        if lstat(folder, &st) != 0 {
-            guard errno == ENOENT else { return errno }
-            do {
-                try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            } catch {
-                let code = ((error as NSError).userInfo[NSUnderlyingErrorKey] as? NSError)?.code
-                return code.map(Int32.init) ?? EIO
-            }
-            guard lstat(folder, &st) == 0 else { return errno }
-        }
-        if realDirectory {
-            guard st.st_mode & S_IFMT == S_IFDIR else { return st.st_mode & S_IFMT == S_IFLNK ? ELOOP : ENOTDIR }
-            guard st.st_uid == geteuid() else { return EACCES }
-        }
-        // The name is new each time, so two writers of one process never share it.
-        let temporary = folder + "/." + url.lastPathComponent + ".\(getpid()).\(String(UInt32.random(in: .min ... .max), radix: 16)).tmp"
-        let fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { return errno }
-        var failure: Int32 = 0
-        data.withUnsafeBytes { raw in
-            var offset = 0
-            while offset < raw.count {
-                let count = Darwin.write(fd, raw.baseAddress! + offset, raw.count - offset)
-                if count > 0 { offset += count } else if errno != EINTR { failure = errno; break }
-            }
-        }
-        close(fd)
-        if failure == 0, rename(temporary, url.path) != 0 { failure = errno }
-        if failure != 0 { unlink(temporary) }
-        return failure
+    static func replace(_ data: Data, at url: URL) -> Int32 {
+        let (folder, error) = PrivateDirectory.open(url.deletingLastPathComponent(), create: true, repair: true)
+        guard let folder else { return error }
+        return folder.replace(data, name: url.lastPathComponent)
     }
 
     /// Reads a regular file of this user, at most `maxBytes` long. A symbolic link is not followed. The error is the
@@ -51,6 +21,10 @@ enum PrivateFile {
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { return (nil, errno) }
         defer { close(fd) }
+        return read(descriptor: fd, maxBytes: maxBytes, ownedByUser: ownedByUser)
+    }
+
+    static func read(descriptor fd: Int32, maxBytes: Int, ownedByUser: Bool) -> (data: Data?, error: Int32) {
         var st = stat()
         guard fstat(fd, &st) == 0 else { return (nil, errno) }
         guard st.st_mode & S_IFMT == S_IFREG, !ownedByUser || st.st_uid == geteuid() else { return (nil, EFTYPE) }
@@ -68,6 +42,155 @@ enum PrivateFile {
         guard failure == 0 else { return (nil, failure) }
         data.count = total
         return (data, 0)
+    }
+}
+
+/// A private folder, held open. Every read, write, rename and removal names its file relative to this one descriptor,
+/// so nothing resolves the path of the folder a second time: what was checked is what is used.
+///
+/// The folder must be a real directory (never a symbolic link) of this user with no access for anybody else. A reader
+/// only checks that. A writer (`repair`) takes the access of others away first, and `create` makes a missing folder.
+/// A name inside is one path component: a symbolic link there is refused, for a read and for a write alike.
+final class PrivateDirectory {
+    private let fd: Int32
+
+    private init(fd: Int32) { self.fd = fd }
+    deinit { close(fd) }
+
+    /// The error is the `errno` of the step that failed: `ELOOP` for a link, `ENOTDIR` for a file, `EFTYPE` for a
+    /// folder of another user or one that others can use.
+    static func open(_ url: URL, create: Bool = false, repair: Bool = false) -> (directory: PrivateDirectory?, error: Int32) {
+        let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+        var fd = Darwin.open(url.path, flags)
+        if fd < 0, errno == ENOENT, create {
+            do {
+                try FileManager.default.createDirectory(atPath: url.path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            } catch {
+                let code = ((error as NSError).userInfo[NSUnderlyingErrorKey] as? NSError)?.code
+                return (nil, code.map(Int32.init) ?? EIO)
+            }
+            fd = Darwin.open(url.path, flags)
+        }
+        guard fd >= 0 else {
+            let code = errno
+            // With O_DIRECTORY the system refuses a symbolic link as "not a directory". It is named for what it is.
+            var link = stat()
+            if code == ENOTDIR, lstat(url.path, &link) == 0, link.st_mode & S_IFMT == S_IFLNK { return (nil, ELOOP) }
+            return (nil, code)
+        }
+        var st = stat()
+        func refuse(_ code: Int32) -> (directory: PrivateDirectory?, error: Int32) { close(fd); return (nil, code) }
+        guard fstat(fd, &st) == 0 else { return refuse(errno) }
+        guard st.st_mode & S_IFMT == S_IFDIR else { return refuse(ENOTDIR) }
+        guard st.st_uid == geteuid() else { return refuse(EFTYPE) }
+        if st.st_mode & 0o077 != 0 {
+            // Some file systems ignore the change: read the mode again.
+            guard repair, fchmod(fd, 0o700) == 0, fstat(fd, &st) == 0, st.st_mode & 0o077 == 0 else { return refuse(EFTYPE) }
+        }
+        return (PrivateDirectory(fd: fd), 0)
+    }
+
+    static func valid(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.utf8.contains { $0 == UInt8(ascii: "/") || $0 == 0 }
+    }
+
+    /// The names in the folder, at most `limit`. `complete` is false when the folder holds more, or when the read
+    /// failed before its end: then a name that is missing here says nothing.
+    func names(limit: Int) -> (names: [String], complete: Bool) {
+        // The stream takes over its descriptor, and a copy made with `dup` would share the read position.
+        let copy = openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard copy >= 0 else { return ([], false) }
+        guard let stream = fdopendir(copy) else { close(copy); return ([], false) }
+        defer { closedir(stream) }
+        var names: [String] = []
+        while true {
+            errno = 0
+            guard let entry = readdir(stream) else { return (names, errno == 0) }
+            let name = withUnsafePointer(to: entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN) + 1) { String(cString: $0) }
+            }
+            if name == "." || name == ".." { continue }
+            guard names.count < limit else { return (names, false) }
+            names.append(name)
+        }
+    }
+
+    /// Reads a regular file of this user. `ELOOP` for a link, `EFTYPE` for another kind of file or another owner.
+    func read(_ name: String, maxBytes: Int = PrivateFile.maxBytes) -> (data: Data?, error: Int32) {
+        guard Self.valid(name) else { return (nil, EINVAL) }
+        let file = openat(fd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        guard file >= 0 else { return (nil, errno) }
+        defer { close(file) }
+        return PrivateFile.read(descriptor: file, maxBytes: maxBytes, ownedByUser: true)
+    }
+
+    /// What `name` is now, without following a link. Nil when there is nothing or it cannot be told.
+    func status(_ name: String) -> stat? {
+        var st = stat()
+        guard Self.valid(name), fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 else { return nil }
+        return st
+    }
+
+    /// Replaces `name` with `data`: a new 0600 file, then a rename. What is there now must be a regular file of this
+    /// user, or nothing. A symbolic link is refused with `ELOOP` and stays as it is. `temporaryStem` names the
+    /// temporary file `.<stem>.<pid>.<hex>.tmp` (the stem is `name` when omitted).
+    @discardableResult
+    func replace(_ data: Data, name: String, temporaryStem: String? = nil) -> Int32 {
+        guard Self.valid(name), Self.valid(temporaryStem ?? name) else { return EINVAL }
+        guard data.count <= PrivateFile.maxBytes else { return EFBIG }
+        var st = stat()
+        if fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 {
+            guard st.st_mode & S_IFMT == S_IFREG else { return st.st_mode & S_IFMT == S_IFLNK ? ELOOP : EFTYPE }
+            guard st.st_uid == geteuid() else { return EFTYPE }
+        } else if errno != ENOENT {
+            return errno
+        }
+        // The name is new each time, so two writers of one process never share it.
+        let temporary = "." + (temporaryStem ?? name) + ".\(getpid()).\(String(UInt32.random(in: .min ... .max), radix: 16)).tmp"
+        let file = openat(fd, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard file >= 0 else { return errno }
+        var failure: Int32 = 0
+        data.withUnsafeBytes { raw in
+            var offset = 0
+            while offset < raw.count {
+                let count = Darwin.write(file, raw.baseAddress! + offset, raw.count - offset)
+                if count > 0 { offset += count } else if errno != EINTR { failure = errno; break }
+            }
+        }
+        close(file)
+        if failure == 0, renameat(fd, temporary, fd, name) != 0 { failure = errno }
+        if failure != 0 { unlinkat(fd, temporary, 0) }
+        return failure
+    }
+
+    @discardableResult
+    func remove(_ name: String) -> Bool { Self.valid(name) && unlinkat(fd, name, 0) == 0 }
+
+    /// The pid in the name of a temporary file that `replace` made for `<prefix>-<UUID>.json`, nil for every other
+    /// name: `.<prefix>-<UUID>.json.<pid>.<hex>.tmp`, with the UUID in capitals as `UUID.uuidString` writes it.
+    static func temporaryWriter(_ name: String, prefix: String) -> Int32? {
+        let head = "." + prefix + "-"
+        guard name.hasPrefix(head), name.utf8.allSatisfy({ $0 < 0x80 }) else { return nil }
+        let rest = name.dropFirst(head.count)
+        let id = String(rest.prefix(36))
+        guard UUID(uuidString: id)?.uuidString == id else { return nil }
+        let parts = rest.dropFirst(36).split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 5, parts[0].isEmpty, parts[1] == "json", parts[4] == "tmp",
+              (1...10).contains(parts[2].count), parts[2].allSatisfy(\.isNumber), let pid = Int32(parts[2]), pid > 0,
+              (1...8).contains(parts[3].count), parts[3].allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else { return nil }
+        return pid
+    }
+
+    /// Removes the temporary files among `names` that a writer left when it ended before its rename: only names of
+    /// the form above, only regular files of this user, only after `age` seconds, and only when no process has the
+    /// pid in the name any more.
+    func removeAbandoned(_ names: [String], prefix: String, olderThan age: TimeInterval, probe: ProcessProbe) {
+        for name in names {
+            guard let pid = Self.temporaryWriter(name, prefix: prefix), probe.observe(pid) == .gone, let st = status(name),
+                  st.st_mode & S_IFMT == S_IFREG, st.st_uid == geteuid(),
+                  Date().timeIntervalSince1970 - TimeInterval(st.st_mtimespec.tv_sec) > age else { continue }
+            remove(name)
+        }
     }
 }
 
@@ -114,26 +237,46 @@ extension ActivityStore.Presence {
     public func proof(_ probe: ProcessProbe = .live) -> CollaborationReducer.Proof {
         probe.proof(pid: pid, token: startToken, bootID: bootID, legacy: isLegacy)
     }
+
+    /// The process that started the server, when it still runs as this user with the recorded Start Token. Nil for a
+    /// parent that ended, a pid that was used again, a process of another user and one that cannot be read: the
+    /// record then only claims a parent.
+    public func parent(_ probe: ProcessProbe = .live) -> ProcessKey? {
+        guard let pid = agentPid, pid > 0, let token = agentStartToken, case .running(let start?, let owner) = probe.observe(pid),
+              owner == probe.uid, String(start) == token else { return nil }
+        return ProcessKey(pid: pid, startToken: token)
+    }
 }
 
 extension ActivityStore {
     static let peerPrefix = "peer-"
-    /// Files read from `agents` in one pass. More than this many are counted, not read.
+    /// Records read from `agents` in one pass. More than this many are counted, not read.
     static let maxPresenceFiles = 512
+    /// Names looked at in `agents` in one pass, of every kind. A folder with more is not read to its end.
+    static let maxDirectoryEntries = 4096
     /// A temporary file of a writer that ended can go after this many seconds.
     static let abandonedAfter: TimeInterval = 60
 
     public struct Scan: Sendable, Equatable {
         public var records: [CollaborationReducer.Record] = []
-        /// Files that are no usable record: damaged, a link, another owner, a wrong name.
+        /// Files that are no usable record: damaged, a link, another owner, a schema this build does not read, a peer
+        /// record under another name than its own.
         public var skipped = 0
-        /// Files beyond `maxPresenceFiles`.
-        public var omitted = 0
+        public var coverage = ScanCoverage()
+
+        /// False when a record can be missing from `records` although its peer lives: nobody may conclude from this
+        /// pass that a peer left.
+        public var complete: Bool { coverage.complete }
+        /// Records beyond `maxPresenceFiles`, counted and not read.
+        public var omitted: Int { coverage.omitted }
+        /// Records that exist and that the system did not let this reader read.
+        public var unreadableCount: Int { coverage.unreadableCount }
     }
 
     static func peerFileName(_ id: UUID) -> String { peerPrefix + id.uuidString + ".json" }
 
-    /// The peer id of `peer-<UUID>.json`, nil for every other name.
+    /// The peer id of `peer-<UUID>.json`, nil for every other name. Only this exact form is a peer file: another name
+    /// that starts with `peer-` is the record of a session that an older build named so.
     static func peerID(fileName: String) -> UUID? {
         guard fileName.hasPrefix(peerPrefix), fileName.hasSuffix(".json") else { return nil }
         let text = String(fileName.dropFirst(peerPrefix.count).dropLast(5))
@@ -141,99 +284,145 @@ extension ActivityStore {
         return id
     }
 
-    func peerURL(_ id: UUID) -> URL { agentsURL.appendingPathComponent(Self.peerFileName(id)) }
-
     /// Writes the record of one launch to `agents/peer-<UUID>.json`. False when the record has no peer id or the
     /// registry cannot be written. The server works without it.
     @discardableResult
     public func writePeer(_ presence: Presence) -> Bool {
         guard let id = presence.peerID.flatMap(UUID.init(uuidString:)), presence.pid > 0,
-              let data = try? JSONLinesFile.encoder.encode(presence) else { return false }
-        return PrivateFile.replace(data, at: peerURL(id), realDirectory: true) == 0
+              let data = try? JSONLinesFile.encoder.encode(presence),
+              let folder = PrivateDirectory.open(agentsURL, create: true, repair: true).directory else { return false }
+        return folder.replace(data, name: Self.peerFileName(id)) == 0
     }
 
     /// Removes the record of one launch, and only that: the file must hold the same peer id.
     @discardableResult
     public func removePeer(_ id: UUID) -> Bool {
-        let url = peerURL(id)
-        guard let data = PrivateFile.read(url).data, let record = try? JSONLinesFile.decoder.decode(Presence.self, from: data),
-              record.peerID.flatMap(UUID.init(uuidString:)) == id else { return false }
-        return unlink(url.path) == 0
+        let name = Self.peerFileName(id)
+        guard let folder = PrivateDirectory.open(agentsURL, repair: true).directory,
+              case .record = Self.load(folder, name, peer: id) else { return false }
+        return folder.remove(name)
     }
 
     /// Every record of `agents`, old names and peer files, with what `probe` proves about each. A record of a process
-    /// that ended is left out and, with `prune`, deleted. Nil when the folder exists and cannot be read: then nothing
-    /// is known, and nobody may conclude that a peer left.
-    public func scanPeers(prune: Bool, probe: ProcessProbe = .live) -> Scan? {
-        guard let folder = opendir(agentsURL.path) else { return errno == ENOENT ? Scan() : nil }
-        var names: [String] = [], temporaries: [String] = []
+    /// that ended is left out. With `prune`, a peer file of such a process is deleted. A record under an old name is
+    /// never deleted here: another session can take that name at any moment, and a deletion could hit its record.
+    /// Nil when the folder exists and cannot be read or is not private: then nothing is known. When `complete` is
+    /// false, part is known. In both cases nobody may conclude that a peer left.
+    public func scanPeers(prune: Bool, probe: ProcessProbe = .live) -> Scan? { scanPeers(prune: prune, probe: probe, list: nil) }
+
+    /// `list` replaces the read of the folder (tests).
+    func scanPeers(prune: Bool, probe: ProcessProbe, list: ((PrivateDirectory) -> (names: [String], complete: Bool))?) -> Scan? {
+        let (opened, error) = PrivateDirectory.open(agentsURL, repair: prune)
+        guard let folder = opened else { return error == ENOENT ? Scan() : nil }
+        let listing = list?(folder) ?? folder.names(limit: Self.maxDirectoryEntries)
         var scan = Scan()
-        while let entry = readdir(folder) {
-            let name = withUnsafePointer(to: entry.pointee.d_name) {
-                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN) + 1) { String(cString: $0) }
-            }
+        var candidates: [(name: String, id: UUID?)] = [], temporaries: [String] = []
+        for name in listing.names {
             if name.hasPrefix(".") {
-                if name.hasSuffix(".tmp"), temporaries.count < Self.maxPresenceFiles { temporaries.append(name) }
+                if PrivateDirectory.temporaryWriter(name, prefix: "peer") != nil { temporaries.append(name) }
             } else if name.hasSuffix(".json") {
-                if names.count < Self.maxPresenceFiles { names.append(name) } else { scan.omitted += 1 }
+                candidates.append((name, Self.peerID(fileName: name)))
             }
         }
-        closedir(folder)
+        // Peer files first, then by name: with too many files, every pass reads the same ones.
+        candidates.sort { ($0.id == nil ? 1 : 0, $0.name) < ($1.id == nil ? 1 : 0, $1.name) }
+        scan.coverage.omitted = max(0, candidates.count - Self.maxPresenceFiles)
 
         var peers: [CollaborationReducer.Record] = [], legacy: [CollaborationReducer.Record] = []
-        for name in names.sorted() {
-            let url = agentsURL.appendingPathComponent(name)
-            let reserved = name.hasPrefix(Self.peerPrefix)
-            let id = Self.peerID(fileName: name)
-            guard !reserved || id != nil, let record = Self.record(at: url, peer: id) else { scan.skipped += 1; continue }
+        for (name, id) in candidates.prefix(Self.maxPresenceFiles) {
+            let record: Presence
+            switch Self.load(folder, name, peer: id) {
+            case .record(let found): record = found
+            case .invalid: scan.skipped += 1; continue
+            case .unreadable: scan.coverage.unreadableCount += 1; continue
+            case .gone: continue
+            }
             let proof = record.proof(probe)
             if proof == .dead {
-                if prune { Self.prune(url, expecting: record, peer: id, probe: probe) }
+                if prune, let id { Self.prune(folder, name, expecting: record, peer: id, probe: probe) }
                 continue
             }
-            var parent: ProcessKey?
-            if let pid = record.agentPid, let token = record.agentStartToken,
-               case .running(let start?, _) = probe.observe(pid), String(start) == token {
-                parent = ProcessKey(pid: pid, startToken: token)
-            }
-            let row = CollaborationReducer.Record(presence: record, proof: proof, parent: parent)
+            let row = CollaborationReducer.Record(presence: record, proof: proof, parent: record.parent(probe), fileName: id == nil ? name : nil)
             if id == nil { legacy.append(row) } else { peers.append(row) }
         }
-        // One process that wrote both kinds of record under one name is one session: the peer file wins.
-        struct Key: Hashable { var pid: Int32, token: String?, name: String }
-        let shadowed = Set(peers.map { Key(pid: $0.presence.pid, token: $0.presence.startToken, name: $0.presence.name) })
-        scan.records = (peers + legacy.filter { !shadowed.contains(Key(pid: $0.presence.pid, token: $0.presence.startToken, name: $0.presence.name)) })
-            .sorted { ($0.presence.connectedAt, $0.presence.name, $0.presence.peerID ?? "") < ($1.presence.connectedAt, $1.presence.name, $1.presence.peerID ?? "") }
-        if prune { pruneTemporaries(temporaries, probe: probe) }
+        scan.coverage.complete = listing.complete && scan.coverage.omitted == 0 && scan.coverage.unreadableCount == 0
+        // A process with a proven peer file is that one session. The one record under an old name with the same pid
+        // and Start Token is that session from before it had a peer file, whatever it is called: it is not a second
+        // session. Several old records of one process are several sessions of an older host. Which of them the peer
+        // file continues is not known, and a name decides nothing, so none of them is hidden. Nothing less than the
+        // proof hides a record: not a peer file that could not be checked, and not one without a Start Token.
+        struct Process: Hashable { var pid: Int32, token: String }
+        func process(_ row: CollaborationReducer.Record) -> Process? {
+            row.presence.startToken.map { Process(pid: row.presence.pid, token: $0) }
+        }
+        let proven = Set(peers.filter { $0.proof == .verified }.compactMap(process))
+        let aliases = Dictionary(grouping: legacy.compactMap(process)) { $0 }.mapValues(\.count)
+        legacy.removeAll { row in process(row).map { proven.contains($0) && aliases[$0] == 1 } ?? false }
+        scan.records = (peers + legacy).sorted {
+            ($0.presence.connectedAt, $0.presence.name, $0.presence.peerID ?? "", $0.fileName ?? "")
+                < ($1.presence.connectedAt, $1.presence.name, $1.presence.peerID ?? "", $1.fileName ?? "")
+        }
+        if prune { folder.removeAbandoned(temporaries, prefix: "peer", olderThan: Self.abandonedAfter, probe: probe) }
         return scan
     }
 
-    /// A usable record: a regular file of this user with a positive pid, and for a peer file the same id inside.
-    private static func record(at url: URL, peer: UUID?) -> Presence? {
-        guard let data = PrivateFile.read(url).data, let record = try? JSONLinesFile.decoder.decode(Presence.self, from: data),
-              record.pid > 0 else { return nil }
-        if let peer { guard record.peerID.flatMap(UUID.init(uuidString:)) == peer else { return nil } }
-        return record
+    private enum Loaded {
+        case record(Presence)
+        /// No usable record, and never one of a live peer of this build.
+        case invalid
+        /// The file is there and the system did not let this reader read it.
+        case unreadable
+        /// It went away after the folder was read.
+        case gone
     }
 
-    /// Deletes a record only when the file still names the same process and that process is still proven to have ended.
-    private static func prune(_ url: URL, expecting: Presence, peer: UUID?, probe: ProcessProbe) {
-        guard let now = record(at: url, peer: peer), now.pid == expecting.pid, now.startToken == expecting.startToken,
-              now.bootID == expecting.bootID, now.peerID == expecting.peerID, now.proof(probe) == .dead else { return }
-        unlink(url.path)
-    }
-
-    /// `.<file>.<pid>.<random>.tmp` of a writer that ended before its rename.
-    private func pruneTemporaries(_ names: [String], probe: ProcessProbe) {
-        for name in names {
-            let parts = name.split(separator: ".")
-            guard parts.count >= 4, let pid = Int32(parts[parts.count - 3]), pid > 0, probe.observe(pid) == .gone else { continue }
-            let path = agentsURL.appendingPathComponent(name).path
-            var st = stat()
-            guard lstat(path, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_uid == geteuid(),
-                  Date().timeIntervalSince1970 - TimeInterval(st.st_mtimespec.tv_sec) > Self.abandonedAfter else { continue }
-            unlink(path)
+    /// A usable record: a regular file of this user with a positive pid. A peer file must hold the schema of this build
+    /// and its own id. A file with another name must hold a record of a build before peer files: a peer record that
+    /// somebody put under such a name proves nothing and names nothing that may be deleted.
+    private static func load(_ folder: PrivateDirectory, _ name: String, peer: UUID?) -> Loaded {
+        let (data, error) = folder.read(name)
+        guard let data else {
+            switch error {
+            case ENOENT: return .gone
+            case ELOOP, EFTYPE, EFBIG, EINVAL: return .invalid
+            default: return .unreadable
+            }
         }
+        guard let record = try? JSONLinesFile.decoder.decode(Presence.self, from: data), record.pid > 0 else { return .invalid }
+        if let peer {
+            guard record.schema == Presence.schemaVersion, record.peerID.flatMap(UUID.init(uuidString:)) == peer else { return .invalid }
+        } else {
+            guard record.isLegacy else { return .invalid }
+        }
+        return .record(record)
+    }
+
+    /// Deletes a peer file only when it still names the same process and that process is still proven to have ended.
+    /// The name holds the UUID of one launch, so no other process ever writes it.
+    private static func prune(_ folder: PrivateDirectory, _ name: String, expecting: Presence, peer: UUID, probe: ProcessProbe) {
+        guard case .record(let now) = load(folder, name, peer: peer), now.pid == expecting.pid, now.startToken == expecting.startToken,
+              now.bootID == expecting.bootID, now.peerID == expecting.peerID, now.proof(probe) == .dead else { return }
+        folder.remove(name)
+    }
+
+    /// The file name of a record that is written by name. A name that would read as a peer file gets another one.
+    static func presenceFileName(_ name: String) -> String {
+        let file = sanitize(name) + ".json"
+        return peerID(fileName: file) == nil ? file : "_" + file
+    }
+
+    /// Writes a record by name, as builds before peer files did. A server writes `writePeer` instead.
+    public func updatePresence(_ presence: Presence) {
+        guard let data = try? JSONLinesFile.encoder.encode(presence),
+              let folder = PrivateDirectory.open(agentsURL, create: true, repair: true).directory else { return }
+        folder.replace(data, name: Self.presenceFileName(presence.name))
+    }
+
+    public func removePresence(name: String, pid: Int32) {
+        let file = Self.presenceFileName(name)
+        guard let folder = PrivateDirectory.open(agentsURL, repair: true).directory, let data = folder.read(file).data,
+              let record = try? JSONLinesFile.decoder.decode(Presence.self, from: data), record.pid == pid else { return }
+        folder.remove(file)
     }
 }
 
@@ -276,6 +465,9 @@ public struct LaunchIdentity: Sendable, Equatable {
 
 /// The presence record of one stdio server: the latest values in memory, written when they matter and at most once a
 /// second otherwise. Nothing is written while the peer is quiet, and nothing after `close`.
+///
+/// At most one write is with the disk at a time. What changes meanwhile stays in memory as the one latest state, so a
+/// disk that stalls costs one write and no queue. Exchange counts restart only when the write that carried them worked.
 actor PeerSession {
     struct Handshake: Sendable {
         var name: String
@@ -299,32 +491,65 @@ actor PeerSession {
         var registry: Registry
     }
 
+    /// What is in work for the record now (tests).
+    struct Load: Sendable, Equatable {
+        /// A write is with the disk.
+        var writing: Bool
+        /// The record changed after the last write started.
+        var dirty: Bool
+        /// A later write is planned.
+        var planned: Bool
+        /// Callers that wait for a write to end.
+        var waiting: Int
+    }
+
     /// Ordinary traffic is written at most this often.
     static let flushIntervalNS: UInt64 = 1_000_000_000
+    /// Exchanges kept between the admission of `initialize` and `begin`. Their times are kept beyond that.
+    static let maxPending = 16
 
     nonisolated let launch: LaunchIdentity
     private let connectedAt: Date
-    private let write: @Sendable (ActivityStore.Presence) -> Bool
-    private let remove: @Sendable () -> Void
+    private let write: @Sendable (ActivityStore.Presence) async -> Bool
+    private let remove: @Sendable () async -> Void
     private let uptime: @Sendable () -> UInt64
     /// Suspends until the uptime it gets.
     private let pause: @Sendable (UInt64) async -> Void
     private let interval: UInt64
-    /// The file writes, one at a time and in the order of their snapshots.
+    /// The one write that runs, and the removal after it.
     private let io = TaskLane(priority: .utility)
 
     private var record: ActivityStore.Presence?
     private var buffer: ImpulseBuffer
     private var closed = false
     private var registry = Registry.pending
-    private var lastFlush: UInt64?
-    private var pending: Task<Void, Never>?
+
+    // The handshake as the reader of stdin admitted it. The reader calls in the order of the lines.
+    /// Counts the admitted handshakes. 0: no `initialize` yet.
+    private var generation = 0
+    /// `initialize` jobs of `generation` that were admitted and have not ended.
+    private var expecting = 0
+    /// The reader saw `notifications/initialized` for `generation`.
+    private var readyNoted = false
+    private var pending: [(exchange: Exchange, uptimeNS: UInt64)] = []
+    private var pendingSeenAt: Date?
+    private var pendingWithoutReady = false
+
+    private var writing = false
+    private var dirty = false
+    private var urgent = false
+    /// Counts the changes. `settled` is the count that the last ended write carried.
+    private var revision: UInt64 = 0
+    private var settled: UInt64 = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var timer: Task<Void, Never>?
     private var schedule = 0
+    private var lastWrite: UInt64?
 
     init(store: ActivityStore, launch: LaunchIdentity, connectedAt: Date = Date(), interval: UInt64 = PeerSession.flushIntervalNS,
          uptime: @escaping @Sendable () -> UInt64 = { Proc.nowNs() },
          pause: @escaping @Sendable (UInt64) async -> Void = { try? await sleep(untilNs: $0) },
-         write: (@Sendable (ActivityStore.Presence) -> Bool)? = nil, remove: (@Sendable () -> Void)? = nil) {
+         write: (@Sendable (ActivityStore.Presence) async -> Bool)? = nil, remove: (@Sendable () async -> Void)? = nil) {
         self.launch = launch; self.connectedAt = connectedAt; self.interval = interval; self.uptime = uptime; self.pause = pause
         self.write = write ?? { store.writePeer($0) }
         self.remove = remove ?? { [id = launch.peerID] in store.removePeer(id) }
@@ -342,11 +567,55 @@ actor PeerSession {
         return p
     }
 
-    /// The first `initialize`: the record exists from here on and is written before this returns. False for a second
-    /// one, which changes nothing.
+    var load: Load { Load(writing: writing, dirty: dirty, planned: timer != nil, waiting: waiters.count) }
+
+    // MARK: Handshake
+
+    /// The reader admitted an `initialize`. What the peer sends from here on belongs to the record that `begin` makes,
+    /// and is kept until then. Returns the generation that names this handshake: every observation carries it, and
+    /// one of another generation is dropped. A second `initialize` of a handshake that stands gets the same one.
+    func admitInitialize() -> Int {
+        guard !closed else { return generation }
+        if record == nil {
+            if expecting == 0 {
+                generation += 1
+                readyNoted = false
+                forgetPending()
+            }
+            expecting += 1
+        }
+        return generation
+    }
+
+    /// An admitted `initialize` ended without `begin`: it was cancelled, or refused after all. When none is left, the
+    /// handshake never happened: its confirmation and what was kept for it are forgotten.
+    func initializeEnded(_ generation: Int) {
+        guard generation == self.generation, record == nil, expecting > 0 else { return }
+        expecting -= 1
+        guard expecting == 0 else { return }
+        readyNoted = false
+        forgetPending()
+    }
+
+    /// The reader saw `notifications/initialized`. False when no `initialize` of `generation` stands: then it means
+    /// nothing.
+    func noteReady(_ generation: Int) -> Bool {
+        guard !closed, generation > 0, generation == self.generation, record != nil || expecting > 0 else { return false }
+        readyNoted = true
+        return true
+    }
+
+    private func forgetPending() {
+        pending = []
+        pendingSeenAt = nil
+        pendingWithoutReady = false
+    }
+
+    /// The first `initialize` that runs: the record exists from here on and a write of it has ended before this
+    /// returns. False for a second one and for one whose generation was given up, which change nothing.
     @discardableResult
-    func begin(_ handshake: Handshake) async -> Bool {
-        guard record == nil, !closed else { return false }
+    func begin(_ handshake: Handshake, generation: Int) async -> Bool {
+        guard record == nil, !closed, generation == self.generation, expecting > 0 else { return false }
         var p = ActivityStore.Presence(name: handshake.name, pid: launch.pid, client: handshake.client, connectedAt: connectedAt,
                                        lastSeen: max(connectedAt, handshake.at), startToken: launch.startToken)
         p.waitUntil = Date(timeIntervalSince1970: 0)
@@ -370,47 +639,75 @@ actor PeerSession {
         p.lastSeenAt = handshake.at
         p.pathMatch = handshake.pathMatch
         p.buildMatch = .unknown
+        // What came between the admission and now, with the times it came at and in that order.
+        if let seen = pendingSeenAt { p.lastSeenAt = max(handshake.at, seen) }
+        if pendingWithoutReady { p.phase = .observedWithoutReady }
+        for item in pending { buffer.record(item.exchange, uptimeNS: item.uptimeNS) }
+        forgetPending()
+        expecting = 0
         // The client asked for a version this build does not speak and got another one. It may still accept it.
         if !handshake.requestedProtocol.isEmpty, handshake.requestedProtocol != handshake.protocolVersion {
             p.evidence = .degraded(.protocolMismatch)
             buffer.record(.degradedFault(.protocolMismatch), uptimeNS: uptime())
         }
         record = p
-        await flushNow()
+        await force()
         return true
     }
 
     /// `notifications/initialized`: the handshake is complete. A second one changes nothing.
     @discardableResult
-    func ready(at date: Date) async -> Bool {
-        guard var p = record, !closed, p.phase != .connected else { return false }
+    func ready(at date: Date, generation: Int) async -> Bool {
+        guard generation == self.generation, var p = record, !closed, p.phase != .connected else { return false }
         p.phase = .connected
         p.readyAt = date
         p.lastSeenAt = max(p.lastSeenAt ?? date, date)
         if p.evidence == .degraded(.protocolMismatch) { p.evidence = .unknown }
         record = p
         buffer.record(.handshake, uptimeNS: uptime())
-        await flushNow()
+        await force()
         return true
     }
 
-    /// One accepted message or one written answer. It reads no file and writes none: the write, if any, runs later and
-    /// at most once a second. `withoutReady`: the peer sent this before any `notifications/initialized`.
-    func observe(_ exchange: Exchange?, at date: Date, withoutReady: Bool = false) {
-        guard var p = record, !closed else { return }
-        var urgent = false
+    // MARK: Traffic
+
+    /// One accepted message (`exchange` nil or an inbound request) or one answer that was written. `generation` is the
+    /// handshake that stood when the message came. It reads no file and writes none: the write, if any, runs later
+    /// and at most once a second. A ping before any `notifications/initialized` marks a peer that works without one.
+    func observe(_ exchange: Exchange?, at date: Date, generation: Int) {
+        guard !closed, generation > 0, generation == self.generation else { return }
         let inbound: Bool
         switch exchange {
         case .none, .some(.inboundRequest): inbound = true
         default: inbound = false
         }
+        let withoutReady = exchange == .inboundRequest(.ping) && !readyNoted
+        guard var p = record else {
+            // `initialize` is admitted and has not run: keep it for `begin`.
+            guard expecting > 0 else { return }
+            if inbound {
+                pendingSeenAt = max(pendingSeenAt ?? date, date)
+                if withoutReady { pendingWithoutReady = true }
+            }
+            if let exchange, pending.count < Self.maxPending { pending.append((exchange, uptime())) }
+            return
+        }
+        var now = false
         if inbound {
             p.lastSeenAt = max(p.lastSeenAt ?? date, date)
-            if withoutReady, p.phase == .checking { p.phase = .observedWithoutReady; urgent = true }
+            if withoutReady, p.phase == .checking { p.phase = .observedWithoutReady; now = true }
+        } else if p.phase == .connected {
+            switch exchange {
+            case .some(.outboundTelemetry), .some(.mutualHealthCheck):
+                // An answer went out after the client confirmed the handshake: the link carried traffic both ways.
+                p.lastReplyAt = max(p.lastReplyAt ?? date, date)
+                p.lastReplyUptimeNS = uptime()
+            default: break
+            }
         }
         record = p
         if let exchange { buffer.record(exchange, uptimeNS: uptime()) }
-        plan(urgent: urgent)
+        touch(urgent: now)
     }
 
     /// A request ran without a handshake that the client confirmed: an older client that still works.
@@ -418,16 +715,18 @@ actor PeerSession {
         guard var p = record, !closed, p.phase == .checking else { return }
         p.phase = .observedWithoutReady
         record = p
-        plan(urgent: true)
+        touch(urgent: true)
     }
 
+    /// A tool call that arrived at `date`.
     func toolCall(at date: Date) {
         guard var p = record, !closed else { return }
         p.lastSeen = max(p.lastSeen, date)
+        p.lastSeenAt = max(p.lastSeenAt ?? date, date)
         p.lastToolCallAt = max(p.lastToolCallAt ?? date, date)
         if p.phase == .checking { p.phase = .observedWithoutReady }
         record = p
-        plan(urgent: false)
+        touch(urgent: false)
     }
 
     /// The latest deadline of the waits that still run, nil when none does. A reader ranks sessions by it, so it is
@@ -436,12 +735,13 @@ actor PeerSession {
         guard var p = record, !closed else { return }
         if let seenAt {
             p.lastSeen = max(p.lastSeen, seenAt)
+            p.lastSeenAt = max(p.lastSeenAt ?? seenAt, seenAt)
             p.lastToolCallAt = max(p.lastToolCallAt ?? seenAt, seenAt)
             if p.phase == .checking { p.phase = .observedWithoutReady }
         }
         p.waitUntil = deadline ?? Date(timeIntervalSince1970: 0)
         record = p
-        await flushNow()
+        await force()
     }
 
     /// What a health check found about the installed app.
@@ -450,7 +750,7 @@ actor PeerSession {
         p.pathMatch = path
         p.buildMatch = build
         record = p
-        plan(urgent: false)
+        touch(urgent: false)
     }
 
     func fault(_ fault: CollaborationFault) async {
@@ -458,68 +758,116 @@ actor PeerSession {
         p.evidence = .degraded(fault)
         record = p
         buffer.record(.degradedFault(fault), uptimeNS: uptime())
-        await flushNow()
+        await force()
     }
 
     /// Ends the session: no later call writes, the planned write is dropped, and the record of this launch is removed
-    /// after the writes that already started.
+    /// after the one write that may still be with the disk.
     func close() async {
         guard !closed else { return }
         closed = true
         schedule += 1
-        pending?.cancel()
-        pending = nil
+        timer?.cancel()
+        timer = nil
+        resumeWaiters()
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            io.add { [remove] in remove(); done.resume() }
+            io.add { [remove] in await remove(); done.resume() }
         }
     }
 
-    private func plan(urgent: Bool) {
-        guard !closed else { return }
-        if pending != nil {
-            guard urgent else { return }
-            pending?.cancel()
+    // MARK: Writes
+
+    /// Notes a change. `urgent`: it is written as soon as no other write runs, otherwise within the interval.
+    private func touch(urgent now: Bool) {
+        guard !closed, record != nil else { return }
+        dirty = true
+        revision &+= 1
+        if now { urgent = true }
+        // While a write runs nothing else starts: `wrote` goes on from the latest state.
+        guard !writing else { return }
+        if urgent { start() } else if timer == nil { plan() }
+    }
+
+    /// A change that a reader must see now: returns when a write that carried it has ended, well or not.
+    private func force() async {
+        touch(urgent: true)
+        let mine = revision
+        while settled < mine, !closed {
+            await withCheckedContinuation { waiters.append($0) }
         }
+    }
+
+    private func resumeWaiters() {
+        let waiting = waiters
+        waiters = []
+        for waiter in waiting { waiter.resume() }
+    }
+
+    private func plan() {
         let now = uptime()
-        let due = urgent ? now : max(now, lastFlush.map { $0 &+ interval } ?? now)
+        let due = max(now, lastWrite.map { $0 &+ interval } ?? now)
         schedule += 1
-        pending = Task { [pause, schedule] in
+        timer = Task { [pause, schedule] in
             await pause(due)
-            await self.flushPlanned(schedule)
+            fire(schedule)
         }
     }
 
-    private func flushPlanned(_ planned: Int) async {
+    private func fire(_ planned: Int) {
         guard planned == schedule, !closed else { return }
-        pending = nil
-        await flushNow()
+        timer = nil
+        start()
     }
 
-    private func flushNow() async {
-        guard !closed, var latest = record else { return }
-        latest.impulses = buffer.slots
-        let snapshot = latest
-        buffer.markWritten()
-        lastFlush = uptime()
-        // Queued here, without a suspension after the snapshot, so the files follow the order of the snapshots.
-        let ok = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
-            io.add { [write] in done.resume(returning: write(snapshot)) }
+    /// Starts the one write, with the state of this moment. It takes the place of a planned write: that one would
+    /// write the same state again right after.
+    private func start() {
+        guard !writing, dirty, !closed, var snapshot = record else { return }
+        snapshot.impulses = buffer.slots
+        dirty = false
+        urgent = false
+        writing = true
+        schedule += 1
+        timer?.cancel()
+        timer = nil
+        lastWrite = uptime()
+        let carried = buffer.slots, sequence = buffer.sequence, revision = revision
+        io.add { [write, snapshot] in
+            let ok = await write(snapshot)
+            await self.wrote(ok, carried: carried, sequence: sequence, revision: revision)
+        }
+    }
+
+    private func wrote(_ ok: Bool, carried: [CollaborationImpulse], sequence: UInt64, revision: UInt64) {
+        writing = false
+        settled = max(settled, revision)
+        if ok {
+            // Only now do the counts that this write carried start again.
+            buffer.acknowledge(carried, through: sequence)
+        } else {
+            // Nothing reached the disk: the state and its counts stay for the next write.
+            dirty = true
         }
         let next: Registry = ok ? .written : .unavailable
-        guard next != registry else { return }
-        let recovered = registry == .unavailable
-        registry = next
-        guard !closed, var p = record else { return }
-        if ok {
-            guard recovered else { return }
-            if p.evidence == .degraded(.registryUnavailable) { p.evidence = .unknown }
-            record = p
-            plan(urgent: false)
-        } else {
-            // The next write that works carries the fault. Nothing retries on a timer.
-            p.evidence = .degraded(.registryUnavailable)
-            record = p
-            buffer.record(.degradedFault(.registryUnavailable), uptimeNS: uptime())
+        if next != registry {
+            let recovered = registry == .unavailable
+            registry = next
+            if !closed, var p = record {
+                if !ok {
+                    // The next write that works carries the fault. Nothing retries on a timer.
+                    p.evidence = .degraded(.registryUnavailable)
+                    record = p
+                    buffer.record(.degradedFault(.registryUnavailable), uptimeNS: uptime())
+                } else if recovered, p.evidence == .degraded(.registryUnavailable) {
+                    p.evidence = .unknown
+                    record = p
+                    dirty = true
+                    self.revision &+= 1
+                }
+            }
         }
+        resumeWaiters()
+        guard !closed, dirty else { return }
+        if urgent { start() } else if ok, timer == nil { plan() }
     }
 }

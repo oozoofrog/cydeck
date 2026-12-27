@@ -176,7 +176,7 @@ public struct ImpulseBuffer: Sendable, Equatable {
     public let peerID: UUID
     public private(set) var slots: [CollaborationImpulse] = []
     public private(set) var sequence: UInt64 = 0
-    /// Sequences up to this one were written. A later equal exchange starts a new count.
+    /// Sequences up to this one are on disk. A later equal exchange starts a new count.
     private var written: UInt64 = 0
 
     public init(peerID: UUID) { self.peerID = peerID }
@@ -196,8 +196,35 @@ public struct ImpulseBuffer: Sendable, Equatable {
         if slots[weakest].exchange.priority <= exchange.priority { slots[weakest] = impulse }
     }
 
-    /// The slots are on disk now.
-    public mutating func markWritten() { written = sequence }
+    /// A write that carried `carried` (the slots at `sequence`) worked. Call it then and not before: until a write
+    /// worked, every count stays and the next write carries it. A slot that took more exchanges while that write ran
+    /// keeps only those, because a reader already got the others.
+    public mutating func acknowledge(_ carried: [CollaborationImpulse], through sequence: UInt64) {
+        guard sequence > written else { return }
+        for index in slots.indices where slots[index].sequence > sequence && slots[index].count != .max {
+            let slot = slots[index]
+            guard let sent = carried.first(where: { $0.exchange == slot.exchange }), sent.sequence > written,
+                  sent.sequence <= sequence, sent.count < slot.count else { continue }
+            slots[index] = .init(peerID: peerID, sequence: slot.sequence, uptimeNS: slot.uptimeNS, exchange: slot.exchange,
+                                 count: slot.count - sent.count)
+        }
+        written = min(sequence, self.sequence)
+    }
+}
+
+/// How much of the registry one read covered.
+public struct ScanCoverage: Sendable, Equatable, Hashable, Codable {
+    /// False when a record can be missing although its peer lives: the folder was not read to its end, it holds more
+    /// records than one pass reads, or the system refused the read of a record.
+    public var complete: Bool
+    /// Records that were counted and not read.
+    public var omitted: Int
+    /// Records that exist and could not be read.
+    public var unreadableCount: Int
+
+    public init(complete: Bool = true, omitted: Int = 0, unreadableCount: Int = 0) {
+        self.complete = complete; self.omitted = omitted; self.unreadableCount = unreadableCount
+    }
 }
 
 /// One live or just-ended link, as far as the registry and the process table prove it.
@@ -221,15 +248,18 @@ public struct PeerLink: Sendable, Equatable, Codable {
     public let reverseReplyAt: Date?
     /// The registration target the caller assigned to this peer. Core never guesses it.
     public let target: String?
+    /// The last answer that was written to the peer after it confirmed the handshake. Nil before the first one.
+    public let lastReplyAt: Date?
 
     public init(peerID: UUID, server: ProcessKey?, parent: ProcessKey?, clientName: String, clientVersion: String?,
                 protocolVersion: String, managed: Bool, phase: LinkPhase, evidence: LinkEvidence, pathMatch: IdentityMatch,
                 buildMatch: IdentityMatch, connectedAt: Date, lastSeenAt: Date, lastToolCallAt: Date?, reverseReplyAt: Date?,
-                target: String? = nil) {
+                target: String? = nil, lastReplyAt: Date? = nil) {
         self.peerID = peerID; self.server = server; self.parent = parent; self.clientName = clientName
         self.clientVersion = clientVersion; self.protocolVersion = protocolVersion; self.managed = managed; self.phase = phase
         self.evidence = evidence; self.pathMatch = pathMatch; self.buildMatch = buildMatch; self.connectedAt = connectedAt
         self.lastSeenAt = lastSeenAt; self.lastToolCallAt = lastToolCallAt; self.reverseReplyAt = reverseReplyAt; self.target = target
+        self.lastReplyAt = lastReplyAt
     }
 
     /// A proven server that completed the handshake.
@@ -239,7 +269,7 @@ public struct PeerLink: Sendable, Equatable, Codable {
         PeerLink(peerID: peerID, server: server, parent: parent, clientName: clientName, clientVersion: clientVersion,
                  protocolVersion: protocolVersion, managed: managed, phase: phase, evidence: evidence, pathMatch: pathMatch,
                  buildMatch: buildMatch, connectedAt: connectedAt, lastSeenAt: lastSeenAt, lastToolCallAt: lastToolCallAt,
-                 reverseReplyAt: reverseReplyAt, target: target)
+                 reverseReplyAt: reverseReplyAt, target: target, lastReplyAt: lastReplyAt)
     }
 }
 
@@ -275,19 +305,30 @@ public struct CollaborationSnapshot: Sendable, Equatable, Codable {
     /// Distinct proven peers with a completed handshake, counted before `peers` was cut.
     public let activePeerCount: Int
     public let omittedPeers: Int
-    /// Exchanges not reported before, in the order of `Exchange.priority`, then time.
+    /// Exchanges not reported before: the highest `Exchange.priority` first, within one priority those of the rows in
+    /// `peers` first, and then the newest first.
     public let impulses: [CollaborationImpulse]
+    /// Exchanges that were new in this pass and did not fit `impulses`: the oldest of the lowest priority. No later
+    /// snapshot reports them.
+    public let omittedImpulses: Int
     public let targets: [TargetLinks]
     /// False when the last registry read failed. The peers are then the last known ones.
     public let registryAvailable: Bool
+    /// False when the last pass did not cover the whole registry, or could not tell which boot this is. A peer that
+    /// it did not see is then shown as it was last known, and is not gone.
+    public let scanComplete: Bool
 
     public init(bootID: String, peers: [PeerLink] = [], activePeerCount: Int = 0, omittedPeers: Int = 0,
-                impulses: [CollaborationImpulse] = [], targets: [TargetLinks] = [], registryAvailable: Bool = true) {
+                impulses: [CollaborationImpulse] = [], omittedImpulses: Int = 0, targets: [TargetLinks] = [],
+                registryAvailable: Bool = true, scanComplete: Bool = true) {
         self.bootID = bootID; self.peers = peers; self.activePeerCount = activePeerCount; self.omittedPeers = omittedPeers
-        self.impulses = impulses; self.targets = targets; self.registryAvailable = registryAvailable
+        self.impulses = impulses; self.omittedImpulses = omittedImpulses; self.targets = targets
+        self.registryAvailable = registryAvailable; self.scanComplete = scanComplete
     }
 
-    private enum CodingKeys: String, CodingKey { case bootID, peers, activePeerCount, omittedPeers, impulses, targets, registryAvailable }
+    private enum CodingKeys: String, CodingKey {
+        case bootID, peers, activePeerCount, omittedPeers, impulses, omittedImpulses, targets, registryAvailable, scanComplete
+    }
 
     /// Reads a snapshot of another version: a peer, impulse or target it cannot decode is left out and counted.
     public init(from decoder: Decoder) throws {
@@ -297,9 +338,12 @@ public struct CollaborationSnapshot: Sendable, Equatable, Codable {
         peers = rows.compactMap(\.value)
         activePeerCount = (try? c.decode(Int.self, forKey: .activePeerCount)) ?? peers.count(where: \.isActive)
         omittedPeers = ((try? c.decode(Int.self, forKey: .omittedPeers)) ?? 0) + rows.count - peers.count
-        impulses = ((try? c.decode([Tolerant<CollaborationImpulse>].self, forKey: .impulses)) ?? []).compactMap(\.value)
+        let cues = (try? c.decode([Tolerant<CollaborationImpulse>].self, forKey: .impulses)) ?? []
+        impulses = cues.compactMap(\.value)
+        omittedImpulses = ((try? c.decode(Int.self, forKey: .omittedImpulses)) ?? 0) + cues.count - impulses.count
         targets = ((try? c.decode([Tolerant<TargetLinks>].self, forKey: .targets)) ?? []).compactMap(\.value)
         registryAvailable = (try? c.decode(Bool.self, forKey: .registryAvailable)) ?? true
+        scanComplete = (try? c.decode(Bool.self, forKey: .scanComplete)) ?? true
     }
 
     /// What a panel lays out. It leaves out every time, sequence and impulse, so two snapshots that differ only in those
@@ -325,6 +369,7 @@ public struct CollaborationSnapshot: Sendable, Equatable, Codable {
         public let omittedPeers: Int
         public let targets: [TargetLinks]
         public let registryAvailable: Bool
+        public let scanComplete: Bool
     }
 
     public var layout: Layout {
@@ -332,7 +377,8 @@ public struct CollaborationSnapshot: Sendable, Equatable, Codable {
             .init(peerID: $0.peerID, verified: $0.server != nil, clientName: $0.clientName, clientVersion: $0.clientVersion,
                   protocolVersion: $0.protocolVersion, managed: $0.managed, phase: $0.phase, evidence: $0.evidence,
                   pathMatch: $0.pathMatch, buildMatch: $0.buildMatch, target: $0.target)
-        }, activePeerCount: activePeerCount, omittedPeers: omittedPeers, targets: targets, registryAvailable: registryAvailable)
+        }, activePeerCount: activePeerCount, omittedPeers: omittedPeers, targets: targets, registryAvailable: registryAvailable,
+               scanComplete: scanComplete)
     }
 }
 
@@ -361,36 +407,55 @@ public struct CollaborationReducer: Sendable, Equatable {
     public struct Record: Sendable, Equatable {
         public var presence: ActivityStore.Presence
         public var proof: Proof
-        /// The validated parent, nil when it is gone or was not checked.
+        /// The validated parent: it runs as this user with the recorded Start Token. Nil when it is gone, belongs to
+        /// somebody else or was not checked.
         public var parent: ProcessKey?
         /// The registration target the caller assigned. An ambiguous name stays nil.
         public var target: String?
+        /// The registry file of a record of a build without peer ids. One such file is one row, also when two of
+        /// them name one process: the file tells them apart, not the label inside.
+        public var fileName: String?
 
-        public init(presence: ActivityStore.Presence, proof: Proof, parent: ProcessKey? = nil, target: String? = nil) {
-            self.presence = presence; self.proof = proof; self.parent = parent; self.target = target
+        public init(presence: ActivityStore.Presence, proof: Proof, parent: ProcessKey? = nil, target: String? = nil,
+                    fileName: String? = nil) {
+            self.presence = presence; self.proof = proof; self.parent = parent; self.target = target; self.fileName = fileName
         }
     }
 
     public struct Input: Sendable, Equatable {
+        /// `Alerts.bootID()` of this pass. Empty when it could not be read: then the pass proves nothing, and the
+        /// state of a known boot stays as it is.
         public var bootID: String
         /// `Proc.nowNs()` of this pass.
         public var uptimeNS: UInt64
         /// Nil when the registry could not be read. A failed read never detaches a peer.
         public var records: [Record]?
+        /// How much of the registry `records` covers. A peer that an incomplete pass did not see is not gone.
+        public var coverage: ScanCoverage
         public var registrations: [RegistrationHint]
-        /// The build of the reader, to compare with a peer that does not know the installed build.
-        public var referenceBuildID: String?
+        /// `LC_UUID` of the `cydeck` CLI that ships beside the reader, as `HealthSources.siblingCLIBuildID` reads it.
+        /// A peer is such a CLI, so this is the one id that compares with `Presence.serverBuildID`. Never the id of
+        /// the reader's own image: a menu app and its CLI are two executables with two ids, and that comparison
+        /// would always say "different". Nil when it is not known: `buildMatch` then stays as the peer wrote it.
+        public var siblingCLIBuildID: String?
 
-        public init(bootID: String, uptimeNS: UInt64, records: [Record]?, registrations: [RegistrationHint] = [],
-                    referenceBuildID: String? = nil) {
-            self.bootID = bootID; self.uptimeNS = uptimeNS; self.records = records; self.registrations = registrations
-            self.referenceBuildID = referenceBuildID
+        public init(bootID: String, uptimeNS: UInt64, records: [Record]?, coverage: ScanCoverage = ScanCoverage(),
+                    registrations: [RegistrationHint] = [], siblingCLIBuildID: String? = nil) {
+            self.bootID = bootID; self.uptimeNS = uptimeNS; self.records = records; self.coverage = coverage
+            self.registrations = registrations; self.siblingCLIBuildID = siblingCLIBuildID
+        }
+
+        /// The input for one registry read. A read that failed (`scan` nil) covers nothing.
+        public init(bootID: String, uptimeNS: UInt64, scan: ActivityStore.Scan?, registrations: [RegistrationHint] = [],
+                    siblingCLIBuildID: String? = nil) {
+            self.init(bootID: bootID, uptimeNS: uptimeNS, records: scan?.records, coverage: scan?.coverage ?? ScanCoverage(complete: false),
+                      registrations: registrations, siblingCLIBuildID: siblingCLIBuildID)
         }
     }
 
     public static let defaultPeerLimit = 16
     public static let defaultImpulseLimit = 32
-    /// Traffic within this awake time makes a completed link `healthy`.
+    /// An answer that was written within this awake time makes a completed link `healthy`.
     public static let recentNS: UInt64 = 10_000_000_000
 
     public var peerLimit: Int
@@ -399,29 +464,45 @@ public struct CollaborationReducer: Sendable, Equatable {
     /// history.
     public var replaysFirstPass: Bool
 
+    /// The last boot that was known. Nil before the first pass that knew one.
     private var bootID: String?
     private var seeded = false
-    /// The highest sequence reported per peer.
-    private var seen: [UUID: UInt64] = [:]
+    /// The newest exchange accepted per peer: later ones must have a higher sequence and no earlier time.
+    private var seen: [UUID: Mark] = [:]
     /// The links of the last pass that can detach, by peer.
     private var live: [UUID: PeerLink] = [:]
     /// Rows shown once after their peer left.
     private var leaving: [UUID: PeerLink] = [:]
     private var last: CollaborationSnapshot?
 
+    private struct Mark: Sendable, Equatable { var sequence: UInt64, uptimeNS: UInt64 }
+
     public init(peerLimit: Int = CollaborationReducer.defaultPeerLimit, impulseLimit: Int = CollaborationReducer.defaultImpulseLimit,
                 replaysFirstPass: Bool = false) {
         self.peerLimit = max(0, peerLimit); self.impulseLimit = max(0, impulseLimit); self.replaysFirstPass = replaysFirstPass
     }
 
-    /// A stable id for a record of a build without peer ids: the same process gives the same id.
-    public static func legacyPeerID(pid: Int32, startToken: String?) -> UUID {
+    /// A stable id for a record of a build without peer ids: the same process under the same registry file gives the
+    /// same id in every pass and every reader. `key` is that file name (`Record.fileName`), so two such records of
+    /// one process stay two rows here as they are two sessions in `ActivityStore.connectedAgents`. The id has UUID
+    /// version 8, which no launch draws: it never equals a peer id.
+    public static func legacyPeerID(pid: Int32, startToken: String?, key: String) -> UUID {
+        let text = Array("\(pid)\u{0}\(startToken ?? "")\u{0}\(key)".utf8)
+        // FNV-1a, twice with different starts: no dependence on the process, unlike `Hasher`.
+        func hash(_ basis: UInt64) -> UInt64 { text.reduce(basis) { ($0 ^ UInt64($1)) &* 0x0000_0100_0000_01B3 } }
         var bytes = [UInt8](repeating: 0, count: 16)
-        bytes[0] = 0x43; bytes[1] = 0x59; bytes[2] = 0x44; bytes[3] = 0x4B
-        withUnsafeBytes(of: UInt32(bitPattern: pid).bigEndian) { for (i, b) in $0.enumerated() { bytes[4 + i] = b } }
-        withUnsafeBytes(of: (startToken.flatMap(UInt64.init) ?? 0).bigEndian) { for (i, b) in $0.enumerated() { bytes[8 + i] = b } }
+        withUnsafeBytes(of: hash(0xCBF2_9CE4_8422_2325).bigEndian) { for (i, b) in $0.enumerated() { bytes[i] = b } }
+        withUnsafeBytes(of: hash(0x6C62_272E_07BB_0142).bigEndian) { for (i, b) in $0.enumerated() { bytes[8 + i] = b } }
+        bytes[6] = bytes[6] & 0x0F | 0x80
+        bytes[8] = bytes[8] & 0x3F | 0x80
         return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
                            bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+    }
+
+    /// The id of the row for `record`: the peer id of a peer record, `legacyPeerID` for a record without one.
+    public static func peerID(of record: Record) -> UUID {
+        let p = record.presence
+        return p.peerID.flatMap(UUID.init(uuidString:)) ?? legacyPeerID(pid: p.pid, startToken: p.startToken, key: record.fileName ?? p.name)
     }
 
     /// A client-controlled label as a panel may show it: printable, at most 64 characters, never empty.
@@ -431,60 +512,82 @@ public struct CollaborationReducer: Sendable, Equatable {
         return trimmed.isEmpty ? "unknown" : trimmed
     }
 
+    /// The last snapshot again, with no exchange and nobody detached: this pass knows less than the last one did.
+    private mutating func keep(_ input: Input, registryAvailable: Bool) -> CollaborationSnapshot {
+        let kept = last ?? CollaborationSnapshot(bootID: bootID ?? input.bootID)
+        let snapshot = CollaborationSnapshot(bootID: kept.bootID, peers: kept.peers, activePeerCount: kept.activePeerCount,
+                                             omittedPeers: kept.omittedPeers, impulses: [], omittedImpulses: 0, targets: kept.targets,
+                                             registryAvailable: registryAvailable, scanComplete: false)
+        last = snapshot
+        return snapshot
+    }
+
     public mutating func reduce(_ input: Input) -> CollaborationSnapshot {
-        if bootID != input.bootID {
-            // Sequences and pids of another boot mean nothing. Nothing of it detaches.
-            bootID = input.bootID
+        if input.bootID.isEmpty {
+            // The boot could not be read. That is no new boot: what is known of a boot stays, and no record is judged
+            // against an empty one. The first pass that counts is the first one that knows its boot.
+            return keep(input, registryAvailable: input.records != nil)
+        } else if let known = bootID, known != input.bootID {
+            // Two known boots that differ: sequences and pids of the other one mean nothing. Nothing of it detaches.
             seeded = false; seen = [:]; live = [:]; leaving = [:]; last = nil
+            bootID = input.bootID
+        } else {
+            bootID = input.bootID
         }
-        guard let records = input.records else {
-            // Unknown, not gone: keep the last facts, report no exchange, detach nobody.
-            let kept = last ?? CollaborationSnapshot(bootID: input.bootID)
-            let snapshot = CollaborationSnapshot(bootID: kept.bootID, peers: kept.peers, activePeerCount: kept.activePeerCount,
-                                                 omittedPeers: kept.omittedPeers, impulses: [], targets: kept.targets,
-                                                 registryAvailable: false)
-            last = snapshot
-            return snapshot
-        }
+        // Unknown, not gone: keep the last facts, report no exchange, detach nobody.
+        guard let records = input.records else { return keep(input, registryAvailable: false) }
 
         var links: [UUID: PeerLink] = [:]
         var fresh: [CollaborationImpulse] = []
-        var terminal: [UUID: UInt64] = [:]
+        // Peers that this pass saw and proved to have ended. A scan leaves them out, another caller may pass them.
+        let ended = Set(records.filter { $0.proof == .dead }.map(Self.peerID(of:)))
         for record in records where record.proof != .dead {
             let p = record.presence
             // A record of another boot that a reader still let through proves nothing here.
             if let boot = p.bootID, !boot.isEmpty, boot != input.bootID { continue }
-            let id = p.peerID.flatMap(UUID.init(uuidString:)) ?? Self.legacyPeerID(pid: p.pid, startToken: p.startToken)
+            let id = Self.peerID(of: record)
             guard links[id] == nil else { continue }
             let proven = record.proof == .verified || record.proof == .legacy
-            let impulses = (p.impulses ?? []).prefix(ImpulseBuffer.capacity).filter { $0.peerID == id && $0.exchange != .peerDetached }
-            let newest = impulses.map(\.uptimeNS).filter { $0 <= input.uptimeNS }.max()
             let phase: LinkPhase = record.proof == .legacy ? .observedWithoutReady : p.phase ?? .checking
             var evidence = p.evidence ?? .unknown
             if evidence == .unknown || evidence == .healthy {
-                let recent = newest.map { input.uptimeNS - $0 <= Self.recentNS } ?? false
-                evidence = record.proof == .verified && phase == .connected && recent ? .healthy : .unknown
+                // Healthy needs an answer that went out after the handshake was confirmed, a short while ago by the
+                // clock both sides share. A handshake, a request that only arrived and an old answer prove less.
+                let replied = p.lastReplyUptimeNS.map { $0 <= input.uptimeNS && input.uptimeNS - $0 <= Self.recentNS } ?? false
+                evidence = record.proof == .verified && phase == .connected && replied ? .healthy : .unknown
             }
             var build = p.buildMatch ?? .unknown
-            if build == .unknown, let mine = input.referenceBuildID, let theirs = p.serverBuildID { build = mine == theirs ? .same : .different }
+            if build == .unknown, let mine = input.siblingCLIBuildID, let theirs = p.serverBuildID { build = mine == theirs ? .same : .different }
             links[id] = PeerLink(
                 peerID: id, server: proven ? p.startToken.map { ProcessKey(pid: p.pid, startToken: $0) } : nil,
                 parent: proven ? record.parent : nil, clientName: Self.label(p.client ?? p.name),
                 clientVersion: p.clientVersion.map(Self.label), protocolVersion: Self.label(p.protocolVersion),
                 managed: p.managed ?? false, phase: phase, evidence: evidence, pathMatch: p.pathMatch ?? .unknown, buildMatch: build,
                 connectedAt: p.connectedAt, lastSeenAt: p.lastSeenAt ?? p.lastSeen, lastToolCallAt: p.lastToolCallAt,
-                reverseReplyAt: p.reverseReplyAt, target: record.target)
-            let mark = seen[id] ?? 0
-            for impulse in impulses where impulse.sequence > mark && impulse.uptimeNS <= input.uptimeNS { fresh.append(impulse) }
-            terminal[id] = max(mark, impulses.map(\.sequence).max() ?? 0)
-        }
-        for (id, sequence) in terminal { seen[id] = sequence }
+                reverseReplyAt: p.reverseReplyAt, target: record.target, lastReplyAt: phase == .connected ? p.lastReplyAt : nil)
 
-        // A row that left in the last pass is gone now. A peer that was live and is absent from a read that worked
-        // detaches once.
+            // In the order of the writer: an exchange counts once, when its sequence is above the last accepted one,
+            // its time is not in the future and not before that one's. One that fails leaves the mark where it is,
+            // so it hides nothing that is valid.
+            var mark = seen[id] ?? Mark(sequence: 0, uptimeNS: 0)
+            let candidates = (p.impulses ?? []).prefix(ImpulseBuffer.capacity)
+                .filter { $0.peerID == id && $0.exchange != .peerDetached }
+                .sorted { ($0.sequence, $0.uptimeNS) < ($1.sequence, $1.uptimeNS) }
+            for impulse in candidates where impulse.sequence > mark.sequence && impulse.uptimeNS <= input.uptimeNS
+                && impulse.uptimeNS >= mark.uptimeNS {
+                mark = Mark(sequence: impulse.sequence, uptimeNS: impulse.uptimeNS)
+                fresh.append(impulse)
+            }
+            if mark.sequence > 0 { seen[id] = mark }
+        }
+
+        // A row that left in the last pass is gone now. A peer that was live and is absent from a pass that read the
+        // whole registry detaches once. A pass that read a part of it proves no absence: such a peer stays as it was
+        // last known, with its mark, so nothing of it is reported again when it shows again.
         leaving = [:]
         for (id, link) in live where links[id] == nil {
-            let sequence = (seen[id] ?? 0) &+ 1
+            guard input.coverage.complete || ended.contains(id) else { links[id] = link; continue }
+            let sequence = (seen[id]?.sequence ?? 0) &+ 1
             fresh.append(.init(peerID: id, sequence: sequence, uptimeNS: input.uptimeNS, exchange: .peerDetached))
             leaving[id] = link.with(phase: .disconnected, evidence: .unknown)
             seen[id] = nil
@@ -500,9 +603,15 @@ public struct CollaborationReducer: Sendable, Equatable {
             ($0.connectedAt, $0.peerID.uuidString) < ($1.connectedAt, $1.peerID.uuidString)
         }
         let active = links.values.count(where: \.isActive)
+        // What matters most goes first, then what belongs to a row that is shown, then what is newest: a short list
+        // drops the oldest ordinary traffic, and first that of rows nobody sees.
+        let visible = Set(shown.prefix(peerLimit).map(\.peerID))
         let ordered = fresh.sorted { a, b in
             if a.exchange.priority != b.exchange.priority { return a.exchange.priority > b.exchange.priority }
-            return (a.uptimeNS, a.peerID.uuidString, a.sequence) < (b.uptimeNS, b.peerID.uuidString, b.sequence)
+            let (x, y) = (visible.contains(a.peerID), visible.contains(b.peerID))
+            if x != y { return x }
+            if a.uptimeNS != b.uptimeNS { return a.uptimeNS > b.uptimeNS }
+            return (a.peerID.uuidString, a.sequence) < (b.peerID.uuidString, b.sequence)
         }
         var counts: [String: (all: Int, active: Int)] = [:]
         for link in links.values {
@@ -517,7 +626,8 @@ public struct CollaborationReducer: Sendable, Equatable {
         }
         let snapshot = CollaborationSnapshot(bootID: input.bootID, peers: Array(shown.prefix(peerLimit)), activePeerCount: active,
                                              omittedPeers: max(0, shown.count - peerLimit), impulses: Array(ordered.prefix(impulseLimit)),
-                                             targets: targets, registryAvailable: true)
+                                             omittedImpulses: max(0, ordered.count - impulseLimit), targets: targets,
+                                             registryAvailable: true, scanComplete: input.coverage.complete)
         last = snapshot
         return snapshot
     }

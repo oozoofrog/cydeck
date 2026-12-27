@@ -47,8 +47,13 @@ public struct AgentSessions: Encodable {
     public var sessionsOmitted: Int?
     public var omittedRows: Int?
     public var diskUnavailable: String?
-    /// Names of the sessions with a `wait_for` call that can still run. It only ranks sessions, so it is not a coding key.
+    /// Names of the sessions without a peer id (records of an older build) with a `wait_for` call that can still run.
+    /// It only ranks sessions, so it is not a coding key. A session with a peer id is never ranked by its name: see
+    /// `waitingPeers`.
     var waiting: Set<String> = []
+    /// Peer ids of the sessions with a live wait deadline. Two sessions can share a name, and only the one that waits
+    /// keeps its place in a list that is cut. Not a coding key.
+    var waitingPeers: Set<String> = []
     /// The peer id of the calling session, when it has a record. Not a coding key.
     var callerPeer: String?
     private enum CodingKeys: CodingKey {
@@ -61,10 +66,15 @@ public struct AgentSessions: Encodable {
                                sort: OriginMetric = .cpu, filter: OriginFilter = .init(), callerPeer: String? = nil) async -> AgentSessions {
         let sampler = SystemSampler()
         let snapshot = attribute ? await sampler.measure(interval: 1, includeProcesses: true) : nil
-        let presences = store.connectedAgents()
-        let sessions = presences.map { p in
-            Session(name: p.name, serverStartToken: origin && p.startToken.flatMap(UInt64.init).map { Proc.isAlive(.init(pid: p.pid, start: $0)) } == true ? p.startToken : nil, serverPid: p.pid, client: p.client, connectedAt: p.connectedAt,
-                    lastSeen: p.lastSeen, agentPid: p.agentPid, agentStartToken: p.agentStartToken, agentName: p.agentName, peerID: p.peerID)
+        let records = store.connectedRecords(pruneStale: true)
+        let presences = records.map(\.presence)
+        let sessions = records.map { record in
+            let p = record.presence
+            // The parent as the reader proved it now: one that ended, whose pid was used again or that belongs to
+            // somebody else is not named, whatever the record claims.
+            return Session(name: p.name, serverStartToken: origin && p.startToken.flatMap(UInt64.init).map { Proc.isAlive(.init(pid: p.pid, start: $0)) } == true ? p.startToken : nil, serverPid: p.pid, client: p.client, connectedAt: p.connectedAt,
+                           lastSeen: p.lastSeen, agentPid: record.parent?.pid, agentStartToken: record.parent?.startToken,
+                           agentName: record.parent == nil ? nil : p.agentName, peerID: p.peerID)
         }
         let log = store.recentCalls(limit: ActivityStore.logCapacity)
         let recent = log.reversed()
@@ -72,11 +82,16 @@ public struct AgentSessions: Encodable {
             .map { ActivityStore.Call(date: $0.date, agent: $0.agent, tool: $0.tool) }
         var report = AgentSessions(observedAt: Date(), caller: caller, sessions: sessions, recentCalls: recent)
         report.callerPeer = callerPeer.flatMap { id in sessions.contains { $0.peerID == id } ? id : nil }
-        // Only legacy sessions lack an explicit wait lifetime.
-        let legacy = Set(log.filter { $0.tool == "wait_for" && report.observedAt.timeIntervalSince($0.date) < 56 }.map(\.agent))
-        report.waiting = Set(presences.filter { presence in
-            presence.waitUntil.map { $0 > report.observedAt } ?? legacy.contains(presence.name)
-        }.map(\.name))
+        // A session with a peer id waits while its own deadline lies ahead. Only a record without one falls back to
+        // its name: to its own deadline when it has one, and to the log when it is older than deadlines.
+        let logged = Set(log.filter { $0.tool == "wait_for" && report.observedAt.timeIntervalSince($0.date) < 56 }.map(\.agent))
+        for presence in presences {
+            if let id = presence.peerID {
+                if let deadline = presence.waitUntil, deadline > report.observedAt { report.waitingPeers.insert(id) }
+            } else if presence.waitUntil.map({ $0 > report.observedAt }) ?? logged.contains(presence.name) {
+                report.waiting.insert(presence.name)
+            }
+        }
         if let snapshot {
             let origins = OriginSnapshot(processes: snapshot.topProcesses ?? [], entries: Proc.currentUserTable() ?? [], sessions: presences)
             report.busy = origins.ranking(sort, limit: limit, filter: filter, details: origin)
@@ -111,7 +126,8 @@ public struct AgentSessions: Encodable {
         func rank(_ s: Session) -> Int {
             // By id where the caller has one: two sessions can share a name.
             let isCaller = callerPeer.map { s.peerID == $0 } ?? (s.name == caller)
-            return isCaller ? -1 : s.agentPid.flatMap { owners[$0] } ?? (waiting.contains(s.name) ? .max - 1 : .max)
+            let waits = s.peerID.map { waitingPeers.contains($0) } ?? waiting.contains(s.name)
+            return isCaller ? -1 : s.agentPid.flatMap { owners[$0] } ?? (waits ? .max - 1 : .max)
         }
         return sessions.enumerated().sorted { a, b in
             let (x, y) = (rank(a.element), rank(b.element))

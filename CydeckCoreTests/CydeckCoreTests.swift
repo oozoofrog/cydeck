@@ -113,7 +113,7 @@ private func point(_ secondsAgo: Double, cpu: Double, mem: Double = 50, disk: UI
         #expect(store.connectedAgents(pruneStale: false).map(\.name) == ["claude-code"])
         #expect(FileManager.default.fileExists(atPath: stale.path))
         #expect(store.connectedAgents().map(\.name) == ["claude-code"])
-        #expect(!FileManager.default.fileExists(atPath: stale.path))
+        #expect(FileManager.default.fileExists(atPath: stale.path), "a legacy file name can be in use again: it is never deleted")
         #expect(store.uniqueAgentName("claude-code", pid: me) == "claude-code")
         #expect(store.uniqueAgentName("claude-code", pid: me + 1) == "claude-code-2")
         store.removePresence(name: "claude-code", pid: me + 1)

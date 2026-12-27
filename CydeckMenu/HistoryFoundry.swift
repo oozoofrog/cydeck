@@ -179,7 +179,7 @@ enum HistoryFoundry {
 
     /// Cast-iron plate with a brass edge that holds a name and its number wheels. Its boxes are the parts of one casting.
     static func ironPlate(_ out: inout PrimitiveEmitter, _ boxes: [Rect2D], contrast: Bool, shadows: Bool = true) {
-        if shadows && !contrast {
+        if shadows {
             for box in boxes { cast(&out, box, cornerRadius: 2.2, height: 1.8) }
         }
         for (grow, color) in [(Float(0.5), rivetShadow), (0, contrast ? ivory : brass)] {
@@ -246,7 +246,7 @@ enum HistoryFoundry {
     // MARK: - Unfolded Chamber & Plinth Foundry Helpers
 
     /// Machined dark-metal patina surface for DEM detent keys and riveted chamber nameplates.
-    /// Every tone maintains >= 6.0:1 WCAG contrast against its paired ink without flat pastel fills.
+    /// Every tone maintains >= 5.9:1 WCAG contrast against its paired ink without flat pastel fills.
     struct MachinedTone: Equatable, Sendable {
         let top: ColorRGBA
         let bottom: ColorRGBA
@@ -315,15 +315,15 @@ enum HistoryFoundry {
         if sideLugs && rect.height >= 80 {
             let lugH: Float = 24
             for isRight in [false, true] {
-                let lx = isRight ? rect.maxX - 1.5 : rect.x - 1.5
-                let ear = Rect2D(x: lx, y: rect.midY - lugH / 2, width: 3.0, height: lugH)
-                out.roundedRect(ear.expanded(0.55), fill: rivetShadow, cornerRadius: 1.0)
-                out.roundedRect(ear, fill: contrast ? ivory : castIron, cornerRadius: 0.8,
-                                border: contrast ? ivory : brassDark, borderWidth: 0.6,
+                let lx = isRight ? rect.maxX - 2.2 : rect.x - 0.6
+                let ear = Rect2D(x: lx, y: rect.midY - lugH / 2, width: 2.8, height: lugH)
+                out.roundedRect(ear.expanded(0.45), fill: rivetShadow, cornerRadius: 0.9)
+                out.roundedRect(ear, fill: contrast ? ivory : castIron, cornerRadius: 0.7,
+                                border: contrast ? ivory : brassDark, borderWidth: 0.55,
                                 gradient: contrast ? nil : lit(castIron, 0.32, 0.48))
                 if !contrast {
                     for dy: Float in [-6.5, 6.5] {
-                        rivet(&out, at: Point2D(x: ear.midX, y: ear.midY + dy), radius: 0.85, cap: brass)
+                        rivet(&out, at: Point2D(x: ear.midX, y: ear.midY + dy), radius: 0.8, cap: brass)
                     }
                 }
             }

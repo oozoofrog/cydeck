@@ -105,7 +105,7 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthBody {
             }
             part("stopbar", x: place) { Self.drawStop(&$0, lines, x: x, armed: armed, contrast: contrast, lowPower: lowPower) }
             picture { Self.drawBell(&$0, bell, wallX: size.width - 7, rings: stop.isRinging, armed: armed, contrast: contrast, lowPower: lowPower) }
-            part("hammer", turn: stop.isRinging ? 0.12 : armed ? -0.45 : -0.68, about: pivot) { Self.drawHammer(&$0, pivot, armed: armed, contrast: contrast, lowPower: lowPower) }
+            part("hammer", turn: Self.hammerAngle(ringing: stop.isRinging, armed: armed), about: pivot) { Self.drawHammer(&$0, pivot, armed: armed, contrast: contrast, lowPower: lowPower) }
             lines.enumerated().map { index, line in spoken("alerts.rod.\(index)", line.label, Rect2D(x: 9, y: line.y - 9, width: x + width - 9, height: 18)) }
             setter(stop)
             foot(stop, lines)
@@ -151,14 +151,14 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthBody {
         let settings = PrimitiveEmitter.plinthFit([L10n.text("alerts.settings"), L10n.text("settings.title")], 106)
         let settingsWidth = min(120, CoreTextMeasurer.shared.measure(settings, font: F.labelFont(8, weight: .bold)).width + 12)
         let key: Float = process.offerSettings ? settingsWidth + 4 : ringing ? 48 : 0
-        let words = Rect2D(x: 13, y: plate.y + 3, width: plate.width - 14 - key, height: 18)
+        let words = Rect2D(x: 14.5, y: plate.y + 3, width: plate.width - 16 - key, height: 18)
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             picture { out in
                 F.machinedDeck(&out, plate, contrast: contrast, lowPower: lowPower, rivets: true)
                 if ringing, let first {
-                    out.plinthPlate(first.name, Rect2D(x: 13, y: plate.y + 6.5, width: 92, height: 11), metal: F.rustBright, contrast: contrast, lowPower: lowPower)
+                    out.plinthPlate(first.name, Rect2D(x: 14.5, y: plate.y + 6.0, width: 92, height: 11), metal: F.rustBright, contrast: contrast, lowPower: lowPower)
                     out.plinthText([source, stop.over > 1 ? "+\(stop.over - 1)" : ""].filter { !$0.isEmpty }.joined(separator: " · "),
-                                   Rect2D(x: 109, y: plate.y + 6, width: plate.maxX - key - 8 - 109, height: 12), size: 7.5, F.ivory)
+                                   Rect2D(x: 110, y: plate.y + 5.5, width: plate.maxX - key - 8 - 110, height: 12), size: 7.5, F.ivory)
                 } else {
                     out.plinthLines(text, words, message == nil ? F.parchment : F.amber)
                 }
@@ -218,14 +218,20 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthBody {
         out.roundedRect(Rect2D(x: bar.x, y: bar.maxY - 1.6, width: bar.width, height: 1.6), fill: F.mix(color, F.rivetShadow, 0.55))
     }
 
-    /// The machined striker head on the end of a push-rod.
+    /// Hammer rest angle in radians: ringing strikes bell (+0.12), armed quiet cocks clear (-0.34),
+    /// unarmed locks back at -0.46 rad (strictly < 0.4859 rad so hammer clears right well wall W-67 by +1.66 pt).
+    static func hammerAngle(ringing: Bool, armed: Bool) -> Float {
+        ringing ? 0.12 : armed ? -0.34 : -0.46
+    }
+
+    /// The machined striker head on the end of a push-rod (sized so min/max travel clears both inner well strokes).
     private static func drawTip(_ out: inout PrimitiveEmitter, _ line: Line, at p: Point2D, contrast: Bool, lowPower: Bool) {
-        let color = line.over ? F.rustBright : F.ivory, block = Rect2D(x: p.x - 4, y: p.y - 6, width: 5.4, height: 12)
+        let color = line.over ? F.rustBright : F.ivory, block = Rect2D(x: p.x - 3.3, y: p.y - 5.6, width: 4.8, height: 11.2)
         if !contrast && !lowPower { F.cast(&out, block, cornerRadius: 1, height: 1.8) }
-        for (grow, ink) in [(Float(1.4), F.rivetShadow), (0, color)] {
-            out.path([Point2D(x: p.x, y: p.y - 4), Point2D(x: p.x + 4.4, y: p.y), Point2D(x: p.x, y: p.y + 4)], color: ink, width: 2.4 + grow)
+        for (grow, ink) in [(Float(1.3), F.rivetShadow), (0, color)] {
+            out.path([Point2D(x: p.x, y: p.y - 3.6), Point2D(x: p.x + 3.8, y: p.y), Point2D(x: p.x, y: p.y + 3.6)], color: ink, width: 2.2 + grow)
         }
-        out.roundedRect(block.expanded(0.65), fill: F.rivetShadow, cornerRadius: 1.2)
+        out.roundedRect(block.expanded(0.6), fill: F.rivetShadow, cornerRadius: 1.2)
         out.roundedRect(block, fill: color, cornerRadius: 1, gradient: contrast ? nil : F.lit(color, 0.3, 0.38))
         out.line(from: Point2D(x: block.midX, y: block.y + 1.2), to: Point2D(x: block.midX, y: block.maxY - 1.2),
                  color: F.rivetShadow.opacity(0.6), width: 0.55, glow: 0)
@@ -233,56 +239,60 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthBody {
 
     private static func drawScrew(_ out: inout PrimitiveEmitter, x: Float, width: Float, contrast: Bool, lowPower: Bool) {
         let shadows = !contrast && !lowPower
-        F.rod(&out, Point2D(x: x - 5, y: screwY), Point2D(x: x + width + 7, y: screwY), gauge: 4.4, shadows: shadows)
-        var p = x - 2
-        while p < x + width + 5 {
+        // Lead screw spans between bearings placed outside full nut travel (`S = x...x+width`, nut half-width 5.75).
+        let leftBearing = x - 9.4, rightBearing = x + width + 9.2
+        F.rod(&out, Point2D(x: leftBearing, y: screwY), Point2D(x: rightBearing, y: screwY), gauge: 4.4, shadows: shadows)
+        var p = leftBearing + 3.2
+        while p < rightBearing - 3.2 {
             out.line(from: Point2D(x: p, y: screwY + 2), to: Point2D(x: p + 1.6, y: screwY - 2), color: F.rivetShadow.opacity(0.68), width: 0.75, glow: 0)
             p += 3.6
         }
-        // Left and right machined brass lead-screw pillow-block bearings.
-        for bx in [x - 7.5, x + width + 6.5] {
-            let bearing = Rect2D(x: bx - 2.4, y: screwY - 4.2, width: 4.8, height: 8.4)
+        // Left and right machined brass lead-screw pillow-block bearings clear of endpoint nut outlines.
+        for bx in [leftBearing, rightBearing] {
+            let bearing = Rect2D(x: bx - 2.2, y: screwY - 4.0, width: 4.4, height: 8.0)
             out.chamferRect(bearing.expanded(0.45), cut: 1.0, fill: F.rivetShadow)
             out.chamferRect(bearing, cut: 0.85, fill: contrast ? F.ivory : F.castIron,
                             border: contrast ? F.rivetShadow : F.brass, borderWidth: 0.65,
                             gradient: contrast ? nil : F.lit(F.castIron, 0.3, 0.45))
-            if !contrast { F.rivet(&out, at: Point2D(x: bx, y: screwY), radius: 0.8, cap: F.brassBright) }
+            if !contrast { F.rivet(&out, at: Point2D(x: bx, y: screwY), radius: 0.75, cap: F.brassBright) }
         }
     }
 
     /// The brass stop-bar on its lead screw, with riveted trip-pawls and an unarmed safety clamp bar.
+    /// All flags, clamp, and nut stay strictly inside the well and clear of endpoint bearings across `0...scaleWidth`.
     private static func drawStop(_ out: inout PrimitiveEmitter, _ lines: [Line], x: Float, armed: Bool, contrast: Bool, lowPower: Bool) {
-        let metal = armed ? F.amber : F.mix(F.parchment, F.castIron, 0.45), bar = Rect2D(x: x - 1.7, y: scaleTop - 1, width: 3.4, height: screwY - scaleTop + 1)
+        let metal = armed ? F.amber : F.mix(F.parchment, F.castIron, 0.45), bar = Rect2D(x: x - 1.6, y: scaleTop - 1, width: 3.2, height: screwY - scaleTop + 1)
         if !contrast && !lowPower { F.cast(&out, bar, cornerRadius: 1, height: 3) }
-        out.roundedRect(bar.expanded(0.65), fill: F.rivetShadow, cornerRadius: 1.2)
+        out.roundedRect(bar.expanded(0.6), fill: F.rivetShadow, cornerRadius: 1.2)
         out.roundedRect(bar, fill: metal, cornerRadius: 1, gradient: contrast ? nil : F.lit(metal, 0.3, 0.28))
         for line in lines {
-            let hinge = Point2D(x: x, y: line.y - 7.5), tip = line.over ? Point2D(x: x + 8.5, y: line.y - 8.6) : Point2D(x: x, y: line.y + 3)
-            out.line(from: hinge, to: tip, color: F.rivetShadow, width: 4.2, glow: 0)
-            out.line(from: hinge, to: tip, color: line.over ? F.rustBright : metal, width: 2.6, glow: 0)
+            // Hinge sits at `line.y - 5.6` (`24.4` on Row 0) so tripped pawl & flag stay strictly inside `y >= 22.6` and `x <= S + 6.15`.
+            let hinge = Point2D(x: x, y: line.y - 5.6), tip = line.over ? Point2D(x: x + 4.4, y: line.y - 5.6) : Point2D(x: x, y: line.y + 3.2)
+            out.line(from: hinge, to: tip, color: F.rivetShadow, width: 3.8, glow: 0)
+            out.line(from: hinge, to: tip, color: line.over ? F.rustBright : metal, width: 2.3, glow: 0)
             if line.over {
-                // Tripped crimson semaphore catch-flag at the tip of the swung pawl.
-                let flag = Rect2D(x: tip.x - 1.5, y: tip.y - 2.2, width: 3.6, height: 3.6)
-                out.chamferRect(flag.expanded(0.35), cut: 0.7, fill: F.rivetShadow)
-                out.chamferRect(flag, cut: 0.6, fill: F.rustBright)
+                // Compact tripped crimson semaphore catch-flag strictly within trough bounds even at max stop travel.
+                let flag = Rect2D(x: x + 2.4, y: line.y - 7.0, width: 3.4, height: 2.8)
+                out.chamferRect(flag.expanded(0.35), cut: 0.6, fill: F.rivetShadow)
+                out.chamferRect(flag, cut: 0.5, fill: F.rustBright)
             }
-            F.jewel(&out, at: hinge, radius: 1.1)
+            F.jewel(&out, at: hinge, radius: 1.05)
         }
-        // Unarmed safety lock-clamp across the stop-bar carriage so muted/unarmed state has distinct mechanical geometry.
+        // Unarmed safety lock-clamp across the stop-bar carriage (outline half-width 4.55 -> stays strictly inside x >= 81 at min travel).
         if !armed {
-            let clamp = Rect2D(x: x - 5.2, y: scaleTop + 44, width: 10.4, height: 5.0)
-            out.chamferRect(clamp.expanded(0.45), cut: 1.0, fill: F.rivetShadow)
-            out.chamferRect(clamp, cut: 0.85, fill: contrast ? F.ivory : F.castIron,
+            let clamp = Rect2D(x: x - 4.1, y: scaleTop + 44, width: 8.2, height: 4.8)
+            out.chamferRect(clamp.expanded(0.45), cut: 0.9, fill: F.rivetShadow)
+            out.chamferRect(clamp, cut: 0.8, fill: contrast ? F.ivory : F.castIron,
                             border: contrast ? F.rivetShadow : F.brass, borderWidth: 0.7)
-            out.line(from: Point2D(x: clamp.x + 2, y: clamp.midY), to: Point2D(x: clamp.maxX - 2, y: clamp.midY),
+            out.line(from: Point2D(x: clamp.x + 1.8, y: clamp.midY), to: Point2D(x: clamp.maxX - 1.8, y: clamp.midY),
                      color: contrast ? F.rivetShadow : F.brassDark, width: 0.8, glow: 0)
         }
-        let nut = Rect2D(x: x - 6.2, y: screwY - 4.8, width: 12.4, height: 9.6)
-        out.chamferRect(nut.expanded(0.55), cut: 1.5, fill: F.rivetShadow)
-        out.chamferRect(nut, cut: 1.3, fill: contrast ? F.ivory : (armed ? F.brassBright : F.castIron),
+        let nut = Rect2D(x: x - 5.2, y: screwY - 4.6, width: 10.4, height: 9.2)
+        out.chamferRect(nut.expanded(0.55), cut: 1.4, fill: F.rivetShadow)
+        out.chamferRect(nut, cut: 1.2, fill: contrast ? F.ivory : (armed ? F.brassBright : F.castIron),
                         border: contrast ? F.rivetShadow : F.brass, borderWidth: 0.65,
                         gradient: contrast ? nil : F.lit(armed ? F.brassBright : F.castIron, 0.35, 0.42))
-        if !contrast { F.rivet(&out, at: Point2D(x: x, y: screwY), radius: 1.0, cap: F.brassBright) }
+        if !contrast { F.rivet(&out, at: Point2D(x: x, y: screwY), radius: 0.95, cap: F.brassBright) }
     }
 
     private static func drawBell(_ out: inout PrimitiveEmitter, _ c: Point2D, wallX: Float, rings: Bool, armed: Bool, contrast: Bool, lowPower: Bool) {
@@ -322,6 +332,13 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthBody {
     private static func drawHammer(_ out: inout PrimitiveEmitter, _ pivot: Point2D, armed: Bool, contrast: Bool, lowPower: Bool) {
         let head = Point2D(x: pivot.x, y: pivot.y - 44), metal = armed ? F.copper : F.castIron
         F.rod(&out, pivot, head, gauge: 3.2, shadows: !contrast && !lowPower)
+        if !armed {
+            // Cast-iron locking catch collar clamped around the unarmed hammer shaft so unarmed state reads distinctly.
+            let catchBlock = Rect2D(x: pivot.x - 3.6, y: pivot.y - 22, width: 7.2, height: 4.4)
+            out.chamferRect(catchBlock.expanded(0.4), cut: 0.8, fill: F.rivetShadow)
+            out.chamferRect(catchBlock, cut: 0.65, fill: contrast ? F.ivory : F.castIron,
+                            border: contrast ? F.rivetShadow : F.brass, borderWidth: 0.65)
+        }
         out.circle(.disk(head, 5.8), fill: contrast ? F.ivory : F.rivetShadow)
         out.circle(.disk(head, 4.8), fill: metal, gradient: contrast ? nil : F.lit(metal, 0.4, 0.42))
         // Riveted brass fulcrum boss & coil return collar at the hammer pivot.

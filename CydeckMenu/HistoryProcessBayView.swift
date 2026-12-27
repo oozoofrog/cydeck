@@ -30,6 +30,7 @@ struct HistoryProcessBayView: SwiftalView {
         let g = geometry
         let size = stageSize
         let contrast = options.increaseContrast
+        let lowPower = options.lowPower
         let still = options.still
         let load = zoneLoad
         let markerID = HistoryProcessBayDrive.markerID(zone: bay.zone, phase: bay.phase)
@@ -43,7 +44,7 @@ struct HistoryProcessBayView: SwiftalView {
             }
             // Stage 1-2: Twin telescoping vertical brass rails + bevel power-transfer rod from touched tile.
             bayLayer(.link, g, still: still) { out in
-                HistoryProcessBayMechanisms.drawCouplingLink(&out, geometry: g, load: load, still: still, contrast: contrast)
+                HistoryProcessBayMechanisms.drawCouplingLink(&out, geometry: g, load: load, still: still, contrast: contrast, lowPower: lowPower)
             }
             // Stage 2-4: Hierarchical Transformer assembly (`drop` vertical -> `slide` horizontal -> 5 rows + wings + shutters).
             groupLayer(.drop, g, still: still) {
@@ -51,7 +52,7 @@ struct HistoryProcessBayView: SwiftalView {
                     ZStack(alignment: .topLeading) {
                         // Rows 4 -> 0 emitted bottom-to-top so upper cassettes naturally stand over lower tiers while stacked.
                         ForEach((0..<HistoryProcessBayGeometry.rowCount).reversed(), id: \.self) { index in
-                            rowAssembly(index, g: g, still: still, contrast: contrast)
+                            rowAssembly(index, g: g, still: still, contrast: contrast, lowPower: lowPower)
                         }
                         // Master Header Bridge (Left & Right wings behind Center Core in ZStack so they tuck invisibly when folded!).
                         bayLayer(.headerLeft, g, still: still) { out in
@@ -68,7 +69,7 @@ struct HistoryProcessBayView: SwiftalView {
                             HistoryProcessBayMechanisms.drawHeaderCenter(&out, rect: g.headerCenterRect, zone: bay.zone,
                                                                          hasBattery: readings.hasBattery, load: load,
                                                                          isPrimed: snapshot.isPrimed, still: still,
-                                                                         contrast: contrast)
+                                                                         contrast: contrast, lowPower: lowPower)
                         }
                         // Accessible header marker + clickable brass retract latch (`STOW` / `접기`).
                         Canvas(size: Size2D(width: g.headerCenterRect.width, height: g.headerCenterRect.height)) { _, _ in }
@@ -89,7 +90,7 @@ struct HistoryProcessBayView: SwiftalView {
         }
     }
 
-    private func rowAssembly(_ index: Int, g: HistoryProcessBayGeometry, still: Bool, contrast: Bool) -> AnySwiftalView {
+    private func rowAssembly(_ index: Int, g: HistoryProcessBayGeometry, still: Bool, contrast: Bool, lowPower: Bool) -> AnySwiftalView {
         let row = index < rows.count ? rows[index] : nil
         let size = stageSize
         let zone = bay.zone
@@ -121,7 +122,8 @@ struct HistoryProcessBayView: SwiftalView {
                     HistoryProcessBayMechanisms.drawRowRailSegment(&out, rect: g.rowCenterRect(index))
                     HistoryProcessBayMechanisms.drawRowCenter(&out, rect: g.rowCenterRect(index), zone: zone,
                                                               rank: index, row: row, hasBattery: hasBattery,
-                                                              memoryPressure: pressure, still: still, contrast: contrast)
+                                                              memoryPressure: pressure, still: still, contrast: contrast,
+                                                              lowPower: lowPower)
                 }
                 // Stage 4: Top-hinged front brass inspection shutter (`0°` closed -> `+86°` open hood).
                 bayLayer(.shutter(index), g, still: still) { out in

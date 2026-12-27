@@ -97,7 +97,7 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthBody {
                     let twoLines = row.result != nil || CoreTextMeasurer.shared.measure(row.line, font: F.labelFont(6.5)).width > lineWidth
                     out.plinthLines(row.line, Rect2D(x: 121, y: row.y + (twoLines ? 0 : 1.5), width: lineWidth, height: twoLines ? 15 : 10), row.ink)
                     if row.sessions > 0, size.width > 320 {
-                        Self.drawSessionRack(&out, sessions: row.sessions, heat: row.heat, at: Point2D(x: 199, y: row.y - 11), contrast: contrast)
+                        Self.drawSessionRack(&out, sessions: row.sessions, heat: row.heat, at: Point2D(x: 199.5, y: row.y - 11), contrast: contrast)
                     }
                 }
             }
@@ -125,7 +125,7 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthBody {
     }
 
     private func words(_ row: Row) -> AnySwiftalView {
-        let box = Rect2D(x: 28, y: row.y - 13, width: 176, height: 26), focused = panel.focusedID == row.id
+        let box = Rect2D(x: 28, y: row.y - 13, width: 170, height: 26), focused = panel.focusedID == row.id
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             place(Canvas(size: Size2D(width: box.width, height: box.height)) { f, out in
                 if focused { out.chamferRect(f, cut: 3, fill: .clear, border: F.verdigrisBright, borderWidth: 1.2) }
@@ -296,15 +296,16 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthBody {
         let y = row.y
         switch row.clutch.coupling {
         case .offset:
-            // Tripped copper-amber warning eccentric cam cleanly centered inside the split clutch gap.
-            let pivot = Point2D(x: 56.2, y: y - 9.8)
-            let cam = Rect2D(x: 52.4, y: y - 11.4, width: 7.4, height: 3.8)
-            out.line(from: Point2D(x: 56.2, y: y - 8.0), to: Point2D(x: 56.2, y: y - 2.4), color: F.rivetShadow, width: 2.2, glow: 0)
-            out.line(from: Point2D(x: 56.2, y: y - 8.0), to: Point2D(x: 56.2, y: y - 2.4), color: F.amberWarm, width: 1.1, glow: 0)
-            out.chamferRect(cam.expanded(0.45), cut: 0.9, fill: F.rivetShadow)
-            out.chamferRect(cam, cut: 0.75, fill: F.amber, border: F.rivetShadow, borderWidth: 0.45)
-            out.line(from: Point2D(x: cam.midX, y: cam.y + 0.65), to: Point2D(x: cam.midX, y: cam.maxY - 0.65), color: F.rivetShadow, width: 0.75, glow: 0)
-            out.circle(.disk(pivot, 0.75), fill: F.rivetShadow)
+            // Tripped copper-amber warning eccentric cam centered inside the split clutch gap, clearing the trough
+            // top border stroke (y - 11.65) and dark lip (y - 11.45) by >= 0.60 pt and staying clear of the loose disc shoulder.
+            let pivot = Point2D(x: 55.5, y: y - 9.1)
+            let cam = Rect2D(x: 53.0, y: y - 10.4, width: 5.0, height: 3.0)
+            out.line(from: Point2D(x: 55.5, y: y - 7.4), to: Point2D(x: 55.5, y: y - 3.2), color: F.rivetShadow, width: 2.0, glow: 0)
+            out.line(from: Point2D(x: 55.5, y: y - 7.4), to: Point2D(x: 55.5, y: y - 3.2), color: F.amberWarm, width: 1.0, glow: 0)
+            out.chamferRect(cam.expanded(0.4), cut: 0.8, fill: F.rivetShadow)
+            out.chamferRect(cam, cut: 0.65, fill: F.amber, border: F.rivetShadow, borderWidth: 0.45)
+            out.line(from: Point2D(x: cam.midX, y: cam.y + 0.55), to: Point2D(x: cam.midX, y: cam.maxY - 0.55), color: F.rivetShadow, width: 0.7, glow: 0)
+            out.circle(.disk(pivot, 0.65), fill: F.rivetShadow)
         case .blocked:
             let ring = Rect2D(x: 55.6, y: y - 10, width: 5.6, height: 20)
             out.roundedRect(ring.expanded(0.55), fill: contrast ? F.ivory : F.rivetShadow, cornerRadius: 1.4)
@@ -322,26 +323,26 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthBody {
 
     /// Slotted machined session-pin & load gauge rack replacing generic signal bars.
     private static func drawSessionRack(_ out: inout PrimitiveEmitter, sessions: Int, heat: Double, at p: Point2D, contrast: Bool) {
-        let rack = Rect2D(x: p.x, y: p.y + 0.5, width: 20.5, height: 9.8)
-        out.roundedRect(rack.expanded(0.6), fill: F.rivetShadow, cornerRadius: 1.5)
+        let rack = Rect2D(x: p.x, y: p.y + 0.5, width: 18.0, height: 9.8)
+        out.roundedRect(rack.expanded(0.55), fill: F.rivetShadow, cornerRadius: 1.4)
         out.roundedRect(rack, fill: F.rivetShadow, cornerRadius: 1.1,
                         border: contrast ? F.ivory : F.brass, borderWidth: 0.75)
-        // Four vertical machined detent-pin sockets along the recessed brass rack.
+        // Four vertical machined detent-pin sockets along the recessed brass rack (clear of group focus ring & trace gauge).
         let pinFill = contrast ? F.ivory : (heat > 0.55 ? HistoryPlinthLoad.metal(heat, contrast: false) : F.verdigrisBright)
         for i in 0..<4 {
-            let sx = rack.x + 2.1 + Float(i) * 4.4
-            let socket = Rect2D(x: sx, y: rack.y + 1.3, width: 3.0, height: rack.height - 2.6)
+            let sx = rack.x + 1.6 + Float(i) * 3.9
+            let socket = Rect2D(x: sx, y: rack.y + 1.3, width: 2.8, height: rack.height - 2.6)
             out.roundedRect(socket, fill: F.sootCharcoal, cornerRadius: 0.45,
                             border: contrast ? F.ivory.opacity(0.4) : F.brassDark.opacity(0.45), borderWidth: 0.35)
             if i < sessions {
-                let pin = Rect2D(x: sx + 0.3, y: rack.y + 1.2, width: 2.4, height: rack.height - 2.4)
+                let pin = Rect2D(x: sx + 0.25, y: rack.y + 1.2, width: 2.3, height: rack.height - 2.4)
                 out.roundedRect(pin, fill: pinFill, cornerRadius: 0.4,
                                 gradient: contrast ? nil : F.lit(pinFill, 0.34, 0.3))
-                out.line(from: Point2D(x: pin.x + 0.4, y: pin.y + 0.45), to: Point2D(x: pin.maxX - 0.4, y: pin.y + 0.45),
+                out.line(from: Point2D(x: pin.x + 0.35, y: pin.y + 0.45), to: Point2D(x: pin.maxX - 0.35, y: pin.y + 0.45),
                          color: F.ivory.opacity(0.72), width: 0.5, glow: 0)
             } else {
                 // Seated low unengaged oxidized-brass pin stud so every slot reads as machined hardware.
-                let stud = Rect2D(x: sx + 0.4, y: rack.maxY - 3.6, width: 2.2, height: 2.2)
+                let stud = Rect2D(x: sx + 0.35, y: rack.maxY - 3.6, width: 2.1, height: 2.2)
                 out.roundedRect(stud, fill: contrast ? F.parchment.opacity(0.6) : F.mix(F.brassDark, F.castIron, 0.4), cornerRadius: 0.35)
             }
         }

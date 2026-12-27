@@ -428,12 +428,13 @@ struct HistoryPlinthKey: SwiftalView {
                          color: ColorRGBA.black.opacity(0.85), width: 1.15, glow: 0)
                 out.line(from: Point2D(x: cap.x + 2.0, y: cap.maxY - 0.55), to: Point2D(x: cap.maxX - 2.0, y: cap.maxY - 0.55),
                          color: F.amber.opacity(0.78), width: 0.65, glow: 0)
-                // Engaged lower mechanical coupling latch cam locking into the unfolded chamber hinge straps below.
-                let tongue = Rect2D(x: cap.midX - 12, y: size.height - 1.2, width: 24, height: 1.2)
-                out.roundedRect(tongue.expanded(0.35), fill: F.rivetShadow, cornerRadius: 0.55)
-                out.roundedRect(tongue, fill: F.amberWarm, cornerRadius: 0.45)
-                for px: Float in [cap.midX - 8, cap.midX + 8] {
-                    out.circle(.disk(Point2D(x: px, y: size.height - 0.6), 0.55), fill: F.rivetShadow)
+                // Engaged lower mechanical coupling latch cam locking into the unfolded chamber hinge straps below
+                // (kept strictly within 0...size.height bounds).
+                let tongue = Rect2D(x: cap.midX - 11.5, y: size.height - 1.2, width: 23, height: 0.9)
+                out.roundedRect(tongue.expanded(0.25), fill: F.rivetShadow, cornerRadius: 0.45)
+                out.roundedRect(tongue, fill: F.amberWarm, cornerRadius: 0.35)
+                for px: Float in [cap.midX - 7.5, cap.midX + 7.5] {
+                    out.circle(.disk(Point2D(x: px, y: size.height - 0.75), 0.45), fill: F.rivetShadow)
                 }
             } else {
                 // Crisp brushed-brass upper bevel highlight on resting raised key.
@@ -595,7 +596,9 @@ struct HistoryPlinthKey: SwiftalView {
     }
 }
 
-/// The keys that hang under the board. They stay there while a screen or a process bay is open.
+/// The sole-bridge escutcheon holding the three recessed mechanical pull-latches under the board.
+/// Curves seamlessly into the lower watch bridge (`sole`) and carries a central bronze shaft pass-through collar
+/// whenever a B2 tile process bay is unfolded below.
 struct HistoryKeyRail: SwiftalView {
     let panel: SwiftalPanelState
     let process: SwiftalProcessPanelState
@@ -605,6 +608,7 @@ struct HistoryKeyRail: SwiftalView {
         let size = Size2D(width: HistoryPlinth.railWidth, height: HistoryPlinth.railHeight), stands = panel.assembly?.stands ?? true
         let contrast = panel.theme.options.increaseContrast, lowPower = panel.theme.options.lowPower
         let open = panel.historyPlinth.flatMap { $0.phase == .closing ? nil : $0.screen }
+        let activeBay = panel.historyBay.flatMap { $0.phase == .closing ? nil : $0.zone }
         var camera = PanelSpatial.nestedCamera(size, distance: PanelSpatial.distance(panelHeight: Float(S.panelHeight)))
         camera.orthographic = true
         return L10n.withLocale(panel.language.rawValue) {
@@ -613,7 +617,7 @@ struct HistoryKeyRail: SwiftalView {
                     ZStack(alignment: .topLeading) {
                         Canvas(size: size) { f, out in
                             var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
-                            Self.drawHousing(&local, size: size, open: open, contrast: contrast, lowPower: lowPower)
+                            Self.drawHousing(&local, size: size, open: open, bayActive: activeBay != nil, contrast: contrast, lowPower: lowPower)
                             out.emitTranslated(local, dx: f.x, dy: f.y)
                         }.frame(width: size.width, height: size.height)
                         HStack(spacing: HistoryPlinth.keySpacing) {
@@ -634,41 +638,71 @@ struct HistoryKeyRail: SwiftalView {
                                 ) { onSelect(screen) }
                             }
                         }.padding(EdgeInsets(top: HistoryPlinth.keyTopInset, leading: HistoryPlinth.railEndCap))
+                        // When a B2 tile process bay is open, mount a central bronze shaft pass-through bearing collar
+                        // directly over the sole-plate center bridge so the descending drive shaft couples visibly cleanly.
+                        if activeBay != nil {
+                            Canvas(size: size) { f, out in
+                                var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
+                                Self.drawBayPassThroughCollar(&local, size: size, contrast: contrast)
+                                out.emitTranslated(local, dx: f.x, dy: f.y)
+                            }.frame(width: size.width, height: size.height)
+                        }
                     }.frame(width: size.width, height: size.height)
                 }
             }.frame(width: size.width, height: size.height)
         }
     }
 
-    private static func drawHousing(_ out: inout PrimitiveEmitter, size: Size2D, open: HistoryPlinthScreen?, contrast: Bool, lowPower: Bool) {
-        let housing = Rect2D(x: 0.5, y: 6.0, width: size.width - 1.0, height: 16.0)
+    private static func drawHousing(_ out: inout PrimitiveEmitter, size: Size2D, open: HistoryPlinthScreen?, bayActive: Bool, contrast: Bool, lowPower: Bool) {
+        let housing = Rect2D(x: 0.6, y: 6.0, width: size.width - 1.2, height: 15.8)
         let outerLugs: [Float] = [22, size.width - 22]
         let mullionCenters: [Float] = [
             HistoryPlinth.railEndCap + HistoryPlinth.keyWidth + HistoryPlinth.keySpacing / 2,
             HistoryPlinth.railEndCap + 2 * HistoryPlinth.keyWidth + 1.5 * HistoryPlinth.keySpacing
         ]
 
-        // Recessed dark iron apron tucked behind the center span of the curved watch bridge.
-        if !contrast {
-            let apron = Rect2D(x: mullionCenters[0], y: 4.8, width: mullionCenters[1] - mullionCenters[0], height: 2.4)
-            out.roundedRect(apron, fill: F.rivetShadow, cornerRadius: 0.7)
-            out.roundedRect(Rect2D(x: apron.x + 1, y: apron.y + 0.5, width: apron.width - 2, height: 1.3),
-                            fill: F.sootCharcoal, cornerRadius: 0.4)
+        // Continuous arched cast-iron sole-plate apron fusing the escutcheon seamlessly onto the curved watch bridge (`sole`)
+        // above, eliminating the detached 4-pin floating-footer silhouette.
+        let segments = 12
+        for i in 0..<segments {
+            let t0 = Float(i) / Float(segments), t1 = Float(i + 1) / Float(segments)
+            let x0 = 6 + (size.width - 12) * t0, x1 = 6 + (size.width - 12) * t1
+            let u = (t0 + t1) - 1 // -1 ... +1
+            let topY: Float = 5.4 - 3.6 * u * u
+            let strip = Rect2D(x: x0 - 0.5, y: topY, width: (x1 - x0) + 1.0, height: housing.y + 1.5 - topY)
+            out.roundedRect(strip, fill: contrast ? F.rivetShadow : F.sootCharcoal, cornerRadius: 0.4)
+            if !contrast {
+                out.line(from: Point2D(x: x0, y: topY + 0.4), to: Point2D(x: x1, y: topY + 0.4),
+                         color: F.brassDark.opacity(0.72), width: 0.65, glow: 0)
+            }
         }
 
-        // Four structural clamping lugs anchoring the plinth bar directly onto the curved sole bridge above.
+        // Angled beveled cast-iron side cheek gussets anchoring both outer ends of the escutcheon onto the curved sole bridge.
+        for isRight in [false, true] {
+            let gx: Float = isRight ? size.width - 10.5 : 2.5
+            let gusset = Rect2D(x: gx, y: 1.6, width: 8.0, height: housing.y + 1.2 - 1.6)
+            out.chamferRect(gusset.expanded(0.45), cut: 1.4, fill: F.rivetShadow)
+            out.chamferRect(gusset, cut: 1.2, fill: contrast ? F.rivetShadow : F.castIron,
+                            border: contrast ? F.ivory : F.brassDark, borderWidth: 0.65,
+                            gradient: contrast ? nil : F.lit(F.castIron, 0.28, 0.48))
+            if !contrast {
+                F.rivet(&out, at: Point2D(x: gusset.midX, y: 3.8), radius: 0.95, cap: F.brass)
+            }
+        }
+
+        // Four structural clamping lugs anchoring the escutcheon directly into the sole bridge rails above.
         for x in outerLugs {
-            drawLug(&out, x: x, topY: 1.2, bottomY: housing.y + 1.4, width: 5.2, rivetY: 3.6, contrast: contrast)
+            drawLug(&out, x: x, topY: 1.4, bottomY: housing.y + 1.4, width: 5.4, rivetY: 3.7, contrast: contrast)
         }
         for x in mullionCenters {
-            drawLug(&out, x: x, topY: 3.8, bottomY: housing.y + 1.4, width: 4.2, rivetY: 5.1, contrast: contrast)
+            drawLug(&out, x: x, topY: 3.8, bottomY: housing.y + 1.4, width: 4.4, rivetY: 5.1, contrast: contrast)
         }
 
-        // Heavy cast-iron & double-beveled oxidized-brass keybed housing matching NET / PWR modules above.
+        // Heavy cast-iron & double-beveled oxidized-brass sole-plate escutcheon matching NET / PWR modules above.
         if !contrast && !lowPower {
             F.cast(&out, housing, cornerRadius: 2.8, height: 2.0, 0.72)
         }
-        out.chamferRect(housing.expanded(0.6), cut: 3.3, fill: F.rivetShadow)
+        out.chamferRect(housing.expanded(0.5), cut: 3.2, fill: F.rivetShadow)
         out.chamferRect(housing, cut: 2.8, fill: contrast ? F.rivetShadow : F.castIron,
                         border: contrast ? F.ivory : F.brassDark, borderWidth: contrast ? 1.0 : 0.75,
                         gradient: contrast ? nil : F.lit(F.castIron, 0.28, 0.48))
@@ -682,20 +716,27 @@ struct HistoryKeyRail: SwiftalView {
                      color: F.brassDark.opacity(0.75), width: 0.55, glow: 0)
         }
 
-        // Lower brass hinge knuckles emitted after the opaque housing backing so they remain visible along the lower rim,
-        // aligned with the unfolded plinth straps (`±90 pt` from center).
+        // Lower brass rack-guide sockets aligned with the unfolded carriage's vertical dovetail guide columns (`±90 pt`).
         for x in outerLugs {
-            let knuckle = Rect2D(x: x - 3.2, y: housing.maxY - 0.85, width: 6.4, height: open != nil ? 1.35 : 0.95)
-            out.roundedRect(knuckle.expanded(0.35), fill: F.rivetShadow, cornerRadius: 0.7)
-            out.roundedRect(knuckle, fill: contrast ? F.ivory : (open != nil ? F.brassBright : F.brassDark), cornerRadius: 0.5)
+            let knuckle = Rect2D(x: x - 3.2, y: housing.maxY - 0.7, width: 6.4, height: open != nil ? 1.0 : 0.75)
+            out.roundedRect(knuckle.expanded(0.25), fill: F.rivetShadow, cornerRadius: 0.6)
+            out.roundedRect(knuckle, fill: contrast ? F.ivory : (open != nil ? F.brassBright : F.brassDark), cornerRadius: 0.4)
         }
 
-        // Illuminated lower coupling bridge under the currently open screen's depressed key.
+        // Illuminated lower coupling latch bridge under the currently open screen's depressed key.
         if let open, let idx = HistoryPlinthScreen.allCases.firstIndex(of: open) {
             let keyCenterX = HistoryPlinth.railEndCap + Float(idx) * (HistoryPlinth.keyWidth + HistoryPlinth.keySpacing) + HistoryPlinth.keyWidth / 2
-            let tab = Rect2D(x: keyCenterX - 15, y: housing.maxY - 1.1, width: 30, height: 1.55)
-            out.roundedRect(tab.expanded(0.35), fill: F.rivetShadow, cornerRadius: 0.7)
-            out.roundedRect(tab, fill: contrast ? F.ivory : F.amberWarm, cornerRadius: 0.5)
+            let tab = Rect2D(x: keyCenterX - 14.5, y: housing.maxY - 0.85, width: 29, height: 1.15)
+            out.roundedRect(tab.expanded(0.25), fill: F.rivetShadow, cornerRadius: 0.6)
+            out.roundedRect(tab, fill: contrast ? F.ivory : F.amberWarm, cornerRadius: 0.4)
+        }
+
+        // Subtle lower bearing flange when a B2 tile bay is coupled through the sole bridge.
+        if bayActive {
+            let cx = size.width / 2
+            let port = Rect2D(x: cx - 9, y: housing.maxY - 0.85, width: 18, height: 1.15)
+            out.roundedRect(port.expanded(0.25), fill: F.rivetShadow, cornerRadius: 0.6)
+            out.roundedRect(port, fill: contrast ? F.ivory : F.brassBright, cornerRadius: 0.4)
         }
 
         // End-cap blued steel screws echoing the sole bridge hardware above.
@@ -711,7 +752,7 @@ struct HistoryKeyRail: SwiftalView {
             }
         }
 
-        // Vertical brass-trimmed cast-iron mullions separating the three recessed key wells.
+        // Vertical brass-trimmed cast-iron mullions separating the three recessed sole-plate latch wells.
         for x in mullionCenters {
             let rib = Rect2D(x: x - 1.35, y: housing.y + 0.9, width: 2.7, height: housing.height - 1.8)
             out.roundedRect(rib, fill: F.rivetShadow, cornerRadius: 0.5)
@@ -725,6 +766,39 @@ struct HistoryKeyRail: SwiftalView {
                 }
             }
         }
+    }
+
+    /// Central bronze shaft pass-through bearing collar drawn on the sole-plate skirt when a B2 tile bay is active,
+    /// visually receiving the vertical power-transfer shaft & twin telescoping rails without clipping behind AGENT.
+    private static func drawBayPassThroughCollar(_ out: inout PrimitiveEmitter, size: Size2D, contrast: Bool) {
+        let cx = size.width / 2
+        // Upper and lower bronze guide bushings flanking the center sole-plate lip (`y = 0..7.2` and `20.2..22.5`).
+        let upperBushing = Rect2D(x: cx - 10.5, y: 0.5, width: 21.0, height: 5.8)
+        out.chamferRect(upperBushing.expanded(0.45), cut: 1.2, fill: F.rivetShadow)
+        out.chamferRect(upperBushing, cut: 1.0, fill: contrast ? F.rivetShadow : F.castIron,
+                        border: contrast ? F.ivory : F.brass, borderWidth: 0.75,
+                        gradient: contrast ? nil : F.lit(F.castIron, 0.3, 0.45))
+        // Twin guide-rail sleeves & central bronze shaft journal inside the upper collar.
+        for dx: Float in [-5.5, 5.5] {
+            out.line(from: Point2D(x: cx + dx, y: 0.2), to: Point2D(x: cx + dx, y: 6.4),
+                     color: contrast ? F.ivory : F.brassDark, width: 2.0, glow: 0)
+        }
+        out.line(from: Point2D(x: cx, y: 0.2), to: Point2D(x: cx, y: 6.4), color: F.rivetShadow, width: 3.4, glow: 0)
+        out.line(from: Point2D(x: cx, y: 0.2), to: Point2D(x: cx, y: 6.4), color: contrast ? F.ivory : F.brassBright, width: 1.8, glow: 0)
+        if !contrast {
+            for rx: Float in [cx - 8.2, cx + 8.2] {
+                F.rivet(&out, at: Point2D(x: rx, y: upperBushing.midY), radius: 0.85, cap: F.copper)
+            }
+        }
+        // Lower exit bushing along the bottom rim of the sole plate leading directly into the bay header.
+        let lowerBushing = Rect2D(x: cx - 9.0, y: size.height - 2.3, width: 18.0, height: 2.2)
+        out.roundedRect(lowerBushing.expanded(0.3), fill: F.rivetShadow, cornerRadius: 0.7)
+        out.roundedRect(lowerBushing, fill: contrast ? F.ivory : F.brass, cornerRadius: 0.5,
+                        gradient: contrast ? nil : F.lit(F.brass, 0.35, 0.45))
+        out.line(from: Point2D(x: cx, y: lowerBushing.y), to: Point2D(x: cx, y: size.height),
+                 color: F.rivetShadow, width: 2.4, glow: 0)
+        out.line(from: Point2D(x: cx, y: lowerBushing.y), to: Point2D(x: cx, y: size.height),
+                 color: contrast ? F.rivetShadow : F.amber, width: 1.2, glow: 0)
     }
 
     private static func drawLug(_ out: inout PrimitiveEmitter, x: Float, topY: Float, bottomY: Float, width: Float, rivetY: Float, contrast: Bool) {
@@ -798,30 +872,111 @@ struct HistoryPlinthView: SwiftalView, HistoryPlinthDrawing {
         let activeKeyOffset = (activeKeyIndex - 1) * (HistoryPlinth.keyWidth + HistoryPlinth.keySpacing)
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             picture { out in
-                // Twin riveted brass knuckle hinge straps coupling the key rail into the unfolded header bar.
+                // Angled cast-iron shoulder gusset struts visually bridging the 224 pt sole bridge out to the carriage shoulders.
+                let leftOuter = width / 2 - 106, rightOuter = width / 2 + 106
+                for (topX, botX) in [(leftOuter, Float(16)), (rightOuter, width - 16)] {
+                    let a = Point2D(x: topX, y: 0.5), b = Point2D(x: botX, y: y + 4.5)
+                    out.line(from: a, to: b, color: F.rivetShadow, width: 5.2, glow: 0)
+                    out.line(from: a, to: b, color: contrast ? F.ivory : F.castIron, width: 3.4, glow: 0)
+                    if !contrast {
+                        out.line(from: a, to: b, color: F.brass.opacity(0.75), width: 1.0, glow: 0)
+                    }
+                }
+                // Twin vertical rack-and-pinion dovetail guide columns coupling the sole bridge straight into the carriage.
                 for x in [width / 2 - 90, width / 2 + 90] {
                     F.hingeStrap(&out, x: x, topY: 0, bottomY: y + 6.0, pivotY: y + 0.4, width: 6.4, contrast: contrast)
                 }
-                // Mechanical coupling receiver aligned beneath the depressed plinth key.
+                // Mechanical coupling receiver aligned beneath the depressed sole-plate pull-latch.
                 let latchX = width / 2 + activeKeyOffset
                 let latch = Rect2D(x: latchX - 13, y: 0, width: 26, height: y + 3.4)
-                out.roundedRect(latch.expanded(0.55), fill: F.rivetShadow, cornerRadius: 0.9)
+                out.roundedRect(latch.expanded(0.45), fill: F.rivetShadow, cornerRadius: 0.9)
                 out.roundedRect(latch, fill: contrast ? F.ivory : F.castIron, cornerRadius: 0.6,
                                 border: contrast ? F.ivory : F.amberWarm, borderWidth: 0.75)
                 if !contrast {
                     out.line(from: Point2D(x: latch.x + 2, y: latch.y + 1.2), to: Point2D(x: latch.maxX - 2, y: latch.y + 1.2),
                              color: F.amber.opacity(0.85), width: 0.85, glow: 0)
                 }
-                F.chamberChassis(&out, Rect2D(x: 1, y: y, width: width - 2, height: HistoryPlinth.headHeight),
-                                 cut: 4, contrast: contrast, lowPower: lowPower, screws: true, sideLugs: false)
-                // Twin lower brass knuckle hinges coupling the header rail across the seam into the body chamber below.
-                for x in [width / 2 - 90, width / 2 + 90] {
-                    let knuckle = Rect2D(x: x - 4.0, y: y + HistoryPlinth.headHeight - 1.2, width: 8.0, height: 3.4)
-                    out.roundedRect(knuckle.expanded(0.45), fill: F.rivetShadow, cornerRadius: 1.0)
-                    out.roundedRect(knuckle, fill: contrast ? F.ivory : F.brass, cornerRadius: 0.8,
-                                    gradient: contrast ? nil : F.lit(F.brass, 0.35, 0.45))
+                // Monolithic carriage upper manifold rail: extends flush down across `seam` into the body cheeks (no floating gap!).
+                let railRect = Rect2D(x: 1, y: y, width: width - 2, height: HistoryPlinth.headHeight + HistoryPlinth.seam)
+                if !contrast && !lowPower {
+                    F.cast(&out, railRect, cornerRadius: 4, height: 2.2, 0.65)
                 }
-                if let note { out.plinthText(note, Rect2D(x: 12, y: y + 6.5, width: stowX - 20, height: 13), size: 8, F.parchment) }
+                out.chamferRect(railRect.expanded(0.75), cut: 4.2, fill: F.rivetShadow)
+                out.chamferRect(railRect, cut: 3.8, fill: contrast ? F.rivetShadow : F.castIron,
+                                border: contrast ? F.ivory : F.brassDark, borderWidth: contrast ? 1.1 : 0.85,
+                                gradient: contrast ? nil : F.lit(F.castIron, 0.30, 0.50))
+                let innerRail = Rect2D(x: 2.4, y: y + 1.4, width: width - 4.8, height: HistoryPlinth.headHeight - 1.6)
+                out.chamferRect(innerRail, cut: 2.4, fill: F.sootCharcoal,
+                                border: contrast ? F.ivory : F.brass, borderWidth: 0.95)
+                if !contrast {
+                    out.line(from: Point2D(x: 5, y: y + 0.55), to: Point2D(x: width - 5, y: y + 0.55),
+                             color: F.brassBright.opacity(0.62), width: 0.75, glow: 0)
+                    // Machined interior brass crossbar molding unifying header manifold & body chamber seamlessly.
+                    out.line(from: Point2D(x: 3.5, y: y + HistoryPlinth.headHeight + 0.6), to: Point2D(x: width - 3.5, y: y + HistoryPlinth.headHeight + 0.6),
+                             color: F.brass, width: 1.1, glow: 0)
+                    // Upper blued-steel corner screws inside the cast-iron manifold rail.
+                    F.screw(&out, at: Point2D(x: 5.6, y: y + 4.8), slot: 0.48)
+                    F.screw(&out, at: Point2D(x: width - 5.6, y: y + 4.8), slot: 2.18)
+                } else {
+                    out.circle(.disk(Point2D(x: 5.6, y: y + 4.8), 1.3), fill: F.ivory)
+                    out.circle(.disk(Point2D(x: width - 5.6, y: y + 4.8), 1.3), fill: F.ivory)
+                }
+                // Flush left & right interlocking brass cheek tie-plates spanning across the seam into the body walls.
+                for sx: Float in [1.4, width - 5.6] {
+                    let tie = Rect2D(x: sx, y: y + HistoryPlinth.headHeight - 3.0, width: 4.2, height: 5.2)
+                    out.roundedRect(tie.expanded(0.35), fill: F.rivetShadow, cornerRadius: 0.7)
+                    out.roundedRect(tie, fill: contrast ? F.ivory : F.brass, cornerRadius: 0.5,
+                                    gradient: contrast ? nil : F.lit(F.brass, 0.35, 0.45))
+                    if !contrast { F.rivet(&out, at: Point2D(x: tie.midX, y: tie.midY), radius: 0.7, cap: F.rivetShadow) }
+                }
+                // Unified 3-detent brass gear-shift gate housing surrounding CPU / MEM / DISK.
+                if metrics {
+                    let gate = Rect2D(x: metricX - 1.8, y: keyY - 1.6, width: 3 * 31 + 2.6, height: keyHeight + 3.2)
+                    out.chamferRect(gate.expanded(0.45), cut: 2.4, fill: F.rivetShadow)
+                    out.chamferRect(gate, cut: 2.0, fill: F.rivetShadow,
+                                    border: contrast ? F.ivory : F.brassDark, borderWidth: 0.75)
+                    for idx in 0..<3 {
+                        let notchX = metricX + Float(idx) * 31 + 15
+                        let active = OriginMetric.allCases[idx] == process.metric
+                        out.circle(.disk(Point2D(x: notchX, y: gate.y + 0.6), active ? 1.15 : 0.8),
+                                   fill: active ? (contrast ? F.ivory : F.verdigrisBright) : F.brassDark)
+                    }
+                }
+                // Recessed drop-tray release lever housing around the leftovers toggle on PROC.
+                if leftovers {
+                    let tray = Rect2D(x: leftX - 1.6, y: keyY - 1.4, width: 78 + 3.2, height: keyHeight + 2.8)
+                    let trayBorder = contrast ? F.ivory.opacity(0.7) : (showsLeftovers ? F.verdigris : (count > 0 ? F.rustRed : F.brassDark))
+                    out.chamferRect(tray, cut: 2.0, fill: F.rivetShadow, border: trayBorder, borderWidth: 0.7)
+                }
+                // Flush right-cheek brass spring-release housing framing the retract latch (`수납`).
+                let catchWell = Rect2D(x: stowX - 1.8, y: keyY - 1.4, width: stow + 3.4, height: keyHeight + 2.8)
+                out.chamferRect(catchWell, cut: 2.0, fill: F.rivetShadow,
+                                border: contrast ? F.ivory : F.copper, borderWidth: 0.7)
+
+                // On AGENT, mount the upper worm-drive crown bevel-gear box at x=15 driving straight down into the
+                // vertical worm shaft below, plus a riveted engraved brass session status plaque (eliminating empty header void!).
+                if let note {
+                    let crownBox = Rect2D(x: 9.2, y: y + 4.2, width: 11.6, height: HistoryPlinth.headHeight - 4.0)
+                    out.chamferRect(crownBox.expanded(0.45), cut: 1.6, fill: F.rivetShadow)
+                    out.chamferRect(crownBox, cut: 1.4, fill: contrast ? F.rivetShadow : F.castIron,
+                                    border: contrast ? F.ivory : F.brass, borderWidth: 0.75,
+                                    gradient: contrast ? nil : F.lit(F.castIron, 0.3, 0.45))
+                    // Crown bevel gear wheel driving the worm shaft downward through the divider bar.
+                    let gc = Point2D(x: 15.0, y: y + 13.5)
+                    out.circle(.disk(gc, 4.4), fill: F.rivetShadow)
+                    out.circle(.disk(gc, 3.6), fill: contrast ? F.ivory : F.brass, ringWidth: 1.1)
+                    out.line(from: Point2D(x: 15.0, y: gc.y + 2.6), to: Point2D(x: 15.0, y: y + HistoryPlinth.headHeight + HistoryPlinth.seam),
+                             color: contrast ? F.ivory : F.brassBright, width: 2.4, glow: 0)
+                    if !contrast { F.jewel(&out, at: gc, radius: 1.1) }
+
+                    // Engraved dark-bronze session counter plaque mounted right beside the worm crown.
+                    let plaque = Rect2D(x: 24.5, y: y + 5.6, width: stowX - 31.5, height: 15.0)
+                    out.chamferRect(plaque.expanded(0.45), cut: 2.0, fill: F.rivetShadow)
+                    out.chamferRect(plaque, cut: 1.6, fill: F.rivetShadow,
+                                    border: contrast ? F.ivory : F.brassDark, borderWidth: 0.7)
+                    out.plinthText(note, Rect2D(x: plaque.x + 5, y: plaque.y + 1.0, width: plaque.width - 10, height: plaque.height - 2),
+                                   size: 8, F.parchment)
+                }
             }
             place(Canvas(size: Size2D(width: 60, height: 12)) { _, _ in }.frame(width: 60, height: 12)
                 .accessibility(identifier: HistoryPlinth.markerID(state), label: title, role: .header), 9, y + 7)
@@ -870,19 +1025,22 @@ protocol HistoryPlinthBody: HistoryPlinthDrawing {}
 extension HistoryPlinthBody {
     var size: Size2D { Size2D(width: HistoryPlinth.width(in: panel.size.width), height: HistoryPlinth.bodyHeight) }
 
+    /// Rear-wheel dark bronze hub annulus color (verified >= 5.3:1 against rustBright so unmatched errors over hubs pass WCAG AA).
+    static var rearHubColor: ColorRGBA { F.mix(F.brassDark, F.sootCharcoal, 0.78) }
+
     /// The heavy cast-iron & oxidized-brass chamber frame and recessed clockwork wheels behind it.
     func chassis(_ wheels: [HistoryCaliber.Wheel]) -> AnySwiftalView {
-        let size = size, contrast = contrast, lowPower = lowPower, trains = panel.trains
+        let size = size, contrast = contrast, lowPower = lowPower, trains = panel.trains, hubColor = Self.rearHubColor
         return picture { out in
             F.chamberChassis(&out, Rect2D(x: 1, y: 0, width: size.width - 2, height: size.height),
                              cut: 5, contrast: contrast, lowPower: lowPower, screws: true, sideLugs: true)
-            // Upper hinge receiver lugs aligned with the header's lower brass knuckles.
+            // Flush interlocking side cheek ears & dovetail rail pins coupling seamlessly into the header manifold above.
             for x in [size.width / 2 - 90, size.width / 2 + 90] {
-                let ear = Rect2D(x: x - 3.6, y: 0.4, width: 7.2, height: 3.6)
-                out.roundedRect(ear.expanded(0.45), fill: F.rivetShadow, cornerRadius: 0.8)
-                out.roundedRect(ear, fill: contrast ? F.ivory : F.castIron, cornerRadius: 0.6,
+                let ear = Rect2D(x: x - 3.6, y: 0.2, width: 7.2, height: 3.4)
+                out.roundedRect(ear.expanded(0.4), fill: F.rivetShadow, cornerRadius: 0.7)
+                out.roundedRect(ear, fill: contrast ? F.ivory : F.castIron, cornerRadius: 0.5,
                                 border: contrast ? F.ivory : F.brass, borderWidth: 0.65)
-                if !contrast { F.rivet(&out, at: Point2D(x: x, y: 2.2), radius: 0.85, cap: F.brassBright) }
+                if !contrast { F.rivet(&out, at: Point2D(x: x, y: 1.9), radius: 0.8, cap: F.brassBright) }
             }
             guard !contrast else { return }
             let shadows = !lowPower
@@ -896,9 +1054,9 @@ extension HistoryPlinthBody {
             for wheel in wheels {
                 F.wheel(&out, wheel, rotor: trains.rotor(.rear, teeth: wheel.teeth, forward: wheel.forward),
                         blurred: false, gloss: 0, shadows: shadows)
-                // Dark bronze hub stud echoing the upper board's recessed rear train bearings.
+                // Darkened bronze hub stud maintaining >= 5.3:1 WCAG contrast against rustBright foreground text.
                 out.circle(.disk(wheel.center, 2.8), fill: F.rivetShadow)
-                out.circle(.disk(wheel.center, 1.9), fill: F.mix(F.brassDark, F.sootCharcoal, 0.45))
+                out.circle(.disk(wheel.center, 1.9), fill: hubColor)
                 out.circle(.disk(wheel.center, 0.85), fill: F.rivetShadow)
             }
         }
@@ -958,13 +1116,14 @@ extension PrimitiveEmitter {
         texts.first { CoreTextMeasurer.shared.measure($0, font: HistoryFoundry.labelFont(least)).width <= width } ?? texts.last ?? ""
     }
 
-    /// Riveted dark-metal DEM foundry nameplate plaque (zero flat pastel sticker pills, >= 6.2:1 WCAG contrast).
+    /// Riveted dark-metal DEM foundry nameplate plaque (zero flat pastel sticker pills, >= 5.9:1 WCAG contrast).
     mutating func plinthPlate(_ text: String, _ box: Rect2D, alignment: TextAlignment = .leading, metal: ColorRGBA, contrast: Bool, lowPower: Bool = false) {
         var font = HistoryFoundry.displayFont(8)
         let fitted = HistoryProcessBayMechanisms.fitText(text, font: HistoryFoundry.displayFont(6), maxWidth: box.width - 4.2)
         while font.size > 6, CoreTextMeasurer.shared.measure(fitted, font: font).width > box.width - 4.2 { font.size -= 0.5 }
         let measured = CoreTextMeasurer.shared.measure(fitted, font: font).width
-        let width = min(box.width, measured + 6)
+        let hasRivetRoom = box.width >= measured + 9.2
+        let width = min(box.width, measured + (hasRivetRoom ? 9.2 : 5.6))
         let x: Float = switch alignment {
         case .leading: box.x
         case .center: box.midX - width / 2
@@ -986,7 +1145,7 @@ extension PrimitiveEmitter {
         line(from: Point2D(x: plate.x + 1.8, y: plate.y + 0.35), to: Point2D(x: plate.maxX - 1.8, y: plate.y + 0.35),
              color: tone.highlight, width: 0.5, glow: 0)
         // Micro brass end-rivets when spare flange room exists without encroaching on the engraved text.
-        if width - measured >= 7.5 {
+        if hasRivetRoom {
             for px: Float in [plate.x + 1.85, plate.maxX - 1.85] {
                 circle(.disk(Point2D(x: px, y: plate.midY), 0.7), fill: HistoryFoundry.rivetShadow)
                 circle(.disk(Point2D(x: px, y: plate.midY), 0.45), fill: tone.rim)

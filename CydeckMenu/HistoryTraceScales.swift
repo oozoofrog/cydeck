@@ -372,8 +372,8 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthBody {
     }
 
     /// A machined horological steelyard counterweight / plumb-bob with bail eye, chamfered body, and calibration grooves.
-    static func drawWeight(_ out: inout PrimitiveEmitter, at x: Float, _ top: Float, heat: Double, metal: ColorRGBA? = nil, contrast: Bool, lowPower: Bool = false) {
-        let r = 3.2 + 7.2 * Float(heat), color = metal ?? HistoryPlinthLoad.metal(heat, contrast: contrast)
+    static func drawWeight(_ out: inout PrimitiveEmitter, at x: Float, _ top: Float, heat: Double, metal: ColorRGBA? = nil, contrast: Bool, lowPower: Bool = false, maxRadius: Float = 10.4) {
+        let r = 3.0 + (maxRadius - 3.0) * Float(heat), color = metal ?? HistoryPlinthLoad.metal(heat, contrast: contrast)
         let block = Rect2D(x: x - r, y: top + 0.8, width: 2 * r, height: r * 1.32)
         if !contrast && !lowPower { F.cast(&out, block, cornerRadius: r * 0.25, height: 2.4) }
         // Suspension bail ring & turned brass neck collar.
@@ -535,7 +535,7 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthBody {
                 out.plinthText(record, Rect2D(x: 14, y: 170.5, width: size.width - 64, height: 14), F.ivory)
             }
             spoken("orphan.title", title, Rect2D(x: 12, y: 5, width: size.width - 90, height: 13))
-            if let coverage { spoken("orphan.coverage", coverage, Rect2D(x: 13, y: 151, width: size.width - 26, height: 18)) }
+            if let coverage { spoken("orphan.coverage", coverage, Rect2D(x: 14, y: 150.5, width: size.width - 28, height: 18)) }
             rows.enumerated().map { index, item in
                 row(item, y: Self.rowTop + Float(index) * Self.rowPitch, result: results.byRow["\(item.pid)/\(item.name)"], at: report?.observedAt ?? .now)
             }
@@ -551,14 +551,19 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthBody {
             }
             place(HistorySwitch(id: "orphan.record", on: process.closedPanel, contrast: contrast, focused: panel.focusedID == "orphan.record", label: record) {
                 controller.update(focus: "orphan.record") { $0.closedPanel.toggle() }
-            }, size.width - 45, 171)
+            }, size.width - 47, 170.5)
         })
     }
 
     private func outcome(_ result: AppModel.TerminationResult, _ box: Rect2D) -> AnySwiftalView {
-        let text = "\(result.name) (PID \(result.pid)): \(result.message)", ink = Self.ink(result)
+        let text = "\(result.name) (PID \(result.pid)): \(result.message)", ink = Self.ink(result), contrast = contrast
         return AnySwiftalView(ZStack(alignment: .topLeading) {
-            picture { $0.plinthText(text, box, size: 7, ink) }
+            picture { out in
+                // Dark recessed strip ensures >= 5.8:1 contrast for rustBright error lines even over background wheel hubs.
+                let strip = Rect2D(x: box.x - 2, y: box.y, width: box.width + 4, height: box.height)
+                out.roundedRect(strip, fill: F.rivetShadow.opacity(contrast ? 1.0 : 0.92), cornerRadius: 1.2)
+                out.plinthText(text, box, size: 7, ink)
+            }
             spoken("orphan.result." + result.key, text, box)
         })
     }
@@ -570,13 +575,13 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthBody {
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             picture { out in
                 out.plinthWell(Rect2D(x: 9, y: y, width: size.width - 18, height: Self.rowPitch - 3), contrast: contrast)
-                // The severed suspension hook ends in mid-air above the orphaned counterweight.
+                // The severed suspension hook ends in mid-air above the orphaned counterweight (kept strictly inside 27 pt trough even at h=1.0).
                 let x: Float = 26, steel = F.mix(F.parchment, F.castIron, 0.35)
-                out.line(from: Point2D(x: x, y: y + 1), to: Point2D(x: x, y: y + 4.5), color: F.rivetShadow, width: 2.2, glow: 0)
-                out.line(from: Point2D(x: x, y: y + 1), to: Point2D(x: x, y: y + 4.5), color: steel, width: 1.2, glow: 0)
-                out.line(from: Point2D(x: x - 2.6, y: y + 6.4), to: Point2D(x: x, y: y + 4.2), color: F.rustBright, width: 1.3, glow: 0)
-                out.line(from: Point2D(x: x, y: y + 4.2), to: Point2D(x: x + 2.6, y: y + 6.4), color: F.rustBright, width: 1.3, glow: 0)
-                HistoryScalesView.drawWeight(&out, at: x, y + 11.2, heat: heat, metal: contrast ? nil : F.mix(HistoryPlinthLoad.metal(heat, contrast: false), F.rustRed, 0.4), contrast: contrast, lowPower: lowPower)
+                out.line(from: Point2D(x: x, y: y + 1.0), to: Point2D(x: x, y: y + 3.8), color: F.rivetShadow, width: 2.2, glow: 0)
+                out.line(from: Point2D(x: x, y: y + 1.0), to: Point2D(x: x, y: y + 3.8), color: steel, width: 1.2, glow: 0)
+                out.line(from: Point2D(x: x - 2.4, y: y + 5.6), to: Point2D(x: x, y: y + 3.6), color: F.rustBright, width: 1.25, glow: 0)
+                out.line(from: Point2D(x: x, y: y + 3.6), to: Point2D(x: x + 2.4, y: y + 5.6), color: F.rustBright, width: 1.25, glow: 0)
+                HistoryScalesView.drawWeight(&out, at: x, y + 9.4, heat: heat, metal: contrast ? nil : F.mix(HistoryPlinthLoad.metal(heat, contrast: false), F.rustRed, 0.4), contrast: contrast, lowPower: lowPower, maxRadius: 8.6)
                 out.plinthPlate(row.name, Rect2D(x: 44, y: y + 3, width: 96, height: 10), metal: F.rustBright, contrast: contrast, lowPower: lowPower)
                 out.plinthText("PID \(row.pid)", Rect2D(x: 144, y: y + 3, width: size.width - 144 - 66, height: 10), size: 7, F.parchment)
                 out.plinthText(result.map(\.message) ?? about, text, size: 7, result.map(Self.ink) ?? F.ivory)

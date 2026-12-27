@@ -225,6 +225,38 @@ struct HistoryProcessBayTests {
         }
     }
 
+    @Test func ssdCrossbarEngagesReadReedsIndependentlyWhenWriteExceedsRead() {
+        let writeHeavy = HistoryProcessBayMechanisms.ssdEngagedReeds(readLevel: 0.82, writeLevel: 0.91)
+        #expect(writeHeavy.read == 8 && writeHeavy.write == 9, "top read reeds must engage independently even when write > read")
+        let readOnly = HistoryProcessBayMechanisms.ssdEngagedReeds(readLevel: 0.65, writeLevel: 0)
+        #expect(readOnly.read == 7 && readOnly.write == 0)
+        let writeOnly = HistoryProcessBayMechanisms.ssdEngagedReeds(readLevel: 0, writeLevel: 0.55)
+        #expect(writeOnly.read == 0 && writeOnly.write == 6)
+        let idle = HistoryProcessBayMechanisms.ssdEngagedReeds(readLevel: 0.9, writeLevel: 0.9, active: false)
+        #expect(idle.read == 0 && idle.write == 0)
+    }
+
+    @Test func lowPowerAndIncreaseContrastEmitZeroShadowsOrGlowAcrossAllSevenBays() throws {
+        let zones: [(String, MetricID, MacFormFactor)] = MetricID.allCases.map { ($0.rawValue, $0, .macBookPro) }
+            + [("pwr", .battery, .macMini)]
+        let modes: [(String, DisplayOptions)] = [
+            ("lowPower", .init(lowPower: true)),
+            ("increaseContrast", .init(increaseContrast: true)),
+            ("lowPower+IC", .init(increaseContrast: true, lowPower: true))
+        ]
+        let railY = HistoryPlinth.boardTop + HistoryPlinth.railTop
+        for (modeName, options) in modes {
+            for (label, zone, ff) in zones {
+                let s = try bayState(zone: zone, formFactor: ff, options: options, language: .ko, width: 380)
+                let built = scene(s)
+                let bayPrims = built.primitives.filter { $0.frame.y >= railY - 2 }
+                #expect(!bayPrims.isEmpty, "\(modeName) \(label) emitted no bay primitives")
+                #expect(!bayPrims.contains { $0.kind == .shadow }, "\(modeName) \(label) emitted drop shadow")
+                #expect(!bayPrims.contains { $0.glowRadius > 0 }, "\(modeName) \(label) emitted positive glowRadius")
+            }
+        }
+    }
+
     // MARK: - 3. Rendering & Text Legibility Across All 6 B2 Zones
 
     @Test(arguments: MetricID.allCases, [L10n.Language.ko, .en])
@@ -338,11 +370,12 @@ struct HistoryProcessBayTests {
             try #require(rep.representation(using: .png, properties: [:])).write(to: directory.appendingPathComponent(name))
         }
 
-        // 1. Settled snapshots of all 6 B2 zones (plus desktop PWR).
+        // 1. Settled snapshots of all 6 B2 zones (plus desktop PWR & NET socket fallback).
         for zone in MetricID.allCases {
             try render(try bayState(zone: zone, formFactor: .macBookPro, language: .ko), to: "bay-\(zone.rawValue).png")
         }
         try render(try bayState(zone: .battery, formFactor: .macMini, language: .ko), to: "bay-pwr.png")
+        try render(try bayState(zone: .network, formFactor: .macBookPro, language: .ko, socketsFallback: true), to: "bay-network-sockets.png")
 
         // 2. 4-stage Transformer unfolding sequence from MEM (left tile) and CPU (center tile)!
         for (tag, t) in [("s1-hatch", 0.16), ("s2-drop-slide", 0.36), ("s3-cascade-wings", 0.68), ("s4-open", 1.08)] {

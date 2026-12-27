@@ -174,6 +174,7 @@ struct HistoryPlinthTests {
         #expect(ratio(HistoryFoundry.rivetShadow, HistoryClutchView.agedTapeBottom) >= 4.5)
         #expect(ratio(HistoryFoundry.ivory, HistoryFoundry.rivetShadow) >= 4.5)
         #expect(ratio(HistoryFoundry.amber, HistoryFoundry.sootCharcoal) >= 4.5)
+        #expect(ratio(HistoryFoundry.amber, HistoryFoundry.rivetShadow) >= 4.5)
     }
 
     @Test func allPlinthKeysHaveDistinctMechanicalStatesAcrossAllEightModes() {
@@ -207,9 +208,23 @@ struct HistoryPlinthTests {
                         let hasDropFlag: ([RenderPrimitive]) -> Bool = { list in
                             list.contains { $0.kind == .chamferRect && abs($0.frame.width - 4.1) < 0.2 && abs($0.frame.height - 3.4) < 0.2 && $0.fill == warnColor }
                         }
-                        #expect(hasDropFlag(warn), "missing semaphore drop-flag (\(ctx))")
+                        let hasIdleShutter: ([RenderPrimitive]) -> Bool = { list in
+                            list.contains { $0.kind == .roundedRect && abs($0.frame.width - 8.0) < 0.05 && abs($0.frame.height - 3.6) < 0.05 }
+                        }
+                        let hasActiveShuttle: ([RenderPrimitive]) -> Bool = { list in
+                            list.contains { $0.kind == .roundedRect && abs($0.frame.width - 3.5) < 0.05 && abs($0.frame.height - 5.5) < 0.05 }
+                        }
+                        #expect(hasIdleShutter(idle) && !hasActiveShuttle(idle), "idle must show closed shutter geometry (\(ctx))")
+                        #expect(hasActiveShuttle(active) && !hasIdleShutter(active), "active must show shifted shuttle geometry (\(ctx))")
+                        #expect(hasDropFlag(warn) && !hasIdleShutter(warn) && !hasActiveShuttle(warn), "warning must show semaphore drop-flag (\(ctx))")
                         #expect(!hasDropFlag(idle), "unexpected semaphore drop-flag on idle (\(ctx))")
                         #expect(!hasDropFlag(active), "unexpected semaphore drop-flag on active (\(ctx))")
+                        if focused {
+                            var unfocusedOut = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
+                            HistoryPlinthKey.draw(&unfocusedOut, engraving: screen.engraving, size: size, down: selected,
+                                                  contrast: contrast, focused: false, signal: .idle)
+                            #expect(idle != unfocusedOut.primitives, "focused must differ from unfocused (\(ctx))")
+                        }
                         for (_, sig) in signals {
                             let prims = emit(sig)
                             #expect(!prims.contains { $0.glowRadius > 0 || $0.kind == .shadow }, "no glow/shadow in plinth key (\(ctx))")
@@ -239,13 +254,158 @@ struct HistoryPlinthTests {
             ("alerts-quiet", .alerts, quiet)
         ]
         let railY = HistoryPlinth.boardTop + HistoryPlinth.railTop
-        for (name, screen, process) in cases {
-            let panelState = try Self.state(screen, snapshot: full, options: .init(lowPower: true), language: .ko, width: 380)
-            let scene = Self.scene(panelState, process)
-            let plinthPrims = scene.primitives.filter { $0.frame.y >= railY - 1 }
-            #expect(!plinthPrims.isEmpty, "\(name) emitted no plinth primitives")
-            #expect(!plinthPrims.contains { $0.kind == .shadow }, "\(name) emitted drop shadow in Low Power Mode")
-            #expect(!plinthPrims.contains { $0.glowRadius > 0 }, "\(name) emitted positive glowRadius in Low Power Mode")
+        let modes: [(String, DisplayOptions)] = [
+            ("lowPower", .init(lowPower: true)),
+            ("increaseContrast", .init(increaseContrast: true)),
+            ("lowPower+IC", .init(increaseContrast: true, lowPower: true))
+        ]
+        for (modeName, options) in modes {
+            for (name, screen, process) in cases {
+                let panelState = try Self.state(screen, snapshot: full, options: options, language: .ko, width: 380)
+                let scene = Self.scene(panelState, process)
+                let plinthPrims = scene.primitives.filter { $0.frame.y >= railY - 1 }
+                #expect(!plinthPrims.isEmpty, "\(modeName) \(name) emitted no plinth primitives")
+                #expect(!plinthPrims.contains { $0.kind == .shadow }, "\(modeName) \(name) emitted drop shadow")
+                #expect(!plinthPrims.contains { $0.glowRadius > 0 }, "\(modeName) \(name) emitted positive glowRadius")
+            }
+        }
+    }
+
+    @Test func upperBoardIronPlateKeepsShadowParityInIncreaseContrast() throws {
+        var out = PrimitiveEmitter(bounds: Rect2D(width: 80, height: 40))
+        HistoryFoundry.ironPlate(&out, [Rect2D(x: 4, y: 4, width: 40, height: 20)], contrast: true)
+        #expect(out.primitives.contains { $0.kind == .shadow }, "H1: ironPlate with default shadows=true must keep shadow in IC for upper-board parity")
+
+        var suppressed = PrimitiveEmitter(bounds: Rect2D(width: 80, height: 40))
+        HistoryFoundry.ironPlate(&suppressed, [Rect2D(x: 4, y: 4, width: 40, height: 20)], contrast: true, shadows: false)
+        #expect(!suppressed.primitives.contains { $0.kind == .shadow })
+
+        // Verify the closed DEM upper board still emits ironPlate shadows in IC mode (matches base 63ee688b).
+        let icClosed = Self.scene(try Self.state(nil, options: .init(increaseContrast: true)))
+        let railY = HistoryPlinth.boardTop + HistoryPlinth.railTop
+        let upperShadows = icClosed.primitives.filter { $0.kind == .shadow && $0.frame.maxY < railY }
+        #expect(!upperShadows.isEmpty, "H1: upper DEM board must preserve ironPlate shadow primitives in IC mode")
+    }
+
+    @Test func leftoverUnmatchedErrorHasDarkStripAndHotWeightFitsInTrough() throws {
+        let base = try PanelFixtures.processScreen()
+        let report = try #require(base.orphans), template = try #require(report.processes.first)
+        // H2 + M3 counterexample: 3 live rows (first at full heat h=1.0, 4 GiB) + 2 unmatched results (second is an error).
+        let rows = [
+            OrphanReport.Row(pid: 8101, startToken: template.startToken, name: "hotworker", memoryBytes: 4 << 30,
+                             cpuSeconds: 920, startedAt: template.startedAt, session: template.session,
+                             endedAt: template.endedAt, endedAfter: template.endedAfter, agent: template.agent),
+            OrphanReport.Row(pid: 8102, startToken: template.startToken, name: "worker2", memoryBytes: template.memoryBytes,
+                             cpuSeconds: template.cpuSeconds, startedAt: template.startedAt, session: template.session,
+                             endedAt: template.endedAt, endedAfter: template.endedAfter, agent: template.agent),
+            OrphanReport.Row(pid: 8103, startToken: template.startToken, name: "worker3", memoryBytes: template.memoryBytes,
+                             cpuSeconds: template.cpuSeconds, startedAt: template.startedAt, session: template.session,
+                             endedAt: template.endedAt, endedAfter: template.endedAfter, agent: template.agent)
+        ]
+        var snap = base
+        snap.orphans = OrphanReport(observedAt: report.observedAt, coverageSince: report.coverageSince, coverageGaps: 0, processes: rows)
+        snap.terminations = [
+            AppModel.TerminationResult(pid: 9101, name: "oldjob",
+                                       message: L10n.withLocale("en") { L10n.text("termination.exited") }, isError: false),
+            AppModel.TerminationResult(pid: 12345, name: "node",
+                                       message: L10n.withLocale("en") { L10n.text("termination.ancestor") }, isError: true)
+        ]
+        var orphan = Self.heaviest(snap.tree)
+        orphan.tab = .orphan
+        for width: CGFloat in [320, 380] {
+            let scene = Self.scene(try Self.state(.trace, snapshot: snap, language: .en, width: width), orphan)
+            let bodyTop = HistoryPlinth.top + HistoryPlinth.bodyTop
+            let bodyX: Float = (Float(width) - min(328, Float(width) - 12)) / 2
+            // H2: unmatched result lines (`y = bodyTop + 109` and `bodyTop + 121`) have dark recessed strip backing.
+            let darkStrips = scene.primitives.filter {
+                $0.kind == .roundedRect && $0.fill == HistoryFoundry.rivetShadow.opacity(0.92)
+                    && $0.frame.y >= bodyTop + 106 && $0.frame.maxY <= bodyTop + 135
+            }
+            #expect(darkStrips.count >= 2, "H2: unmatched error rows must be backed by dark strip at width \(width)")
+            // M3: row 0 (`y = bodyTop + 18`, trough height 27 -> rim at `y + 26.15`) keeps full-heat plumb-tip strictly < `26.15`.
+            let row0Top = bodyTop + 18
+            let weightPrimitives = scene.primitives.filter {
+                $0.frame.x >= bodyX + 10 && $0.frame.maxX <= bodyX + 42
+                    && $0.frame.y >= row0Top + 2 && $0.frame.y <= row0Top + 26
+                    && ($0.kind == .chamferRect || $0.kind == .lineSegment || $0.kind == .circle)
+            }
+            #expect(!weightPrimitives.isEmpty)
+            let maxWeightY = weightPrimitives.map { $0.frame.maxY }.max() ?? 0
+            #expect(maxWeightY < row0Top + 26.15, "M3: hot weight bottom \(maxWeightY - row0Top) must stay < 26.15 inside 27pt trough")
+        }
+    }
+
+    @Test func stopBarUnarmedHammerAndTrippedFlagsRespectWellAndBearingClearance() throws {
+        // M1: analytical clearance of unarmed hammer against `W - 67` well border (`pivot = W - 40`, arm = 44, outer radius = 5.8).
+        let unarmedAngle = abs(HistoryStopBarView.hammerAngle(ringing: false, armed: false))
+        let intrusion = 44 * sin(unarmedAngle) + 5.8
+        #expect(intrusion <= 27.0 - 0.65, "M1: unarmed hammer must clear well border W-67 by >= 0.65pt (reach=\(intrusion))")
+        #expect(HistoryStopBarView.hammerAngle(ringing: true, armed: true) > 0)
+        #expect(HistoryStopBarView.hammerAngle(ringing: false, armed: true) != HistoryStopBarView.hammerAngle(ringing: false, armed: false))
+
+        // M1 + M2 scene check: 4 saturated disk rods (>= 1024 MiB/s) at max threshold (1024) and min threshold (1).
+        let now = Date(timeIntervalSince1970: 650_000_000)
+        typealias P = ProcessTree.FixtureProcess
+        var snap = try PanelFixtures.processScreen()
+        snap.tree = ProcessTree(
+            fixture: (0..<4).map { i in
+                P(pid: Int32(9500 + i), ppid: 1, name: "disk\(i)", started: now, cpuPercent: 10,
+                  memoryBytes: 64 << 20, diskBytesPerSecond: Double(1200 - i * 20) * 1_048_576)
+            },
+            sessions: [], at: now
+        )
+        let bodyTop = HistoryPlinth.top + HistoryPlinth.bodyTop
+        let bodyX: Float = (380 - 328) / 2
+        let wellTop = bodyTop + 20
+        let wellMaxX = bodyX + 328 - 67
+
+        var ringingMax = SwiftalProcessPanelState()
+        ringingMax.metric = .disk
+        ringingMax.alerts = true
+        ringingMax.thresholds = [.disk: 1024]
+        let maxScene = Self.scene(try Self.state(.alerts, snapshot: snap, language: .ko, width: 380), ringingMax)
+        // Tripped semaphore flags are chamferRects with fill rustBright inside the well band.
+        let flags = maxScene.primitives.filter {
+            $0.kind == .chamferRect && $0.fill == HistoryFoundry.rustBright
+                && $0.frame.y >= bodyTop + 16 && $0.frame.maxY <= bodyTop + 125
+                && $0.frame.x >= bodyX + 80
+        }
+        #expect(flags.count >= 4, "expected 4 tripped flags on saturated disk rods")
+        for flag in flags {
+            #expect(flag.frame.y - 0.35 >= wellTop, "M2: tripped flag top \(flag.frame.y - 0.35 - bodyTop) escapes well top")
+            #expect(flag.frame.maxX + 0.35 <= wellMaxX, "M2: tripped flag right \(flag.frame.maxX + 0.35 - bodyX) escapes well right \(wellMaxX - bodyX)")
+        }
+
+        // Unarmed saturated 4th rod: hammer circles (`r >= 4.5`) must stay strictly outside `wellMaxX + 0.65`.
+        var unarmedSat = ringingMax
+        unarmedSat.alerts = false
+        let unarmedScene = Self.scene(try Self.state(.alerts, snapshot: snap, language: .ko, width: 380), unarmedSat)
+        let hammerHeadCircles = unarmedScene.primitives.filter {
+            $0.kind == .circle && $0.frame.width >= 11.0 && $0.frame.y >= bodyTop + 60 && $0.frame.maxY <= bodyTop + 120
+                && $0.frame.x >= bodyX + 200
+        }
+        #expect(!hammerHeadCircles.isEmpty)
+        for head in hammerHeadCircles {
+            #expect(head.frame.x >= wellMaxX + 0.65, "M1: unarmed hammer head \(head.frame.x - bodyX) intrudes toward well border \(wellMaxX - bodyX)")
+        }
+    }
+
+    @Test func agentOffsetWarningCamClearsInnerTroughBorder() throws {
+        let base = try PanelFixtures.processScreen()
+        let scene = Self.scene(try Self.state(.agents, snapshot: base, language: .ko, width: 380), Self.heaviest(base.tree))
+        let bodyTop = HistoryPlinth.top + HistoryPlinth.bodyTop
+        let bodyX: Float = (380 - 328) / 2
+        // Codex is row index 1 -> y = 18 + 30.5 = 48.5. Trough top inner lip ends at `y - 11.45` (`bodyTop + 37.05`).
+        let rowY = bodyTop + 18 + 30.5
+        let camRects = scene.primitives.filter {
+            $0.kind == .chamferRect && $0.fill == HistoryFoundry.amber
+                && $0.frame.x >= bodyX + 50 && $0.frame.maxX <= bodyX + 62
+                && $0.frame.y >= rowY - 12 && $0.frame.maxY <= rowY - 5
+        }
+        #expect(!camRects.isEmpty, "expected offset warning eccentric cam on Codex row")
+        for cam in camRects {
+            // Outline is expanded by 0.40 around cam rect; must clear dark lip at `rowY - 11.45` and top stroke at `rowY - 11.65`.
+            #expect(cam.frame.y - 0.40 >= rowY - 11.45, "M4: warning cam outline \(cam.frame.y - 0.40 - rowY) overlaps trough top lip")
         }
     }
 
@@ -372,9 +532,10 @@ struct HistoryPlinthTests {
             func linear(_ c: Float) -> Double { c <= 0.04045 ? Double(c) / 12.92 : pow((Double(c) + 0.055) / 1.055, 2.4) }
             return 0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
         }
-        let grounds = [HistoryFoundry.sootCharcoal] + [HistoryFoundry.brass, HistoryFoundry.verdigris, HistoryFoundry.copper].map {
-            HistoryClutchView.rearWheel(0, 0, 1, $0).color
-        }
+        let grounds = [HistoryFoundry.sootCharcoal, HistoryClutchView.rearHubColor]
+            + [HistoryFoundry.brass, HistoryFoundry.verdigris, HistoryFoundry.copper].map {
+                HistoryClutchView.rearWheel(0, 0, 1, $0).color
+            }
         for ground in grounds {
             for ink in [HistoryFoundry.parchment, HistoryFoundry.ivory, HistoryFoundry.amber, HistoryFoundry.verdigrisBright, HistoryFoundry.rustBright] {
                 let ratio = (light(ink) + 0.05) / (light(ground) + 0.05)
@@ -1132,6 +1293,30 @@ struct HistoryPlinthTests {
         try render(try Self.state(.trace, snapshot: full, language: .ko, width: 380), orphanState,
                    to: "03b_open_proc_leftovers_ko", cropYRange: 240...516)
 
+        // 3c. Open PROC leftovers with full-heat (h=1.0) weight + 2 unmatched error lines (H2 + M3 verification)
+        if let report = full.orphans, let first = report.processes.first {
+            var hotLeft = full
+            hotLeft.orphans = OrphanReport(observedAt: report.observedAt, coverageSince: report.coverageSince, coverageGaps: 0, processes: [
+                OrphanReport.Row(pid: 8101, startToken: first.startToken, name: "hotworker", memoryBytes: 4 << 30,
+                                 cpuSeconds: 920, startedAt: first.startedAt, session: first.session,
+                                 endedAt: first.endedAt, endedAfter: first.endedAfter, agent: first.agent),
+                OrphanReport.Row(pid: 8102, startToken: first.startToken, name: "worker2", memoryBytes: first.memoryBytes,
+                                 cpuSeconds: first.cpuSeconds, startedAt: first.startedAt, session: first.session,
+                                 endedAt: first.endedAt, endedAfter: first.endedAfter, agent: first.agent),
+                OrphanReport.Row(pid: 8103, startToken: first.startToken, name: "worker3", memoryBytes: first.memoryBytes,
+                                 cpuSeconds: first.cpuSeconds, startedAt: first.startedAt, session: first.session,
+                                 endedAt: first.endedAt, endedAfter: first.endedAfter, agent: first.agent)
+            ])
+            hotLeft.terminations = [
+                AppModel.TerminationResult(pid: 9101, name: "oldjob",
+                                           message: L10n.withLocale("ko") { L10n.text("termination.exited") }, isError: false),
+                AppModel.TerminationResult(pid: 12345, name: "node",
+                                           message: L10n.withLocale("ko") { L10n.text("termination.ancestor") }, isError: true)
+            ]
+            try render(try Self.state(.trace, snapshot: hotLeft, language: .ko, width: 380), orphanState,
+                       to: "03c_open_proc_leftovers_hot_err_ko", cropYRange: 240...516)
+        }
+
         // 4. Open AGENT (running + path-changed warning + connected rows + ticker log, ko, 380pt)
         try render(try Self.state(.agents, snapshot: full, language: .ko, width: 380), procState,
                    to: "04_open_agent_ko", cropYRange: 240...516)
@@ -1154,6 +1339,23 @@ struct HistoryPlinthTests {
         unarmed.alerts = false
         try render(try Self.state(.alerts, snapshot: full, language: .ko, width: 380), unarmed,
                    to: "06b_open_alert_unarmed_ko", cropYRange: 240...516)
+
+        // 6c. Open ALERT unarmed with 4 saturated disk rods (M1 + M2 verification)
+        let now = Date(timeIntervalSince1970: 650_000_000)
+        var satDisk = full
+        satDisk.tree = ProcessTree(
+            fixture: (0..<4).map { i in
+                ProcessTree.FixtureProcess(pid: Int32(9500 + i), ppid: 1, name: "disk\(i)", started: now, cpuPercent: 10,
+                                           memoryBytes: 64 << 20, diskBytesPerSecond: Double(1200 - i * 20) * 1_048_576)
+            },
+            sessions: [], at: now
+        )
+        var unarmedSat = SwiftalProcessPanelState()
+        unarmedSat.metric = .disk
+        unarmedSat.alerts = false
+        unarmedSat.thresholds = [.disk: 1024]
+        try render(try Self.state(.alerts, snapshot: satDisk, language: .ko, width: 380), unarmedSat,
+                   to: "06c_open_alert_unarmed_sat4_ko", cropYRange: 240...516)
 
         // 7-9. Narrow 320pt open PROC, AGENT, ALERT
         try render(try Self.state(.trace, snapshot: full, language: .ko, width: 320), procState, to: "07_narrow_320_proc_ko")

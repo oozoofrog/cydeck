@@ -148,7 +148,7 @@ struct LowPowerViewTests {
         _ = NSApplication.shared
         let fixture = try ThemeHostFixture(appearance)
         defer { fixture.tearDown() }
-        let panel = PanelHost(id: "lp-host", model: fixture.model, theme: Theme(), confirm: { _, _ in })
+        let panel = PanelHost(id: "lp-host", model: fixture.model, theme: Theme(), environment: [:], confirm: { _, _ in })
         let source = CurrentValueSubject<ScreenSnapshot, Never>(try screen(appearance))
         panel.open(on: nil)
         panel.crt.snapOpen()
@@ -175,8 +175,7 @@ struct LowPowerViewTests {
         panel.lowPower = false
         #expect(panel.loadTier == .active)
         #expect(!host.animationSuspended)
-        // A calm DEM board draws half the frames.
-        #expect(host.frameRatePolicy == .capped(Int(appearance == .dem ? HistoryCadence.calmFPS : Motion.loopFPS)))
+        #expect(host.frameRatePolicy == .capped(30))
     }
 
     @Test func lowPowerPaletteHonorsIncreaseContrastAndReduceTransparency() throws {

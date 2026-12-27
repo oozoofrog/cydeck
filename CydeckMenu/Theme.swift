@@ -239,6 +239,7 @@ struct Theme: Equatable {
         static let resultDecay = 0.180
         static let quietPeriod = 12.0
         static let oneShotFPS = 120.0
+        static let openPanelFPS = 30.0
         static let loopFPS = 60.0
         static let quietGutterFPS = 30.0
         static let quietChartFPS = 30.0
@@ -265,7 +266,7 @@ struct Theme: Equatable {
         static let starFlash = 0.24
         static let hudFrame = 0.24
         static let tierScramble = 0.28
-        static let transitionFPS = 60.0
+        static let transitionFPS = 30.0
         /// Hover parallax glide back to a centered head on pointer exit.
         static let parallaxReturn = 0.32
 

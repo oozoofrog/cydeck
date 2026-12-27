@@ -210,7 +210,7 @@ struct UpdatePreparationTests {
         #expect(updates.notice == nil)
     }
 
-    @Test func pollWaitsForMetadataBeforeStartingDisplay() async throws {
+    @Test func lookupWaitsForMetadataBeforeStartingDisplay() async throws {
         for appearance in PanelAppearance.allCases {
             let f = try Fixture(animated: true)
             let defaults = try #require(UserDefaults(suiteName: f.suite))
@@ -228,7 +228,102 @@ struct UpdatePreparationTests {
         }
     }
 
-    @Test func checkIfDueThrottlesRecentLookupsAndDidWakeRespectsAutomaticChecks() async throws {
+    private func hint(_ version: String, minimum: String = "26.0") -> [String: Any] {
+        ["aps": ["content-available": 1],
+         "cydeck": ["version": version, "minimum_system_version": minimum,
+                    "url": "https://other.example", "digest": "untrusted"]]
+    }
+
+    @Test func launchWaitsForRestoreAndPushIsOnlyAHint() async throws {
+        let f = try Fixture()
+        let updates = try #require(f.subject)
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let restore = Task { for await _ in gate {} }
+        let launch = try #require(updates.scheduleLaunchCheck(after: restore, delay: .zero))
+        await Task.yield()
+        #expect(f.checks == 0)
+        release.finish()
+        await launch.value
+        #expect(f.checks == 1)
+        let system = OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 0)
+        for bad in [0, 2, false, "1"] as [Any] {
+            #expect(updates.receivedPush(["aps": ["content-available": bad]]) == nil)
+        }
+        #expect(updates.receivedPush(hint("10.0.0", minimum: "26.1"), system: system) == nil)
+        #expect(updates.receivedPush(hint("10.0.0", minimum: "oops")) == nil)
+        #expect(updates.receivedPush(hint("1.0.0")) == nil)
+        #expect(updates.receivedPush(hint("9.0.0")) == nil)
+        #expect(updates.receivedPush(hint("latest")) == nil)
+        #expect(updates.receivedPush(["aps": ["content-available": 1]]) == nil)
+        await updates.receivedPush(hint("10.0.0"), system: system)?.value
+        #expect(updates.receivedPush(hint("10.0.0")) == nil)
+        #expect(f.checks == 2 && f.stages == 1 && f.commits == 0)
+        #expect(updates.notice?.release == f.offer)
+        updates.automaticChecks = false
+        #expect(updates.scheduleLaunchCheck(after: nil, delay: .zero) == nil)
+        await updates.check(manual: true)
+        #expect(f.checks == 3)
+        await updates.shutdown()
+    }
+
+    @Test func pushRegistrationRequiresEntitlementRetriesDeduplicatesAndRemoves() async throws {
+        let f = try Fixture()
+        let defaults = try #require(UserDefaults(suiteName: f.suite))
+        var registrations = 0, removals = 0, attempts = 0
+        var requests: [[String: String]] = []
+        var delays: [Int] = []
+        let token = Data(repeating: 0xab, count: 32)
+        let hex = String(repeating: "ab", count: 32)
+        func make(_ environment: String?) -> UpdatePush {
+            UpdatePush(defaults: defaults, environment: environment, register: { registrations += 1 },
+                       unregister: { removals += 1 }, send: { endpoint, body in
+                if endpoint == .register {
+                    attempts += 1
+                    if attempts <= 3 { throw URLError(.timedOut) }
+                }
+                requests.append(body)
+            }, pause: { delays.append($0) })
+        }
+        let absent = make(nil)
+        absent.enable()
+        absent.received(token)
+        #expect(registrations == 0 && absent.transfer == nil)
+        let push = make("production")
+        push.enable()
+        push.received(Data(count: 31))
+        push.received(Data(count: 101))
+        #expect(push.transfer == nil)
+        push.received(token)
+        await push.transfer?.value
+        #expect(delays == [2, 8] && attempts == 3)
+        push.wake()
+        await push.transfer?.value
+        push.wake()
+        #expect(requests.count == 1 && attempts == 4 && registrations == 1)
+        #expect(requests.first?["token"] == hex && requests.first?["environment"] == "production")
+        let next = make("production")
+        next.enable()
+        next.received(token)
+        #expect(next.transfer == nil)
+        next.received(token, version: "9.9.9")
+        await next.transfer?.value
+        #expect(requests.count == 2)
+        next.disable()
+        next.received(token)
+        await next.transfer?.value
+        #expect(requests.last == ["token": hex] && removals == 1)
+        next.enable()
+        next.received(token, version: "9.9.9")
+        await next.transfer?.value
+        #expect(requests.count == 4 && registrations == 3)
+        let dev = make("development")
+        dev.enable()
+        dev.received(token, version: "9.9.9")
+        await dev.transfer?.value
+        #expect(requests.last?["environment"] == "sandbox")
+    }
+
+    @Test func wakeNeverPollsAndUnversionedPushRespectsThrottle() async throws {
         let f = try Fixture()
         let updates = try #require(f.subject)
         await updates.checkIfDue()
@@ -237,12 +332,14 @@ struct UpdatePreparationTests {
         await updates.checkIfDue()
         #expect(f.checks == 1)
         f.clock += 1
-        await updates.didWake()
+        updates.didWake()
+        #expect(f.checks == 1)
+        await updates.receivedPush(["aps": ["content-available": true]])?.value
         #expect(f.checks == 2 && f.stages == 1 && f.commits == 0)
         await updates.shutdown()
     }
 
-    @Test func dueWakesDuringStagingCoalesceIntoOnePostStagingLookup() async throws {
+    @Test func pushesDuringStagingCoalesceIntoOnePostStagingLookup() async throws {
         let f = try Fixture()
         let updates = try #require(f.subject)
         let (enteredPrepare, markEntered) = AsyncStream<Void>.makeStream()
@@ -255,14 +352,14 @@ struct UpdatePreparationTests {
         for await _ in enteredPrepare {}
         #expect(f.checks == 1 && f.stages == 1)
 
-        f.clock += 61
-        let wake1 = Task { await updates.didWake() }
-        let wake2 = Task { await updates.didWake() }
-        await Task.yield()
+        let first = try #require(updates.receivedPush(hint("10.0.0")))
+        #expect(updates.receivedPush(hint("10.0.0")) == nil)
+        let second = try #require(updates.receivedPush(hint("11.0.0")))
+        #expect(first == second)
         markRelease.finish()
         await initial.value
-        await wake1.value
-        await wake2.value
+        await first.value
+        await second.value
 
         #expect(f.checks == 2)
         #expect(f.stages == 1)
@@ -285,12 +382,11 @@ struct UpdatePreparationTests {
         for await _ in enteredPrepare {}
 
         f.clock += 61
-        let wake = Task { await updates.didWake() }
-        await Task.yield()
+        let followUp = try #require(updates.receivedPush(hint("10.0.0")))
         updates.automaticChecks = false
         markRelease.finish()
         await initial.value
-        await wake.value
+        await followUp.value
 
         #expect(f.checks == 1)
         #expect(f.commits == 0)
@@ -311,8 +407,7 @@ struct UpdatePreparationTests {
         for await _ in enteredPrepare {}
 
         f.clock += 61
-        let wake = Task { await updates.didWake() }
-        await Task.yield()
+        let followUp = try #require(updates.receivedPush(hint("10.0.0")))
         var replied: Bool?
         var stopTask: Task<Void, Never>?
         if viaTerminate {
@@ -332,14 +427,14 @@ struct UpdatePreparationTests {
             await stopTask?.value
         }
         await initial.value
-        await wake.value
+        await followUp.value
 
         #expect(f.checks == 1)
         #expect(f.commits == 0)
         if viaTerminate { #expect(replied == true) }
     }
 
-    @Test func idleShouldTerminateBlocksDueWakeDuringFinishDrain() async throws {
+    @Test func idleShouldTerminateBlocksPushDuringFinishDrain() async throws {
         let f = try Fixture()
         let updates = try #require(f.subject)
         let (finishEntered, markFinishEntered) = AsyncStream<Void>.makeStream()
@@ -359,7 +454,8 @@ struct UpdatePreparationTests {
         for await _ in finishEntered {}
 
         f.clock += 61
-        await updates.didWake()
+        updates.didWake()
+        #expect(updates.receivedPush(hint("10.0.0")) == nil)
         await updates.checkIfDue()
         #expect(f.checks == 0 && f.stages == 0 && replied == nil)
 
@@ -375,7 +471,8 @@ struct UpdatePreparationTests {
         let ready = try #require(updates.notice)
         updates.automaticChecks = false
         f.clock += 61
-        await updates.didWake()
+        updates.didWake()
+        #expect(updates.receivedPush(hint("10.0.0")) == nil)
         #expect(f.checks == 1 && f.commits == 0)
         updates.automaticChecks = true
         await updates.check()

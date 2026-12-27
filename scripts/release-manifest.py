@@ -2,12 +2,14 @@
 """Produce the small public update feed from the final, stapled DMG."""
 import argparse
 import hashlib
+import http.client
+import json
 import os
 import plistlib
 import re
 from pathlib import Path
 
-from release_feed import encode, published, system, validate, version
+from release_feed import LIMIT, encode, published, system, validate, version
 
 
 def manifest(image):
@@ -50,12 +52,41 @@ def build(image, minimum, bridge_tag=None):
     return validate(dict(bridge, next=release) if bridge else release)
 
 
+def check_fallback(feed):
+    if "next" not in feed:
+        return
+    server = http.client.HTTPConnection("127.0.0.1", 48562, timeout=5)
+    try:
+        try:
+            server.request("GET", "/v1/releases", headers={"Accept": "application/json"})
+        except ConnectionRefusedError as error:
+            raise ValueError("Start the transition server before publishing") from error
+        response = server.getresponse()
+        if response.status == 503:
+            raise ValueError("The local release server has no current feed. "
+                             "Refresh it with SIGUSR1 before publishing.")
+        if response.status != 200:
+            raise ValueError(f"Unexpected local release server response: {response.status}")
+        data = response.read(LIMIT + 1)
+        if len(data) > LIMIT:
+            raise ValueError("Oversized local release feed")
+        local = json.loads(data)
+        if not isinstance(local, dict) or "minimum_system_version" not in local:
+            raise ValueError("Update the local release server before publishing a dual feed")
+        validate(local)
+        if {k: v for k, v in local.items() if k != "next"} != {k: v for k, v in feed.items() if k != "next"}:
+            raise ValueError("Local and staged bridge releases differ")
+    finally:
+        server.close()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path, nargs="?")
     parser.add_argument("--preflight", action="store_true")
     parser.add_argument("plist", type=Path)
     parser.add_argument("--check-tag")
+    parser.add_argument("--check-server", action="store_true")
     args = parser.parse_args()
     info = plistlib.loads(args.plist.read_bytes())
     tag = "v" + info["CFBundleShortVersionString"]
@@ -71,3 +102,5 @@ if __name__ == "__main__":
         feed.write_bytes(data)
     elif args.check_tag != tag or feed.read_bytes() != data:
         raise SystemExit("Release tag, image and manifest do not match")
+    if args.check_server:
+        check_fallback(release)

@@ -1,8 +1,10 @@
+import asyncio
 import hashlib
 import importlib.util
 import json
 import os
 import plistlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,11 +24,23 @@ def load(name):
     return module
 
 
-class ReleaseFeedTests(unittest.TestCase):
+server = load("release-server")
+
+
+class ReleaseFeedTests(unittest.IsolatedAsyncioTestCase):
     def test_registry_description_fits_the_limit(self):
         path = Path(__file__).resolve().parents[2] / "server.json"
         description = json.loads(path.read_text(encoding="utf-8"))["description"]
         self.assertLessEqual(len(description), 100)
+
+    def test_isolated_deployment(self):
+        with tempfile.TemporaryDirectory() as root:
+            scripts = Path(__file__).resolve().parents[1]
+            for name in ("apns_push.py", "release-server.py", "release_feed.py"):
+                shutil.copyfile(scripts / name, Path(root) / name)
+            subprocess.run(["python3", "-I", "-B", "-c",
+                            "import runpy; runpy.run_path('release-server.py')"], cwd=root, check=True)
+            self.assertEqual(sorted(os.listdir(root)), ["apns_push.py", "release-server.py", "release_feed.py"])
 
     def test_only_public_official_images(self):
         with tempfile.TemporaryDirectory() as root:
@@ -93,6 +107,44 @@ class ReleaseFeedTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 generator.preflight("v1.20.0", "26.0", "v1.19.1")
 
+    def test_dual_feed_requires_a_live_matching_bridge(self):
+        generator = load("release-manifest")
+        with tempfile.TemporaryDirectory() as root:
+            bridge, dual = self.releases_for_test(Path(root))
+        with patch("http.client.HTTPConnection") as connect:
+            generator.check_fallback(bridge)
+            connect.assert_not_called()
+            server = connect.return_value
+            response = server.getresponse.return_value
+            response.status = 200
+            response.read.return_value = release_feed.encode(bridge)
+            generator.check_fallback(dual)
+            connect.assert_called_once_with("127.0.0.1", 48562, timeout=5)
+            server.request.assert_called_once_with("GET", "/v1/releases", headers={"Accept": "application/json"})
+            response.read.return_value = release_feed.encode(dual)
+            generator.check_fallback(dual)
+            asset = dict(bridge["assets"][0], digest="sha256:" + "f"*64)
+            response.read.return_value = release_feed.encode(dict(bridge, assets=[asset]))
+            with self.assertRaisesRegex(ValueError, "bridge releases differ"):
+                generator.check_fallback(dual)
+            response.read.return_value = b'{"tag_name":"v1.19.0"}'
+            with self.assertRaisesRegex(ValueError, "Update the local"):
+                generator.check_fallback(dual)
+            response.status = 503
+            with self.assertRaises(ValueError) as caught:
+                generator.check_fallback(dual)
+            self.assertEqual(str(caught.exception), "The local release server has no current feed. "
+                             "Refresh it with SIGUSR1 before publishing.")
+            response.status = 404
+            with self.assertRaises(ValueError):
+                generator.check_fallback(dual)
+            server.request.side_effect = ConnectionRefusedError()
+            with self.assertRaises(ValueError):
+                generator.check_fallback(dual)
+            server.request.side_effect = TimeoutError()
+            with self.assertRaises(TimeoutError):
+                generator.check_fallback(dual)
+
     def test_bridge_cannot_flatten_a_live_dual_feed(self):
         generator = load("release-manifest")
         with tempfile.TemporaryDirectory() as root:
@@ -128,7 +180,7 @@ class ReleaseFeedTests(unittest.TestCase):
             self.assertEqual(check(), 0)
             self.assertEqual(check("--check-tag", "v1.19.1"), 0)
             self.assertNotEqual(check("--check-tag", "v1.19.2"), 0)
-            self.assertNotEqual(check("--check-tag", "v1.19.1", "--check-server"), 0)
+            self.assertEqual(check("--check-tag", "v1.19.1", "--check-server"), 0)
             image.write_bytes(b"changed")
             self.assertNotEqual(check("--check-tag", "v1.19.1"), 0)
             image.write_bytes(b"bridge")
@@ -190,6 +242,65 @@ class ReleaseFeedTests(unittest.TestCase):
                     with self.subTest(path=path, missing=missing), self.assertRaises(ValueError):
                         release_feed.published()
                 replies[api + path] = original
+
+
+    async def test_new_hint_preserves_the_bridge_for_json_clients(self):
+        with tempfile.TemporaryDirectory() as root:
+            bridge, feed = self.releases_for_test(Path(root))
+        self.releases.publish(bridge)
+        stream, _ = await self.connect()
+        self.assertEqual(await asyncio.wait_for(stream.readuntil(b"\n\n"), 1), b": macOS 14.0\ndata: 1.19.1\n\n")
+        self.releases.publish(feed)
+        self.assertEqual(await asyncio.wait_for(stream.readuntil(b"\n\n"), 1), b": macOS 26.0\ndata: 1.20.0\n\n")
+        client, _ = await self.connect(accept=b"application/json")
+        self.assertEqual(json.loads(await asyncio.wait_for(client.read(), 1)), feed)
+
+    async def asyncSetUp(self):
+        self.releases = server.Releases()
+        self.local = await asyncio.start_server(self.releases.client, "127.0.0.1", 0)
+        self.port = self.local.sockets[0].getsockname()[1]
+        self.writers = []
+
+    async def asyncTearDown(self):
+        for writer in self.writers:
+            writer.close()
+            await writer.wait_closed()
+        self.local.close()
+        await self.local.wait_closed()
+
+    async def connect(self, request=b"GET /v1/releases", accept=b"text/event-stream"):
+        r, w = await asyncio.open_connection("127.0.0.1", self.port)
+        self.writers.append(w)
+        w.write(request + b" HTTP/1.1\r\nHost: localhost\r\nAccept: " + accept + b"\r\n\r\n")
+        return r, await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), 1)
+
+    async def test_fanout_deduplication_and_reconnect(self):
+        self.releases.publish({"tag_name": "v1.11.0"})
+        readers = []
+        for _ in range(25):
+            reader, headers = await self.connect()
+            self.assertIn(b"text/event-stream", headers)
+            self.assertEqual(await asyncio.wait_for(reader.readuntil(b"\n\n"), 1), b"data: 1.11.0\n\n")
+            readers.append(reader)
+        self.releases.publish({"tag_name": "v1.11.0"})
+        self.releases.publish({"tag_name": "v1.12.0"})
+        reader, _ = await self.connect()
+        for client in [reader] + readers:
+            self.assertEqual(await asyncio.wait_for(client.readuntil(b"\n\n"), 1), b"data: 1.12.0\n\n")
+
+    async def test_no_publication_or_admin_route(self):
+        for request in (b"GET /", b"GET /v1/releases?x=1", b"POST /v1/releases", b"GET /admin"):
+            _, headers = await self.connect(request)
+            self.assertIn(b"404", headers)
+
+    async def test_metadata_fallback_expires(self):
+        self.releases.publish({"tag_name": "v1.12.0"})
+        client, headers = await self.connect(accept=b"application/json")
+        self.assertIn(b"application/json", headers)
+        self.assertEqual(await asyncio.wait_for(client.read(), 1), b'{"tag_name":"v1.12.0"}')
+        self.releases.fetched -= 1801
+        _, headers = await self.connect(accept=b"application/json")
+        self.assertIn(b"503", headers)
 
 
 if __name__ == "__main__":

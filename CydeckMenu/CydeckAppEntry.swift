@@ -63,6 +63,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
+    func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+        updates.registeredForUpdates(token)
+    }
+
+    func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        NSLog("Cydeck APNs registration failed (%ld)", (error as NSError).code)
+    }
+
+    func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
+        updates.receivedPush(userInfo)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         if OriginAlertRule.supportsNotifications {
             UNUserNotificationCenter.current().delegate = self
@@ -130,7 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             }
             .store(in: &observers)
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
-            .sink { [weak self] _ in Task { @MainActor in await self?.updates.didWake() } }
+            .sink { [weak self] _ in Task { @MainActor in self?.updates.didWake() } }
             .store(in: &observers)
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in self?.model.refreshLaunchAtLogin() }

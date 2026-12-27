@@ -179,7 +179,9 @@ final class SoftwareUpdate {
     private var automaticPreparation = false
     private var pendingRefresh = false
     private var stopping = false
-    private var polling: Task<Void, Never>?
+    private var launchCheck: Task<Void, Never>?
+    private var recentPushes: [String: Double] = [:]
+    private let push: UpdatePush
     private var lastLookup: Double?
     private var expiry: Task<Void, Never>?
     private var displayObserver: AnyCancellable?
@@ -187,7 +189,7 @@ final class SoftwareUpdate {
     private var updateSound: UpdateSoundPlayer?
     private weak var panel: PanelHost?
 
-    init(operations: Operations? = nil, defaults: UserDefaults = .standard, storage: UpdateStorage? = nil,
+    init(operations: Operations? = nil, defaults: UserDefaults = .standard, storage: UpdateStorage? = nil, push: UpdatePush? = nil,
          now: @escaping () -> Double = GPUMotionClock.now,
          display: @escaping @MainActor () -> DisplayOptions = { .current }) {
         var live = Operations()
@@ -199,13 +201,19 @@ final class SoftwareUpdate {
         self.now = now
         self.display = display
         self.defaults = defaults
+        self.push = push ?? UpdatePush(defaults: defaults)
     }
 
     var automaticChecks: Bool {
         get { !defaults.bool(forKey: "update.disableChecks") }
         set {
             defaults.set(!newValue, forKey: "update.disableChecks")
-            if !newValue {
+            if newValue {
+                if !stopping { push.enable() }
+            } else {
+                launchCheck?.cancel()
+                push.disable()
+                recentPushes.removeAll()
                 pendingRefresh = false
                 if automaticPreparation { preparation?.cancel() }
             }
@@ -251,52 +259,96 @@ final class SoftwareUpdate {
             self.refreshAssembly()
             self.updateSound?.setNotice(self.panel?.altUpdate)
         }
+        var restoration: Task<Void, Never>?
         let args = CommandLine.arguments
         if let index = args.firstIndex(of: Self.launchFlag), index + 1 < args.count,
            let token = UUID(uuidString: args[index + 1]) {
             if let origin = UpdateHandoff(arguments: args), let focus = restore(origin) {
                 handoff = origin
-                Task { await self.receive(token: token, focus: focus) }
+                restoration = Task { await self.receive(token: token, focus: focus) }
             } else {
                 if args.contains("--cydeck-restore-panel") { open() }
                 show(.complete)
                 Self.acknowledge(token)
             }
-        } else { restoreSavedState(restoreWindow: restore) }
-        polling = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(12)) } catch { return }
-            await self?.preparation?.value
-            while !Task.isCancelled {
-                guard self != nil else { return }
-                await self?.checkIfDue()
-                do { try await Task.sleep(for: .seconds(Int.random(in: 20_700...22_500))) } catch { return }
-            }
-        }
+        } else { restoration = restoreSavedState(restoreWindow: restore) }
+        scheduleLaunchCheck(after: restoration)
     }
 
-    func didWake() async {
-        refreshAssembly()
-        guard automaticChecks, !stopping else { return }
-        await checkIfDue()
+    @discardableResult
+    func scheduleLaunchCheck(after restoration: Task<Void, Never>?, delay: Duration = .seconds(12)) -> Task<Void, Never>? {
+        guard automaticChecks, !stopping else { return nil }
+        push.enable()
+        launchCheck = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            await restoration?.value
+            guard !Task.isCancelled else { return }
+            await self?.checkIfDue()
+        }
+        return launchCheck
     }
+
+    func didWake() {
+        refreshAssembly()
+        if automaticChecks && !stopping { push.wake() }
+    }
+
+    func registeredForUpdates(_ token: Data) {
+        if automaticChecks && !stopping { push.received(token) }
+    }
+
+    /// Hints never supply a download URL, digest or installation authority.
+    @discardableResult
+    func receivedPush(_ payload: [String: Any],
+                      system: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> Task<Void, Never>? {
+        guard automaticChecks, !stopping, !replacing,
+              let aps = payload["aps"] as? [String: Any],
+              let flag = aps["content-available"] as? NSNumber, flag == 1 else { return nil }
+        let hint = payload["cydeck"] as? [String: Any]
+        if let minimum = hint?["minimum_system_version"] {
+            guard let minimum = minimum as? String,
+                  (try? UpdateRelease.supports(minimum, on: system)) == true else { return nil }
+        }
+        let key: String
+        if let value = hint?["version"] {
+            guard let version = value as? String, let next = UpdateRelease.components(version),
+                  let installed = UpdateRelease.components(CydeckVersion.current),
+                  installed.lexicographicallyPrecedes(next) else { return nil }
+            if let staged = prepared?.release.version, let known = UpdateRelease.components(staged),
+               !known.lexicographicallyPrecedes(next) { return nil }
+            key = version
+        } else {
+            guard lookupDue else { return nil }
+            key = ""
+        }
+        let time = now()
+        recentPushes = recentPushes.filter { time - $0.value < 60 }
+        guard recentPushes[key] == nil, recentPushes.count < 8 else { return nil }
+        recentPushes[key] = time
+        return queueRefresh()
+    }
+
+    private var lookupDue: Bool { lastLookup.map { now() - $0 >= 60 } ?? true }
 
     func checkIfDue() async {
-        guard automaticChecks, !stopping, !replacing else { return }
-        guard lastLookup.map({ now() - $0 < 60 }) != true else { return }
-        if let running = preparation, !running.isCancelled {
+        guard automaticChecks, !stopping, !replacing, lookupDue else { return }
+        await queueRefresh()?.value
+    }
+
+    private func queueRefresh() -> Task<Void, Never>? {
+        if let running = preparation {
+            if running.isCancelled { return Task { await self.check() } }
             pendingRefresh = true
-            await running.value
-            return
+            return running
         }
-        await check()
+        return beginCheck(manual: false)
     }
 
     private func drainPendingRefresh() async {
         while pendingRefresh {
             pendingRefresh = false
             guard automaticChecks, !stopping, !replacing, !Task.isCancelled,
-                  notice?.transit == nil, notice?.phase != .failed(.recovery),
-                  lastLookup.map({ now() - $0 < 60 }) != true else { return }
+                  notice?.transit == nil, notice?.phase != .failed(.recovery) else { return }
             automaticPreparation = true
             await prepareLatest(previous: offer)
         }
@@ -539,8 +591,7 @@ final class SoftwareUpdate {
                 await obsolete?.discard()
                 return
             }
-            // Polls and manual checks have no push. Their first real signal is
-            // the newer release returned by the metadata lookup.
+            // Signal only after GitHub confirms a newer release.
             if signalAt == nil { signalAt = now() }
             show(.available)
             await obsolete?.discard()
@@ -750,7 +801,7 @@ final class SoftwareUpdate {
         stopping = true
         pendingRefresh = false
         updateSound?.setNotice(nil)
-        polling?.cancel()
+        launchCheck?.cancel()
         expiry?.cancel()
         displayObserver = nil
         preparation?.cancel()

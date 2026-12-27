@@ -1,0 +1,238 @@
+import asyncio
+import base64
+import importlib.util
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS))
+import apns_push as apns
+
+spec = importlib.util.spec_from_file_location("server", SCRIPTS / "release-server.py")
+server = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(server)
+TOKEN = "ab" * 32
+BODY = dict(token=TOKEN, environment="production", appVersion="1.21.1", osVersion="26.0.1")
+
+
+class RegistrationTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.path = Path(root.name) / "test.db"
+        env = patch.dict(os.environ, {"CYDECK_APNS_DB": str(self.path)}, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+        self.db = apns.database()
+        self.addCleanup(self.db.close)
+        self.server = server.Releases(self.db)
+        self.listener = await asyncio.start_server(self.server.client, "127.0.0.1", 0)
+        self.port = self.listener.sockets[0].getsockname()[1]
+
+    async def asyncTearDown(self):
+        self.listener.close()
+        await self.listener.wait_closed()
+
+    async def post(self, fields=BODY, route="register", length=None, mime="application/json", extra=""):
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
+        try:
+            body = json.dumps(fields).encode()
+            if length is None:
+                length = len(body)
+            headers = (f"POST /v1/apns/{route} HTTP/1.1\r\nContent-Type: {mime}\r\n"
+                       f"Content-Length: {length}\r\n{extra}\r\n")
+            writer.write(headers.encode() + body)
+            result = await asyncio.wait_for(reader.read(), 2)
+            self.assertNotIn(TOKEN.encode(), result)
+            return int(result.split()[1])
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    def count(self):
+        return self.db.execute("SELECT count(*) FROM devices").fetchone()[0]
+
+    async def test_registration_privacy_persistence_and_removal(self):
+        self.assertEqual(await self.post(), 200)
+        self.assertEqual(await self.post(), 200)
+        self.assertEqual(self.count(), 1)
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+        with patch.object(apns, "LIMIT", 1):
+            self.assertEqual(await self.post(dict(BODY, token="b"*200)), 503)
+            self.assertEqual(await self.post(dict(BODY, appVersion="1.21.2")), 200)
+        other = apns.database()
+        self.assertEqual(other.execute("SELECT app FROM devices").fetchone(), ("1.21.2",))
+        other.close()
+        self.assertEqual(await self.post({"token": "bad"}, "unregister"), 400)
+        for _ in range(2):
+            self.assertEqual(await self.post({"token": TOKEN}, "unregister"), 200)
+        self.assertEqual(self.count(), 0)
+
+    async def test_validation(self):
+        for name, bad in (("token", ["b"*63, "b"*201, "B"*64, 1]), ("appVersion", ["v1.1.1", "1.1"]),
+                          ("osVersion", ["0", "26.x"]), ("environment", ["sandbox", "development", "other"])):
+            for value in bad:
+                self.assertEqual(await self.post(dict(BODY, **{name: value})), 400)
+        self.assertEqual(await self.post(dict(BODY, extra=True)), 400)
+        self.assertEqual(await self.post(mime="text/plain"), 415)
+        self.assertEqual(await self.post(length=513), 413)
+        for length in ["", "-3", "+2", "012", "10x"]:
+            self.assertEqual(await self.post(length=length), 400)
+        for extra in ["Transfer-Encoding: chunked", "Content-Length: 4", "CF-Connecting-IP: unknown"]:
+            self.assertEqual(await self.post(extra=extra+"\r\n"), 400)
+        self.assertEqual(self.count(), 0)
+        with patch.dict(os.environ, CYDECK_APNS_ALLOW_SANDBOX="1"):
+            self.assertEqual(await self.post(dict(BODY, token="b"*200, environment="sandbox")), 200)
+
+    async def test_rate_limit(self):
+        for _ in range(30):
+            self.assertEqual(await self.post(), 200)
+        self.assertEqual(await self.post(), 429)
+        self.assertEqual(await self.post(extra="CF-Connecting-IP: 192.0.2.1\r\n"), 200)
+        self.server.window -= 61
+        self.assertEqual(await self.post(), 200)
+
+    async def test_notification_fanout_and_pruning(self):
+        for i, reason in enumerate(["ok", "gone", "bad", "keep", "old", "current", "sandbox"]):
+            fields = dict(BODY, token=str(i)*64)
+            if reason == "old":
+                fields["osVersion"] = "15.7"
+            if reason == "current":
+                fields["appVersion"] = "1.22.0"
+            if reason == "sandbox":
+                fields["environment"] = "sandbox"
+            with patch.dict(os.environ, CYDECK_APNS_ALLOW_SANDBOX="1"):
+                self.assertEqual(await self.post(fields), 200)
+        seen = []
+        async def send(url, headers, payload):
+            key = url[-1]
+            seen.append(key)
+            host = "api.sandbox.push.apple.com" if key == "6" else "api.push.apple.com"
+            self.assertEqual(url, f"https://{host}/3/device/" + key*64)
+            self.assertEqual(headers["authorization"], "bearer fake")
+            self.assertEqual(headers["apns-topic"], "com.oozoofrog.cydeck")
+            self.assertEqual(headers["apns-push-type"], "background")
+            self.assertEqual(headers["apns-priority"], "5")
+            self.assertAlmostEqual(int(headers["apns-expiration"]), time.time()+86400, delta=2)
+            self.assertEqual(headers["apns-collapse-id"], "cydeck-update-1.22.0")
+            self.assertEqual(json.loads(payload), {"aps": {"content-available": 1},
+                             "cydeck": {"version": "1.22.0", "minimum_system_version": "26.0"}})
+            return {"1": (410, "Unregistered"), "2": (400, "BadDeviceToken"),
+                    "3": (400, "BadTopic")}.get(key, (200, None))
+        provider = Mock()
+        provider.jwt.return_value = "fake"
+        sender = apns.Sender(self.db, provider, send)
+        with patch.dict(os.environ, CYDECK_APNS_ALLOW_SANDBOX="1"):
+            self.assertEqual(await sender.dispatch("1.22.0", "26.0"), 1)
+        self.assertCountEqual(seen, "01236")
+        seen.clear()
+        self.assertEqual(self.count(), 5)
+        self.assertEqual(await sender.dispatch("1.22.0", "26.0"), 1)
+        self.assertEqual(seen, ["3"])
+
+    async def test_system_curl_posts_json_to_loopback_and_parses_reason(self):
+        # Exercise curl's stdin config and response parsing without an Apple connection.
+        fields = apns.compact(BODY)
+        code, reason = await apns.transport(f"http://127.0.0.1:{self.port}/v1/apns/register",
+                                            {"content-type": "application/json"}, fields)
+        self.assertEqual((code, reason, self.count()), (200, None, 1))
+
+        async def answer(reader, writer):
+            await reader.readuntil(b"\r\n\r\n")
+            writer.write(b'HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n{"reason":"BadDeviceToken"}')
+            await writer.drain()
+            writer.close()
+        async with await asyncio.start_server(answer, "127.0.0.1", 0) as listener:
+            port = listener.sockets[0].getsockname()[1]
+            result = await apns.transport(f"http://127.0.0.1:{port}/", {}, b"{}")
+            self.assertEqual(result, (400, "BadDeviceToken"))
+
+    async def test_late_invalid_response_keeps_new_registration(self):
+        self.assertEqual(await self.post(), 200)
+        async def send(*_):
+            self.assertEqual(await self.post(dict(BODY, osVersion="27.0")), 200)
+            return 410, "Unregistered"
+        provider = Mock()
+        provider.jwt.return_value = "fake"
+        sender = apns.Sender(self.db, provider, send)
+        self.assertEqual(await sender.dispatch("1.22.0", "26.0"), 0)
+        self.assertEqual(self.db.execute("SELECT os FROM devices").fetchone(), ("27.0",))
+
+    async def test_no_key_dry_run_and_legacy_service(self):
+        self.assertEqual(await self.post(), 200)
+        with self.assertLogs(level="WARNING") as logs:
+            self.assertIsNone(apns.Sender.configured(self.db))
+        self.assertEqual(len(logs.output), 1)
+        self.server.publish({"tag_name": "v1.22.0"})
+        self.assertEqual(self.server.version, "1.22.0")
+        result = subprocess.run([sys.executable, "-I", "-B", str(SCRIPTS/"apns_push.py"),
+                                 "--version", "1.22.0", "--minimum-system-version", "26", "--dry-run"],
+                                capture_output=True, check=True)
+        self.assertIn(b"eligible=1", result.stderr)
+        self.assertNotIn(TOKEN.encode(), result.stderr)
+
+    async def test_dual_feed_triggers_one_dispatch_per_version(self):
+        calls = []
+        event = asyncio.Event()
+        class Capture:
+            async def dispatch(self, version, minimum):
+                calls.append((version, minimum))
+                event.set()
+        task = asyncio.create_task(self.server.notify(Capture()))
+        try:
+            feed = {"tag_name": "v1.19.1", "next": {"tag_name": "v1.22.0", "minimum_system_version": "26.0"}}
+            self.server.publish(feed)
+            await asyncio.wait_for(event.wait(), 1)
+            self.server.publish(feed)
+            self.assertFalse(self.server.announce.is_set())
+            self.assertEqual(calls, [("1.22.0", "26.0")])
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+class SignatureTests(unittest.TestCase):
+    def test_minimal_and_padded_integers(self):
+        raw = b"\x80" * 32
+        self.assertEqual(apns.raw_signature(b"\x30\x26\x02\x21\x00"+raw+b"\x02\x01\x01"),
+                         raw + b"\x00"*31 + b"\x01")
+        for bad in ["", "3006020101020180", "3006020100020101", "300702020001020101",
+                    "300702010102010100", "3006020101020201"]:
+            with self.assertRaises(ValueError):
+                apns.raw_signature(bytes.fromhex(bad))
+
+    def test_provider_signature_and_rotation(self):
+        def decode(value):
+            return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+        def integer(data):
+            data = data.lstrip(b"\0")
+            if data[0] >= 128:
+                data = b"\0"+data
+            return bytes([2, len(data)])+data
+        with tempfile.TemporaryDirectory() as folder:
+            key, public, signature = [str(Path(folder)/name) for name in ("key", "pub", "sig")]
+            def openssl(*args, data=b""):
+                return subprocess.run(["/usr/bin/openssl", *args], input=data, check=True,
+                                      capture_output=True).stdout
+            openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", key)
+            openssl("ec", "-in", key, "-pubout", "-out", public)
+            provider = apns.Provider(key, "ABCDE12345")
+            jwt = provider.jwt(1000)
+            self.assertEqual(provider.jwt(3900), jwt)
+            self.assertNotEqual(provider.jwt(3940), jwt)
+            header, claims, raw = map(decode, jwt.split("."))
+            self.assertEqual(json.loads(header), {"alg": "ES256", "kid": "ABCDE12345"})
+            self.assertEqual(json.loads(claims), {"iss": "HY47J4787Q", "iat": 1000})
+            self.assertEqual(len(raw), 64)
+            pair = integer(raw[:32])+integer(raw[32:])
+            Path(signature).write_bytes(bytes([48, len(pair)])+pair)
+            openssl("dgst", "-sha256", "-verify", public, "-signature", signature,
+                    data=jwt.rsplit(".", 1)[0].encode())

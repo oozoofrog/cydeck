@@ -8,9 +8,26 @@ OUT_DIR="${2:?Usage: scripts/release-dmg.sh <git-ref> <output-dir>}"
 IDENTITY="${CYDECK_SIGN_IDENTITY:-670AE36017DF75E6282F167B3EC174FEE7CEDC68}"
 ASC_HELPER="${CYDECK_ASC_HELPER:-$HOME/.agents/skills/app-store-release/scripts/asc_credentials.py}"
 
+PROFILE="${CYDECK_PROVISIONING_PROFILE:?Set CYDECK_PROVISIONING_PROFILE to the Developer ID push profile}"
+[[ "$PROFILE" = /* && -f "$PROFILE" ]] || { echo "Expected an absolute provisioning profile path" >&2; exit 1; }
+
 mkdir -p "$OUT_DIR/src" "$OUT_DIR/tmp" "$OUT_DIR/stage" "$OUT_DIR/derived"
 git archive "$REF" | tar -x -C "$OUT_DIR/src"
 cd "$OUT_DIR/src"
+ENTITLEMENTS=Cydeck/Cydeck-Release-APNs.entitlements
+cp "$PROFILE" "$OUT_DIR/tmp/embedded.provisionprofile"
+/usr/bin/security cms -D -i "$OUT_DIR/tmp/embedded.provisionprofile" -o "$OUT_DIR/tmp/profile.plist"
+python3 -B - "$OUT_DIR/tmp/profile.plist" "$ENTITLEMENTS" "$IDENTITY" <<'PYTHON'
+import datetime, hashlib, plistlib, sys
+from pathlib import Path
+profile, expected = (plistlib.loads(Path(p).read_bytes()) for p in sys.argv[1:3])
+if (profile["ExpirationDate"] <= datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+        or not profile.get("ProvisionsAllDevices")
+        or profile["TeamIdentifier"] != ["HY47J4787Q"]
+        or any(profile["Entitlements"].get(k) != v for k, v in expected.items())
+        or sys.argv[3].upper() not in {hashlib.sha1(c).hexdigest().upper() for c in profile["DeveloperCertificates"]}):
+    raise SystemExit("Expected a current Cydeck production Developer ID profile matching the signing identity SHA-1")
+PYTHON
 python3 -B scripts/release-manifest.py --preflight Cydeck/Info.plist
 
 echo "=== 1. Universal Release Build (arm64 + x86_64) via Xcode ==="
@@ -47,7 +64,18 @@ for fw in "$APP/Contents/Frameworks/"*.framework; do
 done
 codesign --force --options runtime --timestamp --identifier com.oozoofrog.cydeck.cli --sign "$IDENTITY" "$APP/Contents/MacOS/cydeck"
 codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP/Contents/MacOS/CydeckMenu"
-codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+cp "$OUT_DIR/tmp/embedded.provisionprofile" "$APP/Contents/embedded.provisionprofile"
+codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$APP"
+for arch in arm64 x86_64; do
+  codesign -d --arch "$arch" --entitlements - --xml "$APP" > "$OUT_DIR/tmp/signed.plist"
+  python3 -B - "$ENTITLEMENTS" "$OUT_DIR/tmp/signed.plist" <<'PYTHON'
+import plistlib, sys
+from pathlib import Path
+expected, actual = (plistlib.loads(Path(p).read_bytes()) for p in sys.argv[1:])
+if expected != actual:
+    raise SystemExit("Unexpected signed app entitlements")
+PYTHON
+done
 codesign --verify --deep --strict --verbose=2 "$APP"
 if [ -d "$APP/Contents/Resources/Swiftal_SwiftalMetal.bundle" ]; then
   codesign --verify --strict "$APP/Contents/Resources/Swiftal_SwiftalMetal.bundle"

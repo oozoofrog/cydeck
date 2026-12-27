@@ -92,6 +92,8 @@ struct SwiftalProcessPanelState: Equatable, Sendable {
     var requesting = false
     var alertMessage: String?
     var offerSettings = false
+    /// Page of a list that is longer than its place on a DEM screen.
+    var page = 0
 
     var threshold: Double { ThresholdStepper.clamp(thresholds[metric] ?? metric.defaultThreshold, metric) }
 
@@ -178,6 +180,8 @@ struct SwiftalPanelState: Equatable, Sendable {
     var minute = 608
     /// Active B2 process bay unfolded below the DEM board (nil when stowed).
     var historyBay: HistoryBayState? = nil
+    /// The open DEM screen under the board (nil when stowed).
+    var historyPlinth: HistoryPlinthState? = nil
     /// The machine builds up or folds (nil at rest).
     var assembly: HistoryAssembly? = nil
     var stratum: PanelStratum = .system
@@ -238,7 +242,7 @@ struct SwiftalPanelState: Equatable, Sendable {
             && lhs.selectedMetric == rhs.selectedMetric && lhs.anatomyMode == rhs.anatomyMode
             && lhs.selectedImplant == rhs.selectedImplant && lhs.implantBlend == rhs.implantBlend
             && lhs.fanRotors == rhs.fanRotors && lhs.trains == rhs.trains && lhs.figures == rhs.figures && lhs.minute == rhs.minute
-            && lhs.historyBay == rhs.historyBay && lhs.assembly == rhs.assembly && a.screen.zoneProcesses == b.screen.zoneProcesses
+            && lhs.historyBay == rhs.historyBay && lhs.historyPlinth == rhs.historyPlinth && lhs.assembly == rhs.assembly && a.screen.zoneProcesses == b.screen.zoneProcesses
             && lhs.stratum == rhs.stratum && lhs.canGoBack == rhs.canGoBack && lhs.processState == rhs.processState
             && lhs.focusedID == rhs.focusedID && lhs.bootEpoch == rhs.bootEpoch && lhs.pinnedPhase == rhs.pinnedPhase
             && lhs.standalone == rhs.standalone && lhs.bezelless == rhs.bezelless
@@ -293,6 +297,9 @@ struct SwiftalPanelActions: Sendable {
     var onToggleHistoryZone: @Sendable (MetricID) -> Void = { _ in }
     /// DEM process bay retract latch: folds the bay back into its tile.
     var onCloseHistoryBay: @Sendable () -> Void = {}
+    /// DEM key under the board: opens its screen, or folds it when it is open.
+    var onTogglePlinth: @Sendable (HistoryPlinthScreen) -> Void = { _ in }
+    var onClosePlinth: @Sendable () -> Void = {}
 }
 
 /// Retain one pair per host. Ring writes notify the renderer independently of the view tree.

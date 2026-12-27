@@ -12,8 +12,8 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
     /// Width of the unfolded mechanical bay (`x = 9...249`), matching the B2 tile span.
     static let bayX: Float = 9
     static let bayWidth: Float = 240
-    /// Top of the lower bay beneath `HistoryBoard.size.height` (`248 pt`).
-    static let bayTop: Float = 252
+    /// Top of the lower bay beneath the keys under the board.
+    static let bayTop: Float = HistoryPlinth.railTop + HistoryPlinth.railHeight + 3
     static let headerHeight: Float = 30
     static let headerGap: Float = 4
     static let rowHeight: Float = 31

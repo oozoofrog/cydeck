@@ -107,7 +107,8 @@ final class SwiftalProcessController: @unchecked Sendable {
 
     /// Swiftal forwards unhandled arrows here. Tree navigation needs four directions,
     /// whereas adjustable controls receive a signed step from the engine.
-    @MainActor func attach(to host: SwiftalHostView, tree: @escaping @MainActor () -> ProcessTree?) {
+    /// `hangs` is true while the tree hangs on the scales of the DEM theme.
+    @MainActor func attach(to host: SwiftalHostView, hangs: @escaping @MainActor () -> Bool = { false }, tree: @escaping @MainActor () -> ProcessTree?) {
         self.host = host
         host.allowsKeyboardFocus = true
         host.metalView.onAdjust = { [weak host] delta in
@@ -120,6 +121,11 @@ final class SwiftalProcessController: @unchecked Sendable {
             guard let self, let id = host?.focusedID, (id.hasPrefix("process.tree.") || id.hasPrefix("process.disclose.")),
                   (123...126).contains(event.keyCode), let tree = tree() else { return fallback?(event) ?? false }
             let value = state.peek()
+            if hangs() {
+                let scales = HistoryScales(tree, value)
+                if let next = scales.neighbour(of: String(id.dropFirst("process.tree.".count)), keyCode: event.keyCode) { hang(next, tree: tree, follows: false) }
+                return true
+            }
             let rows = ProcessTreeRows(tree: tree, metric: value.metric, scale: .init(),
                                        filter: value.filter, expanded: value.expanded).items
             let key = id.dropFirst(id.hasPrefix("process.tree.") ? "process.tree.".count : "process.disclose.".count)

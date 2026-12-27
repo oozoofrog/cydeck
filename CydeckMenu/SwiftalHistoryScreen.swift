@@ -14,19 +14,27 @@ extension SwiftalPanelState {
 }
 
 extension SwiftalMainPanelView {
-    /// DEM shows `B1` and `B2`, nothing else.
+    /// DEM shows `B1` and `B2`, the keys under them, and the screen that a key has opened.
     var historyScreen: AnySwiftalView {
         let size = Size2D(width: Float(state.size.width), height: Float(state.size.height))
         return AnySwiftalView(ZStack(alignment: .topLeading) {
+            if let plinth = state.historyPlinth {
+                HistoryPlinthView(panel: state, state: plinth, actions: actions, processes: processes)
+                    .padding(EdgeInsets(top: HistoryPlinth.top, leading: (size.width - HistoryPlinth.width(in: state.size.width)) / 2))
+            }
             historyBoard(in: size)
+            if state.data.screen.sample != nil {
+                HistoryKeyRail(panel: state, process: processes.state.value, onSelect: actions.onTogglePlinth)
+                    .padding(EdgeInsets(top: HistoryPlinth.boardTop(state) + HistoryPlinth.railTop, leading: (size.width - HistoryPlinth.railWidth) / 2))
+            }
             if state.data.screen.debugZoneLabelsEnabled { HistoryZoneDebugOverlay(state: state) }
-        }.frame(width: size.width, height: size.height))
+        }.frame(width: size.width, height: size.height, alignment: .topLeading))
     }
 
     private func historyBoard(in size: Size2D) -> AnySwiftalView {
         guard state.data.screen.sample == nil else {
             return AnySwiftalView(HistoryBoardView(state: state, actions: actions)
-                .frame(width: size.width, height: size.height, alignment: .center))
+                .padding(EdgeInsets(top: HistoryPlinth.boardTop(state), leading: (size.width - HistoryBoard.size.width) / 2)))
         }
         let text = L10n.text("metric.loading")
         return AnySwiftalView(HistoryReadout(140, 28) { f, out in

@@ -264,6 +264,7 @@ final class PanelHost {
             guard lowPower != oldValue else { return }
             if lowPower {
                 settleTheme()
+                settlePlinth()
                 cancelTransition()
                 settleTransitions()
                 bootEpoch = nil
@@ -351,6 +352,20 @@ final class PanelHost {
     private var pendingHistoryZone: MetricID?
     private var bayTransitionTask: Task<Void, Never>?
     private var historyBayGeneration: UInt64 = 0
+    /// The DEM screen under the board. Only one of the bay and the plinth is open.
+    private var historyPlinth: HistoryPlinthState?
+    private struct PlinthRequest {
+        let screen: HistoryPlinthScreen
+        var focus: String?
+        var traced = false
+    }
+    /// Comes after the present screen has folded.
+    private var nextPlinth: PlinthRequest?
+    private var plinthTask: Task<Void, Never>?
+    /// The scales open at the heaviest process, as soon as there is a reading.
+    private var awaitsHeaviest = false
+    /// The next process screen of the DEM theme shows the leftovers instead of the scales.
+    private var awaitsLeftovers = false
     private var telemetryFrom: [MetricID: Float] = [:]
     private var telemetryTo: [MetricID: Float] = [:]
     private var strainFrom: Float = 0
@@ -386,6 +401,7 @@ final class PanelHost {
     var stratum: PanelStratum { viewModel.stratum }
     var activeHistoryZone: MetricID? { historyBay?.zone }
     var activeHistoryBay: HistoryBayState? { historyBay }
+    var activeHistoryPlinth: HistoryPlinthState? { historyPlinth }
     var breadcrumbs: [PanelCrumb] { viewModel.crumbs }
     /// Remembered scroll offset of a stratum (live for the active one).
     func scrollOffset(for stratum: PanelStratum) -> Float {
@@ -640,8 +656,9 @@ final class PanelHost {
     }
 
     private func fittingSize(on screen: NSScreen?) -> CGSize {
-        // DEM shows the board alone (or expanded with a B2 process bay).
-        let demHeight = historyBay != nil ? HistoryProcessBayGeometry.expandedPanelHeight : HistoryBoard.panelHeight
+        // DEM shows the board alone, or expanded with a B2 process bay or with a screen on the plinth.
+        let demHeight = historyPlinth != nil ? HistoryPlinth.panelHeight
+            : historyBay != nil ? HistoryProcessBayGeometry.expandedPanelHeight : HistoryBoard.panelHeight
         return S.fit(CGSize(width: S.panelWidth, height: appearance == .dem ? demHeight : S.panelHeight), on: screen)
     }
 
@@ -666,6 +683,7 @@ final class PanelHost {
         crt.reduceMotion = theme.options.reduceMotion
         if theme.options.reduceMotion {
             settleTheme()
+            settlePlinth()
             cancelTransition()
             settleTransitions()
             bootEpoch = nil
@@ -823,6 +841,7 @@ final class PanelHost {
         else { primeDataTransitions(next) }
         if changed || previousResults != resultEpochs { onMotionChange?() }
         render()
+        hangHeaviest()
         // Both callbacks may retire the surface or start a new presentation.
         if changed && isClosingCRT { crt.snapClosed() }
         afterRender?()
@@ -845,6 +864,7 @@ final class PanelHost {
         historyBay = nil
         pendingHistoryZone = nil
         viewModel.send(.inspectedZone(nil))
+        forgetPlinth()
         heldRunaways.removeAll()
         timeline.removeAll()
         stratumCompletion = nil
@@ -881,6 +901,7 @@ final class PanelHost {
         state.gitHubStarState = gitHubStarState
         state.focusedID = swiftalHostView?.focusedID
         state.historyBay = historyBay
+        state.historyPlinth = historyPlinth
         state.assembly = assembly
         state.transitions = transitions
         return state
@@ -989,12 +1010,12 @@ final class PanelHost {
         host.frame = controller.view.bounds
         host.autoresizingMask = [.width, .height]
         let glides = HistoryGlideDrive(), movements = HistoryMovementDrive(epoch: beatEpoch, runaways: heldRunaways),
-            clock = HistoryClockDrive(), bayDrive = HistoryProcessBayDrive()
+            clock = HistoryClockDrive(), bayDrive = HistoryProcessBayDrive(), plinthDrive = HistoryPlinthDrive()
         host.engine.onScenePublished = { [weak self, weak host, weak engine = host.engine] scene in
             guard let engine else { return }
             let now = GPUMotionClock.now(), changes = glides.advance(scene, at: now) + movements.advance(scene, at: now)
                 + clock.advance(scene, at: now, seconds: HistoryClock.seconds(at: Date()))
-                + bayDrive.advance(scene, at: now)
+                + bayDrive.advance(scene, at: now) + plinthDrive.advance(scene, at: now)
             for change in changes { engine.playSpatialTransition(change) }
             let end = changes.lazy.filter { !$0.timeline.repeats }.map { $0.timeline.startTime + Double($0.timeline.duration) }.max() ?? now
             if end > now {
@@ -1013,7 +1034,7 @@ final class PanelHost {
             host.layer?.masksToBounds = true
             host.onEscape = { [weak self] in self?.handleEscape() }
         }
-        processes.attach(to: host) { [weak self] in self?.appliedData?.screen.tree }
+        processes.attach(to: host, hangs: { [weak self] in self?.appearance == .dem }) { [weak self] in self?.appliedData?.screen.tree }
         let previousFocusMove = host.metalView.onFocusMove
         host.metalView.onFocusMove = { [weak self] backwards in
             let moved = previousFocusMove?(backwards) ?? false
@@ -1125,7 +1146,9 @@ final class PanelHost {
             onJumpToAgent: { target in run { $0.jumpToAgent(target) } },
             onTraceAgent: { target in run { $0.traceAgent(target) } },
             onToggleHistoryZone: { zone in run { $0.toggleHistoryZone(zone) } },
-            onCloseHistoryBay: { run { $0.closeHistoryBay() } })
+            onCloseHistoryBay: { run { $0.closeHistoryBay() } },
+            onTogglePlinth: { screen in run { $0.togglePlinth(screen) } },
+            onClosePlinth: { run { $0.closePlinth() } })
     }
 
     private func applyHistoryBaySize() {
@@ -1140,6 +1163,7 @@ final class PanelHost {
         guard appearance == .dem else { return }
         bayTransitionTask?.cancel()
         bayTransitionTask = nil
+        forgetPlinth()
         let instant = theme.options.reduceMotion || lowPower
         if let current = historyBay {
             if current.zone == zone {
@@ -1220,6 +1244,121 @@ final class PanelHost {
             self.viewModel.send(.inspectedZone(nil))
             self.applyHistoryBaySize()
             self.render()
+        }
+    }
+
+    // MARK: - Screens of the DEM theme
+
+    /// A review item leads to this list. Returns the screen that has to open for it, or nil if the panel shows the list where it stands.
+    func reviewProcesses(_ tab: ProcessTab) -> PanelStratum? {
+        processes.update { $0.tab = tab }
+        guard appearance == .dem else { return nil }
+        awaitsLeftovers = tab == .orphan
+        return .processes
+    }
+
+    func togglePlinth(_ screen: HistoryPlinthScreen) {
+        if let open = historyPlinth, open.phase != .closing, (nextPlinth?.screen ?? open.screen) == screen { closePlinth() } else { openPlinth(screen) }
+    }
+
+    /// Opens a screen under the board. A screen that is open folds first and makes room.
+    /// `focus` is the control that gets the keyboard as soon as it is there. `traced` keeps the scales at the chosen
+    /// process, also if it is gone.
+    func openPlinth(_ screen: HistoryPlinthScreen, focus: String? = nil, traced: Bool = false) {
+        settleTheme()
+        guard appearance == .dem else { return }
+        plinthTask?.cancel()
+        (plinthTask, nextPlinth) = (nil, nil)
+        // Before the bay lets go of the processes, so that the tree stays.
+        viewModel.send(.processScreen(true))
+        if historyBay != nil {
+            bayTransitionTask?.cancel()
+            (bayTransitionTask, historyBay, pendingHistoryZone) = (nil, nil, nil)
+            viewModel.send(.inspectedZone(nil))
+        }
+        let request = PlinthRequest(screen: screen, focus: focus, traced: traced)
+        guard let old = historyPlinth, old.phase != .closing, old.screen != screen, !theme.options.reduceMotion, !lowPower, isExposed else {
+            return showPlinth(request)
+        }
+        nextPlinth = request
+        historyPlinth?.phase = .swapping
+        render()
+        plinthTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Double(HistoryPlinth.swapDuration)))
+            guard let self, !Task.isCancelled else { return }
+            self.settlePlinth()
+        }
+    }
+
+    /// Ends a running fold: the next screen stands there, or the plinth is stowed.
+    private func settlePlinth() {
+        guard plinthTask != nil else { return }
+        plinthTask?.cancel()
+        plinthTask = nil
+        if let next = nextPlinth { showPlinth(next) } else { stowPlinth() }
+    }
+
+    private func showPlinth(_ request: PlinthRequest) {
+        let screen = request.screen, next = HistoryPlinthState(screen: screen), changes = historyPlinth != next
+        (historyPlinth, nextPlinth) = (next, nil)
+        awaitsHeaviest = screen == .trace && !request.traced
+        if changes {
+            let leftovers = awaitsLeftovers
+            processes.update {
+                $0.page = 0
+                // The key says processes: the last choice of the other theme does not hide the scales.
+                if screen == .trace, $0.tab == .orphan, !leftovers { $0.tab = .trace }
+            }
+            playSound(.select)
+        }
+        awaitsLeftovers = false
+        applyHistoryBaySize()
+        render()
+        hangHeaviest()
+        if let focus = request.focus { focusAfterLayout(focus) }
+    }
+
+    /// Folds the open screen behind the board.
+    func closePlinth() {
+        guard let open = historyPlinth else { return }
+        plinthTask?.cancel()
+        (plinthTask, nextPlinth) = (nil, nil)
+        guard !theme.options.reduceMotion, !lowPower, isExposed, open.phase != .closing else { return stowPlinth() }
+        historyPlinth?.phase = .closing
+        playSound(.toggle)
+        render()
+        plinthTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Double(HistoryPlinth.foldDuration) + 0.02))
+            guard let self, !Task.isCancelled else { return }
+            self.settlePlinth()
+        }
+    }
+
+    private func stowPlinth() {
+        forgetPlinth()
+        applyHistoryBaySize()
+        render()
+    }
+
+    private func forgetPlinth() {
+        plinthTask?.cancel()
+        (plinthTask, nextPlinth, awaitsHeaviest, awaitsLeftovers) = (nil, nil, false, false)
+        guard historyPlinth != nil else { return }
+        historyPlinth = nil
+        viewModel.send(.processScreen(false))
+    }
+
+    /// Nothing is chosen yet, so the scales show where the heaviest process comes from. A later reading does not move them.
+    private func hangHeaviest() {
+        guard awaitsHeaviest, historyPlinth?.screen == .trace, let tree = appliedData?.screen.tree else { return }
+        let now = processes.state.peek()
+        guard !HistoryScales(tree, now).isChosen else { return awaitsHeaviest = false }
+        guard let pid = ProcessTreeRows.leader(tree, metric: now.metric) else { return }
+        awaitsHeaviest = false
+        processes.update {
+            let tab = $0.tab
+            $0.reveal(pid, token: tree.nodes[pid]?.startToken, in: tree)
+            $0.tab = tab
         }
     }
 
@@ -1743,10 +1882,11 @@ final class PanelHost {
         if let embedded { embedded.unavailable() } else { openSettingsWindow() }
     }
 
-    /// `Esc` folds an open DEM process bay first, then closes the panel.
+    /// `Esc` folds what is open under the DEM board first, then closes the panel.
     func handleEscape() {
         guard !updateOwnsInput else { return }
-        if appearance == .dem, historyBay != nil { closeHistoryBay() }
+        if appearance == .dem, let plinth = historyPlinth, plinth.phase != .closing { closePlinth() }
+        else if appearance == .dem, historyBay != nil { closeHistoryBay() }
         else { dismissPanel() }
     }
 
@@ -1806,6 +1946,8 @@ final class PanelHost {
         crt.snapOpen()
         clearPointerEffects()
         if appearance == .dem {
+            plinthTask?.cancel()
+            (plinthTask, nextPlinth) = (nil, nil)
             assembly = HistoryAssembly(stands: true)
             render()
             _ = swiftalHostView?.engine.buildSceneSync()
@@ -1828,6 +1970,7 @@ final class PanelHost {
         guard risesOnOpen else { return }
         risesOnOpen = false
         guard appearance == .dem, canShiftTheme else { return }
+        if historyPlinth != nil { historyPlinth?.phase = .closing }
         assembly = HistoryAssembly(stands: false)
         shift = ThemeShift(phase: .entering, start: GPUMotionClock.now(), end: .infinity)
     }
@@ -1848,6 +1991,11 @@ final class PanelHost {
             host.playCRTTransition(ThemeShift.Tube.transition(next))
             ThemeShift.Tube.slide(next, rise: dimensions.height / 2 - shaft - next.drop, on: host.metalView, at: now)
         } else {
+            if historyPlinth != nil {
+                // The screen folds with the machine, and comes back with it when the change turns round.
+                historyPlinth?.phase = phase == .leaving ? .closing : .open
+                render()
+            }
             let length = phase == .entering ? HistoryAssembly.riseDuration : HistoryAssembly.foldDuration
             let done = old.map { min(1, max(0, (now - $0.start) / max(0.01, $0.end - $0.start))) } ?? 1
             let pace = max(0.35, done)
@@ -1903,6 +2051,7 @@ final class PanelHost {
             assembly = appearance == .dem ? HistoryAssembly(stands: false) : nil
             shift = ThemeShift(phase: .entering, start: now, end: .infinity, drop: old.drop)
             historyBay = nil
+            forgetPlinth()
             dimensions = fittingSize(on: window?.screen)
             if let screen = appliedData?.screen { apply(screen) }
             onThemeChange?()
@@ -1950,6 +2099,7 @@ final class PanelHost {
         defer { settledDrop = 0 }
         shift = nil
         assembly = nil
+        if historyPlinth?.phase == .closing { historyPlinth?.phase = .open }
         if let host = swiftalHostView {
             ThemeShift.Tube.stop(on: host)
             ThemeShift.HotPoint.remove(from: host)
@@ -1972,6 +2122,13 @@ final class PanelHost {
 
     /// Manual section selection starts a new causal chain.
     func selectStratum(_ next: PanelStratum, animated: Bool = true) {
+        // The section belongs to the theme that the person has chosen, not to the one that is leaving.
+        settleTheme()
+        if appearance == .dem {
+            // The board is the system screen of the DEM theme.
+            if let screen = HistoryPlinthScreen(next) { openPlinth(screen) } else { closePlinth() }
+            return
+        }
         viewModel.clearCrumbs()
         switchStratum(to: next, animated: animated)
     }
@@ -2006,11 +2163,17 @@ final class PanelHost {
 
     /// `L1` (inspector culprit) and the SCAN glance: `Z0 → Z1/TRACE` revealing `pid`.
     func traceProcess(_ pid: Int32, token: String?, metric: OriginMetric?) {
-        pushCrumb()
         let tree = appliedData?.screen.tree
         var next = processes.state.peek()
         if let metric { next.metric = metric }
         next.reveal(pid, token: token, in: tree)
+        if appearance == .dem {
+            // A process that is gone stays the chosen one, and the screen says so.
+            if tree != nil, next.selected == nil { next.selected = String(pid) }
+            processes.update { $0 = next }
+            return openPlinth(.trace, focus: next.selected.map { "process.tree." + $0 }, traced: next.selected != nil)
+        }
+        pushCrumb()
         processes.update { $0 = next }
         switchStratum(to: .processes)
         focusAfterLayout(next.selected.map { "process.tree." + $0 } ?? "process.tab.trace")
@@ -2018,6 +2181,7 @@ final class PanelHost {
 
     /// `L2`: TRACE origin → the owning agent's `Z2` row.
     func jumpToAgent(_ target: AgentTarget) {
+        if appearance == .dem { return openPlinth(.agents, focus: PanelFocus.row(target).id) }
         pushCrumb()
         switchStratum(to: .agents)
         focusAfterLayout(PanelFocus.row(target).id)
@@ -2025,6 +2189,10 @@ final class PanelHost {
 
     /// `L3`: agent row → `Z1/TRACE` filtered to the agent's busiest live session.
     func traceAgent(_ target: AgentTarget) {
+        if appearance == .dem {
+            guard let tree = appliedData?.screen.tree, let agent = ProcessTreeRows.sessions(of: target, in: tree).first?.agentPid else { return }
+            return traceProcess(agent, token: tree.nodes[agent]?.startToken, metric: nil)
+        }
         guard let filter = viewModel.sessionFilter(target) else { return }
         pushCrumb()
         processes.update {
@@ -2166,7 +2334,7 @@ final class PanelHost {
         guard event.type == .keyDown, isExposed, !hidesShared, deck.expansion >= 1,
               !updateOwnsInput else { return false }
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        // DEM has no strata to walk.
+        // DEM opens its screens with the same numbers. It has no chain to walk.
         let strata = appearance == .cydeck
         if strata, event.keyCode == 48, flags == .control || flags == [.control, .shift] {
             cycleStratum(flags.contains(.shift) ? -1 : 1)
@@ -2183,9 +2351,10 @@ final class PanelHost {
         guard flags == .command, let key = event.charactersIgnoringModifiers else { return false }
         switch key {
         case ",": openSettings()
-        case "1" where strata: selectStratum(.system)
-        case "2" where strata: selectStratum(.processes)
-        case "3" where strata: selectStratum(.agents)
+        case "1": selectStratum(.system)
+        case "2": selectStratum(.processes)
+        case "3": selectStratum(.agents)
+        case "4" where appearance == .dem: openPlinth(.alerts)
         case "[" where strata: goBack()
         default: return false
         }
@@ -2241,6 +2410,15 @@ final class PanelHost {
         quickUntil = 0
         bayTransitionTask?.cancel()
         bayTransitionTask = nil
+        if closing || historyPlinth?.phase == .closing {
+            lostBay = lostBay || !closing
+            forgetPlinth()
+        } else if let next = nextPlinth {
+            (historyPlinth, nextPlinth) = (HistoryPlinthState(screen: next.screen), nil)
+            awaitsHeaviest = next.screen == .trace && !next.traced
+        }
+        plinthTask?.cancel()
+        plinthTask = nil
         if closing {
             historyBay = nil
             pendingHistoryZone = nil

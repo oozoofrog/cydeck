@@ -257,11 +257,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         watch.find(id) { [weak self] item in
             guard let self, let item else { self?.reviewIsOver(); return }
             switch item.kind {
-            case .leftProcesses: deck.panel.processController.update { $0.tab = .orphan }
-            case .simulatorLowCPU: deck.panel.processController.update { $0.tab = .trace }
-            case .memoryPressure: break
+            case .leftProcesses: openDeck(deck.panel.reviewProcesses(.orphan))
+            case .simulatorLowCPU: openDeck(deck.panel.reviewProcesses(.trace))
+            case .memoryPressure: openDeck()
             }
-            openDeck()
         }
     }
 

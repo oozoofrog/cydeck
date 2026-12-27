@@ -267,14 +267,20 @@ private func sessionReport(_ count: Int, caller: Int, title: (Int) -> String, pa
         return ProcessUsage(startToken: String(i), ppid: 1, pid: Int32(i + 10), name: String(repeating: "z", count: 255),
                      cpuPercent: Double(1000 - i), memoryBytes: bytes)
     }
-    var sample = SystemSampler().sample()
-    sample.cpu.usagePercent = 99
-    sample.cpu.loadAverage1m = Double(sample.cpu.logicalCores) * 3
-    sample.thermalState = "critical"
-    sample.memory.pressure = "critical"
-    sample.disk = .init(mountPath: "/", totalBytes: 20 << 30, availableBytes: 1024)
+    // Fixed readings with the fields of a first sample. The length of live ones changes with the Mac, and the rows fit only just.
+    var sample = Snapshot(timestamp: Date(timeIntervalSince1970: 1_798_000_000), sampleIntervalSeconds: 0,
+                          cpu: .init(usagePercent: 99, userPercent: 61.4, systemPercent: 37.6, logicalCores: 12,
+                                     loadAverage1m: 36, loadAverage5m: 11.05, loadAverage15m: 10.32),
+                          memory: .init(totalBytes: 25_769_803_776, usedBytes: 18_032_885_760, appBytes: 8_088_076_288, wiredBytes: 5_451_595_776,
+                                        compressedBytes: 4_493_213_696, cachedBytes: 6_126_534_656, swapUsedBytes: 11_705_843_712, pressure: "critical"),
+                          disk: .init(mountPath: "/", totalBytes: 20 << 30, availableBytes: 1024),
+                          network: .init(receivedBytesPerSecond: 0, sentBytesPerSecond: 0, receivedTotalBytes: 2_096_974_848,
+                                         sentTotalBytes: 843_419_648, interfaces: ["en0", "en1", "en11"]),
+                          uptimeSeconds: 412_683, thermalState: "critical")
     sample.battery = .init(percent: 1, isCharging: false, powerSource: "Battery Power")
-    sample.unavailable = nil
+    sample.gpu = .init(usagePercent: 56, rendererPercent: 51, tilerPercent: 16, memoryInUseBytes: 1_700_511_744, memoryAllocatedBytes: 4_206_034_944, name: "Apple M4 Pro")
+    sample.sensors = .init(fans: [.init(rpm: 1348, minRPM: 1000, maxRPM: 4900)], cpuTempCelsius: 94.3, gpuTempCelsius: 76.5, ssdTempCelsius: 58.8,
+                           systemWatts: 59.21, activeExternalPorts: 26)
     sample.topProcesses = Array(rows.prefix(5))
     let full = try check(server.snapshotResponse(sample, since: nil, id: 1))
     #expect(full["topProcessesOmitted"] == nil && (full["topProcesses"] as? [Object])?.count == 5)

@@ -12,8 +12,7 @@ import AppKit
             .sectionHeader(title: L10n.text("menu.features")),
         ]
         items += PanelStratum.allCases.map { stratum in
-            // The DEM board is its own system screen.
-            builder.item(stratum.title, .show(stratum), reason: stratum == .system ? nil : themeReason)
+            builder.item(stratum.title, .show(stratum))
         }
         items += [
             .sectionHeader(title: L10n.text("menu.view")),

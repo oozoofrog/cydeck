@@ -15,7 +15,7 @@ struct HistoryZoneDebugOverlay: SwiftalView {
     let state: SwiftalPanelState
 
     static func zones(for state: SwiftalPanelState) -> [Zone] {
-        let width = Float(state.size.width), height = Float(state.size.height)
+        let width = Float(state.size.width)
         let ko = state.language == .ko
         let gold = RGB(hex: 0xF0C954).rgba, copper = RGB(hex: 0xE5944E).rgba
         let board = HistoryBoard(state.data.screen.sample)
@@ -24,7 +24,7 @@ struct HistoryZoneDebugOverlay: SwiftalView {
         func zone(_ title: String, _ box: CGRect, color: ColorRGBA = copper, badge: (Rect2D) -> Float) -> Zone {
             var rect = Rect2D(box).expanded(4)
             rect.x += (width - stage.width) / 2
-            rect.y += (height - stage.height) / 2
+            rect.y += HistoryPlinth.boardTop(state)
             return Zone(title: title, rect: rect, color: color, badgeY: badge(rect))
         }
         var result = (board.instruments.map { [zone(ko ? "B1 로터·코어" : "B1 Rotor·Cores", $0) { $0.y - 14 }] } ?? [])

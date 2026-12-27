@@ -10,11 +10,12 @@ private final class ExposedDeckPanel: CydeckDeckPanel {
     override var occlusionState: NSWindow.OcclusionState { .visible }
 }
 
-/// DEM shows `B1` and `B2`. It has no HUD, no strata and no update art.
+/// The closed DEM panel shows `B1`, `B2` and the three keys of its screens. It has no HUD, no strata and no update art.
 @MainActor
 struct DeusExBoardTests {
-    /// `B1`, then the six `B2` tiles. The board has no other element.
+    /// `B1`, the six `B2` tiles, then the keys under the board. The panel has no other element.
     nonisolated static let identifiers = ["history.b1"] + MetricID.allCases.map { "history.b2." + $0.rawValue }
+        + HistoryPlinthScreen.allCases.map { "history.key." + $0.rawValue }
     nonisolated static let meshes = ["history.b1", "history.b2"]
 
     private func key(_ characters: String, keyCode: UInt16 = 0, _ flags: NSEvent.ModifierFlags = .command) throws -> NSEvent {
@@ -53,12 +54,12 @@ struct DeusExBoardTests {
     // MARK: - What DEM draws
 
     @Test(arguments: [320, 360, 380], [L10n.Language.ko, .en])
-    func panelHoldsOnlyB1AndB2(width: CGFloat, language: L10n.Language) throws {
+    func closedPanelHoldsOnlyTheBoardAndItsKeys(width: CGFloat, language: L10n.Language) throws {
         let state = try state(width: width, language: language)
         let scene = scene(state)
         #expect(identifiers(scene) == Self.identifiers)
         #expect(scene.meshes3D.map(\.id) == Self.meshes)
-        #expect(scene.hitRegions.count == MetricID.allCases.count && scene.scrollRegions.isEmpty)
+        #expect(scene.hitRegions.count == MetricID.allCases.count + HistoryPlinthScreen.allCases.count && scene.scrollRegions.isEmpty)
         #expect(!scene.primitives.isEmpty && scene.textRuns.contains { $0.text.contains("RPM") })
         expectUntruncated(scene, width: width)
     }
@@ -166,7 +167,7 @@ struct DeusExBoardTests {
 
     // MARK: - The live panel
 
-    @Test func shortcutsReachOnlySettingsAndZoneLabels() throws {
+    @Test func shortcutsReachSettingsAndZoneLabelsButNoChain() throws {
         let fixture = try ThemeHostFixture(.dem)
         defer { fixture.tearDown() }
         let model = fixture.model
@@ -180,7 +181,8 @@ struct DeusExBoardTests {
         #expect(!model.debugZoneLabelsEnabled)
         #expect(panel.handleShortcut(try key("d")) && model.debugZoneLabelsEnabled)
         #expect(panel.handleShortcut(try key("d")) && !model.debugZoneLabelsEnabled)
-        for character in ["1", "2", "3", "["] { #expect(!panel.handleShortcut(try key(character))) }
+        // `HistoryPlinthTests` follows 1 to 4 to the DEM screens. There is no chain to walk back.
+        #expect(!panel.handleShortcut(try key("[")))
         #expect(!panel.handleShortcut(try key("\t", keyCode: 48, .control)))
         #expect(panel.handleShortcut(try key(",")) && settingsOpened == 1 && panel.isExposed)
     }

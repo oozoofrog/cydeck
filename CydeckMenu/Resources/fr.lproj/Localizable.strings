@@ -425,3 +425,13 @@
 "alerts.metric" = "Mesure";
 "alerts.metricHelp" = "La liste des processus est aussi triée selon cette mesure.";
 "alerts.notAllowed" = "Les notifications de Cydeck sont désactivées.";
+"plinth.keyHelp" = "Déplier ou replier cet écran sous le tableau";
+"plinth.stowLabel" = "Replier cet écran derrière le tableau";
+"plinth.leftovers" = "Orphelins %@";
+"plinth.noneOver" = "Aucun processus n’a atteint le seuil";
+"plinth.trace" = "Tracer";
+"plinth.openAgent" = "Afficher la connexion de %@";
+"plinth.traceAgent" = "Tracer les processus %@, CPU %@, sessions : %@";
+"plinth.noCalls" = "Aucun appel pour l’instant";
+"plinth.next" = "Afficher les éléments suivants";
+"plinth.gone" = "Le processus suivi est terminé";

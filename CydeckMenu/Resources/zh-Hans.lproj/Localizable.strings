@@ -425,3 +425,13 @@
 "alerts.metric" = "指标";
 "alerts.metricHelp" = "进程列表也按此指标排序。";
 "alerts.notAllowed" = "Cydeck 的通知已关闭。";
+"plinth.keyHelp" = "在面板下方展开或收纳此画面";
+"plinth.stowLabel" = "将此画面折叠收纳到面板后方";
+"plinth.leftovers" = "孤儿进程 %@";
+"plinth.noneOver" = "没有进程达到阈值";
+"plinth.trace" = "追踪";
+"plinth.openAgent" = "显示 %@ 的连接状态";
+"plinth.traceAgent" = "追踪 %@ 进程，CPU %@，会话：%@";
+"plinth.noCalls" = "尚无调用";
+"plinth.next" = "显示后续项目";
+"plinth.gone" = "所追踪的进程已结束";

@@ -425,3 +425,13 @@
 "alerts.metric" = "기준 지표";
 "alerts.metricHelp" = "프로세스 목록도 이 지표로 정렬합니다.";
 "alerts.notAllowed" = "Cydeck 알림이 꺼져 있습니다.";
+"plinth.keyHelp" = "보드 아래에 이 화면을 펼치거나 수납합니다";
+"plinth.stowLabel" = "이 화면을 접어 보드 뒤에 수납";
+"plinth.leftovers" = "남은 프로세스 %@";
+"plinth.noneOver" = "기준에 닿은 프로세스가 없습니다";
+"plinth.trace" = "추적";
+"plinth.openAgent" = "%@ 연결 상태 보기";
+"plinth.traceAgent" = "%@ 프로세스 추적, CPU %@, 세션 %@개";
+"plinth.noCalls" = "아직 받은 호출이 없습니다";
+"plinth.next" = "다음 항목 보기";
+"plinth.gone" = "추적하던 프로세스가 이미 종료되었습니다";

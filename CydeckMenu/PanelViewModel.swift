@@ -50,6 +50,8 @@ import Foundation
         case overlay(OverlayHUDOptions)
         case debugZoneLabels(Bool)
         case inspectedZone(MetricID?)
+        /// A DEM screen that needs the process scan is open.
+        case processScreen(Bool)
     }
 
     func send(_ event: Event) {
@@ -63,6 +65,7 @@ import Foundation
         case let .overlay(options): model.setOverlayOptions(options)
         case let .debugZoneLabels(enabled): model.setDebugZoneLabelsEnabled(enabled)
         case let .inspectedZone(zone): model.setInspectedZone(zone)
+        case let .processScreen(open): model.setProcessScreen(open)
         }
     }
 

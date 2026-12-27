@@ -425,3 +425,13 @@
 "alerts.metric" = "Metric";
 "alerts.metricHelp" = "The process list is also sorted by this metric.";
 "alerts.notAllowed" = "Notifications are off for Cydeck.";
+"plinth.keyHelp" = "Unfold or fold this screen under the board";
+"plinth.stowLabel" = "Fold this screen behind the board";
+"plinth.leftovers" = "Orphans %@";
+"plinth.noneOver" = "No process has reached the threshold";
+"plinth.trace" = "Trace";
+"plinth.openAgent" = "Show the connection of %@";
+"plinth.traceAgent" = "Trace %@ processes, CPU %@, sessions: %@";
+"plinth.noCalls" = "No calls yet";
+"plinth.next" = "Show the next items";
+"plinth.gone" = "The traced process has ended";

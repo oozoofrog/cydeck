@@ -425,3 +425,13 @@
 "alerts.metric" = "Wskaźnik";
 "alerts.metricHelp" = "Lista procesów jest też sortowana według tego wskaźnika.";
 "alerts.notAllowed" = "Powiadomienia Cydeck są wyłączone.";
+"plinth.keyHelp" = "Rozwiń lub złóż ten ekran pod płytą";
+"plinth.stowLabel" = "Złóż ten ekran za płytą";
+"plinth.leftovers" = "Osierocone %@";
+"plinth.noneOver" = "Żaden proces nie osiągnął progu";
+"plinth.trace" = "Śledź";
+"plinth.openAgent" = "Pokaż połączenie %@";
+"plinth.traceAgent" = "Śledź procesy %@, CPU %@, sesje: %@";
+"plinth.noCalls" = "Brak wywołań";
+"plinth.next" = "Pokaż następne elementy";
+"plinth.gone" = "Śledzony proces już się zakończył";

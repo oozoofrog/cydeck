@@ -36,6 +36,14 @@ private func input(_ records: [Reducer.Record]?, boot: String = "boot", uptime: 
 
 private func verified(_ presence: ActivityStore.Presence) -> Reducer.Record { .init(presence: presence, proof: .verified) }
 
+/// A process table that a test wrote, behind the probe whose `check` a reader gives to the reducer. A pid that is not
+/// in it is gone.
+private func probe(_ table: [Int32: Proc.Observation]) -> ProcessProbe {
+    ProcessProbe(bootID: "boot", uid: geteuid(), observe: { table[$0] ?? .gone })
+}
+
+private func running(_ start: UInt64?) -> Proc.Observation { .running(start: start, uid: geteuid()) }
+
 struct ImpulseBufferTests {
     @Test func aBurstCostsOneSlotAndACount() {
         let id = UUID()
@@ -524,7 +532,7 @@ struct CollaborationReducerTests {
         var asked: [ProcessKey] = []
         let pass = reducer.reduce(input([a], uptime: 4 * second, coverage: partial)) { key in
             asked.append(key)
-            return key.pid != 103
+            return key.pid == 103 ? .dead : .matched
         }
         #expect(Set(asked) == [ProcessKey(pid: 102, startToken: "22"), ProcessKey(pid: 103, startToken: "33")])
         #expect(pass.impulses == [impulse(ended, 3, .peerDetached, at: 4 * second)])
@@ -534,13 +542,13 @@ struct CollaborationReducerTests {
         // While its process runs its row keeps the process, long after the last pass that read its record. Its last
         // answer ages all the same.
         asked = []
-        let later = reducer.reduce(input([a], uptime: 60 * second, coverage: partial)) { asked.append($0); return true }
+        let later = reducer.reduce(input([a], uptime: 60 * second, coverage: partial)) { asked.append($0); return .matched }
         #expect(asked == [ProcessKey(pid: 102, startToken: "22")])
         #expect(later.peers.map(\.peerID) == [seen, running, unproven] && later.impulses.isEmpty)
         #expect(later.peers[1].server == ProcessKey(pid: 102, startToken: "22") && later.peers[1].evidence == .unknown && later.activePeerCount == 2)
         // A read that failed still lets a process that ended detach.
         asked = []
-        let failed = reducer.reduce(input(nil, uptime: 61 * second)) { asked.append($0); return $0.pid != 102 }
+        let failed = reducer.reduce(input(nil, uptime: 61 * second)) { asked.append($0); return $0.pid == 102 ? .dead : .matched }
         #expect(Set(asked) == [ProcessKey(pid: 101, startToken: "7"), ProcessKey(pid: 102, startToken: "22")])
         #expect(failed.impulses == [impulse(running, 1, .peerDetached, at: 61 * second)] && !failed.registryAvailable)
         #expect(failed.peers.map(\.peerID) == [running, seen, unproven] && failed.activePeerCount == 1)
@@ -548,9 +556,182 @@ struct CollaborationReducerTests {
         var other = Reducer()
         _ = other.reduce(input([a, b], uptime: 3 * second))
         asked = []
-        let blind = other.reduce(input([a], boot: "", uptime: 4 * second)) { asked.append($0); return false }
-        let whole = other.reduce(input([a], uptime: 5 * second)) { asked.append($0); return true }
+        let blind = other.reduce(input([a], boot: "", uptime: 4 * second)) { asked.append($0); return .dead }
+        let whole = other.reduce(input([a], uptime: 5 * second)) { asked.append($0); return .matched }
         #expect(asked.isEmpty && blind.impulses.isEmpty && whole.impulses.map(\.exchange) == [.peerDetached])
+    }
+
+    private static let server = ProcessKey(pid: 102, startToken: "22"), parent = ProcessKey(pid: 50, startToken: "5")
+    private static let unread = ScanCoverage(complete: false, omitted: 0, unreadableCount: 1)
+
+    /// One verified, connected peer with a parent, read at 1 s. It reported a handshake with the sequence 7 and
+    /// answered at 1 s.
+    private static func held(_ id: UUID) -> (reducer: Reducer, record: Reducer.Record) {
+        var record = verified(presence(id, pid: server.pid, token: server.startToken, connected: 1,
+                                       impulses: [impulse(id, 7, .handshake)], reply: second))
+        record.parent = parent
+        var reducer = Reducer()
+        let first = reducer.reduce(input([record], uptime: second))
+        #expect(first.activePeerCount == 1 && first.peers.map(\.server) == [server] && first.peers.map(\.parent) == [parent])
+        #expect(first.peers.map(\.evidence) == [.healthy] && first.impulses.isEmpty && first.scanComplete)
+        return (reducer, record)
+    }
+
+    /// A look that proves nothing about the server renews no proof. `observation` is what the kernel gives for it
+    /// from 2 s on, behind the probe that a reader uses.
+    private func aServerThatALookDoesNotProve(_ observation: Proc.Observation) {
+        let id = UUID(), server = Self.server, parent = Self.parent
+        let held = Self.held(id), record = held.record
+        var reducer = held.reducer
+        // The parent can be read and runs: that alone proves nothing about a server that cannot be told.
+        let table = probe([server.pid: observation, parent.pid: running(5)])
+        #expect(table.check(server) == .unknown && table.check(parent) == .matched)
+
+        var asked: [ProcessKey] = []
+        func pass(_ uptime: UInt64) -> CollaborationSnapshot {
+            reducer.reduce(input([], uptime: uptime, coverage: Self.unread)) { key in
+                asked.append(key)
+                return table.check(key)
+            }
+        }
+        // 10 s after the pass that read its record: that proof still holds.
+        let soon = pass(11 * second)
+        #expect(soon.activePeerCount == 1 && soon.peers.map(\.server) == [server] && soon.peers.map(\.parent) == [parent])
+        #expect(soon.peers.map(\.evidence) == [.healthy] && soon.impulses.isEmpty && !soon.scanComplete)
+        // One nanosecond more, and every pass after that: the looks renewed nothing.
+        for uptime in [11 * second + 1, 30 * second, 60 * second] {
+            let late = pass(uptime)
+            #expect(late.activePeerCount == 0 && late.peers.map(\.peerID) == [id], "\(uptime)")
+            #expect(late.peers.map(\.server) == [nil] && late.peers.map(\.parent) == [nil], "\(uptime)")
+            #expect(late.peers.map(\.evidence) == [.unknown] && late.peers.map(\.phase) == [.connected], "\(uptime)")
+            #expect(late.impulses.isEmpty && reducer.retained.peers == 1 && reducer.retained.marks == 1, "nobody detached: \(uptime)")
+        }
+        #expect(asked == Array(repeating: server, count: 4), "the parent of a server that is not proven is not looked at")
+
+        // It keeps its mark. Its record shows again with what it reported before: nothing is replayed.
+        var shown = reducer
+        let back = shown.reduce(input([record], uptime: 61 * second), revalidate: table.check)
+        #expect(back.impulses.isEmpty && back.scanComplete && back.activePeerCount == 1)
+        #expect(back.peers.map(\.server) == [server] && back.peers.map(\.parent) == [parent])
+        // A look that matches proves it again, without its record.
+        var matched = reducer
+        let again = matched.reduce(input([], uptime: 61 * second, coverage: Self.unread),
+                                   revalidate: probe([server.pid: running(22), parent.pid: running(5)]).check)
+        #expect(again.activePeerCount == 1 && again.peers.map(\.server) == [server] && again.peers.map(\.parent) == [parent])
+        #expect(again.peers.map(\.evidence) == [.unknown] && again.impulses.isEmpty, "its last answer is 60 s old")
+        // And when its process is proven to have ended it detaches, one above what it reported last.
+        var ended = reducer
+        let left = ended.reduce(input([], uptime: 61 * second, coverage: Self.unread), revalidate: probe([parent.pid: running(5)]).check)
+        #expect(left.impulses == [impulse(id, 8, .peerDetached, at: 61 * second)] && left.activePeerCount == 0)
+        #expect(left.peers.map(\.phase) == [.disconnected] && ended.retained.peers == 0 && ended.retained.marks == 0)
+    }
+
+    /// The kernel refuses the read of a server that was verified (`EPERM`): neither alive nor gone. More than 10 s
+    /// after its last proof its row names no process and counts as no active link. Nobody detached.
+    @Test func aServerThatCanNoLongerBeReadLosesItsProof() { aServerThatALookDoesNotProve(.denied) }
+
+    /// The same when the kernel gives the process and not its start time: its Start Token cannot be compared.
+    @Test func aServerWhoseStartTimeCannotBeReadLosesItsProof() { aServerThatALookDoesNotProve(running(nil)) }
+
+    /// Without a process check both proofs age the same way: the row loses its server and its parent together.
+    @Test func withoutAProcessCheckTheServerAndTheParentAgeTogether() {
+        let id = UUID()
+        let held = Self.held(id), record = held.record
+        var reducer = held.reducer
+        let soon = reducer.reduce(input([], uptime: 11 * second, coverage: Self.unread))
+        #expect(soon.activePeerCount == 1 && soon.peers.map(\.server) == [Self.server] && soon.peers.map(\.parent) == [Self.parent])
+        let late = reducer.reduce(input([], uptime: 60 * second, coverage: Self.unread))
+        #expect(late.activePeerCount == 0 && late.peers.map(\.server) == [nil] && late.peers.map(\.parent) == [nil])
+        #expect(late.peers.map(\.evidence) == [.unknown] && late.impulses.isEmpty && reducer.retained.marks == 1)
+        let back = reducer.reduce(input([record], uptime: 61 * second))
+        #expect(back.impulses.isEmpty && back.activePeerCount == 1 && back.peers.map(\.parent) == [Self.parent])
+    }
+
+    /// The server runs and its parent ended: the row loses the parent in that pass, long before any proof is old,
+    /// and the link stays active and proven.
+    @Test func aParentThatEndedLeavesTheRowOfAServerThatRuns() {
+        let server = Self.server, parent = Self.parent
+        // Gone, a zombie, the pid in the hands of another user, the pid in the hands of another process.
+        let endings: [Proc.Observation?] = [nil, .zombie, .running(start: 5, uid: geteuid() &+ 1), running(6)]
+        for ending in endings {
+            let id = UUID()
+            let held = Self.held(id), record = held.record
+            var reducer = held.reducer
+            var processes: [Int32: Proc.Observation] = [server.pid: running(22)]
+            processes[parent.pid] = ending
+            let table = probe(processes)
+            #expect(table.check(server) == .matched && table.check(parent) == .dead, "\(String(describing: ending))")
+
+            var asked: [ProcessKey] = []
+            func pass(_ uptime: UInt64) -> CollaborationSnapshot {
+                reducer.reduce(input([], uptime: uptime, coverage: Self.unread)) { key in
+                    asked.append(key)
+                    return table.check(key)
+                }
+            }
+            let first = pass(2 * second)
+            #expect(first.activePeerCount == 1 && first.peers.map(\.server) == [server] && first.peers.map(\.parent) == [nil])
+            #expect(first.peers.map(\.evidence) == [.healthy] && first.impulses.isEmpty, "the server answered 1 s ago and runs")
+            #expect(asked == [server, parent])
+            // Far past 10 s the server is still proven by every look, and a parent that ended is not asked for again.
+            let late = pass(60 * second)
+            #expect(late.activePeerCount == 1 && late.peers.map(\.server) == [server] && late.peers.map(\.parent) == [nil])
+            #expect(late.peers.map(\.evidence) == [.unknown] && late.peers.map(\.phase) == [.connected] && late.impulses.isEmpty)
+            #expect(asked == [server, parent, server] && reducer.retained.peers == 1 && reducer.retained.marks == 1)
+            // A reader that reads the record again and proves a parent names it again. Nothing is replayed.
+            let back = reducer.reduce(input([record], uptime: 61 * second), revalidate: table.check)
+            #expect(back.impulses.isEmpty && back.peers.map(\.parent) == [parent] && back.activePeerCount == 1)
+        }
+    }
+
+    /// The server runs and its parent cannot be told: the proof of the parent ages on its own. More than 10 s after
+    /// it was last proven the row names the server alone, and the link stays active.
+    @Test func aParentThatALookDoesNotProveExpiresOnItsOwn() {
+        let server = Self.server, parent = Self.parent
+        for observation in [Proc.Observation.denied, running(nil)] {
+            let id = UUID()
+            var (reducer, _) = Self.held(id)
+            let table = probe([server.pid: running(22), parent.pid: observation])
+            #expect(table.check(server) == .matched && table.check(parent) == .unknown, "\(observation)")
+            func pass(_ uptime: UInt64, _ table: ProcessProbe) -> CollaborationSnapshot {
+                reducer.reduce(input([], uptime: uptime, coverage: Self.unread), revalidate: table.check)
+            }
+            let soon = pass(11 * second, table)
+            #expect(soon.activePeerCount == 1 && soon.peers.map(\.server) == [server] && soon.peers.map(\.parent) == [parent], "proved 10 s ago")
+            for uptime in [11 * second + 1, 30 * second, 60 * second] {
+                let late = pass(uptime, table)
+                #expect(late.activePeerCount == 1 && late.peers.map(\.server) == [server], "the server matched in this pass: \(uptime)")
+                #expect(late.peers.map(\.parent) == [nil] && late.peers.map(\.phase) == [.connected] && late.impulses.isEmpty, "\(uptime)")
+            }
+            #expect(reducer.retained.peers == 1 && reducer.retained.marks == 1)
+            // The parent was never proven to have ended: a look that matches names it again.
+            let readable = pass(61 * second, probe([server.pid: running(22), parent.pid: running(5)]))
+            #expect(readable.peers.map(\.parent) == [parent] && readable.activePeerCount == 1 && readable.impulses.isEmpty)
+            // And it ages again, by itself, from that proof on.
+            #expect(pass(71 * second, table).peers.map(\.parent) == [parent])
+            #expect(pass(71 * second + 1, table).peers.map(\.parent) == [nil])
+        }
+    }
+
+    /// The work of a pass has a limit with parents too: one look at the server of each kept peer and, beside it, one
+    /// at its parent.
+    @Test func aPassLooksAtEachKeptServerAndItsParentOnce() {
+        var reducer = Reducer()
+        let records = (0..<(Reducer.maxRetainedPeers + 2)).map { i -> Reducer.Record in
+            var record = verified(presence(UUID(), pid: Int32(1000 + i), token: "9", connected: TimeInterval(i)))
+            record.parent = ProcessKey(pid: Int32(5000 + i), startToken: "5")
+            return record
+        }
+        _ = reducer.reduce(input(records, uptime: second))
+        var servers: [Int32] = [], parents: [Int32] = []
+        let pass = reducer.reduce(input([], uptime: 2 * second, coverage: Self.unread)) { key in
+            if key.pid < 5000 { servers.append(key.pid) } else { parents.append(key.pid) }
+            return .matched
+        }
+        #expect(servers.count == Reducer.maxRetainedPeers && Set(servers).count == servers.count)
+        #expect(parents == servers.map { $0 + 4000 }, "each parent right after its server")
+        #expect(pass.activePeerCount == Reducer.maxRetainedPeers && reducer.retained.peers == Reducer.maxRetainedPeers)
+        #expect(pass.omittedPeers == Reducer.maxRetainedPeers - Reducer.defaultPeerLimit + 2 && pass.impulses.isEmpty)
     }
 
     /// Passes that never cover the registry do not make the reducer grow: it keeps a fixed number of peers it did not
@@ -571,7 +752,7 @@ struct CollaborationReducerTests {
             let now = UInt64(2 + round) * second
             // Every second pass has a process check, and every process still runs.
             let pass = input([a] + wave, uptime: now, coverage: partial)
-            let snapshot = round % 2 == 0 ? reducer.reduce(pass) : reducer.reduce(pass, revalidate: { _ in checks += 1; return true })
+            let snapshot = round % 2 == 0 ? reducer.reduce(pass) : reducer.reduce(pass, revalidate: { _ in checks += 1; return .matched })
             given += snapshot.omittedPeers - max(0, min(1 + 4 + Reducer.maxRetainedPeers, 1 + 4 * (round + 1)) - Reducer.defaultPeerLimit)
             #expect(reducer.retained.peers <= 1 + 4 + Reducer.maxRetainedPeers && reducer.retained.marks <= reducer.retained.peers)
             #expect(!snapshot.impulses.contains { $0.exchange == .peerDetached }, "nobody is known to have left")

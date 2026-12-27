@@ -16,6 +16,16 @@ public struct ProcessKey: Sendable, Equatable, Hashable, Codable {
     public init(pid: Int32, startToken: String) { self.pid = pid; self.startToken = startToken }
 }
 
+/// What one look at the process table says about a `ProcessKey`.
+public enum ProcessCheck: Sendable, Equatable {
+    /// A live process of this user has that pid and that Start Token.
+    case matched
+    /// Proven to have ended: gone, a zombie, a process of another user, or another Start Token under that pid.
+    case dead
+    /// The look proved neither: the process could not be read, or it gave no start time.
+    case unknown
+}
+
 public enum LinkPhase: String, Sendable, Equatable, Hashable, Codable {
     /// `initialize` was answered. The client has not confirmed it yet.
     case checking
@@ -312,15 +322,23 @@ public struct PeerLink: Sendable, Equatable, Codable {
     /// A proven server that completed the handshake.
     public var isActive: Bool { server != nil && phase == .connected }
 
-    func with(phase: LinkPhase, evidence: LinkEvidence) -> PeerLink { with(phase: phase, evidence: evidence, proven: true) }
-
-    /// `proven` false: the processes are not proven now, so the row names none.
-    func with(phase: LinkPhase, evidence: LinkEvidence, proven: Bool) -> PeerLink {
-        PeerLink(peerID: peerID, server: proven ? server : nil, parent: proven ? parent : nil, clientName: clientName,
-                 clientVersion: clientVersion, protocolVersion: protocolVersion, managed: managed, phase: phase, evidence: evidence,
-                 pathMatch: pathMatch, buildMatch: buildMatch, connectedAt: connectedAt, lastSeenAt: lastSeenAt,
-                 lastToolCallAt: lastToolCallAt, reverseReplyAt: reverseReplyAt, target: target, lastReplyAt: lastReplyAt)
+    func with(phase: LinkPhase, evidence: LinkEvidence) -> PeerLink {
+        with(phase: phase, evidence: evidence, serverProven: true, parentProven: true)
     }
+
+    /// A row names a process only while that process is proven now. The two have a proof each: `serverProven` false
+    /// names neither, because the parent of a server that is not proven is the parent of nothing, and `parentProven`
+    /// false names the server alone.
+    func with(phase: LinkPhase, evidence: LinkEvidence, serverProven: Bool, parentProven: Bool) -> PeerLink {
+        PeerLink(peerID: peerID, server: serverProven ? server : nil, parent: serverProven && parentProven ? parent : nil,
+                 clientName: clientName, clientVersion: clientVersion, protocolVersion: protocolVersion, managed: managed,
+                 phase: phase, evidence: evidence, pathMatch: pathMatch, buildMatch: buildMatch, connectedAt: connectedAt,
+                 lastSeenAt: lastSeenAt, lastToolCallAt: lastToolCallAt, reverseReplyAt: reverseReplyAt, target: target,
+                 lastReplyAt: lastReplyAt)
+    }
+
+    /// The row without its parent: that process is proven to have ended.
+    func withoutParent() -> PeerLink { with(phase: phase, evidence: evidence, serverProven: true, parentProven: false) }
 }
 
 /// What a registration check says about one agent target. Independent of every link: a registered target can have no
@@ -513,11 +531,13 @@ public struct CollaborationReducer: Sendable, Equatable {
     public static let defaultPeerLimit = 16
     public static let defaultImpulseLimit = 32
     /// An answer that was written within this awake time makes a completed link `healthy`. A peer that a pass did
-    /// not read keeps its processes in its row for as long, counted from the last pass that proved them.
+    /// not read keeps its server and its parent in its row for as long, each counted from the last pass that proved
+    /// that process.
     public static let recentNS: UInt64 = 10_000_000_000
     /// Peers kept from earlier passes while no pass reads their record. With more of them, the ones whose record was
     /// read longest ago are given up: their rows and marks go, without a `peerDetached`, and the snapshot of that
-    /// pass counts them in `omittedPeers`. Per pass, at most this many processes are checked again.
+    /// pass counts them in `omittedPeers`. Per pass, at most this many of them are checked again, each with one look
+    /// at its server and, when that one matched and the row has a parent, one at its parent.
     public static let maxRetainedPeers = 128
 
     public var peerLimit: Int
@@ -546,8 +566,10 @@ public struct CollaborationReducer: Sendable, Equatable {
         var replyUptimeNS: UInt64?
         /// The pass that last read the record.
         var readUptimeNS: UInt64
-        /// The pass that last read the record or found its process alive.
-        var provenUptimeNS: UInt64
+        /// The pass that last read the record or found the server matched. A look that proved nothing does not count.
+        var serverProvenUptimeNS: UInt64
+        /// The same for the parent, on its own: a server that runs says nothing about the process that started it.
+        var parentProvenUptimeNS: UInt64
     }
 
     /// How many peers and marks the reducer holds (tests).
@@ -593,21 +615,23 @@ public struct CollaborationReducer: Sendable, Equatable {
     }
 
     /// The row of a peer that this pass did not read. `healthy` holds only while the last answer is recent, and the
-    /// row names its processes only while their proof is: an old proof is no proof of now.
+    /// row names its server and its parent only while the proof of each is: an old proof is no proof of now.
     private static func unread(_ kept: Kept, now: UInt64) -> PeerLink {
-        let proven = recent(kept.provenUptimeNS, now)
-        let healthy = kept.link.evidence == .healthy && proven && recent(kept.replyUptimeNS, now)
+        let server = recent(kept.serverProvenUptimeNS, now)
+        let healthy = kept.link.evidence == .healthy && server && recent(kept.replyUptimeNS, now)
         return kept.link.with(phase: kept.link.phase, evidence: kept.link.evidence == .healthy && !healthy ? .unknown : kept.link.evidence,
-                              proven: proven)
+                              serverProven: server, parentProven: recent(kept.parentProvenUptimeNS, now))
     }
 
-    /// One pass. `revalidate` says whether the process with that pid and Start Token still runs: false only when it
-    /// is proven to have ended (`ProcessProbe.runs`). It is asked for peers that an incomplete pass did not read, at
-    /// most `maxRetainedPeers` times: a peer whose record went away while the registry could not be read whole
-    /// detaches when its process ended, and stays when it runs. Without it such a peer stays, and its row loses its
-    /// processes after `recentNS`. The reducer has no clock, no file and no process table of its own: the same
-    /// inputs and the same answers in the same order give the same snapshots.
-    public mutating func reduce(_ input: Input, revalidate: ((ProcessKey) -> Bool)? = nil) -> CollaborationSnapshot {
+    /// One pass. `revalidate` looks at the process with that pid and Start Token (`ProcessProbe.check`). It is asked
+    /// for peers that an incomplete pass did not read, for at most `maxRetainedPeers` of them per pass. A server that
+    /// is `dead` detaches its peer at once. One that `matched` renews the proof of the server, and only then the
+    /// parent of the row is looked at on its own: `matched` renews its proof, `dead` takes it out of the row at once,
+    /// `unknown` renews nothing. A server that is `unknown` renews no proof and detaches nobody: the peer keeps its
+    /// mark, and its row loses the server and the parent `recentNS` after the last proof. Without `revalidate` both
+    /// proofs age the same way. The reducer has no clock, no file and no process table of its own: the same inputs
+    /// and the same answers in the same order give the same snapshots.
+    public mutating func reduce(_ input: Input, revalidate: ((ProcessKey) -> ProcessCheck)? = nil) -> CollaborationSnapshot {
         // Without its boot a pass judges no record and no process: what is known of a boot stays, and only ages.
         let known = !input.bootID.isEmpty
         if known {
@@ -649,7 +673,8 @@ public struct CollaborationReducer: Sendable, Equatable {
                 managed: p.managed ?? false, phase: phase, evidence: evidence, pathMatch: p.pathMatch ?? .unknown, buildMatch: build,
                 connectedAt: p.connectedAt, lastSeenAt: p.lastSeenAt ?? p.lastSeen, lastToolCallAt: p.lastToolCallAt,
                 reverseReplyAt: p.reverseReplyAt, target: record.target, lastReplyAt: phase == .connected ? p.lastReplyAt : nil)
-            read[id] = Kept(link: link, replyUptimeNS: p.lastReplyUptimeNS, readUptimeNS: now, provenUptimeNS: now)
+            read[id] = Kept(link: link, replyUptimeNS: p.lastReplyUptimeNS, readUptimeNS: now, serverProvenUptimeNS: now,
+                            parentProvenUptimeNS: now)
 
             // In the order of the writer: an exchange counts once, when its sequence is above the last accepted one,
             // its time is not in the future and not before that one's. One that fails leaves the mark where it is,
@@ -694,8 +719,24 @@ public struct CollaborationReducer: Sendable, Equatable {
             var entry = old
             if known, let revalidate, let server = old.link.server, checks < Self.maxRetainedPeers {
                 checks += 1
-                guard revalidate(server) else { detach(id, old.link); continue }
-                entry.provenUptimeNS = now
+                switch revalidate(server) {
+                case .dead:
+                    detach(id, old.link)
+                    continue
+                case .matched:
+                    entry.serverProvenUptimeNS = now
+                    // The parent has a proof of its own. It is looked at only beside a server that matched.
+                    if let parent = old.link.parent {
+                        switch revalidate(parent) {
+                        case .matched: entry.parentProvenUptimeNS = now
+                        case .dead: entry.link = old.link.withoutParent()
+                        case .unknown: break
+                        }
+                    }
+                case .unknown:
+                    // Neither alive nor gone: no proof is renewed, and nothing says that the peer left.
+                    break
+                }
             }
             kept[id] = entry
         }

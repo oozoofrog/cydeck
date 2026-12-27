@@ -605,7 +605,7 @@ struct PeerFileTests {
             let live = probe(table)
             let scan = try #require(store.scanPeers(prune: prune, probe: live))
             #expect(!scan.complete && scan.unreadableCount >= 1, "the file of the stranger")
-            return (scan, reducer.reduce(.init(bootID: "boot", uptimeNS: uptime, scan: scan), revalidate: live.runs))
+            return (scan, reducer.reduce(.init(bootID: "boot", uptimeNS: uptime, scan: scan), revalidate: live.check))
         }
 
         var (scan, snapshot) = try pass(3 * second)
@@ -678,7 +678,7 @@ struct PeerFileTests {
         #expect(store.writePeer(first) && store.writePeer(second))
         let table = probe([100: running(7), 101: running(7)])
         var reducer = CollaborationReducer()
-        var snapshot = reducer.reduce(.init(bootID: "boot", uptimeNS: 20, scan: store.scanPeers(prune: true, probe: table)), revalidate: table.runs)
+        var snapshot = reducer.reduce(.init(bootID: "boot", uptimeNS: 20, scan: store.scanPeers(prune: true, probe: table)), revalidate: table.check)
         #expect(snapshot.peers.map(\.clientName) == ["first", "second"] && snapshot.scanComplete && snapshot.impulses.isEmpty)
 
         let file = store.agentsURL.appendingPathComponent(ActivityStore.peerFileName(b))
@@ -695,7 +695,7 @@ struct PeerFileTests {
             #expect(partial.unreadableCount == 1 && !partial.complete && partial.endedPeerIDs.isEmpty, "and its peer is not known to have left")
             #expect(FileManager.default.fileExists(atPath: file.path), "a damaged file is not pruned")
             #expect(store.connectedRecords(pruneStale: true, probe: table).map(\.presence.name) == ["first"])
-            snapshot = reducer.reduce(.init(bootID: "boot", uptimeNS: UInt64(30 + index), scan: partial), revalidate: table.runs)
+            snapshot = reducer.reduce(.init(bootID: "boot", uptimeNS: UInt64(30 + index), scan: partial), revalidate: table.check)
             #expect(snapshot.peers.map(\.clientName) == ["first", "second"] && !snapshot.scanComplete && snapshot.registryAvailable)
             #expect(snapshot.impulses.isEmpty && snapshot.activePeerCount == 2 && snapshot.peers[1].phase == .connected, "nobody detached")
         }
@@ -704,7 +704,7 @@ struct PeerFileTests {
         try whole.write(to: file)
         var scan = try #require(store.scanPeers(prune: true, probe: table))
         #expect(scan.complete && scan.records.count == 2 && scan.skipped == 0)
-        snapshot = reducer.reduce(.init(bootID: "boot", uptimeNS: 40, scan: scan), revalidate: table.runs)
+        snapshot = reducer.reduce(.init(bootID: "boot", uptimeNS: 40, scan: scan), revalidate: table.check)
         #expect(snapshot.peers.count == 2 && snapshot.impulses.isEmpty && snapshot.scanComplete && reducer.retained.marks == 2)
         // What it reports after that counts once, as ever.
         let next = CollaborationImpulse(peerID: b, sequence: 10, uptimeNS: 41, exchange: .inboundRequest(.ping))
@@ -718,8 +718,93 @@ struct PeerFileTests {
         let gone = probe([100: running(7)])
         scan = try #require(store.scanPeers(prune: true, probe: gone))
         #expect(scan.endedPeerIDs.isEmpty && !scan.complete && FileManager.default.fileExists(atPath: file.path))
-        snapshot = reducer.reduce(.init(bootID: "boot", uptimeNS: 60, scan: scan), revalidate: gone.runs)
+        snapshot = reducer.reduce(.init(bootID: "boot", uptimeNS: 60, scan: scan), revalidate: gone.check)
         #expect(snapshot.impulses == [CollaborationImpulse(peerID: b, sequence: 11, uptimeNS: 60, exchange: .peerDetached)])
+    }
+
+    /// From the scanner to the reducer with the look that a reader gives it (`ProcessProbe.check`): a peer whose
+    /// record passes do not reach keeps its server and its parent in its row only while a look proves each of them.
+    /// A look that proves nothing renews nothing, and detaches nobody.
+    @Test func aLookThatProvesNothingRenewsNoProofOfAPeerThatPassesDoNotRead() throws {
+        let second: UInt64 = 1_000_000_000
+        let home = TestTemp.dir(), store = ActivityStore(directory: home)
+        let id = UUID()
+        var record = peer(id, name: "held", pid: 100, connected: 1)
+        (record.agentPid, record.agentStartToken) = (50, "5")
+        record.impulses = [CollaborationImpulse(peerID: id, sequence: 3, uptimeNS: second, exchange: .handshake)]
+        #expect(store.writePeer(record))
+        let server = ProcessKey(pid: 100, startToken: "7"), parent = ProcessKey(pid: 50, startToken: "5")
+        let alive = probe([100: running(7), 50: running(5)])
+
+        /// A reducer that read the whole registry at 1 s and proved the server and its parent.
+        func seeded() throws -> CollaborationReducer {
+            var reducer = CollaborationReducer()
+            let scan = try #require(store.scanPeers(prune: false, probe: alive))
+            let first = reducer.reduce(.init(bootID: "boot", uptimeNS: second, scan: scan), revalidate: alive.check)
+            #expect(scan.complete && first.activePeerCount == 1 && first.impulses.isEmpty)
+            #expect(first.peers.map(\.server) == [server] && first.peers.map(\.parent) == [parent])
+            return reducer
+        }
+        /// A pass whose read of the folder stopped before the record.
+        func unread(_ reducer: inout CollaborationReducer, at uptime: UInt64, _ table: ProcessProbe) throws -> CollaborationSnapshot {
+            let scan = try #require(store.scanPeers(prune: true, probe: table, list: { _ in ([], false) }))
+            #expect(!scan.complete && scan.records.isEmpty && scan.endedPeerIDs.isEmpty)
+            return reducer.reduce(.init(bootID: "boot", uptimeNS: uptime, scan: scan), revalidate: table.check)
+        }
+
+        // The kernel refuses the read of the server, or gives no start time for it.
+        for refused in [Proc.Observation.denied, .running(start: nil, uid: geteuid())] {
+            var reducer = try seeded()
+            let table = probe([100: refused, 50: running(5)])
+            #expect(table.check(server) == .unknown && table.check(parent) == .matched, "\(refused)")
+            var snapshot = try unread(&reducer, at: 11 * second, table)
+            #expect(snapshot.activePeerCount == 1 && snapshot.peers.map(\.server) == [server], "proved 10 s ago: \(refused)")
+            snapshot = try unread(&reducer, at: 60 * second, table)
+            #expect(snapshot.activePeerCount == 0 && snapshot.peers.map(\.server) == [nil] && snapshot.peers.map(\.parent) == [nil], "\(refused)")
+            #expect(snapshot.peers.map(\.evidence) == [.unknown] && snapshot.peers.map(\.phase) == [.connected], "\(refused)")
+            #expect(snapshot.impulses.isEmpty && reducer.retained.peers == 1 && reducer.retained.marks == 1, "nobody detached: \(refused)")
+            // The whole registry is read again: the same record, and nothing of it is reported a second time.
+            let whole = try #require(store.scanPeers(prune: true, probe: alive))
+            snapshot = reducer.reduce(.init(bootID: "boot", uptimeNS: 61 * second, scan: whole), revalidate: alive.check)
+            #expect(snapshot.impulses.isEmpty && snapshot.scanComplete && snapshot.activePeerCount == 1)
+            #expect(snapshot.peers.map(\.server) == [server] && snapshot.peers.map(\.parent) == [parent])
+        }
+
+        // The server runs and its parent ended: the parent leaves the row in that pass, and the link stays active.
+        var reducer = try seeded()
+        let orphaned = probe([100: running(7)])
+        #expect(orphaned.check(server) == .matched && orphaned.check(parent) == .dead)
+        var snapshot = try unread(&reducer, at: 2 * second, orphaned)
+        #expect(snapshot.activePeerCount == 1 && snapshot.peers.map(\.server) == [server] && snapshot.peers.map(\.parent) == [nil])
+        snapshot = try unread(&reducer, at: 60 * second, orphaned)
+        #expect(snapshot.activePeerCount == 1 && snapshot.peers.map(\.server) == [server] && snapshot.peers.map(\.parent) == [nil])
+        #expect(snapshot.impulses.isEmpty && reducer.retained.marks == 1)
+
+        // The server runs and its parent cannot be read: the proof of the parent ages on its own.
+        reducer = try seeded()
+        let veiled = probe([100: running(7), 50: .denied])
+        #expect(veiled.check(server) == .matched && veiled.check(parent) == .unknown)
+        snapshot = try unread(&reducer, at: 11 * second, veiled)
+        #expect(snapshot.activePeerCount == 1 && snapshot.peers.map(\.parent) == [parent], "proved 10 s ago")
+        snapshot = try unread(&reducer, at: 60 * second, veiled)
+        #expect(snapshot.activePeerCount == 1 && snapshot.peers.map(\.server) == [server] && snapshot.peers.map(\.parent) == [nil])
+        #expect(snapshot.impulses.isEmpty && reducer.retained.marks == 1)
+        #expect(names(store.agentsURL) == [ActivityStore.peerFileName(id)], "no pass deleted the record of a process that was not proven dead")
+    }
+
+    /// The real probe on real processes: this process matches under its own Start Token, another token under its
+    /// pid is a process that ended, and a pid that nobody has is gone.
+    @Test func aLookAtARealProcessMatchesOnlyItsStartToken() throws {
+        let start = try #require(Proc.usage(getpid())?.start)
+        let live = ProcessProbe.live
+        try #require(!live.bootID.isEmpty)
+        #expect(live.check(ProcessKey(pid: getpid(), startToken: String(start))) == .matched)
+        #expect(live.check(ProcessKey(pid: getpid(), startToken: String(start &+ 1))) == .dead)
+        #expect(live.check(ProcessKey(pid: 0, startToken: "1")) == .dead)
+        // A probe that does not know its boot proves no match, and still proves an end.
+        let blind = ProcessProbe(bootID: "", uid: geteuid(), observe: { Proc.observe($0) })
+        #expect(blind.check(ProcessKey(pid: getpid(), startToken: String(start))) == .unknown)
+        #expect(blind.check(ProcessKey(pid: getpid(), startToken: String(start &+ 1))) == .dead)
     }
 
     /// "The one old record of a process" needs the whole registry. A pass that read a part of it hides no old record,
@@ -741,14 +826,14 @@ struct PeerFileTests {
         #expect(!partial.complete && partial.records.map(\.presence.name) == ["codex", "renamed"])
         #expect(partial.records.map(\.proof) == [.legacy, .verified] && partial.records.map(\.fileName) == ["codex.json", nil])
         var reducer = CollaborationReducer()
-        var snapshot = reducer.reduce(.init(bootID: "boot", uptimeNS: 1, scan: partial), revalidate: table.runs)
+        var snapshot = reducer.reduce(.init(bootID: "boot", uptimeNS: 1, scan: partial), revalidate: table.check)
         #expect(snapshot.peers.map(\.peerID) == [codex, proven] && snapshot.activePeerCount == 1 && !snapshot.scanComplete)
 
         // The whole registry: two old records of one process are two sessions of an older host, and none is hidden.
         // The row that the short pass showed is the same row, so nothing detaches and nothing appears twice.
         let whole = try #require(store.scanPeers(prune: false, probe: table))
         #expect(whole.complete && whole.records.map(\.presence.name) == ["codex", "other", "renamed"])
-        snapshot = reducer.reduce(.init(bootID: "boot", uptimeNS: 2, scan: whole), revalidate: table.runs)
+        snapshot = reducer.reduce(.init(bootID: "boot", uptimeNS: 2, scan: whole), revalidate: table.check)
         #expect(snapshot.peers.map(\.peerID) == [codex, other, proven] && snapshot.impulses.isEmpty)
         #expect(store.connectedRecords(pruneStale: false, probe: table).map(\.presence.name) == ["codex", "other", "renamed"])
 
@@ -758,7 +843,7 @@ struct PeerFileTests {
         let single = try #require(store.scanPeers(prune: false, probe: table))
         #expect(single.complete && single.records.map(\.presence.name) == ["renamed"])
         #expect(store.connectedRecords(pruneStale: false, probe: table).map(\.presence.name) == ["renamed"])
-        snapshot = reducer.reduce(.init(bootID: "boot", uptimeNS: 3, scan: single), revalidate: table.runs)
+        snapshot = reducer.reduce(.init(bootID: "boot", uptimeNS: 3, scan: single), revalidate: table.check)
         #expect(Set(snapshot.impulses.map(\.peerID)) == [codex, other] && snapshot.peers.filter { $0.phase == .connected }.map(\.peerID) == [proven])
         // The same registry in a pass that was cut short keeps the old record in sight.
         let cut = try #require(store.scanPeers(prune: false, probe: table, list: { _ in (listed, false) }))

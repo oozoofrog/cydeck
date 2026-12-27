@@ -231,11 +231,18 @@ public struct ProcessProbe: Sendable {
 }
 
 extension ProcessProbe {
-    /// False only when the process with that pid and Start Token is proven to have ended: it is gone, a zombie, or
-    /// its pid belongs to another process now. A process that cannot be read still counts as running. This is what
-    /// `CollaborationReducer.reduce` asks for a peer whose record a pass did not read.
-    public func runs(_ process: ProcessKey) -> Bool {
-        proof(pid: process.pid, token: process.startToken, bootID: nil, legacy: true) != .dead
+    /// One look at the process with that pid and Start Token. `matched` only when the kernel shows a live process of
+    /// this user with that Start Token. `dead` only when it is proven to have ended: it is gone, a zombie, or its pid
+    /// belongs to another user or another process now. `unknown` when the look proved neither: the read was refused,
+    /// or it gave no start time, or this probe does not know its boot. This is what `CollaborationReducer.reduce`
+    /// asks for a peer whose record a pass did not read.
+    public func check(_ process: ProcessKey) -> ProcessCheck {
+        // The boot of the probe stands for the recorded one: the reducer keeps keys of the boot it knows only.
+        switch proof(pid: process.pid, token: process.startToken, bootID: bootID, legacy: false) {
+        case .verified: .matched
+        case .dead: .dead
+        case .unverified, .legacy: .unknown
+        }
     }
 }
 

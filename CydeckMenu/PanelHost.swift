@@ -785,7 +785,8 @@ final class PanelHost {
             let calm = calmBoard && shift == nil && transition == nil && timeline.isIdle && GPUMotionClock.now() >= quickUntil
             host.frameRatePolicy = .capped(Int(calm ? HistoryCadence.calmFPS : Motion.loopFPS))
         } else {
-            host.frameRatePolicy = .capped(Int(Motion.openPanelFPS))
+            // ThemeShift.Tube allows three frames of Metal lag behind the slide at 60 fps.
+            host.frameRatePolicy = .capped(Int(shift != nil || transition != nil ? Motion.loopFPS : Motion.openPanelFPS))
         }
     }
 

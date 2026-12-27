@@ -193,7 +193,7 @@ struct DeusExBoardTests {
         var screen = try PanelFixtures.screen(formFactor: .macBookPro)
         screen.panelAppearance = .dem
         let source = CurrentValueSubject<ScreenSnapshot, Never>(screen)
-        let panel = PanelHost(id: "dem-low", model: fixture.model, theme: Theme(), confirm: { _, _ in })
+        let panel = PanelHost(id: "dem-low", model: fixture.model, theme: Theme(), environment: [:], confirm: { _, _ in })
         panel.open(on: nil)
         defer { panel.close() }
         panel.attachExposedContent(from: source.eraseToAnyPublisher())
@@ -243,7 +243,7 @@ struct DeusExBoardTests {
         }
         load(12)
         let source = CurrentValueSubject<ScreenSnapshot, Never>(screen)
-        let panel = PanelHost(id: "dem-cadence", model: fixture.model, theme: Theme(), confirm: { _, _ in })
+        let panel = PanelHost(id: "dem-cadence", model: fixture.model, theme: Theme(), environment: [:], confirm: { _, _ in })
         panel.open(on: nil)
         defer { panel.close() }
         panel.attachExposedContent(from: source.eraseToAnyPublisher())
@@ -378,7 +378,7 @@ struct DeusExBoardTests {
         var screen = try PanelFixtures.screen(formFactor: .macBookPro)
         screen.panelAppearance = .dem
         screen.sample?.cpu.pCorePercent = 100
-        let panel = PanelHost(id: "dem-low-tilt", model: fixture.model, theme: Theme(), confirm: { _, _ in })
+        let panel = PanelHost(id: "dem-low-tilt", model: fixture.model, theme: Theme(), environment: [:], confirm: { _, _ in })
         panel.open(on: nil)
         defer { panel.close() }
         panel.attachExposedContent(from: Just(screen).eraseToAnyPublisher())
@@ -473,7 +473,10 @@ struct DeusExBoardTests {
         try await waitUntil { fixture.model.screen.sample != nil }
         let workspace = NotificationCenter(), window = ExposedDeckPanel()
         // The session is still away when the display wakes.
-        let deck = DeckHost(model: fixture.model, theme: Theme(), window: window, workspace: workspace, sessionActive: { !session })
+        let panel = PanelHost(id: "deck", model: fixture.model, theme: Theme(), standalone: true,
+                              environment: [:], confirm: { _, _ in })
+        let deck = DeckHost(model: fixture.model, theme: Theme(), panel: panel, window: window,
+                            workspace: workspace, sessionActive: { !session })
         defer { deck.hide(); window.orderOut(nil) }
         deck.open(statusItemFrame: nil, screen: NSScreen.main)
         try #require(deck.mode == .expanded && deck.panel.isExposed && deck.hostingView != nil)

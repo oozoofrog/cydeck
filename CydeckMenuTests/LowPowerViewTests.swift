@@ -148,7 +148,7 @@ struct LowPowerViewTests {
         _ = NSApplication.shared
         let fixture = try ThemeHostFixture(appearance)
         defer { fixture.tearDown() }
-        let panel = PanelHost(id: "lp-host", model: fixture.model, theme: Theme(), confirm: { _, _ in })
+        let panel = PanelHost(id: "lp-host", model: fixture.model, theme: Theme(), environment: [:], confirm: { _, _ in })
         let source = CurrentValueSubject<ScreenSnapshot, Never>(try screen(appearance))
         panel.open(on: nil)
         panel.crt.snapOpen()

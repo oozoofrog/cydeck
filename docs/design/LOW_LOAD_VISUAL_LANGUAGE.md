@@ -25,12 +25,13 @@
 
 | 화면 | 기본 프레임 정책 |
 |---|---|
-| 열린 `CYDECK` 패널 | 부하와 관계없이 `.capped(30)` (`Motion.openPanelFPS`) |
+| 열린 `CYDECK` 패널 | 기본값은 `.capped(30)` (`Motion.openPanelFPS`). CRT 효과 전환(`CRTTransition`)이나 테마 전환(`ThemeShift`) 중에만 `.capped(60)` (`Motion.loopFPS`)을 쓴다. |
 | Deus Ex 보드 | 한가하면 `.capped(30)` (`HistoryCadence.calmFPS`). 부하가 높거나 코어가 폭주할 때, 부품·숫자·카메라가 움직이거나 화면이 전환될 때는 `.capped(60)` (`Motion.loopFPS`). [보드 규격 3.5절](DEUS_EX_BOARD.md#35-한가한-보드는-30-fps로-그린다)을 따른다. |
 | `CYDECK` 컴팩트 HUD | `.capped(60)` (`Motion.loopFPS`) |
 | 패널과 HUD 사이의 비행 | `.capped(120)` (`Motion.oneShotFPS`) |
 
-- 패널의 전환 작업은 진행 중인 전환이 있을 때만 약 `33 ms`마다 보간한다(`Motion.transitionFPS` = `30 Hz`). 이 주기는 HUD와 패널 사이의 비행에 적용하지 않는다.
+- 테마 전환 중에는 Core Animation이 화면을 이동시키고 Metal이 CRT 영상을 그린다. `ThemeShift.Tube`는 Metal 표시 지연을 최대 `0.05초`(60 fps에서 3프레임)까지 고려한다.
+- 텔레메트리와 탭 등의 전환을 보간하는 작업은 약 `33 ms`마다 실행된다(`Motion.transitionFPS` = `30 Hz`). CRT와 테마 전환 중에도 이 주기는 유지된다. HUD와 패널 사이의 비행은 별도로 처리한다.
 - 측정할 때는 실행 환경 변수 `CYDECK_PANEL_FPS`에 `1`부터 `120` 사이의 정수를 지정해 두 테마의 열린 패널 상한을 바꿀 수 있다. 값이 없거나 유효하지 않으면 기본 정책을 따른다. 비행, `.onDemand`, 전환 작업의 주기, 컴팩트 HUD의 `CYDECK_OVERLAY_FPS` 설정은 그대로 유지한다. Deus Ex에서 상한을 낮추면 빠른 톱니가 거꾸로 도는 것처럼 보일 수 있다.
 - Stasis 씬은 무한 애니메이션(회전 중인 로터, `duration <= 0`인 진행형 효과, 반복 `SpatialTransition`)을 담아서는 안 된다 (MUST NOT).
 - 예외가 하나 있다. Deus Ex 보드에서 코어가 `100 %`이면 저전력 모드에서도 그 코어의 무브먼트와 뒤쪽 기어열이 돈다. 멈춘 링에는 `100 %`를 나타낼 숫자가 없기 때문이다. 호스트는 그동안 기본값으로 `.capped(60)`을 쓴다. Reduce Motion에서는 이 예외가 없다.
@@ -96,7 +97,7 @@ Quiet 단계, 3초 진입 유예, 샘플당 비트, `CYDECK` 브래킷 수축과
    - 점수와 레벨, 레벨과 속도의 대응. 감속 1레벨, 가속 3레벨, `0.4초` 간격.
    - CYDECK의 X-Ray HUD에서 Active 씬은 페이스 `0`, `4`, `8`에서 무한 루프를 유지한다. 두 HUD 스타일의 Stasis 씬에는 무한 애니메이션이 없다.
    - HUD에서 부하가 떨어지면 레벨이 한 단계씩 내려가고, 그동안 단계는 Active로 유지된다. Reduce Motion에서는 Stasis와 `.onDemand`다.
-   - 열린 `CYDECK` 패널은 부하가 급증해도 30 fps를 유지한다. 두 테마의 상한 설정 범위와 저전력 모드, Reduce Motion, 비행의 우선순위를 확인한다. `LowPowerViewTests`는 저전력 모드를 해제하면 열린 `CYDECK` 패널과 한가한 Deus Ex 보드가 30 fps로 복귀하는지 확인한다.
+   - 열린 `CYDECK` 패널은 CRT와 테마 전환 중 60 fps로 동작하고 전환이 끝나면 부하와 관계없이 30 fps로 돌아온다. 두 테마의 상한 설정 범위와 저전력 모드, Reduce Motion, 비행의 우선순위를 확인한다. `LowPowerViewTests`는 저전력 모드를 해제하면 열린 `CYDECK` 패널과 한가한 Deus Ex 보드가 30 fps로 복귀하는지 확인한다.
    - Deus Ex에는 HUD가 없다. `DeusExBoardTests`는 저전력 모드에서도 B1과 B2의 수치가 갱신되고 기구는 정지해 있는지, 그리고 `100 %` 예외를 확인한다. 메인 패널의 페이스와 잠금은 두 테마에서 확인한다.
 6. **육안 확인**에 쓰는 `LowLoadVisualLanguageTests.filmLoadFallingAndRising`은 `CYDECK_LOW_LOAD_FILM`이 가리키는 디렉터리에 CYDECK HUD의 18초 영상 프레임을 내보낸다. 마지막 2초는 Stasis다.
 

@@ -178,7 +178,8 @@ final class HistoryPlinthDrive: @unchecked Sendable {
 
 // MARK: - Controls
 
-/// A cast key. A key that is down stays in its frame.
+/// A machined DEM detent key cast from dark patinated iron, brass, verdigris, or oxidized copper.
+/// A pressed (`down`) key seats deeper into its cast-iron detent well with an engaged brass ledge.
 struct HistoryKey: SwiftalView {
     let id: String
     let title: String
@@ -191,7 +192,7 @@ struct HistoryKey: SwiftalView {
     var label: String?
     var help: String?
     var role = AccessibilityRole.button
-    /// A small red flag on the upper edge.
+    /// A small tripped brass-and-crimson mechanical drop-flag on the upper right edge.
     var flag = false
     var adjust: (@Sendable (Int) -> Void)?
     let action: @Sendable () -> Void
@@ -200,10 +201,7 @@ struct HistoryKey: SwiftalView {
         let (id, title, size, metal, down, enabled, contrast, flag, focused) = (id, title, size, metal, down, enabled, contrast, flag, focused)
         return Canvas(size: size) { f, out in
             var key = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
-            Self.draw(&key, title, size, metal: metal, down: down, enabled: enabled, contrast: contrast, flag: flag)
-            if focused {
-                key.chamferRect(Rect2D(x: 0.6, y: 0.6, width: size.width - 1.2, height: size.height - 1.2), cut: 2.4, fill: .clear, border: F.verdigrisBright, borderWidth: 1.4)
-            }
+            Self.draw(&key, title, size, metal: metal, down: down, enabled: enabled, contrast: contrast, focused: focused, flag: flag)
             out.emitTranslated(key, dx: f.x, dy: f.y)
         }
         .frame(width: size.width, height: size.height)
@@ -213,32 +211,79 @@ struct HistoryKey: SwiftalView {
         .accessibility(identifier: id, label: label ?? title, help: help, role: role, isSelected: down, isEnabled: enabled)
     }
 
-    private static func draw(_ out: inout PrimitiveEmitter, _ title: String, _ size: Size2D, metal: ColorRGBA, down: Bool, enabled: Bool,
-                             contrast: Bool, flag: Bool) {
-        let frame = Rect2D(x: 0.6, y: 0.6, width: size.width - 1.2, height: size.height - 1.2)
-        let face = frame.expanded(down ? -1.7 : -1.2)
-        out.chamferRect(frame, cut: 2.4, fill: F.rivetShadow, border: contrast ? F.ivory : F.brassDark, borderWidth: 0.7)
+    static func draw(_ out: inout PrimitiveEmitter, _ title: String, _ size: Size2D, metal: ColorRGBA, down: Bool, enabled: Bool,
+                     contrast: Bool, focused: Bool = false, flag: Bool = false) {
+        let well = Rect2D(x: 0.3, y: 0.3, width: size.width - 0.6, height: size.height - 0.6)
+        let tone = F.machinedTone(for: metal, down: down, enabled: enabled)
+        let face = down
+            ? Rect2D(x: well.x + 1.1, y: well.y + 1.5, width: well.width - 2.2, height: well.height - 2.1)
+            : Rect2D(x: well.x + 0.9, y: well.y + 0.7, width: well.width - 1.8, height: well.height - 2.0)
+
+        // Recessed machined cast-iron key housing.
+        out.chamferRect(well, cut: 2.2, fill: F.rivetShadow,
+                        border: contrast ? F.ivory.opacity(0.65) : (down ? tone.rim.opacity(0.85) : F.brassDark.opacity(0.65)),
+                        borderWidth: down ? 0.7 : 0.55)
         if contrast {
-            out.chamferRect(face, cut: 1.6, fill: down ? F.ivory : F.rivetShadow)
+            out.chamferRect(face, cut: 1.5, fill: down ? F.ivory : F.rivetShadow,
+                            border: focused ? F.verdigrisBright : F.ivory, borderWidth: focused ? 1.4 : 0.85)
         } else {
-            let color = enabled ? metal : F.mix(F.castIron, F.brass, 0.18)
-            out.chamferRect(face, cut: 1.6, fill: color, gradient: down ? F.lit(color, 0.02, 0.22) : F.lit(color, 0.34, 0.06))
             if !down {
-                out.line(from: Point2D(x: face.x + 2, y: face.y + 0.4), to: Point2D(x: face.maxX - 2, y: face.y + 0.4),
-                         color: F.mix(color, F.ivory, 0.6), width: 0.5, glow: 0)
+                // Dark lower skirt showing raised key travel.
+                out.roundedRect(Rect2D(x: face.x + 0.4, y: face.maxY - 0.25, width: face.width - 0.8, height: 1.1),
+                                fill: F.rivetShadow, cornerRadius: 0.5)
+            } else {
+                // Sunken upper inner shadow inside the recessed detent well.
+                out.roundedRect(Rect2D(x: well.x + 0.8, y: well.y + 0.45, width: well.width - 1.6, height: 1.3),
+                                fill: ColorRGBA.black.opacity(0.8), cornerRadius: 0.4)
+            }
+            out.chamferRect(face, cut: 1.5, fill: tone.bottom, border: focused ? F.brassBright : tone.rim,
+                            borderWidth: down ? 0.95 : 0.75,
+                            gradient: LinearGradient(startColor: tone.top, endColor: tone.bottom, angleRadians: F.lightAngle))
+            if down {
+                out.line(from: Point2D(x: face.x + 1.6, y: face.y + 0.6), to: Point2D(x: face.maxX - 1.6, y: face.y + 0.6),
+                         color: ColorRGBA.black.opacity(0.82), width: 0.9, glow: 0)
+                // Illuminated engaged detent ledge along the lower rim of a pressed key.
+                out.line(from: Point2D(x: face.x + 2.0, y: face.maxY - 0.45), to: Point2D(x: face.maxX - 2.0, y: face.maxY - 0.45),
+                         color: tone.accent.opacity(0.9), width: 0.75, glow: 0)
+            } else {
+                out.line(from: Point2D(x: face.x + 1.6, y: face.y + 0.4), to: Point2D(x: face.maxX - 1.6, y: face.y + 0.4),
+                         color: tone.highlight, width: 0.55, glow: 0)
+            }
+            // Machined end-pins on wider detent keys when there is spare horizontal room.
+            if size.width >= 38 {
+                let pinColor = down ? tone.accent : F.brassDark
+                let measured = CoreTextMeasurer.shared.measure(title, font: F.labelFont(7.8, weight: .bold)).width
+                if face.width - measured >= 10 {
+                    for px: Float in [face.x + 2.4, face.maxX - 2.4] {
+                        out.circle(.disk(Point2D(x: px, y: face.midY), 0.75), fill: F.rivetShadow)
+                        out.circle(.disk(Point2D(x: px, y: face.midY), 0.5), fill: pinColor)
+                    }
+                }
             }
         }
-        let ink = contrast ? (down ? F.rivetShadow : F.ivory) : enabled ? F.rivetShadow : F.parchment
-        out.plinthText(title, Rect2D(x: face.x + 1.5, y: face.y, width: face.width - 3, height: face.height), size: 8, ink, alignment: .center, bold: true)
+        let ink = contrast ? (down ? F.rivetShadow : F.ivory) : tone.ink
+        let textBox = Rect2D(x: face.x + 1.5, y: face.y - 0.1, width: face.width - 3, height: face.height)
+        if !contrast {
+            out.plinthText(title, Rect2D(x: textBox.x + 0.25, y: textBox.y + 0.45, width: textBox.width, height: textBox.height),
+                           size: 7.8, F.rivetShadow.opacity(0.88), alignment: .center, bold: true)
+        }
+        out.plinthText(title, textBox, size: 7.8, ink, alignment: .center, bold: true)
         if flag {
             let foot = Point2D(x: size.width - 7, y: 3)
             out.line(from: foot, to: Point2D(x: foot.x, y: foot.y - 2.6), color: F.brassBright, width: 0.9, glow: 0)
             out.chamferRect(Rect2D(x: foot.x, y: 0, width: 5.6, height: 4), cut: 0.8, fill: F.rustBright, border: F.rivetShadow, borderWidth: 0.4)
         }
+        if focused {
+            let ring = Rect2D(x: 0.5, y: 0.5, width: size.width - 1.0, height: size.height - 1.0)
+            out.chamferRect(ring, cut: 2.2, fill: .clear, border: F.verdigrisBright, borderWidth: contrast ? 1.6 : 1.35)
+            if contrast {
+                out.chamferRect(ring.expanded(-1.2), cut: 1.4, fill: .clear, border: F.amber, borderWidth: 0.8)
+            }
+        }
     }
 }
 
-/// A slide switch. The block stands at `I` when it is on.
+/// A machined brass-and-iron slide switch. The knurled detent block stands at `I` when engaged.
 struct HistorySwitch: SwiftalView {
     static let size = Size2D(width: 32, height: 14)
     let id: String
@@ -252,18 +297,34 @@ struct HistorySwitch: SwiftalView {
     var body: some SwiftalView {
         let (on, enabled, contrast, focused, action) = (on, enabled, contrast, focused, action)
         return Canvas(size: Self.size) { f, out in
-            let slot = Rect2D(x: f.x + 0.6, y: f.y + 0.6, width: f.width - 1.2, height: f.height - 1.2)
-            out.chamferRect(slot, cut: 2.4, fill: F.rivetShadow, border: focused ? F.verdigrisBright : contrast ? F.ivory : F.brassDark,
-                            borderWidth: focused ? 1.4 : 0.7)
-            let half = slot.width / 2
-            for (mark, shown, x) in [("O", !on, slot.x), ("I", on, slot.x + half)] {
+            let slot = Rect2D(x: f.x + 0.5, y: f.y + 0.5, width: f.width - 1.0, height: f.height - 1.0)
+            out.chamferRect(slot.expanded(0.45), cut: 2.6, fill: F.rivetShadow)
+            out.chamferRect(slot, cut: 2.2, fill: F.rivetShadow,
+                            border: focused ? F.verdigrisBright : contrast ? F.ivory : (on ? F.verdigrisBright.opacity(0.8) : F.brass),
+                            borderWidth: focused ? 1.4 : 0.8)
+            let well = slot.expanded(-1.1)
+            out.roundedRect(well, fill: F.sootCharcoal, cornerRadius: 1.1)
+            let half = well.width / 2
+            for (mark, shown, x) in [("O", !on, well.x), ("I", on, well.x + half)] {
                 if shown {
-                    let color = on ? F.verdigrisBright : F.copper
-                    out.chamferRect(Rect2D(x: x + 1.2, y: slot.y + 1.2, width: half - 2.4, height: slot.height - 2.4), cut: 1.4, fill: contrast ? F.ivory : color,
-                                    gradient: contrast ? nil : F.lit(color, 0.36, 0.08))
+                    let block = Rect2D(x: x + 0.5, y: well.y + 0.4, width: half - 1.0, height: well.height - 0.8)
+                    let tone = F.machinedTone(for: on ? F.verdigrisBright : F.copper, down: false, enabled: enabled)
+                    out.chamferRect(block.expanded(0.35), cut: 1.4, fill: F.rivetShadow)
+                    out.chamferRect(block, cut: 1.2, fill: contrast ? F.ivory : tone.bottom,
+                                    border: contrast ? F.rivetShadow : tone.rim, borderWidth: 0.7,
+                                    gradient: contrast ? nil : LinearGradient(startColor: tone.top, endColor: tone.bottom, angleRadians: F.lightAngle))
+                    if !contrast {
+                        // Top brass catch-light & side knurl tick on the sliding shuttle block.
+                        out.line(from: Point2D(x: block.x + 1.2, y: block.y + 0.4), to: Point2D(x: block.maxX - 1.2, y: block.y + 0.4),
+                                 color: tone.highlight, width: 0.5, glow: 0)
+                    }
                 }
-                out.emit(TextRun(text: mark, frame: Rect2D(x: x, y: slot.y, width: half, height: slot.height), font: F.instrumentFont(7),
-                                 color: shown ? F.rivetShadow : F.parchment, alignment: .center, lineLimit: 1))
+                let glyphInk = shown ? (contrast ? F.rivetShadow : F.ivory) : F.parchment
+                out.emit(TextRun(text: mark, frame: Rect2D(x: x, y: well.y, width: half, height: well.height), font: F.instrumentFont(7),
+                                 color: glyphInk, alignment: .center, lineLimit: 1))
+            }
+            if focused && contrast {
+                out.chamferRect(slot.expanded(-1.1), cut: 1.4, fill: .clear, border: F.amber, borderWidth: 0.8)
             }
         }
         .frame(width: Self.size.width, height: Self.size.height)
@@ -275,8 +336,9 @@ struct HistorySwitch: SwiftalView {
 }
 
 /// A physical machined bronze-and-iron plinth key seated in the DEM bottom keybed.
-/// Displays diegetic English hardware engraving (`PROC` / `AGENT` / `ALERT`) with a backlit glass jewel lamp while
-/// exposing full localized VoiceOver labels and help text.
+/// Displays diegetic English hardware engraving (`PROC` / `AGENT` / `ALERT`) paired with physical mechanical state
+/// hardware (recessed sliding shutter aperture + tripped brass-and-copper semaphore drop-flag) while exposing full
+/// localized VoiceOver labels and help text.
 struct HistoryPlinthKey: SwiftalView {
     enum Signal: Equatable, Sendable {
         case idle
@@ -322,7 +384,7 @@ struct HistoryPlinthKey: SwiftalView {
         let well = Rect2D(x: 0.2, y: 0.2, width: size.width - 0.4, height: size.height - 0.4)
         // Recessed machined key well.
         out.chamferRect(well, cut: 1.8, fill: F.rivetShadow,
-                        border: contrast ? F.ivory.opacity(0.6) : (down ? F.brass.opacity(0.75) : F.brassDark.opacity(0.55)),
+                        border: contrast ? F.ivory.opacity(0.6) : (down ? F.brass.opacity(0.8) : F.brassDark.opacity(0.55)),
                         borderWidth: down ? 0.65 : 0.5)
 
         // Physical key cap shifts downward into its detent when selected/open.
@@ -347,13 +409,14 @@ struct HistoryPlinthKey: SwiftalView {
             let faceGradient = down
                 ? LinearGradient(startColor: pressedTopColor, endColor: pressedBottomColor, angleRadians: F.lightAngle)
                 : LinearGradient(startColor: restTopColor, endColor: restBottomColor, angleRadians: F.lightAngle)
-            // Reserve bright illuminated brass rim strictly for depressed (open) or focused keys so selection is unmistakable.
             let rim: ColorRGBA = if focused {
                 F.brassBright
             } else if down {
                 F.amberWarm
             } else if case .warning(let warn) = signal {
-                F.mix(F.brassDark, warn, 0.28)
+                F.mix(F.brassDark, warn, 0.32)
+            } else if case .active(let act) = signal {
+                F.mix(F.brass, act, 0.22)
             } else {
                 F.brassDark
             }
@@ -364,40 +427,37 @@ struct HistoryPlinthKey: SwiftalView {
                 out.line(from: Point2D(x: cap.x + 1.8, y: cap.y + 0.85), to: Point2D(x: cap.maxX - 1.8, y: cap.y + 0.85),
                          color: ColorRGBA.black.opacity(0.85), width: 1.15, glow: 0)
                 out.line(from: Point2D(x: cap.x + 2.0, y: cap.maxY - 0.55), to: Point2D(x: cap.maxX - 2.0, y: cap.maxY - 0.55),
-                         color: F.amber.opacity(0.75), width: 0.65, glow: 0)
-                // Warm lower coupling latch tongue visually tying depressed key to the unfolded plinth chamber below.
-                let tongue = Rect2D(x: cap.midX - 13, y: size.height - 1.1, width: 26, height: 1.1)
-                out.roundedRect(tongue, fill: F.amber.opacity(0.92), cornerRadius: 0.45)
-                if !isWarning {
-                    // Small recessed brass detent pin on the right end of the depressed key.
-                    out.circle(.disk(Point2D(x: cap.maxX - 3.6, y: cap.midY), 1.05), fill: F.rivetShadow)
-                    out.circle(.disk(Point2D(x: cap.maxX - 3.6, y: cap.midY), 0.7), fill: F.amberWarm)
+                         color: F.amber.opacity(0.78), width: 0.65, glow: 0)
+                // Engaged lower mechanical coupling latch cam locking into the unfolded chamber hinge straps below.
+                let tongue = Rect2D(x: cap.midX - 12, y: size.height - 1.2, width: 24, height: 1.2)
+                out.roundedRect(tongue.expanded(0.35), fill: F.rivetShadow, cornerRadius: 0.55)
+                out.roundedRect(tongue, fill: F.amberWarm, cornerRadius: 0.45)
+                for px: Float in [cap.midX - 8, cap.midX + 8] {
+                    out.circle(.disk(Point2D(x: px, y: size.height - 0.6), 0.55), fill: F.rivetShadow)
                 }
             } else {
                 // Crisp brushed-brass upper bevel highlight on resting raised key.
                 out.line(from: Point2D(x: cap.x + 1.8, y: cap.y + 0.45), to: Point2D(x: cap.maxX - 1.8, y: cap.y + 0.45),
-                         color: F.mix(F.brass, F.ivory, 0.35).opacity(0.7), width: 0.55, glow: 0)
-                if !isWarning {
-                    // Subtle vertical knurled brass accent on right end balancing the jewel socket on left.
-                    for dx: Float in [-4.0, -2.5] {
-                        out.line(from: Point2D(x: cap.maxX + dx, y: cap.y + 2.7), to: Point2D(x: cap.maxX + dx, y: cap.maxY - 2.7),
-                                 color: F.brassDark.opacity(0.68), width: 0.55, glow: 0)
-                    }
-                }
+                         color: F.mix(F.brass, F.ivory, 0.35).opacity(0.72), width: 0.55, glow: 0)
             }
         }
 
-        // Backlit glass jewel lamp in turned brass chaton bezel on the left side of the key cap.
-        drawJewelLamp(&out, at: Point2D(x: cap.x + 7.6, y: cap.midY), down: down, contrast: contrast, signal: signal)
+        // Left mechanical state sight-aperture: closed shutter (idle) / slid-open working vane + brass shuttle (active)
+        // / tripped diagonal notched trip-pawl (warning). Distinct in geometry across all 8 selection × IC × focus combos.
+        let slot = Rect2D(x: cap.x + 2.4, y: cap.midY - 3.0, width: 10.2, height: 6.0)
+        drawStateShutter(&out, in: slot, down: down, contrast: contrast, signal: signal)
 
-        // Persistent non-color warning telltale (machined diamond badge with exclamation notch) rendered on every
-        // `.warning` key independent of open/closed state, keyboard focus, or Increase Contrast.
+        // Right mechanical hardware: dedicated recessed cutout with physically tripped brass-and-copper semaphore
+        // drop-flag on `.warning`, or machined grip flutes / lock-in detent boss on `.idle` / `.active`.
         if case .warning(let warnColor) = signal {
-            drawWarningBadge(&out, at: Point2D(x: cap.maxX - 5.2, y: cap.midY), color: warnColor, down: down, contrast: contrast)
+            let cutout = Rect2D(x: cap.maxX - 10.4, y: cap.midY - 3.3, width: 8.0, height: 6.6)
+            drawWarningSemaphore(&out, in: cutout, color: warnColor, down: down, contrast: contrast)
+        } else {
+            drawRightDetent(&out, in: cap, down: down, contrast: contrast, active: signal != .idle)
         }
 
         // Engraved English hardware legend in the exact display serif family of NET / PWR / CPU / MEM.
-        let textBox = Rect2D(x: cap.x + 13.0, y: cap.y - 0.1, width: cap.width - 21.0, height: cap.height - 0.4)
+        let textBox = Rect2D(x: cap.x + 13.4, y: cap.y - 0.1, width: cap.width - 24.4, height: cap.height - 0.4)
         var font = F.displayFont(7.6, weight: .bold)
         while font.size > 6.0, CoreTextMeasurer.shared.measure(engraving, font: font).width > textBox.width {
             font.size -= 0.25
@@ -427,57 +487,110 @@ struct HistoryPlinthKey: SwiftalView {
         }
     }
 
-    /// Machined diamond warning telltale with recessed exclamation mark so warnings never depend solely on lens color.
-    private static func drawWarningBadge(_ out: inout PrimitiveEmitter, at p: Point2D, color: ColorRGBA, down: Bool, contrast: Bool) {
-        let outerSize: Float = 5.6, innerSize: Float = 4.2
-        let outer = Rect2D(x: p.x - outerSize / 2, y: p.y - outerSize / 2, width: outerSize, height: outerSize)
-        let inner = Rect2D(x: p.x - innerSize / 2, y: p.y - innerSize / 2, width: innerSize, height: innerSize)
-        let frameColor = contrast ? (down ? F.rivetShadow : F.ivory) : F.rivetShadow
-        out.chamferRect(outer, cut: outerSize / 2, fill: frameColor,
-                        border: contrast ? frameColor : F.brassBright.opacity(0.8), borderWidth: contrast ? 0.5 : 0.45)
-        out.chamferRect(inner, cut: innerSize / 2, fill: color)
-        // Exclamation stroke + lower dot in dark rivetShadow ink.
-        out.line(from: Point2D(x: p.x, y: p.y - 1.15), to: Point2D(x: p.x, y: p.y + 0.15),
-                 color: F.rivetShadow, width: 0.8, glow: 0)
-        out.circle(.disk(Point2D(x: p.x, y: p.y + 1.0), 0.45), fill: F.rivetShadow)
+    /// Recessed horological sight-aperture housing a mechanical sliding shutter (idle), shifted working-vane shuttle
+    /// (active), or tripped diagonal notched pawl (warning). Zero LED dots and zero shader glow.
+    private static func drawStateShutter(_ out: inout PrimitiveEmitter, in slot: Rect2D, down: Bool, contrast: Bool, signal: Signal) {
+        let bezelColor = contrast ? (down ? F.rivetShadow : F.ivory) : F.brass
+        let channel = slot.expanded(-0.85)
+        out.roundedRect(slot.expanded(0.5), fill: F.rivetShadow, cornerRadius: 1.3)
+        out.roundedRect(slot, fill: F.rivetShadow, cornerRadius: 1.0, border: bezelColor, borderWidth: 0.65)
+        // Three micro calibration notches along the upper bezel echoing NET's slotted ruler.
+        for frac: Float in [0.22, 0.5, 0.78] {
+            let tx = slot.x + slot.width * frac
+            out.line(from: Point2D(x: tx, y: slot.y - 0.35), to: Point2D(x: tx, y: slot.y + 0.6),
+                     color: contrast ? bezelColor : F.brassDark, width: 0.45, glow: 0)
+        }
+
+        switch signal {
+        case .idle:
+            // Closed flush machined shutter plate seated across the sight-aperture.
+            let door = Rect2D(x: channel.x + 0.25, y: channel.y + 0.35, width: channel.width - 0.5, height: channel.height - 0.7)
+            let doorFill = contrast ? (down ? F.sootCharcoal : F.castIron) : F.mix(F.castIron, F.brassDark, 0.32)
+            out.roundedRect(door, fill: doorFill, cornerRadius: 0.5,
+                            gradient: contrast ? nil : F.lit(doorFill, 0.16, 0.45))
+            // Center closed seam + left recessed brass thumb-lug.
+            out.line(from: Point2D(x: door.midX, y: door.y + 0.3), to: Point2D(x: door.midX, y: door.maxY - 0.3),
+                     color: F.rivetShadow, width: 0.65, glow: 0)
+            let lug = Rect2D(x: door.x + 0.8, y: door.y + 0.7, width: 1.5, height: door.height - 1.4)
+            out.roundedRect(lug, fill: contrast ? F.ivory : F.brassDark, cornerRadius: 0.3)
+
+        case .active(let color):
+            // Shifted open sight-aperture exposing the engaged working vane on the left + sliding brass shuttle on the right.
+            let shuttleW: Float = 3.2
+            let vane = Rect2D(x: channel.x + 0.2, y: channel.y + 0.35, width: channel.width - shuttleW - 0.5, height: channel.height - 0.7)
+            out.roundedRect(vane, fill: color, cornerRadius: 0.45,
+                            gradient: contrast ? nil : LinearGradient(startColor: F.mix(color, F.ivory, 0.25),
+                                                                      endColor: F.mix(color, F.sootCharcoal, 0.35), angleRadians: .pi / 2))
+            // Engraved working-vane center rib.
+            out.line(from: Point2D(x: vane.x + 0.6, y: vane.midY), to: Point2D(x: vane.maxX - 0.6, y: vane.midY),
+                     color: F.rivetShadow.opacity(0.65), width: 0.55, glow: 0)
+            // Physically shifted right-hand brass shuttle collar (protrudes slightly above/below channel like NET's rider).
+            let shuttle = Rect2D(x: channel.maxX - shuttleW, y: slot.y + 0.25, width: shuttleW + 0.3, height: slot.height - 0.5)
+            out.roundedRect(shuttle.expanded(0.45), fill: F.rivetShadow, cornerRadius: 0.85)
+            out.roundedRect(shuttle, fill: contrast ? F.ivory : F.brassBright, cornerRadius: 0.6,
+                            gradient: contrast ? nil : F.lit(F.brassBright, 0.35, 0.38))
+            out.line(from: Point2D(x: shuttle.midX, y: shuttle.y + 0.8), to: Point2D(x: shuttle.midX, y: shuttle.maxY - 0.8),
+                     color: F.rivetShadow, width: 0.65, glow: 0)
+
+        case .warning(let color):
+            // Tripped open cutout revealing a scorched warning plate + angled notched trip-pawl dropped out of detent.
+            let plate = Rect2D(x: channel.x + 0.2, y: channel.y + 0.3, width: channel.width - 0.4, height: channel.height - 0.6)
+            out.roundedRect(plate, fill: color, cornerRadius: 0.45)
+            // Diagonal tripped pawl bar physically displaced across the slot.
+            let p0 = Point2D(x: plate.x + 0.9, y: plate.maxY - 0.6)
+            let p1 = Point2D(x: plate.maxX - 0.9, y: plate.y + 0.6)
+            out.line(from: p0, to: p1, color: F.rivetShadow, width: 2.3, glow: 0)
+            out.line(from: p0, to: p1, color: contrast ? F.ivory : F.brassBright, width: 1.05, glow: 0)
+            // Fulcrum stud at the lower-left pivot.
+            out.circle(.disk(p0, 1.05), fill: F.rivetShadow)
+            out.circle(.disk(p0, 0.65), fill: contrast ? F.ivory : F.brassBright)
+        }
     }
 
-    private static func drawJewelLamp(_ out: inout PrimitiveEmitter, at p: Point2D, down: Bool, contrast: Bool, signal: Signal) {
-        let bezelRadius: Float = 2.45, lensRadius: Float = 1.75
-        let litColor: ColorRGBA? = switch signal {
-        case .warning(let c): c
-        case .active(let c): c
-        case .idle: down ? F.amber : nil
-        }
-        if contrast {
-            out.circle(.disk(p, bezelRadius + 0.55), fill: F.rivetShadow)
-            let ring = down ? F.rivetShadow : F.ivory
-            out.circle(.disk(p, bezelRadius), fill: ring)
-            out.circle(.disk(p, lensRadius), fill: litColor ?? (down ? F.ivory : F.sootCharcoal))
-            return
-        }
-        if let color = litColor {
-            // Soft outer spill onto the dark bronze key face around the brass chaton (0 shader glow -> Low Power safe).
-            let spillAlpha: Float = if case .warning = signal { 0.18 } else { 0.14 }
-            out.circle(.disk(p, bezelRadius + 1.8), fill: color.opacity(spillAlpha))
-        }
-        out.circle(.disk(p, bezelRadius + 0.55), fill: F.rivetShadow)
-        let bezelColor = litColor != nil ? F.brassBright : F.brassDark
-        out.circle(.disk(p, bezelRadius), fill: bezelColor, gradient: F.lit(bezelColor, 0.4, 0.45))
-        out.circle(.disk(p, lensRadius + 0.15), fill: F.rivetShadow)
+    /// Dedicated recessed machined cutout holding a physically tripped brass-and-copper semaphore drop-flag.
+    /// Geometry and angled displacement make `.warning` unmistakable across all 8 selection × IC × focus states.
+    private static func drawWarningSemaphore(_ out: inout PrimitiveEmitter, in cutout: Rect2D, color: ColorRGBA, down: Bool, contrast: Bool) {
+        let rim = contrast ? (down ? F.rivetShadow : F.ivory) : F.brass
+        out.chamferRect(cutout.expanded(0.45), cut: 1.3, fill: F.rivetShadow)
+        out.chamferRect(cutout, cut: 1.1, fill: F.rivetShadow, border: rim, borderWidth: 0.6)
 
-        if let color = litColor {
-            let haloAlpha: Float = if case .warning = signal { 0.28 } else { 0.20 }
-            out.circle(.disk(p, bezelRadius + 0.9), fill: color.opacity(haloAlpha))
-            let bodyColor: ColorRGBA = color == F.rustBright ? F.rustRed : F.mix(color, F.sootCharcoal, 0.35)
-            out.circle(.disk(p, lensRadius), fill: bodyColor)
-            out.circle(.disk(p, lensRadius * 0.74), fill: color)
-            out.circle(.disk(Point2D(x: p.x - 0.5, y: p.y - 0.55), 0.52), fill: F.ivory)
+        // Brass pivot pin anchored at bottom-left of cutout + tripped upward-right semaphore arm.
+        let pivot = Point2D(x: cutout.x + 1.8, y: cutout.maxY - 1.65)
+        let tip = Point2D(x: cutout.maxX - 1.45, y: cutout.y + 1.45)
+        out.line(from: pivot, to: tip, color: F.rivetShadow, width: 2.4, glow: 0)
+        out.line(from: pivot, to: tip, color: contrast ? F.ivory : F.brassBright, width: 1.1, glow: 0)
+
+        // Notched semaphore drop-flag blade seated at the tripped arm tip with brushed brass upper lip.
+        let flagRect = Rect2D(x: cutout.maxX - 4.8, y: cutout.y + 0.9, width: 4.1, height: 3.4)
+        out.chamferRect(flagRect.expanded(0.4), cut: 1.0, fill: F.rivetShadow)
+        out.chamferRect(flagRect, cut: 0.85, fill: color, border: contrast ? F.rivetShadow : F.brassBright.opacity(0.9), borderWidth: 0.45)
+        if !contrast {
+            out.line(from: Point2D(x: flagRect.x + 0.7, y: flagRect.y + 0.45), to: Point2D(x: flagRect.maxX - 0.7, y: flagRect.y + 0.45),
+                     color: F.ivory.opacity(0.65), width: 0.45, glow: 0)
+        }
+        // Dark machined trip notch across the semaphore flag face + brass heel rivet.
+        out.line(from: Point2D(x: flagRect.midX + 0.2, y: flagRect.y + 0.75), to: Point2D(x: flagRect.midX + 0.2, y: flagRect.maxY - 0.75),
+                 color: F.rivetShadow, width: 0.75, glow: 0)
+        out.circle(.disk(Point2D(x: flagRect.x + 0.9, y: flagRect.maxY - 0.9), 0.55), fill: F.rivetShadow)
+
+        // Turned brass pivot stud at the hinge foot.
+        out.circle(.disk(pivot, 1.15), fill: F.rivetShadow)
+        out.circle(.disk(pivot, 0.75), fill: contrast ? F.ivory : F.brassBright)
+    }
+
+    /// Right-end machined flutes (resting) or seated brass lock-in detent boss (depressed) on non-warning keys.
+    private static func drawRightDetent(_ out: inout PrimitiveEmitter, in cap: Rect2D, down: Bool, contrast: Bool, active: Bool) {
+        if down {
+            let p = Point2D(x: cap.maxX - 5.2, y: cap.midY)
+            out.circle(.disk(p, 1.85), fill: F.rivetShadow)
+            out.circle(.disk(p, 1.35), fill: contrast ? F.rivetShadow : F.brass)
+            out.circle(.disk(p, 0.75), fill: contrast ? F.ivory : (active ? F.verdigrisBright : F.amber))
         } else {
-            // Unlit recessed smoked-glass jewel socket.
-            out.circle(.disk(p, lensRadius), fill: F.sootCharcoal)
-            out.circle(.disk(p, lensRadius * 0.68), fill: F.mix(F.castIron, F.sootCharcoal, 0.45))
-            out.circle(.disk(Point2D(x: p.x - 0.45, y: p.y - 0.5), 0.42), fill: F.parchment.opacity(0.24))
+            let lineColor = contrast ? F.ivory.opacity(0.65) : (active ? F.brass : F.brassDark.opacity(0.75))
+            for dx: Float in [-5.8, -4.2, -2.6] {
+                out.line(from: Point2D(x: cap.maxX + dx, y: cap.y + 2.5), to: Point2D(x: cap.maxX + dx, y: cap.maxY - 2.5),
+                         color: lineColor, width: 0.55, glow: 0)
+            }
         }
     }
 }
@@ -677,17 +790,38 @@ struct HistoryPlinthView: SwiftalView, HistoryPlinthDrawing {
     }
 
     private func header(_ process: SwiftalProcessPanelState) -> AnySwiftalView {
-        let width = size.width, y = HistoryPlinth.hinge, metrics = state.screen != .agents, contrast = contrast, title = state.screen.title
+        let width = size.width, y = HistoryPlinth.hinge, metrics = state.screen != .agents, contrast = contrast, lowPower = lowPower, title = state.screen.title
         let leftovers = state.screen == .trace, count = panel.data.screen.orphans?.matched ?? 0, showsLeftovers = process.tab == .orphan
-        let keyY = y + 6, keyHeight: Float = 15, stow: Float = 50, stowX = width - 8 - stow, metricX: Float = 9, leftX = metricX + 3 * 31 + 5
+        let keyY = y + 5.5, keyHeight: Float = 15, stow: Float = 50, stowX = width - 11 - stow, metricX: Float = 12, leftX = metricX + 3 * 31 + 5
         let note = state.screen == .agents ? (panel.data.screen.agents.isEmpty ? L10n.text("agent.idle") : L10n.text("agent.active", panel.data.screen.agents.count)) : nil
+        let activeKeyIndex = Float(HistoryPlinthScreen.allCases.firstIndex(of: state.screen) ?? 0)
+        let activeKeyOffset = (activeKeyIndex - 1) * (HistoryPlinth.keyWidth + HistoryPlinth.keySpacing)
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             picture { out in
-                // The straps of the hinges come down from the rail of the keys.
-                for x in [width / 2 - 90, width / 2 + 90] { F.girder(&out, Point2D(x: x, y: 0), Point2D(x: x, y: y + 4), width: 4) }
-                F.rivetedPlate(&out, Rect2D(x: 1, y: y, width: width - 2, height: HistoryPlinth.headHeight), cut: 4, rim: contrast ? F.ivory : F.brass,
-                               doubleHairline: false, rivets: false)
-                if let note { out.plinthText(note, Rect2D(x: 11, y: y + 7, width: stowX - 18, height: 13), size: 8, F.parchment) }
+                // Twin riveted brass knuckle hinge straps coupling the key rail into the unfolded header bar.
+                for x in [width / 2 - 90, width / 2 + 90] {
+                    F.hingeStrap(&out, x: x, topY: 0, bottomY: y + 6.0, pivotY: y + 0.4, width: 6.4, contrast: contrast)
+                }
+                // Mechanical coupling receiver aligned beneath the depressed plinth key.
+                let latchX = width / 2 + activeKeyOffset
+                let latch = Rect2D(x: latchX - 13, y: 0, width: 26, height: y + 3.4)
+                out.roundedRect(latch.expanded(0.55), fill: F.rivetShadow, cornerRadius: 0.9)
+                out.roundedRect(latch, fill: contrast ? F.ivory : F.castIron, cornerRadius: 0.6,
+                                border: contrast ? F.ivory : F.amberWarm, borderWidth: 0.75)
+                if !contrast {
+                    out.line(from: Point2D(x: latch.x + 2, y: latch.y + 1.2), to: Point2D(x: latch.maxX - 2, y: latch.y + 1.2),
+                             color: F.amber.opacity(0.85), width: 0.85, glow: 0)
+                }
+                F.chamberChassis(&out, Rect2D(x: 1, y: y, width: width - 2, height: HistoryPlinth.headHeight),
+                                 cut: 4, contrast: contrast, lowPower: lowPower, screws: true, sideLugs: false)
+                // Twin lower brass knuckle hinges coupling the header rail across the seam into the body chamber below.
+                for x in [width / 2 - 90, width / 2 + 90] {
+                    let knuckle = Rect2D(x: x - 4.0, y: y + HistoryPlinth.headHeight - 1.2, width: 8.0, height: 3.4)
+                    out.roundedRect(knuckle.expanded(0.45), fill: F.rivetShadow, cornerRadius: 1.0)
+                    out.roundedRect(knuckle, fill: contrast ? F.ivory : F.brass, cornerRadius: 0.8,
+                                    gradient: contrast ? nil : F.lit(F.brass, 0.35, 0.45))
+                }
+                if let note { out.plinthText(note, Rect2D(x: 12, y: y + 6.5, width: stowX - 20, height: 13), size: 8, F.parchment) }
             }
             place(Canvas(size: Size2D(width: 60, height: 12)) { _, _ in }.frame(width: 60, height: 12)
                 .accessibility(identifier: HistoryPlinth.markerID(state), label: title, role: .header), 9, y + 7)
@@ -736,13 +870,37 @@ protocol HistoryPlinthBody: HistoryPlinthDrawing {}
 extension HistoryPlinthBody {
     var size: Size2D { Size2D(width: HistoryPlinth.width(in: panel.size.width), height: HistoryPlinth.bodyHeight) }
 
-    /// The cast frame of the body and the wheels of the movement behind it.
+    /// The heavy cast-iron & oxidized-brass chamber frame and recessed clockwork wheels behind it.
     func chassis(_ wheels: [HistoryCaliber.Wheel]) -> AnySwiftalView {
-        let size = size, contrast = contrast, trains = panel.trains
+        let size = size, contrast = contrast, lowPower = lowPower, trains = panel.trains
         return picture { out in
-            F.rivetedPlate(&out, Rect2D(x: 1, y: 0, width: size.width - 2, height: size.height), cut: 5, rim: contrast ? F.ivory : F.brass, rivetInset: 5)
+            F.chamberChassis(&out, Rect2D(x: 1, y: 0, width: size.width - 2, height: size.height),
+                             cut: 5, contrast: contrast, lowPower: lowPower, screws: true, sideLugs: true)
+            // Upper hinge receiver lugs aligned with the header's lower brass knuckles.
+            for x in [size.width / 2 - 90, size.width / 2 + 90] {
+                let ear = Rect2D(x: x - 3.6, y: 0.4, width: 7.2, height: 3.6)
+                out.roundedRect(ear.expanded(0.45), fill: F.rivetShadow, cornerRadius: 0.8)
+                out.roundedRect(ear, fill: contrast ? F.ivory : F.castIron, cornerRadius: 0.6,
+                                border: contrast ? F.ivory : F.brass, borderWidth: 0.65)
+                if !contrast { F.rivet(&out, at: Point2D(x: x, y: 2.2), radius: 0.85, cap: F.brassBright) }
+            }
             guard !contrast else { return }
-            for wheel in wheels { F.wheel(&out, wheel, rotor: trains.rotor(.rear, teeth: wheel.teeth, forward: wheel.forward), blurred: false, gloss: 0) }
+            let shadows = !lowPower
+            // Recessed structural iron bridge struts spanning behind the background clockwork wheels.
+            if wheels.count >= 2 {
+                for pair in zip(wheels, wheels.dropFirst()) {
+                    out.line(from: pair.0.center, to: pair.1.center, color: F.rivetShadow, width: 5.5, glow: 0)
+                    out.line(from: pair.0.center, to: pair.1.center, color: F.mix(F.castIron, F.sootCharcoal, 0.62), width: 3.4, glow: 0)
+                }
+            }
+            for wheel in wheels {
+                F.wheel(&out, wheel, rotor: trains.rotor(.rear, teeth: wheel.teeth, forward: wheel.forward),
+                        blurred: false, gloss: 0, shadows: shadows)
+                // Dark bronze hub stud echoing the upper board's recessed rear train bearings.
+                out.circle(.disk(wheel.center, 2.8), fill: F.rivetShadow)
+                out.circle(.disk(wheel.center, 1.9), fill: F.mix(F.brassDark, F.sootCharcoal, 0.45))
+                out.circle(.disk(wheel.center, 0.85), fill: F.rivetShadow)
+            }
         }
     }
 }
@@ -750,6 +908,7 @@ extension HistoryPlinthBody {
 extension HistoryPlinthDrawing {
     var still: Bool { panel.theme.options.still }
     var contrast: Bool { panel.theme.options.increaseContrast }
+    var lowPower: Bool { panel.theme.options.lowPower }
 
     static func rearWheel(_ x: Float, _ y: Float, _ r: Float, _ metal: ColorRGBA, forward: Bool = true) -> HistoryCaliber.Wheel {
         HistoryCaliber.Wheel(x: x, y: y, r: r, color: HistoryFoundry.mix(metal, HistoryFoundry.sootCharcoal, 0.82), forward: forward, spokes: 5)
@@ -799,37 +958,84 @@ extension PrimitiveEmitter {
         texts.first { CoreTextMeasurer.shared.measure($0, font: HistoryFoundry.labelFont(least)).width <= width } ?? texts.last ?? ""
     }
 
-    mutating func plinthPlate(_ text: String, _ box: Rect2D, alignment: TextAlignment = .leading, metal: ColorRGBA, contrast: Bool) {
-        var font = HistoryFoundry.displayFont(6)
-        let fitted = HistoryProcessBayMechanisms.fitText(text, font: font, maxWidth: box.width - 4.2)
-        guard alignment == .trailing else { return HistoryFoundry.nameplate(&self, fitted, box, alignment: alignment, metal: metal, contrast: contrast) }
-        // The plate is as wide as its name, so the middle of the plate stands half its width from the right edge.
-        font.size = 8
-        while font.size > 6, CoreTextMeasurer.shared.measure(fitted, font: font).width > box.width - 1.2 { font.size -= 0.5 }
-        let width = min(box.width, CoreTextMeasurer.shared.measure(fitted, font: font).width + 4)
-        HistoryFoundry.nameplate(&self, fitted, Rect2D(x: box.maxX - width, y: box.y, width: width, height: box.height), alignment: .leading, metal: metal, contrast: contrast)
+    /// Riveted dark-metal DEM foundry nameplate plaque (zero flat pastel sticker pills, >= 6.2:1 WCAG contrast).
+    mutating func plinthPlate(_ text: String, _ box: Rect2D, alignment: TextAlignment = .leading, metal: ColorRGBA, contrast: Bool, lowPower: Bool = false) {
+        var font = HistoryFoundry.displayFont(8)
+        let fitted = HistoryProcessBayMechanisms.fitText(text, font: HistoryFoundry.displayFont(6), maxWidth: box.width - 4.2)
+        while font.size > 6, CoreTextMeasurer.shared.measure(fitted, font: font).width > box.width - 4.2 { font.size -= 0.5 }
+        let measured = CoreTextMeasurer.shared.measure(fitted, font: font).width
+        let width = min(box.width, measured + 6)
+        let x: Float = switch alignment {
+        case .leading: box.x
+        case .center: box.midX - width / 2
+        case .trailing: box.maxX - width
+        }
+        let plate = Rect2D(x: x, y: box.y, width: width, height: box.height)
+        if contrast {
+            chamferRect(plate, cut: 1.5, fill: HistoryFoundry.rivetShadow, border: HistoryFoundry.ivory, borderWidth: 0.8)
+            emit(TextRun(text: fitted, frame: plate, font: font, color: HistoryFoundry.ivory, alignment: .center, lineLimit: 1))
+            return
+        }
+        let tone = HistoryFoundry.machinedTone(for: metal, down: false, enabled: true)
+        if !lowPower {
+            HistoryFoundry.cast(&self, plate, cornerRadius: 1.5, height: 1.4, 0.55)
+        }
+        chamferRect(plate.expanded(0.55), cut: 1.8, fill: HistoryFoundry.rivetShadow)
+        chamferRect(plate, cut: 1.45, fill: tone.bottom, border: tone.rim, borderWidth: 0.8,
+                    gradient: LinearGradient(startColor: tone.top, endColor: tone.bottom, angleRadians: HistoryFoundry.lightAngle))
+        line(from: Point2D(x: plate.x + 1.8, y: plate.y + 0.35), to: Point2D(x: plate.maxX - 1.8, y: plate.y + 0.35),
+             color: tone.highlight, width: 0.5, glow: 0)
+        // Micro brass end-rivets when spare flange room exists without encroaching on the engraved text.
+        if width - measured >= 7.5 {
+            for px: Float in [plate.x + 1.85, plate.maxX - 1.85] {
+                circle(.disk(Point2D(x: px, y: plate.midY), 0.7), fill: HistoryFoundry.rivetShadow)
+                circle(.disk(Point2D(x: px, y: plate.midY), 0.45), fill: tone.rim)
+            }
+        }
+        let shadowFrame = Rect2D(x: plate.x + 0.25, y: plate.y + 0.45, width: plate.width, height: plate.height)
+        emit(TextRun(text: fitted, frame: shadowFrame, font: font, color: HistoryFoundry.rivetShadow.opacity(0.9), alignment: .center, lineLimit: 1))
+        emit(TextRun(text: fitted, frame: plate, font: font, color: tone.ink, alignment: .center, lineLimit: 1))
     }
 
-    /// Number wheels in one window. Each figure has its own wheel.
+    /// Recessed dark mechanical odometer drum window matching the upper DEM board's `#1a1714` registers.
     mutating func plinthCounter(_ text: String, _ box: Rect2D, _ ink: ColorRGBA = HistoryFoundry.ivory, alignment: TextAlignment = .leading, fills: Bool = false, contrast: Bool) {
         var font = HistoryFoundry.instrumentFont(7)
         while font.size > 5.5, CoreTextMeasurer.shared.measure(text, font: font).width > box.width - 3 { font.size -= 0.25 }
         let shown = HistoryProcessBayMechanisms.fitText(text, font: font, maxWidth: box.width - 3)
-        let measured = CoreTextMeasurer.shared.measure(shown, font: font).width, width = fills ? box.width : min(box.width, measured + 3)
+        let measured = CoreTextMeasurer.shared.measure(shown, font: font).width, width = fills ? box.width : min(box.width, measured + 4)
         let window = Rect2D(x: alignment == .leading ? box.x : alignment == .center ? box.midX - width / 2 : box.maxX - width, y: box.y, width: width, height: box.height)
-        roundedRect(window.expanded(0.6), fill: contrast ? HistoryFoundry.ivory : HistoryFoundry.brassDark, cornerRadius: 1.4)
-        roundedRect(window, fill: HistoryFoundry.rivetShadow, cornerRadius: 1)
+        // Heavy dark ink contour + oxidized brass bezel framing the recessed drum cutout.
+        roundedRect(window.expanded(1.0), fill: HistoryFoundry.rivetShadow, cornerRadius: 1.8)
+        roundedRect(window.expanded(0.55), fill: contrast ? HistoryFoundry.ivory : HistoryFoundry.brass, cornerRadius: 1.4,
+                    gradient: contrast ? nil : HistoryFoundry.lit(HistoryFoundry.brass, 0.25, 0.45))
+        roundedRect(window, fill: HistoryFoundry.rivetShadow, cornerRadius: 0.9)
+        if !contrast {
+            // Subtle curved-drum top & bottom inner bevel shadows simulating mechanical number wheels.
+            roundedRect(Rect2D(x: window.x + 0.3, y: window.y + 0.2, width: window.width - 0.6, height: 1.4),
+                        fill: ColorRGBA.black.opacity(0.65), cornerRadius: 0.5)
+            roundedRect(Rect2D(x: window.x + 0.3, y: window.maxY - 1.5, width: window.width - 0.6, height: 1.3),
+                        fill: ColorRGBA.black.opacity(0.55), cornerRadius: 0.5)
+        }
         let left = window.midX - measured / 2, cell = measured / Float(max(1, shown.count))
         for (index, figure) in shown.enumerated().dropFirst() where figure.isNumber {
             let x = left + cell * Float(index)
-            line(from: Point2D(x: x, y: window.y + 0.8), to: Point2D(x: x, y: window.maxY - 0.8), color: HistoryFoundry.castIron, width: 0.4, glow: 0)
+            line(from: Point2D(x: x, y: window.y + 0.8), to: Point2D(x: x, y: window.maxY - 0.8),
+                 color: HistoryFoundry.brassDark.opacity(0.48), width: 0.45, glow: 0)
         }
         emit(TextRun(text: shown, frame: Rect2D(x: left, y: window.y, width: measured + 0.2, height: window.height), font: font, color: ink, lineLimit: 1))
     }
 
-    /// A hollow in the plate with a brass edge.
+    /// A recessed cast-iron trough framed in oxidized brass and dark ink.
     mutating func plinthWell(_ box: Rect2D, contrast: Bool) {
-        roundedRect(box, fill: HistoryFoundry.rivetShadow, cornerRadius: 2.4, border: contrast ? HistoryFoundry.ivory : HistoryFoundry.brassDark, borderWidth: 0.7,
-                    gradient: contrast ? nil : HistoryFoundry.hollow(HistoryFoundry.rivetShadow, 0.35))
+        roundedRect(box.expanded(0.65), fill: HistoryFoundry.rivetShadow, cornerRadius: 2.8)
+        roundedRect(box, fill: HistoryFoundry.rivetShadow, cornerRadius: 2.2,
+                    border: contrast ? HistoryFoundry.ivory : HistoryFoundry.brassDark, borderWidth: 0.85,
+                    gradient: contrast ? nil : HistoryFoundry.hollow(HistoryFoundry.sootCharcoal, 0.28))
+        if !contrast {
+            line(from: Point2D(x: box.x + 2.2, y: box.y + 0.7), to: Point2D(x: box.maxX - 2.2, y: box.y + 0.7),
+                 color: ColorRGBA.black.opacity(0.75), width: 0.7, glow: 0)
+            line(from: Point2D(x: box.x + 2.2, y: box.maxY - 0.45), to: Point2D(x: box.maxX - 2.2, y: box.maxY - 0.45),
+                 color: HistoryFoundry.brass.opacity(0.38), width: 0.5, glow: 0)
+        }
     }
 }

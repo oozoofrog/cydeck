@@ -156,9 +156,97 @@ struct HistoryPlinthTests {
             let r = ratio(HistoryPlinthKey.pressedInk, ground)
             #expect(r >= 7.5, "pressed key contrast \(r)")
         }
-        // Verify shared HistoryKey copper dark gradient endpoint preserves >= 4.5:1 against rivetShadow ink.
-        let copperDark = HistoryFoundry.lit(HistoryFoundry.copper, 0.34, 0.06).endColor
-        #expect(ratio(copperDark, HistoryFoundry.rivetShadow) >= 4.5)
+        // Verify every machined DEM detent key & nameplate patina tone meets >= 4.5:1 WCAG contrast on both gradient endpoints.
+        let metals = [HistoryFoundry.brass, HistoryFoundry.brassBright, HistoryFoundry.verdigrisBright,
+                      HistoryFoundry.rustBright, HistoryFoundry.copper, HistoryFoundry.amberWarm]
+        for metal in metals {
+            for down in [false, true] {
+                let tone = HistoryFoundry.machinedTone(for: metal, down: down, enabled: true)
+                #expect(ratio(tone.ink, tone.top) >= 4.5, "tone top \(metal) down=\(down): \(ratio(tone.ink, tone.top))")
+                #expect(ratio(tone.ink, tone.bottom) >= 4.5, "tone bottom \(metal) down=\(down): \(ratio(tone.ink, tone.bottom))")
+            }
+        }
+        let disabledTone = HistoryFoundry.machinedTone(for: HistoryFoundry.brass, down: false, enabled: false)
+        #expect(ratio(disabledTone.ink, disabledTone.top) >= 4.5)
+        #expect(ratio(disabledTone.ink, disabledTone.bottom) >= 4.5)
+        // Verify aged vellum teleprinter paper tape & odometer drum window contrast >= 4.5:1.
+        #expect(ratio(HistoryFoundry.rivetShadow, HistoryClutchView.agedTapeTop) >= 4.5)
+        #expect(ratio(HistoryFoundry.rivetShadow, HistoryClutchView.agedTapeBottom) >= 4.5)
+        #expect(ratio(HistoryFoundry.ivory, HistoryFoundry.rivetShadow) >= 4.5)
+        #expect(ratio(HistoryFoundry.amber, HistoryFoundry.sootCharcoal) >= 4.5)
+    }
+
+    @Test func allPlinthKeysHaveDistinctMechanicalStatesAcrossAllEightModes() {
+        let size = Size2D(width: HistoryPlinth.keyWidth, height: HistoryPlinth.keyHeight)
+        let signals: [(String, HistoryPlinthKey.Signal)] = [
+            ("idle", .idle),
+            ("active-verdigris", .active(HistoryFoundry.verdigrisBright)),
+            ("active-amber", .active(HistoryFoundry.amberWarm)),
+            ("warn-rust", .warning(HistoryFoundry.rustBright)),
+            ("warn-amber", .warning(HistoryFoundry.amber))
+        ]
+        for screen in HistoryPlinthScreen.allCases {
+            for selected in [false, true] {
+                for contrast in [false, true] {
+                    for focused in [false, true] {
+                        func emit(_ signal: HistoryPlinthKey.Signal) -> [RenderPrimitive] {
+                            var out = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
+                            HistoryPlinthKey.draw(&out, engraving: screen.engraving, size: size, down: selected,
+                                                  contrast: contrast, focused: focused, signal: signal)
+                            return out.primitives
+                        }
+                        let idle = emit(.idle)
+                        let active = emit(screen == .alerts ? .active(HistoryFoundry.amberWarm) : .active(HistoryFoundry.verdigrisBright))
+                        let warnColor = screen == .agents ? HistoryFoundry.amber : HistoryFoundry.rustBright
+                        let warn = emit(.warning(warnColor))
+                        let ctx = "\(screen.engraving) selected=\(selected) contrast=\(contrast) focused=\(focused)"
+                        #expect(idle != active, "idle collided with active (\(ctx))")
+                        #expect(idle != warn, "idle collided with warning (\(ctx))")
+                        #expect(active != warn, "active collided with warning (\(ctx))")
+                        // Tripped mechanical semaphore drop-flag blade (4.1 × 3.4) appears exclusively on `.warning`.
+                        let hasDropFlag: ([RenderPrimitive]) -> Bool = { list in
+                            list.contains { $0.kind == .chamferRect && abs($0.frame.width - 4.1) < 0.2 && abs($0.frame.height - 3.4) < 0.2 && $0.fill == warnColor }
+                        }
+                        #expect(hasDropFlag(warn), "missing semaphore drop-flag (\(ctx))")
+                        #expect(!hasDropFlag(idle), "unexpected semaphore drop-flag on idle (\(ctx))")
+                        #expect(!hasDropFlag(active), "unexpected semaphore drop-flag on active (\(ctx))")
+                        for (_, sig) in signals {
+                            let prims = emit(sig)
+                            #expect(!prims.contains { $0.glowRadius > 0 || $0.kind == .shadow }, "no glow/shadow in plinth key (\(ctx))")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func lowPowerEmitsZeroShadowsOrGlowAcrossPlinthAndAllChambers() throws {
+        let full = try PanelFixtures.processScreen()
+        let procState = Self.heaviest(full.tree)
+        var orphanState = procState
+        orphanState.tab = .orphan
+        var ringing = procState
+        ringing.alerts = true
+        var quiet = procState
+        quiet.alerts = true
+        quiet.thresholds = [.cpu: 1600]
+        let cases: [(String, HistoryPlinthScreen?, SwiftalProcessPanelState)] = [
+            ("closed", nil, ringing),
+            ("proc-scales", .trace, procState),
+            ("proc-leftovers", .trace, orphanState),
+            ("agents", .agents, procState),
+            ("alerts-ring", .alerts, ringing),
+            ("alerts-quiet", .alerts, quiet)
+        ]
+        let railY = HistoryPlinth.boardTop + HistoryPlinth.railTop
+        for (name, screen, process) in cases {
+            let panelState = try Self.state(screen, snapshot: full, options: .init(lowPower: true), language: .ko, width: 380)
+            let scene = Self.scene(panelState, process)
+            let plinthPrims = scene.primitives.filter { $0.frame.y >= railY - 1 }
+            #expect(!plinthPrims.isEmpty, "\(name) emitted no plinth primitives")
+            #expect(!plinthPrims.contains { $0.kind == .shadow }, "\(name) emitted drop shadow in Low Power Mode")
+            #expect(!plinthPrims.contains { $0.glowRadius > 0 }, "\(name) emitted positive glowRadius in Low Power Mode")
+        }
     }
 
     @Test func plinthKeyStatesAndIncreaseContrastFocusAreDistinct() {
@@ -233,13 +321,13 @@ struct HistoryPlinthTests {
                     #expect(warn.primitives != active.primitives, "warning collided with active (\(ctx))")
                     #expect(idle.primitives != active.primitives, "idle collided with active (\(ctx))")
 
-                    // Persistent non-color diamond warning badge (square chamferRect with warning color fill) on warning only.
-                    let hasDiamond: ([RenderPrimitive]) -> Bool = { list in
-                        list.contains { $0.kind == .chamferRect && abs($0.frame.width - 4.2) < 0.2 && abs($0.frame.height - 4.2) < 0.2 && $0.fill == HistoryFoundry.amber }
+                    // Persistent non-color tripped mechanical semaphore drop-flag blade (4.1 × 3.4) on warning only.
+                    let hasDropFlag: ([RenderPrimitive]) -> Bool = { list in
+                        list.contains { $0.kind == .chamferRect && abs($0.frame.width - 4.1) < 0.2 && abs($0.frame.height - 3.4) < 0.2 && $0.fill == HistoryFoundry.amber }
                     }
-                    #expect(hasDiamond(warn.primitives), "missing diamond warning badge (\(ctx))")
-                    #expect(!hasDiamond(idle.primitives), "unexpected warning badge on idle (\(ctx))")
-                    #expect(!hasDiamond(active.primitives), "unexpected warning badge on active (\(ctx))")
+                    #expect(hasDropFlag(warn.primitives), "missing tripped semaphore drop-flag (\(ctx))")
+                    #expect(!hasDropFlag(idle.primitives), "unexpected semaphore drop-flag on idle (\(ctx))")
+                    #expect(!hasDropFlag(active.primitives), "unexpected semaphore drop-flag on active (\(ctx))")
 
                     // Localized accessibility label + warning suffix preserved in all states.
                     #expect(warn.node.label == agentTitle + ", " + warnWord, "\(ctx)")
@@ -989,5 +1077,92 @@ struct HistoryPlinthTests {
                    .init(), to: "dem_plinth_after_open_agent_warn_ic_ko")
         try render(try Self.state(.agents, snapshot: agentWarn, language: .ko),
                    .init(), to: "dem_plinth_after_open_agent_warn_ko")
+    }
+
+    @Test func renderMechanicalPreviewSnapshots() throws {
+        guard let output = ProcessInfo.processInfo.environment["CYDECK_DEM_MECH_PREVIEW"], !output.isEmpty else { return }
+        let directory = URL(fileURLWithPath: output)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        func writePNG(_ image: CGImage, to name: String) throws {
+            let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+            try png.write(to: directory.appendingPathComponent(name + ".png"))
+        }
+        func render(_ state: SwiftalPanelState, _ process: SwiftalProcessPanelState, to name: String, cropYRange: ClosedRange<CGFloat>? = nil) throws {
+            let streams = SwiftalPanelChartStreams(state.data.screen)
+            let image = try SwiftalSnapshot.render(root: SwiftalMainPanelView(state: state, streams: streams, processes: SwiftalProcessController(process)),
+                                                   viewport: Size2D(width: Float(state.size.width), height: Float(state.size.height)), scale: 2,
+                                                   clearColor: Ink.ground.rgba, streams: [streams.cpu, streams.gpu], animationClock: 0.4).image
+            try writePNG(image, to: name)
+            if let range = cropYRange {
+                let y0 = max(0, min(CGFloat(image.height), range.lowerBound * 2))
+                let y1 = max(y0 + 2, min(CGFloat(image.height), range.upperBound * 2))
+                let rect = CGRect(x: 0, y: y0, width: CGFloat(image.width), height: y1 - y0)
+                if let cropped = image.cropping(to: rect) {
+                    try writePNG(cropped, to: name + "_crop")
+                }
+            }
+        }
+
+        let full = try PanelFixtures.processScreen()
+        var calm = try PanelFixtures.screen()
+        calm.agents = []
+        calm.orphans = OrphanReport(observedAt: Date(), coverageSince: nil, coverageGaps: 0, processes: [])
+        calm.registrations = Dictionary(uniqueKeysWithValues: AgentTarget.allCases.map { ($0, .init(state: .installed)) })
+
+        // 1. Closed resting bar (PROC / AGENT / ALERT all idle, ko, 380pt)
+        try render(try Self.state(nil, snapshot: calm, language: .ko, width: 380), .init(),
+                   to: "01_closed_rest_ko", cropYRange: 235...280)
+
+        // 2. Closed active/warning bar (PROC orphan warning + AGENT active + ALERT ringing, ko, 380pt)
+        var activeWarn = full
+        activeWarn.registrations = Dictionary(uniqueKeysWithValues: AgentTarget.allCases.map { ($0, .init(state: .installed)) })
+        var armed = Self.heaviest(activeWarn.tree)
+        armed.alerts = true
+        try render(try Self.state(nil, snapshot: activeWarn, language: .ko, width: 380), armed,
+                   to: "02_closed_active_warn_ko", cropYRange: 235...280)
+
+        // 3. Open PROC (culprit + orphan badge + detail plate, ko, 380pt)
+        let procState = Self.heaviest(full.tree)
+        try render(try Self.state(.trace, snapshot: full, language: .ko, width: 380), procState,
+                   to: "03_open_proc_ko", cropYRange: 240...516)
+
+        // 3b. Open PROC leftovers / orphan bay (ko, 380pt)
+        var orphanState = procState
+        orphanState.tab = .orphan
+        try render(try Self.state(.trace, snapshot: full, language: .ko, width: 380), orphanState,
+                   to: "03b_open_proc_leftovers_ko", cropYRange: 240...516)
+
+        // 4. Open AGENT (running + path-changed warning + connected rows + ticker log, ko, 380pt)
+        try render(try Self.state(.agents, snapshot: full, language: .ko, width: 380), procState,
+                   to: "04_open_agent_ko", cropYRange: 240...516)
+
+        // 5. Open ALERT active/ringing (ko, 380pt)
+        var ringing = Self.heaviest(full.tree)
+        ringing.alerts = true
+        try render(try Self.state(.alerts, snapshot: full, language: .ko, width: 380), ringing,
+                   to: "05_open_alert_ringing_ko", cropYRange: 240...516)
+
+        // 6. Open ALERT quiet/empty armed (ko, 380pt)
+        var quiet = Self.heaviest(full.tree)
+        quiet.alerts = true
+        quiet.thresholds = [.cpu: 1600]
+        try render(try Self.state(.alerts, snapshot: full, language: .ko, width: 380), quiet,
+                   to: "06_open_alert_quiet_ko", cropYRange: 240...516)
+
+        // 6b. Open ALERT unarmed/clamped safety lock-bar (ko, 380pt)
+        var unarmed = Self.heaviest(full.tree)
+        unarmed.alerts = false
+        try render(try Self.state(.alerts, snapshot: full, language: .ko, width: 380), unarmed,
+                   to: "06b_open_alert_unarmed_ko", cropYRange: 240...516)
+
+        // 7-9. Narrow 320pt open PROC, AGENT, ALERT
+        try render(try Self.state(.trace, snapshot: full, language: .ko, width: 320), procState, to: "07_narrow_320_proc_ko")
+        try render(try Self.state(.agents, snapshot: full, language: .ko, width: 320), procState, to: "08_narrow_320_agent_ko")
+        try render(try Self.state(.alerts, snapshot: full, language: .en, width: 320), ringing, to: "09_narrow_320_alert_en")
+
+        // 10. Increase Contrast + keyboard focus (open AGENT warning + key states)
+        var icState = try Self.state(.agents, snapshot: full, options: .init(reduceMotion: true, increaseContrast: true), language: .ko, width: 380)
+        icState.focusedID = "history.key.agents"
+        try render(icState, ringing, to: "10_ic_focus_agent_warn_ko", cropYRange: 240...516)
     }
 }

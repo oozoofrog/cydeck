@@ -181,7 +181,7 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthBody {
     }
 
     private var machine: AnySwiftalView {
-        let size = size, contrast = contrast
+        let size = size, contrast = contrast, lowPower = lowPower
         let frame = chassis([Self.rearWheel(44, 44, 34, F.brass), Self.rearWheel(size.width - 50, 100, 40, F.verdigris, forward: false),
                              Self.rearWheel(size.width - 128, 66, 24, F.copper)])
         guard let tree = panel.data.screen.tree else {
@@ -196,10 +196,10 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthBody {
         let still = still
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             frame
-            picture { out in Self.drawBeams(&out, beams, width: size.width, contrast: contrast) }
+            picture { out in Self.drawBeams(&out, beams, width: size.width, contrast: contrast, lowPower: lowPower) }
             beams.joined().filter { !$0.pan.isLink }.map { hook in
                 part(hook.key, y: hook.bears ? 13 * Float(hook.heat) : 5 * Float(hook.heat)) { out in
-                    if hook.bears { Self.drawRider(&out, hook, contrast: contrast) } else { Self.drawWeight(&out, hook, contrast: contrast) }
+                    if hook.bears { Self.drawRider(&out, hook, contrast: contrast) } else { Self.drawWeight(&out, hook, contrast: contrast, lowPower: lowPower) }
                 }
             }
             beams.joined().map { hook in target(hook, tree) }
@@ -260,95 +260,172 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthBody {
 
     // MARK: - Drawing
 
-    private static func drawBeams(_ out: inout PrimitiveEmitter, _ beams: [[Hook]], width: Float, contrast: Bool) {
-        let steel = F.mix(F.parchment, F.castIron, 0.35)
+    private static func drawBeams(_ out: inout PrimitiveEmitter, _ beams: [[Hook]], width: Float, contrast: Bool, lowPower: Bool) {
+        let steel = F.mix(F.parchment, F.castIron, 0.38), shadows = !contrast && !lowPower
         func rod(_ x: Float, _ a: Float, _ b: Float, _ route: Bool) {
             let (from, to) = (Point2D(x: x, y: a), Point2D(x: x, y: b))
-            out.line(from: from, to: to, color: F.rivetShadow, width: route ? 2.8 : 2, glow: 0)
-            out.line(from: from, to: to, color: route ? F.amberWarm : steel, width: route ? 1.7 : 1, glow: 0)
+            out.line(from: from, to: to, color: F.rivetShadow, width: route ? 3.2 : 2.3, glow: 0)
+            out.line(from: from, to: to, color: route ? F.amberWarm : steel, width: route ? 1.8 : 1.15, glow: 0)
+            if !contrast && route && abs(b - a) >= 7 {
+                // Specular brass ridge & center turnbuckle collar on active suspension rods.
+                out.line(from: Point2D(x: x - 0.35, y: a + 1), to: Point2D(x: x - 0.35, y: b - 1),
+                         color: F.ivory.opacity(0.45), width: 0.45, glow: 0)
+                let midY = (a + b) / 2
+                let collar = Rect2D(x: x - 1.6, y: midY - 1.2, width: 3.2, height: 2.4)
+                out.roundedRect(collar.expanded(0.35), fill: F.rivetShadow, cornerRadius: 0.6)
+                out.roundedRect(collar, fill: F.brass, cornerRadius: 0.45)
+            }
         }
         var support = width / 2
-        // One hook in the ceiling bears all.
-        F.girder(&out, Point2D(x: support - 42, y: ceiling), Point2D(x: support + 42, y: ceiling), width: 4)
+        // Heavy cast-iron & brass ceiling anchor truss with blued-steel bolts and central clevis bracket.
+        let truss = Rect2D(x: support - 46, y: ceiling - 1.4, width: 92, height: 4.8)
+        out.roundedRect(truss.expanded(0.6), fill: F.rivetShadow, cornerRadius: 1.2)
+        out.roundedRect(truss, fill: contrast ? F.rivetShadow : F.castIron, cornerRadius: 0.9,
+                        border: contrast ? F.ivory : F.brass, borderWidth: 0.7,
+                        gradient: contrast ? nil : F.lit(F.castIron, 0.32, 0.45))
+        if !contrast {
+            for bx: Float in [support - 40, support + 40] { F.screw(&out, at: Point2D(x: bx, y: truss.midY), slot: 0.6) }
+            let clevis = Rect2D(x: support - 5.5, y: truss.y - 0.5, width: 11, height: truss.height + 1.4)
+            out.roundedRect(clevis.expanded(0.45), fill: F.rivetShadow, cornerRadius: 1.0)
+            out.roundedRect(clevis, fill: F.brass, cornerRadius: 0.8, gradient: F.lit(F.brass, 0.35, 0.4))
+            F.rivet(&out, at: Point2D(x: support, y: truss.midY), radius: 1.1, cap: F.brassBright)
+        }
+
         for (level, hooks) in beams.enumerated() {
             guard let first = hooks.first, let last = hooks.last else { continue }
-            let y = first.beam, hangs = level > 0 ? y - pitch + 27 : ceiling
+            let y = first.beam, hangs = level > 0 ? y - pitch + 27 : ceiling + 2.4
             rod(support, hangs, y, true)
             for hook in hooks {
                 rod(hook.rod, y, y + (hook.bears ? 8 : 11 + 5 * Float(hook.heat)), hook.pan.chosen)
                 if hook.pan.isLink {
-                    out.circle(.disk(Point2D(x: hook.rod, y: y + 13), 3), fill: steel, ringWidth: 1.2)
+                    out.circle(.disk(Point2D(x: hook.rod, y: y + 13), 3.6), fill: F.rivetShadow)
+                    out.circle(.disk(Point2D(x: hook.rod, y: y + 13), 2.8), fill: contrast ? F.ivory : F.brass, ringWidth: 1.2)
                 }
             }
             let left = min(first.rod, support - 9), right = max(last.rod, support + 9)
-            let bow = [Point2D(x: left, y: y), Point2D(x: support, y: y - 2.2), Point2D(x: right, y: y)]
-            F.cast(&out, bow, width: 3.6, height: 3)
-            for (color, gauge) in [(F.rivetShadow, Float(4.8)), (contrast ? F.ivory : F.brass, 3.6), (contrast ? F.ivory : F.brassBright, 1.8)] { out.path(bow, color: color, width: gauge) }
-            for x in Set(hooks.map(\.rod) + [left, right]) {
-                out.circle(.disk(Point2D(x: x, y: y), 3), fill: F.rivetShadow)
-                out.circle(.disk(Point2D(x: x, y: y), 2.5), fill: F.brassBright, ringWidth: 1.2)
+            let bow = [Point2D(x: left, y: y), Point2D(x: support, y: y - 2.6), Point2D(x: right, y: y)]
+            let lowerChord = [Point2D(x: left + 3, y: y + 1.6), Point2D(x: support, y: y + 0.6), Point2D(x: right - 3, y: y + 1.6)]
+            if shadows { F.cast(&out, bow, width: 4.4, height: 2.8) }
+            // Secondary cast-iron truss under-chord giving the steelyard beam machined depth.
+            out.path(lowerChord, color: F.rivetShadow, width: 2.6)
+            out.path(lowerChord, color: contrast ? F.ivory.opacity(0.65) : F.castIron, width: 1.3)
+            // Primary ink-contoured oxidized-brass steelyard beam.
+            for (color, gauge) in [(F.rivetShadow, Float(5.2)), (contrast ? F.ivory : F.brassDark, 3.8), (contrast ? F.ivory : F.brass, 2.4), (contrast ? F.ivory : F.brassBright, 0.9)] {
+                out.path(bow, color: color, width: gauge)
             }
-            F.jewel(&out, at: Point2D(x: support, y: y - 1.6), radius: 1.4)
+            // Riveted brass clevis knuckles at every suspension point along the beam.
+            for x in Set(hooks.map(\.rod) + [left, right]) {
+                let clevis = Rect2D(x: x - 2.8, y: y - 2.8, width: 5.6, height: 5.6)
+                out.chamferRect(clevis.expanded(0.45), cut: 1.6, fill: F.rivetShadow)
+                out.chamferRect(clevis, cut: 1.4, fill: contrast ? F.ivory : F.brass,
+                                border: contrast ? F.rivetShadow : F.brassBright, borderWidth: 0.45,
+                                gradient: contrast ? nil : F.lit(F.brass, 0.35, 0.4))
+                out.circle(.disk(Point2D(x: x, y: y), 1.05), fill: F.rivetShadow)
+            }
+            // Central triangular brass fulcrum knife-edge housing & ruby pivot jewel.
+            let fulcrum = Rect2D(x: support - 4.4, y: y - 4.6, width: 8.8, height: 6.4)
+            out.chamferRect(fulcrum.expanded(0.5), cut: 2.2, fill: F.rivetShadow)
+            out.chamferRect(fulcrum, cut: 2.0, fill: contrast ? F.ivory : F.castIron,
+                            border: contrast ? F.rivetShadow : F.brassBright, borderWidth: 0.7)
+            F.jewel(&out, at: Point2D(x: support, y: y - 1.6), radius: 1.35)
             for hook in hooks {
-                if hook.bears { drawBalance(&out, hook, contrast: contrast) }
+                if hook.bears { drawBalance(&out, hook, contrast: contrast, lowPower: lowPower) }
                 let x = hook.rod + 13, room = hook.slot.maxX - x - 1
-                out.plinthPlate(hook.title, Rect2D(x: x, y: y + 7, width: room, height: 10), metal: hook.plate, contrast: contrast)
+                out.plinthPlate(hook.title, Rect2D(x: x, y: y + 7, width: room, height: 10), metal: hook.plate, contrast: contrast, lowPower: lowPower)
                 if !hook.value.isEmpty { out.plinthCounter(hook.value, Rect2D(x: x, y: y + 19.5, width: room, height: 9), contrast: contrast) }
             }
             support = hooks.first { $0.bears }?.rod ?? support
         }
     }
 
-    /// Tube of a spring balance. Its rider sinks with the load (`drawRider`).
-    private static func drawBalance(_ out: inout PrimitiveEmitter, _ hook: Hook, contrast: Bool) {
-        let tube = Rect2D(x: hook.rod - 4.4, y: hook.beam + 7, width: 8.8, height: 21), slot = Rect2D(x: hook.rod - 2.2, y: tube.y + 2, width: 4.4, height: 17)
-        F.cast(&out, tube, cornerRadius: 2, height: 2)
-        out.roundedRect(tube, fill: F.brassBright, cornerRadius: 2, border: contrast ? F.ivory : F.rivetShadow, borderWidth: 0.6,
-                        gradient: contrast ? nil : F.lit(F.brassBright, 0.35, 0.4))
-        out.roundedRect(slot, fill: F.rivetShadow, cornerRadius: 1)
+    /// Machined brass & blued-steel spring-balance dynamometer tube. Its rider sinks with the load (`drawRider`).
+    private static func drawBalance(_ out: inout PrimitiveEmitter, _ hook: Hook, contrast: Bool, lowPower: Bool) {
+        let tube = Rect2D(x: hook.rod - 4.6, y: hook.beam + 7, width: 9.2, height: 21)
+        let slot = Rect2D(x: hook.rod - 2.1, y: tube.y + 2.4, width: 4.2, height: 16.2)
+        if !contrast && !lowPower { F.cast(&out, tube, cornerRadius: 2, height: 2) }
+        out.roundedRect(tube.expanded(0.6), fill: F.rivetShadow, cornerRadius: 2.2)
+        out.roundedRect(tube, fill: contrast ? F.rivetShadow : F.castIron, cornerRadius: 1.8,
+                        border: contrast ? F.ivory : F.brass, borderWidth: 0.8,
+                        gradient: contrast ? nil : F.lit(F.castIron, 0.35, 0.45))
+        // Turned brass top and bottom end-caps on the dynamometer barrel.
+        for capY in [tube.y - 0.3, tube.maxY - 2.1] {
+            let cap = Rect2D(x: tube.x - 0.5, y: capY, width: tube.width + 1.0, height: 2.4)
+            out.roundedRect(cap.expanded(0.35), fill: F.rivetShadow, cornerRadius: 0.8)
+            out.roundedRect(cap, fill: contrast ? F.ivory : F.brass, cornerRadius: 0.6,
+                            gradient: contrast ? nil : F.lit(F.brass, 0.38, 0.42))
+        }
+        out.roundedRect(slot, fill: F.rivetShadow, cornerRadius: 0.9)
         for i in 0..<5 {
-            let y = slot.y + 1.5 + Float(i) * 3.4
-            out.line(from: Point2D(x: slot.maxX + 0.2, y: y), to: Point2D(x: tube.maxX - 0.6, y: y), color: F.rivetShadow, width: 0.6, glow: 0)
+            let y = slot.y + 1.5 + Float(i) * 3.2
+            out.line(from: Point2D(x: slot.maxX + 0.3, y: y), to: Point2D(x: tube.maxX - 0.7, y: y),
+                     color: contrast ? F.ivory : F.brassBright, width: 0.6, glow: 0)
         }
     }
 
     private static func drawRider(_ out: inout PrimitiveEmitter, _ hook: Hook, contrast: Bool) {
         let y = hook.beam + 10.5
-        out.line(from: Point2D(x: hook.rod - 3.4, y: y), to: Point2D(x: hook.rod + 3.4, y: y), color: F.rivetShadow, width: 3.2, glow: 0)
-        out.line(from: Point2D(x: hook.rod - 3, y: y), to: Point2D(x: hook.rod + 3, y: y), color: HistoryPlinthLoad.metal(hook.heat, contrast: contrast), width: 2.2, glow: 0)
+        let collar = Rect2D(x: hook.rod - 3.6, y: y - 1.5, width: 7.2, height: 3.0)
+        out.roundedRect(collar.expanded(0.45), fill: F.rivetShadow, cornerRadius: 0.9)
+        out.roundedRect(collar, fill: HistoryPlinthLoad.metal(hook.heat, contrast: contrast), cornerRadius: 0.65)
+        out.line(from: Point2D(x: collar.x + 1.0, y: y), to: Point2D(x: collar.maxX - 1.0, y: y),
+                 color: F.rivetShadow, width: 0.65, glow: 0)
     }
 
-    /// A heavier process is a larger and hotter weight.
-    static func drawWeight(_ out: inout PrimitiveEmitter, at x: Float, _ top: Float, heat: Double, metal: ColorRGBA? = nil, contrast: Bool) {
-        let r = 3.2 + 8 * Float(heat), color = metal ?? HistoryPlinthLoad.metal(heat, contrast: contrast)
-        let block = Rect2D(x: x - r, y: top, width: 2 * r, height: r * 1.4)
-        F.cast(&out, block, cornerRadius: r * 0.34, height: 2.6)
-        out.circle(.disk(Point2D(x: x, y: top - 1.2), 2.2), fill: F.rivetShadow)
-        out.circle(.disk(Point2D(x: x, y: top - 1.2), 1.6), fill: color)
-        out.roundedRect(block.expanded(0.5), fill: contrast ? F.ivory : F.rivetShadow, cornerRadius: r * 0.36)
-        out.roundedRect(block, fill: color, cornerRadius: r * 0.32, gradient: contrast ? nil : F.lit(color, 0.42, 0.5))
-        for share: Float in [0.3, 0.74] {
-            let y = block.y + block.height * share
-            out.line(from: Point2D(x: block.x + 1, y: y), to: Point2D(x: block.maxX - 1, y: y), color: F.rivetShadow.opacity(0.55), width: 0.6, glow: 0)
+    /// A machined horological steelyard counterweight / plumb-bob with bail eye, chamfered body, and calibration grooves.
+    static func drawWeight(_ out: inout PrimitiveEmitter, at x: Float, _ top: Float, heat: Double, metal: ColorRGBA? = nil, contrast: Bool, lowPower: Bool = false) {
+        let r = 3.2 + 7.2 * Float(heat), color = metal ?? HistoryPlinthLoad.metal(heat, contrast: contrast)
+        let block = Rect2D(x: x - r, y: top + 0.8, width: 2 * r, height: r * 1.32)
+        if !contrast && !lowPower { F.cast(&out, block, cornerRadius: r * 0.25, height: 2.4) }
+        // Suspension bail ring & turned brass neck collar.
+        out.circle(.disk(Point2D(x: x, y: top - 1.4), 2.3), fill: F.rivetShadow)
+        out.circle(.disk(Point2D(x: x, y: top - 1.4), 1.5), fill: contrast ? F.ivory : F.brass, ringWidth: 0.8)
+        let neck = Rect2D(x: x - max(2.2, r * 0.45), y: top - 0.2, width: max(4.4, r * 0.9), height: 1.8)
+        out.roundedRect(neck.expanded(0.35), fill: F.rivetShadow, cornerRadius: 0.6)
+        out.roundedRect(neck, fill: contrast ? F.ivory : F.brass, cornerRadius: 0.4)
+        // Chamfered cast-metal counterweight body with cylindrical shading and dark ink outline.
+        let cut = min(2.4, r * 0.34)
+        out.chamferRect(block.expanded(0.6), cut: cut + 0.3, fill: contrast ? F.ivory : F.rivetShadow)
+        out.chamferRect(block, cut: cut, fill: color, border: contrast ? F.rivetShadow : F.rivetShadow, borderWidth: 0.5,
+                        gradient: contrast ? nil : LinearGradient(startColor: F.mix(color, F.ivory, 0.32),
+                                                                  endColor: F.mix(color, F.rivetShadow, 0.58), angleRadians: 0.35))
+        if !contrast {
+            // Subtle vertical cylindrical highlight ridge on the left-facing shoulder.
+            out.line(from: Point2D(x: block.x + block.width * 0.28, y: block.y + 1.2),
+                     to: Point2D(x: block.x + block.width * 0.28, y: block.maxY - 1.2),
+                     color: F.ivory.opacity(0.34), width: max(0.7, r * 0.14), glow: 0)
         }
+        // Turned circumferential calibration grooves across the counterweight drum.
+        for share: Float in [0.32, 0.68] {
+            let gy = block.y + block.height * share
+            out.line(from: Point2D(x: block.x + 0.8, y: gy), to: Point2D(x: block.maxX - 0.8, y: gy),
+                     color: F.rivetShadow.opacity(0.72), width: 0.75, glow: 0)
+            if !contrast {
+                out.line(from: Point2D(x: block.x + 1.0, y: gy + 0.6), to: Point2D(x: block.maxX - 1.0, y: gy + 0.6),
+                         color: F.ivory.opacity(0.24), width: 0.45, glow: 0)
+            }
+        }
+        // Bottom brass plumb point.
+        let tip = Rect2D(x: x - max(1.4, r * 0.24), y: block.maxY - 0.2, width: max(2.8, r * 0.48), height: 1.5)
+        out.roundedRect(tip.expanded(0.3), fill: F.rivetShadow, cornerRadius: 0.5)
+        out.roundedRect(tip, fill: contrast ? F.ivory : F.brassDark, cornerRadius: 0.4)
     }
 
-    private static func drawWeight(_ out: inout PrimitiveEmitter, _ hook: Hook, contrast: Bool) {
-        drawWeight(&out, at: hook.rod, hook.beam + 12, heat: hook.heat, contrast: contrast)
+    private static func drawWeight(_ out: inout PrimitiveEmitter, _ hook: Hook, contrast: Bool, lowPower: Bool) {
+        drawWeight(&out, at: hook.rod, hook.beam + 12, heat: hook.heat, contrast: contrast, lowPower: lowPower)
     }
 
     // MARK: - The chosen process
 
     private func inspector(_ scales: HistoryScales, _ tree: ProcessTree, still: Bool) -> AnySwiftalView {
         guard let item = scales.path.last else { return AnySwiftalView(EmptyView()) }
-        let size = size, contrast = contrast, plate = Rect2D(x: 7, y: Self.plateTop, width: size.width - 14, height: 41)
+        let size = size, contrast = contrast, lowPower = lowPower, plate = Rect2D(x: 9, y: Self.plateTop, width: size.width - 18, height: 39)
         let node = item.pids.count == 1 ? item.pids.first.flatMap { tree.nodes[$0] } : nil
         let origin = node.map { ProcessOrigin(tree: tree, node: $0) }
         let reading = scales.reading(item, tree), scale = scales.rows.scale
         let fault = node.map { ProcessTreeRows.fault($0, leaders: ProcessTreeRows.leaders(tree), strain: scale.strain) } ?? .none
         let title = node?.name ?? (item.section ? Self.origin(item, 92) : item.title), tag = ProcessHeat.tagText(fault)
         let facts = [node.map { "PID \($0.pid)" }, origin?.uptime, tag, item.id == "unknown" ? L10n.text("tree.unassigned", tree.unattributedCount) : nil].compactMap { $0 }, about = facts.joined(separator: " · "), shortAbout = facts.prefix(2).joined(separator: " · "), pid = facts.first ?? ""
-        let name = min(92, CoreTextMeasurer.shared.measure(title, font: F.displayFont(8)).width + 6), aboutX: Float = 7 + 5 + name + 5
+        let name = min(92, CoreTextMeasurer.shared.measure(title, font: F.displayFont(8)).width + 8), aboutX: Float = plate.x + 6 + name + 5
         let route = node.map { tree.breadcrumb($0.pid) }, steps = route.map(Self.steps) ?? []
         let agent = origin?.agentTarget, source = agent == nil ? origin?.origin ?? "" : ""
         let bars = OriginMetric.allCases.map { metric in
@@ -358,30 +435,29 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthBody {
                     label: own.map { L10n.text("tree.values", metric.label, $0, total) } ?? metric.label + " " + L10n.text("tree.totalValue", total),
                     help: metric == .cpu ? L10n.text("tree.cpuScale", scale.logicalCores) : metric == .memory ? L10n.text("tree.memorySource") : L10n.text("tree.diskScale"))
         }
-        let column = (plate.width - 10) / Float(bars.count), y = plate.y
-        func bar(_ index: Int) -> Rect2D { Rect2D(x: plate.x + 5 + column * Float(index), y: y + 28, width: column - 4, height: 10) }
+        let column = (plate.width - 12) / Float(bars.count), y = plate.y
+        func bar(_ index: Int) -> Rect2D { Rect2D(x: plate.x + 6 + column * Float(index), y: y + 26.5, width: column - 4, height: 10) }
         // The chosen process is not in this reading any more.
         let gone = scales.isChosen || process.selected == nil ? "" : L10n.text("plinth.gone")
         let heading = [gone, title, about, route ?? "", origin?.origin ?? ""].filter { !$0.isEmpty }
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             picture { out in
-                F.ironPlate(&out, [plate], contrast: contrast)
-                out.plinthPlate(title, Rect2D(x: plate.x + 5, y: y + 4, width: 92, height: 10.5), metal: fault == .none ? F.brassBright : F.rustBright, contrast: contrast)
-                let room = Rect2D(x: aboutX, y: y + 4, width: plate.maxX - 82 - aboutX, height: 10.5)
+                F.machinedDeck(&out, plate, contrast: contrast, lowPower: lowPower, rivets: true)
+                out.plinthPlate(title, Rect2D(x: plate.x + 6, y: y + 4, width: 92, height: 10.5), metal: fault == .none ? F.brassBright : F.rustBright, contrast: contrast, lowPower: lowPower)
+                let room = Rect2D(x: aboutX, y: y + 4, width: plate.maxX - 83 - aboutX, height: 10.5)
                 out.plinthText(PrimitiveEmitter.plinthFit([about, shortAbout, pid], room.width), room, size: 7, F.ivory)
-                out.plinthText(source, Rect2D(x: plate.maxX - 78, y: y + 4, width: 73, height: 10.5), size: 7, F.parchment, alignment: .trailing)
-                let line = Rect2D(x: plate.x + 6, y: y + 16.5, width: plate.width - 12, height: 10)
+                out.plinthText(source, Rect2D(x: plate.maxX - 79, y: y + 4, width: 73, height: 10.5), size: 7, F.parchment, alignment: .trailing)
+                // Recessed engraved breadcrumb trough.
+                let line = Rect2D(x: plate.x + 6, y: y + 16.5, width: plate.width - 12, height: 9.5)
+                out.roundedRect(Rect2D(x: line.x - 1, y: line.y - 0.4, width: line.width + 2, height: line.height + 0.4),
+                                fill: F.rivetShadow.opacity(contrast ? 0.95 : 0.72), cornerRadius: 1.2)
                 if gone.isEmpty { out.plinthRoute(steps, line, F.parchment) } else { out.plinthText(gone, line, size: 7, F.amber) }
                 for (index, entry) in bars.enumerated() {
-                    let box = bar(index), track = Rect2D(x: box.x + 21, y: box.midY - 2, width: 18, height: 4)
+                    let box = bar(index), track = Rect2D(x: box.x + 21, y: box.midY - 2.2, width: 18, height: 4.4)
                     out.plinthText(entry.metric.tag, Rect2D(x: box.x, y: box.y, width: 20, height: box.height), size: 6.5, F.parchment, bold: true)
-                    out.roundedRect(track.expanded(0.6), fill: contrast ? F.ivory : F.brassDark, cornerRadius: 1.2)
-                    out.roundedRect(track, fill: F.rivetShadow, cornerRadius: 0.8)
-                    if let share = entry.share, share > 0 {
-                        out.roundedRect(Rect2D(x: track.x, y: track.y, width: max(1, track.width * Float(share)), height: track.height),
-                                        fill: HistoryPlinthLoad.metal(entry.heat, contrast: contrast), cornerRadius: 0.8)
-                    }
-                    let window = Rect2D(x: track.maxX + 3, y: box.y + 0.5, width: box.maxX - track.maxX - 3, height: 9), small = F.instrumentFont(5.5)
+                    F.slottedGauge(&out, track, fraction: Float(entry.share ?? 0),
+                                   fill: HistoryPlinthLoad.metal(entry.heat, contrast: contrast), contrast: contrast, ticks: 5)
+                    let window = Rect2D(x: track.maxX + 3.5, y: box.y + 0.5, width: box.maxX - track.maxX - 3.5, height: 9), small = F.instrumentFont(5.5)
                     let text = entry.texts.first { CoreTextMeasurer.shared.measure($0, font: small).width <= window.width - 3 } ?? entry.texts[entry.texts.count - 1]
                     out.plinthCounter(text, window, contrast: contrast)
                 }
@@ -391,7 +467,7 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthBody {
             if let agent {
                 place(HistoryKey(id: "process.originAgent", title: agent.displayName, size: Size2D(width: 74, height: 13), metal: F.verdigrisBright, contrast: contrast,
                                  focused: panel.focusedID == "process.originAgent", label: L10n.text("plinth.openAgent", agent.displayName)) { jumpToAgent(agent) },
-                      plate.maxX - 78, y + 3)
+                      plate.maxX - 79, y + 3)
             }
         })
     }
@@ -438,7 +514,7 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthBody {
     private static func ink(_ result: AppModel.TerminationResult) -> ColorRGBA { result.isPending ? F.amber : result.isError ? F.rustBright : F.verdigrisBright }
 
     private var machine: AnySwiftalView {
-        let size = size, contrast = contrast, report = panel.data.screen.orphans
+        let size = size, contrast = contrast, lowPower = lowPower, report = panel.data.screen.orphans
         let results = OrphanDangerCard.partition(rows: report?.processes ?? [], results: Array(panel.data.screen.terminations.prefix(3)))
         // Outcomes of processes that are gone take the place of one row.
         let lines = results.unmatched, perPage = lines.isEmpty ? Self.rowsPerPage : Self.rowsPerPage - 1
@@ -453,10 +529,10 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthBody {
             picture { out in
                 out.plinthText(title, Rect2D(x: 12, y: 5, width: size.width - (pages > 1 ? 90 : 24), height: 13), size: 8, danger ? F.rustBright : F.verdigrisBright, bold: true)
                 if let coverage {
-                    F.ironPlate(&out, [Rect2D(x: 7, y: 148, width: size.width - 14, height: 41)], contrast: contrast)
-                    out.plinthLines(coverage, Rect2D(x: 13, y: 151, width: size.width - 26, height: 18), warns ? F.amber : F.parchment)
+                    F.machinedDeck(&out, Rect2D(x: 9, y: 147.5, width: size.width - 18, height: 39.5), contrast: contrast, lowPower: lowPower, rivets: true)
+                    out.plinthLines(coverage, Rect2D(x: 14, y: 150.5, width: size.width - 28, height: 18), warns ? F.amber : F.parchment)
                 }
-                out.plinthText(record, Rect2D(x: 13, y: 171, width: size.width - 62, height: 14), F.ivory)
+                out.plinthText(record, Rect2D(x: 14, y: 170.5, width: size.width - 64, height: 14), F.ivory)
             }
             spoken("orphan.title", title, Rect2D(x: 12, y: 5, width: size.width - 90, height: 13))
             if let coverage { spoken("orphan.coverage", coverage, Rect2D(x: 13, y: 151, width: size.width - 26, height: 18)) }
@@ -488,19 +564,20 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthBody {
     }
 
     private func row(_ row: OrphanReport.Row, y: Float, result: AppModel.TerminationResult?, at date: Date) -> AnySwiftalView {
-        let size = size, contrast = contrast, id = row.terminationFocusID, heat = HistoryPlinthLoad.heat(Double(row.memoryBytes), .memory)
+        let size = size, contrast = contrast, lowPower = lowPower, id = row.terminationFocusID, heat = HistoryPlinthLoad.heat(Double(row.memoryBytes), .memory)
         let text = Rect2D(x: 44, y: y + 14, width: size.width - 44 - 66, height: 11), whole = row.summary(at: date)
         let about = PrimitiveEmitter.plinthFit([whole, whole.components(separatedBy: " · ").dropLast().joined(separator: " · ")], text.width)
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             picture { out in
                 out.plinthWell(Rect2D(x: 9, y: y, width: size.width - 18, height: Self.rowPitch - 3), contrast: contrast)
-                // The hook ends in the air.
+                // The severed suspension hook ends in mid-air above the orphaned counterweight.
                 let x: Float = 26, steel = F.mix(F.parchment, F.castIron, 0.35)
-                out.line(from: Point2D(x: x, y: y + 1), to: Point2D(x: x, y: y + 4), color: steel, width: 1.2, glow: 0)
-                out.line(from: Point2D(x: x - 2.4, y: y + 6), to: Point2D(x: x, y: y + 4), color: F.rustBright, width: 1.2, glow: 0)
-                out.line(from: Point2D(x: x, y: y + 4), to: Point2D(x: x + 2.4, y: y + 6), color: F.rustBright, width: 1.2, glow: 0)
-                HistoryScalesView.drawWeight(&out, at: x, y + 11.5, heat: heat, metal: contrast ? nil : F.mix(HistoryPlinthLoad.metal(heat, contrast: false), F.rustRed, 0.4), contrast: contrast)
-                out.plinthPlate(row.name, Rect2D(x: 44, y: y + 3, width: 96, height: 10), metal: F.rustBright, contrast: contrast)
+                out.line(from: Point2D(x: x, y: y + 1), to: Point2D(x: x, y: y + 4.5), color: F.rivetShadow, width: 2.2, glow: 0)
+                out.line(from: Point2D(x: x, y: y + 1), to: Point2D(x: x, y: y + 4.5), color: steel, width: 1.2, glow: 0)
+                out.line(from: Point2D(x: x - 2.6, y: y + 6.4), to: Point2D(x: x, y: y + 4.2), color: F.rustBright, width: 1.3, glow: 0)
+                out.line(from: Point2D(x: x, y: y + 4.2), to: Point2D(x: x + 2.6, y: y + 6.4), color: F.rustBright, width: 1.3, glow: 0)
+                HistoryScalesView.drawWeight(&out, at: x, y + 11.2, heat: heat, metal: contrast ? nil : F.mix(HistoryPlinthLoad.metal(heat, contrast: false), F.rustRed, 0.4), contrast: contrast, lowPower: lowPower)
+                out.plinthPlate(row.name, Rect2D(x: 44, y: y + 3, width: 96, height: 10), metal: F.rustBright, contrast: contrast, lowPower: lowPower)
                 out.plinthText("PID \(row.pid)", Rect2D(x: 144, y: y + 3, width: size.width - 144 - 66, height: 10), size: 7, F.parchment)
                 out.plinthText(result.map(\.message) ?? about, text, size: 7, result.map(Self.ink) ?? F.ivory)
             }

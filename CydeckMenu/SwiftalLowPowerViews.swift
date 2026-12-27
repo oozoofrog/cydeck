@@ -931,8 +931,9 @@ struct SwiftalLowPowerPanelView: SwiftalView {
     private struct LowPowerAgentCardSpec {
         let target: AgentTarget
         let rowID: String
-        let statusText: String
-        let displayLine: String
+        let statusLine: String
+        let collabLine: String?
+        let collabInk: ColorRGBA
         let messageIsError: Bool
         let valueLabel: String
         let hasCollab: Bool
@@ -960,8 +961,19 @@ struct SwiftalLowPowerPanelView: SwiftalView {
             case .nameConflict?: ("agent.replace", palette.warning, { actions.confirm(target) })
             default: nil
             }
+            let regLine = row.message ?? [row.status, row.operation].compactMap { $0 }.joined(separator: " · ")
             let collabBadge = row.collaboration?.badgeText()
-            let statusText = [row.status, collabBadge, row.operation].compactMap { $0 }.joined(separator: " · ")
+            let collabInk: ColorRGBA = if let info = row.collaboration {
+                switch info.health {
+                case .degradedFault: palette.critical
+                case .stale, .unverified, .checking: palette.warning
+                case .healthy: info.hasDrift ? palette.warning : palette.ok
+                case .connected, .idle: info.hasDrift ? palette.warning : palette.secondaryAccent
+                }
+            } else {
+                palette.muted
+            }
+            let combinedValue = [row.operation ?? row.status, collabBadge].compactMap { $0 }.joined(separator: " · ")
             let hasCollab = row.collaboration.map { $0.peerCount > 0 || $0.hasDrift || $0.fault != nil } ?? false
             let button: (id: String, title: String, ink: ColorRGBA, action: @Sendable () -> Void)? = btnSpec.map { spec in
                 let title = L10n.text(spec.key)
@@ -970,10 +982,11 @@ struct SwiftalLowPowerPanelView: SwiftalView {
             return LowPowerAgentCardSpec(
                 target: target,
                 rowID: PanelFocus.row(target).id,
-                statusText: statusText,
-                displayLine: row.message ?? statusText,
+                statusLine: regLine,
+                collabLine: collabBadge,
+                collabInk: collabInk,
                 messageIsError: row.messageIsError,
-                valueLabel: row.operation ?? statusText,
+                valueLabel: combinedValue,
                 hasCollab: hasCollab,
                 button: button
             )
@@ -1077,6 +1090,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
             still: true
         )
         let btnW: Float = spec.button == nil ? 0 : 76
+        let cardH: Float = spec.collabLine == nil ? 36 : 48
         return HStack(spacing: 4) {
             Canvas { f, out in
                 palette.plate(&out, f, border: spec.messageIsError ? palette.critical : palette.border, borderWidth: palette.borderWidth)
@@ -1085,18 +1099,22 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                 if spec.hasCollab {
                     collaboration.status.drawRow(&out, Rect2D(x: f.maxX - 20, y: f.y + 5, width: 14, height: 10), spec.target, collabCtx)
                 }
-                out.fitted(spec.displayLine, Rect2D(x: f.x + 8, y: f.y + 19, width: max(20, f.width - 16), height: 13),
+                out.fitted(spec.statusLine, Rect2D(x: f.x + 8, y: f.y + 19, width: max(20, f.width - 16), height: 13),
                            palette.bodyFont(9.5), spec.messageIsError ? palette.critical : palette.muted, alignment: .leading)
+                if let collabLine = spec.collabLine {
+                    out.fitted(collabLine, Rect2D(x: f.x + 8, y: f.y + 33, width: max(20, f.width - 16), height: 12),
+                               palette.bodyFont(9.5, weight: .semibold), spec.collabInk, alignment: .leading)
+                }
                 if state.focusedID == spec.rowID {
                     palette.focusFrame(&out, f)
                 }
             }
-            .frame(width: max(60, innerWidth - (spec.button == nil ? 0 : btnW + 4)), height: 36)
+            .frame(width: max(60, innerWidth - (spec.button == nil ? 0 : btnW + 4)), height: cardH)
             .focusable(id: spec.rowID)
             .accessibility(identifier: spec.rowID, label: spec.target.displayName,
                            value: spec.valueLabel, role: .group)
             if let button = spec.button {
-                flatButton(button.id, button.title, btnW, height: 36,
+                flatButton(button.id, button.title, btnW, height: cardH,
                            ink: button.ink, action: button.action)
             }
         }

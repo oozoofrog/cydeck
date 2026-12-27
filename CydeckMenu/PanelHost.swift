@@ -251,11 +251,11 @@ final class PanelHost {
     private var pace = LoadPace()
     private(set) var loadTier: LoadTier = .active
     var paceLevel: Int { pace.level ?? LoadPace.nominal }
-    /// Effective display options for this panel, stamping `lowPower` and `load = .stasis` under Reduce Motion or Low Power Mode.
+    /// Effective display options for this panel, stamping `lowPower` and preserving an upstream `.stasis` load.
     var effectiveDisplayOptions: DisplayOptions {
         var options = theme.options
         options.lowPower = lowPower
-        options.load = theme.options.reduceMotion || lowPower ? .stasis : .active
+        options.load = (theme.options.reduceMotion || lowPower || theme.options.load == .stasis) ? .stasis : .active
         return options
     }
     /// macOS Low Power Mode, pushed by the deck that owns this panel.
@@ -270,6 +270,7 @@ final class PanelHost {
                 bootEpoch = nil
                 collaborationTracker?.dropActiveCues()
                 collaborationCues.dropActiveCues()
+                clearCollaborationMotionLayers()
                 if appearance == .dem { clearPointerEffects() }
                 if crt.isClosing { crt.snapClosed() }
                 else if shown { crt.snapOpen() }
@@ -700,6 +701,7 @@ final class PanelHost {
         if CollaborationPresentation.usesStatic(effectiveDisplayOptions) {
             collaborationTracker?.dropActiveCues()
             collaborationCues.dropActiveCues()
+            clearCollaborationMotionLayers()
         }
         render()
         if altUpdate?.canInstall == true { refreshInstallHover() }
@@ -866,23 +868,36 @@ final class PanelHost {
         let afterRender = changed ? stratumCompletion : nil
         if changed { resetForAppearanceChange() }
         let staticCollab = CollaborationPresentation.usesStatic(effectiveDisplayOptions)
+        var pendingCollaborationTransitions: [SpatialTransition] = []
         if var tracker = collaborationTracker {
             let result = tracker.ingest(snapshot.collaboration, nowUptimeNS: Proc.nowNs(),
                                         gpuNow: GPUMotionClock.now(), animated: !staticCollab)
             collaborationTracker = tracker
+            if result.bootChanged {
+                collaborationCues = .empty
+                clearCollaborationMotionLayers()
+            }
             if staticCollab {
                 collaborationCues.dropActiveCues()
                 collaborationCues.lastExchange = result.batch.lastExchange
-            } else if result.acceptedNewCue {
-                collaborationCues = result.batch
+                clearCollaborationMotionLayers()
             } else {
+                // Live animated impulses drive GPU spatial opacity layers directly without replacing root state.
                 collaborationCues.lastExchange = result.batch.lastExchange
+                if result.acceptedNewCue {
+                    pendingCollaborationTransitions = CollaborationMotionSlot.transitions(for: result.batch)
+                }
             }
         }
         if let previous, !changed { scheduleDataTransitions(from: previous, to: next) }
         else { primeDataTransitions(next) }
         if changed || previousResults != resultEpochs { onMotionChange?() }
         render()
+        if !pendingCollaborationTransitions.isEmpty, let host = swiftalHostView {
+            for transition in pendingCollaborationTransitions {
+                host.playSpatialTransition(transition)
+            }
+        }
         hangHeaviest()
         // Both callbacks may retire the surface or start a new presentation.
         if changed && isClosingCRT { crt.snapClosed() }
@@ -920,6 +935,7 @@ final class PanelHost {
         resultEpochs.removeAll()
         collaborationTracker?.dropActiveCues()
         collaborationCues.dropActiveCues()
+        clearCollaborationMotionLayers()
         impactLimiter = CRTImpactLimiter()
 
         layoutFocusTask?.cancel()
@@ -952,10 +968,19 @@ final class PanelHost {
         return state
     }
 
-    /// Low-Load Visual Language: stamps the tier and the drive pace into the scene's options. The panel is
-    /// locked only under Reduce Motion or Low Power Mode. Otherwise the speed of its works follows the strain.
+    /// Clears all host-owned collaboration GPU opacity layers immediately with zero layout or root rebuild.
+    private func clearCollaborationMotionLayers() {
+        guard let host = swiftalHostView else { return }
+        let hidden = Transform3D(opacity: 0, interactive: false)
+        for id in CollaborationMotionSlot.allLayerIDs {
+            host.setSpatialTransform(hidden, forLayer: id)
+        }
+    }
+
+    /// Low-Load Visual Language: stamps the tier and the drive pace into the scene's options. Preserves an upstream
+    /// `.stasis` load when Reduce Motion and Low Power are both off.
     private func applyLoad(to state: inout SwiftalPanelState) {
-        loadTier = theme.options.reduceMotion || lowPower ? .stasis : .active
+        loadTier = (theme.options.reduceMotion || lowPower || theme.options.load == .stasis) ? .stasis : .active
         pace.update(score: state.data.strain.score, at: clock())
         state.theme.options.lowPower = lowPower
         state.theme.options.load = loadTier

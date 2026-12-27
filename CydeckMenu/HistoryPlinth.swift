@@ -60,7 +60,7 @@ enum HistoryPlinthScreen: String, CaseIterable, Sendable {
         case .trace:
             return .idle
         case .agents:
-            return data.collaboration.displayCount == 0 ? .idle : .active(F.verdigrisBright)
+            return data.collaboration.activePeerCount == 0 ? .idle : .active(F.verdigrisBright)
         case .alerts:
             return process.alerts ? .active(F.amberWarm) : .idle
         }
@@ -633,9 +633,11 @@ struct HistoryKeyRail: SwiftalView {
                             // Mechanically distinct horological MCP link hardware mounted on the two open sole-plate flanks
                             // above AGENT, strictly clear of AGENT engraving, 4.1×3.4 registration semaphore, and bay collar.
                             collab.status.drawRail(&local, Rect2D(width: size.width, height: size.height), collabCtx)
-                            collab.motion?.drawRailImpulse(&local, Rect2D(width: size.width, height: size.height), collabCtx)
                             out.emitTranslated(local, dx: f.x, dy: f.y)
                         }.frame(width: size.width, height: size.height)
+                        if let motion = collab.motion {
+                            motion.overlayLayers(slot: .rail, size: size, frame: DEMCollaboration.railRightFlank)
+                        }
                         HStack(spacing: HistoryPlinth.keySpacing) {
                             HistoryPlinthScreen.allCases.map { screen in
                                 let flag = screen.wantsAttention(panel.data, process)
@@ -990,8 +992,12 @@ struct HistoryPlinthView: SwiftalView, HistoryPlinthDrawing {
                     out.plinthText(note, Rect2D(x: plaque.x + 5, y: plaque.y + 1.0, width: max(40, plaque.width - 36), height: plaque.height - 2),
                                    size: 8, F.parchment)
                     collab.status.drawChamberBadge(&out, gaugeRect, collabCtx)
-                    collab.motion?.drawChamberImpulse(&out, gaugeRect, collabCtx)
                 }
+            }
+            if state.screen == .agents, let motion = collab.motion {
+                let plaque = Rect2D(x: 24.5, y: y + 5.6, width: stowX - 31.5, height: 15.0)
+                let gaugeRect = Rect2D(x: plaque.maxX - 27.5, y: plaque.y + 2.4, width: 24.0, height: plaque.height - 4.8)
+                motion.overlayLayers(slot: .chamber, size: size, frame: gaugeRect)
             }
             place(Canvas(size: Size2D(width: 60, height: 12)) { _, _ in }.frame(width: 60, height: 12)
                 .accessibility(identifier: HistoryPlinth.markerID(state), label: title, role: .header), 9, y + 7)

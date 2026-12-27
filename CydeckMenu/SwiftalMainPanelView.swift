@@ -233,9 +233,12 @@ struct SwiftalPanelState: Equatable, Sendable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         let a = lhs.data, b = rhs.data
         let callsMatch = (!lhs.showsRecentCalls && !rhs.showsRecentCalls) || a.screen.recentCalls == b.screen.recentCalls
-        let activeCuesMatch = lhs.collaborationCues.railCue == rhs.collaborationCues.railCue
-            && lhs.collaborationCues.rowCues == rhs.collaborationCues.rowCues
-            && lhs.collaborationCues.peerCues == rhs.collaborationCues.peerCues
+        // Live animated cues drive host-owned GPU opacity layers directly (`PanelHost.playSpatialTransition`) and
+        // never enter root equality; only explicit snapshot-pinned cues affect equality.
+        let pinnedCuesMatch = (!lhs.collaborationCues.hasPinnedCues && !rhs.collaborationCues.hasPinnedCues)
+            || (lhs.collaborationCues.railCue == rhs.collaborationCues.railCue
+                && lhs.collaborationCues.rowCues == rhs.collaborationCues.rowCues
+                && lhs.collaborationCues.peerCues == rhs.collaborationCues.peerCues)
         let showsStaticLast = (CollaborationPresentation.usesStatic(lhs.theme.options)
             && (lhs.isHistoryScreen || lhs.stratum == .agents))
             || (CollaborationPresentation.usesStatic(rhs.theme.options)
@@ -245,7 +248,7 @@ struct SwiftalPanelState: Equatable, Sendable {
             && a.screen.registrations == b.screen.registrations
             && a.screen.agentLayoutEntries == b.screen.agentLayoutEntries
             && a.screen.collaboration.layout == b.screen.collaboration.layout
-            && activeCuesMatch && lastExchangeMatch
+            && pinnedCuesMatch && lastExchangeMatch
             && callsMatch && a.screen.recordingError == b.screen.recordingError
             && a.screen.menuBarOptions == b.screen.menuBarOptions && a.screen.overlayOptions == b.screen.overlayOptions
             && a.screen.panelAppearance == b.screen.panelAppearance
@@ -722,24 +725,24 @@ struct SwiftalMainPanelView: SwiftalView {
             return Rect2D(x: rect.x + leading, y: rect.y + 4, width: max(12, rect.width - leading - 3 - trailing), height: 14)
         }
 
-        /// Exact minimum width a segment needs to display its full-size tag, culprit dot, link symbol and badge without shrinking or overlap.
-        static func minimumWidth(for stratum: PanelStratum, badges: RailBadges) -> Float {
+        /// Exact minimum width a segment needs to display its full-size tag, culprit dot, optional link symbol and badge without shrinking or overlap.
+        static func minimumWidth(for stratum: PanelStratum, badges: RailBadges, includeLink: Bool = true) -> Float {
             let tagW = CoreTextMeasurer.shared.measure(SwiftalMainPanelView.railTag(stratum, badges),
                                                        font: SwiftalMainPanelView.railTagFont).width.rounded(.up)
             let badgeW = SwiftalMainPanelView.railBadge(stratum, badges).map {
                 SwiftalMainPanelView.railBadgeWidth($0.text, readout: stratum == .system)
             } ?? 0
             let dotW: Float = stratum == .processes && badges.culprit ? culpritDotReserve : 0
-            let linkW: Float = stratum == .agents && badges.showsCollaborationGlyph ? linkGlyphReserve : 0
+            let linkW: Float = includeLink && stratum == .agents && badges.showsCollaborationGlyph ? linkGlyphReserve : 0
             return tagW + 6 + badgeW + dotW + linkW
         }
 
         /// Computes the non-overlapping tag, culprit dot, link glyph and badge rectangles inside a laid-out segment.
-        static func parts(for stratum: PanelStratum, in rect: Rect2D, badges: RailBadges) -> SegmentParts {
+        static func parts(for stratum: PanelStratum, in rect: Rect2D, badges: RailBadges, includeLink: Bool = true) -> SegmentParts {
             let badge = SwiftalMainPanelView.railBadge(stratum, badges)
             let badgeW: Float = badge.map { SwiftalMainPanelView.railBadgeWidth($0.text, readout: stratum == .system) } ?? 0
             let hasDot = stratum == .processes && badges.culprit
-            let hasLink = stratum == .agents && badges.showsCollaborationGlyph
+            let hasLink = includeLink && stratum == .agents && badges.showsCollaborationGlyph
             let tag = tagRect(rect, trailing: badgeW + (hasDot ? culpritDotReserve : 0) + (hasLink ? linkGlyphReserve : 0))
             var bx = rect.maxX - 3
             let badgeRect: Rect2D?
@@ -764,6 +767,8 @@ struct SwiftalMainPanelView: SwiftalView {
         let segments: [Rect2D]
         let crt: Rect2D
         let settings: Rect2D
+        /// False when dropping the optional rail link glyph is required to keep `SYS`/`PROC`/`AGT` tags above their legible width on narrow 320 pt rails.
+        let showsLinkGlyph: Bool
 
         init(width: Float, back hasBack: Bool, badges: RailBadges = RailBadges()) {
             let h = Float(S.railHeight)
@@ -779,7 +784,10 @@ struct SwiftalMainPanelView: SwiftalView {
             let rail = crt.x - Self.gap - x
             let strata = PanelStratum.allCases
             let available = max(0, rail - Float(strata.count - 1) * Self.segmentGap)
-            let minima = strata.map { Self.minimumWidth(for: $0, badges: badges) }
+            let withLinkMinima = strata.map { Self.minimumWidth(for: $0, badges: badges, includeLink: true) }
+            let keepLink = badges.showsCollaborationGlyph && withLinkMinima.reduce(0, +) <= available
+            showsLinkGlyph = keepLink
+            let minima = keepLink ? withLinkMinima : strata.map { Self.minimumWidth(for: $0, badges: badges, includeLink: false) }
             let widths = Self.allocate(available: available, minima: minima)
             segments = widths.map { w in
                 defer { x += w + Self.segmentGap }
@@ -865,7 +873,7 @@ struct SwiftalMainPanelView: SwiftalView {
             orphans = data.screen.orphans?.matched ?? 0
             culprit = data.processRows.contains { $0.isCulprit }
             let collab = data.collaboration
-            agents = collab.displayCount
+            agents = collab.activePeerCount
             collaborationHealth = collab.overallHealth
             collaborationDrift = collab.hasDrift
             showsCollaborationGlyph = collab.showsRailIndicator
@@ -938,7 +946,7 @@ struct SwiftalMainPanelView: SwiftalView {
                         out.effect(pulseFX, in: rect, color: SwiftalBezelFrame.criticalRim.opacity(0.32), cornerRadius: 4)
                     }
                     let badge = Self.railBadge(stratum, badges)
-                    let parts = RailLayout.parts(for: stratum, in: rect, badges: badges)
+                    let parts = RailLayout.parts(for: stratum, in: rect, badges: badges, includeLink: layout.showsLinkGlyph)
                     let tag = parts.tag
                     if tag.x - rect.x >= 20 {
                         let depthInk = covered ? Ink.ground.rgba.opacity(0.7) : detail
@@ -979,7 +987,6 @@ struct SwiftalMainPanelView: SwiftalView {
                         if let linkRect = parts.link {
                             collaboration.status.drawRail(&out, linkRect, ctx)
                         }
-                        collaboration.motion?.drawRailImpulse(&out, rect, ctx)
                     }
                     if focused == stratum.focusID {
                         out.chamferRect(rect, cut: 4, fill: .clear, border: Ink.focus.rgba, borderWidth: 2)
@@ -1037,6 +1044,10 @@ struct SwiftalMainPanelView: SwiftalView {
                 out.fitted("⚙", gear, FontSpec(size: 13, weight: .bold), Ink.yellow.rgba, alignment: .center)
             }
             .frame(width: width, height: Float(S.railHeight))
+            if let motion = collaboration.motion {
+                motion.overlayLayers(slot: .rail, size: Size2D(width: width, height: Float(S.railHeight)),
+                                     frame: layout.segments[PanelStratum.agents.index])
+            }
             if let back = layout.back {
                 railTarget(id: "panel.back", rect: back, label: L10n.text("rail.back"), help: "⌘[",
                            role: .button, selected: false, action: actions.onBack)

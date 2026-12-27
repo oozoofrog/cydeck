@@ -359,7 +359,8 @@ struct CollaborationThemeTests {
         let lp2 = SwiftalPanelState(data: PanelData(screen2), theme: Theme(options: .init(load: .stasis, lowPower: true)), size: size, stratum: .system)
         #expect(CydeckNumericStreams.canSkipLowPowerPanelLayout(from: lp1, to: lp2, voiceOverEnabled: false))
 
-        // Live PanelHost: repeated/expired snapshots trigger zero layout passes and never touch CRT.
+        // Live PanelHost: fresh (< 4 s), repeated, and expired impulses trigger ZERO root replacements or layout passes
+        // and never touch CRT; live cues drive host-owned GPU spatial opacity transitions directly.
         let model = AppModel(directory: dir, ticks: false)
         defer { model.shutdown() }
         let host = PanelHost(id: "collab-eq", model: model, theme: Theme(), confirm: { _, _ in })
@@ -373,15 +374,572 @@ struct CollaborationThemeTests {
         let beforePasses = view.engine.layoutPassCount
         let beforeCRT = host.screenEffect
 
-        // Send snapshot with updated volatile timestamps and expired (old uptimeNS) impulse.
-        source.send(screen2)
+        // 1) Fresh in-window (< 4 s) impulse: updates GPU spatial transitions without root replacement or layout pass.
+        let freshNow = Proc.nowNs()
+        var freshScreen = screen2
+        freshScreen.collaboration = makeSnapshot(
+            peers: [p2],
+            impulses: [CollaborationImpulse(peerID: peerID, sequence: 3, uptimeNS: freshNow - 200_000_000,
+                                            exchange: .mutualHealthCheck, count: 1)]
+        )
+        source.send(freshScreen)
         await view.engine.waitUntilIdle()
-        #expect(view.engine.layoutPassCount == beforePasses, "steady MCP updates with no layout change must cause 0 layout passes")
+        #expect(view.engine.layoutPassCount == beforePasses, "fresh animated MCP cue must cause 0 layout passes / root replacements")
+        #expect(host.screenEffect == beforeCRT, "fresh collaboration cue must never trigger global CRT effect")
+
+        // 2) Repeated identical impulse snapshot: 0 layout passes.
+        source.send(freshScreen)
+        await view.engine.waitUntilIdle()
+        #expect(view.engine.layoutPassCount == beforePasses, "repeated MCP snapshot must cause 0 layout passes")
+
+        // 3) Expired (> 4 s) unseen impulse: 0 layout passes.
+        var expiredScreen = freshScreen
+        expiredScreen.collaboration = makeSnapshot(
+            peers: [p2],
+            impulses: [CollaborationImpulse(peerID: peerID, sequence: 4, uptimeNS: freshNow > 10_000_000_000 ? freshNow - 10_000_000_000 : 1,
+                                            exchange: .inboundRequest(.tool), count: 1)]
+        )
+        source.send(expiredScreen)
+        await view.engine.waitUntilIdle()
+        #expect(view.engine.layoutPassCount == beforePasses, "expired MCP impulse must cause 0 layout passes")
         #expect(host.screenEffect == beforeCRT, "collaboration traffic must never trigger global CRT effect")
+
+        // Verify transitions emitted for a fresh cue batch carry 1 -> 0 opacity decay over 0.6 s.
+        let sampleCue = CollaborationCue(peerID: peerID, target: .claudeCode, exchange: .mutualHealthCheck, count: 1, startTime: 10.0)
+        let transitions = CollaborationMotionSlot.transitions(for: CollaborationCueBatch(
+            railCue: sampleCue, rowCues: [.claudeCode: sampleCue], peerCues: [peerID: sampleCue], lastExchange: nil
+        ))
+        #expect(transitions.contains { $0.id == CollaborationMotionSlot.rail.layerID(.inbound) && $0.from.opacity == 1 && $0.to.opacity == 0 })
+        #expect(transitions.contains { $0.id == CollaborationMotionSlot.rail.layerID(.outbound) && $0.from.opacity == 1 && $0.to.opacity == 0 })
+        #expect(transitions.contains { $0.id == CollaborationMotionSlot.row(.claudeCode).layerID(.inbound) })
 
         // Closing panel drops exposure and retires surface completely.
         host.close()
         #expect(host.appliedData == nil && host.swiftalHostView == nil)
+    }
+
+    // MARK: - 4B. Repair Pass 1 Regressions (H1, H2, M1–M6, Low)
+
+    @Test func h1MenuInstanceRoleTransitionsAndShutdownSerializeWithoutRaceAndStartupPrunesDeadFiles() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cydeck-h1-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // Pre-seed a verified-dead MenuInstance file so startup prune must clean it up.
+        let dead = MenuInstance(
+            instanceID: UUID(),
+            bootID: Alerts.bootID(),
+            pid: 999_991,
+            startToken: "111",
+            version: "1.0",
+            bundleID: "com.oozoofrog.cydeck",
+            executablePath: "/Applications/Cydeck.app/Contents/MacOS/Cydeck",
+            collectorRole: "history"
+        )
+        #expect(dead.write(home: dir))
+
+        let probe = ProcessProbe(
+            bootID: Alerts.bootID(),
+            uid: geteuid(),
+            observe: { pid in
+                if pid == 999_991 { return .gone }
+                return Proc.observe(pid)
+            },
+            path: { Proc.path($0) }
+        )
+
+        let model = AppModel(
+            directory: dir,
+            lanes: .init(fast: { try! PanelFixtures.screen().sample! }, processes: { _ in .init() }),
+            ticks: false,
+            peerProbe: { probe }
+        )
+
+        let instancesDir = MenuInstance.directoryURL(home: dir)
+        let startupFiles = try FileManager.default.contentsOfDirectory(atPath: instancesDir.path)
+            .filter { $0.hasSuffix(".json") }
+        #expect(startupFiles.count == 1, "verified-dead MenuInstance must be pruned on startup")
+        #expect(MenuInstance.status(home: dir, probe: probe).state == .verified)
+
+        // Rapid synchronous role transitions followed immediately by shutdown must never resurrect the file.
+        model.updateMenuInstanceCollectorRole("degraded")
+        #expect(MenuInstance.status(home: dir, probe: probe).instance?.collectorRole == "degraded")
+        model.updateMenuInstanceCollectorRole("history")
+        #expect(MenuInstance.status(home: dir, probe: probe).instance?.collectorRole == "history")
+        model.updateMenuInstanceCollectorRole("degraded")
+        model.shutdown()
+        // Any post-shutdown role update must be a no-op.
+        model.updateMenuInstanceCollectorRole("history")
+
+        let remaining = (try? FileManager.default.contentsOfDirectory(atPath: instancesDir.path)
+            .filter { $0.hasSuffix(".json") }) ?? []
+        #expect(remaining.isEmpty, "MenuInstance file must be absent on disk after shutdown")
+        let stopped = MenuInstance.status(home: dir, probe: probe)
+        #expect(stopped.state == .unknown && stopped.instance == nil)
+    }
+
+    @Test func h2UnverifiedAndCheckingPeersAreNeverLabeledAsActiveSessions() throws {
+        try L10n.withLocale("en") {
+            let checkingPeer = makePeer(clientName: "codex", target: .codex, verified: true, phase: .checking, evidence: .unknown)
+            let unverifiedPeer = makePeer(clientName: "custom-agent", target: nil, verified: false, phase: .observedWithoutReady, evidence: .unknown)
+            let verifiedPeer = makePeer(clientName: "claude-code", target: .claudeCode, verified: true, phase: .connected, evidence: .healthy)
+
+            // 1) Zero ready + 1 checking
+            let checkingSnap = makeSnapshot(peers: [checkingPeer], activePeerCount: 0)
+            let checkingSummary = CollaborationLinkSummary(snapshot: checkingSnap)
+            #expect(checkingSummary.activeCount == 0 && checkingSummary.countBadgeText == nil)
+            #expect(checkingSummary.primaryHeaderLine().contains(L10n.text("agent.idle")))
+            #expect(checkingSummary.primaryHeaderLine().contains(L10n.text("collab.checking")))
+            #expect(!checkingSummary.primaryHeaderLine().contains("Active sessions"))
+            let checkingRailSummary = try #require(checkingSummary.railAccessibilitySummary())
+            #expect(!checkingRailSummary.contains("Active sessions"))
+
+            var checkingScreen = try PanelFixtures.processScreen()
+            checkingScreen.panelAppearance = .cydeck
+            checkingScreen.agents = []
+            checkingScreen.collaboration = checkingSnap
+            let checkingState = SwiftalPanelState(data: PanelData(checkingScreen), size: CGSize(width: 380, height: S.panelHeight),
+                                                  stratum: .agents, pinnedPhase: 0, language: .en)
+            #expect(SwiftalMainPanelView.RailBadges(checkingState.data).agents == 0)
+            let checkingScene = SwiftalEngine(root: SwiftalMainPanelView(state: checkingState, streams: .init(checkingScreen)),
+                                              viewport: .init(width: 380, height: Float(S.panelHeight))).buildSceneSync()
+            let agtRail = try #require(checkingScene.accessibilityNodes.first { $0.identifier == PanelStratum.agents.focusID })
+            let agtLabel = try #require(agtRail.label)
+            #expect(!agtLabel.contains("Active sessions"))
+            #expect(agtLabel.contains(L10n.text("collab.checking")))
+
+            // 2) Zero ready + 1 expired-proof / unverified
+            let unverifiedSnap = makeSnapshot(peers: [unverifiedPeer], activePeerCount: 0)
+            let unverifiedSummary = CollaborationLinkSummary(snapshot: unverifiedSnap)
+            #expect(unverifiedSummary.activeCount == 0 && unverifiedSummary.countBadgeText == nil)
+            #expect(unverifiedSummary.primaryHeaderLine().contains(L10n.text("agent.idle")))
+            #expect(unverifiedSummary.primaryHeaderLine().contains(L10n.text("collab.unverified")))
+            #expect(!unverifiedSummary.primaryHeaderLine().contains("Active sessions"))
+
+            // 3) Mixed: 1 verified connected + 1 checking -> Active sessions: 1 (never 2)
+            let mixedSnap = makeSnapshot(peers: [verifiedPeer, checkingPeer], activePeerCount: 1)
+            let mixedSummary = CollaborationLinkSummary(snapshot: mixedSnap)
+            #expect(mixedSummary.activeCount == 1 && mixedSummary.countBadgeText == "1")
+            #expect(mixedSummary.primaryHeaderLine().contains(L10n.text("agent.active", 1)))
+            #expect(!mixedSummary.primaryHeaderLine().contains(L10n.text("agent.active", 2)))
+
+            var demMixed = checkingScreen
+            demMixed.panelAppearance = .dem
+            demMixed.collaboration = checkingSnap
+            var demState = SwiftalPanelState(data: PanelData(demMixed), size: CGSize(width: 380, height: HistoryPlinth.panelHeight),
+                                             pinnedPhase: 0, language: .en)
+            demState.historyPlinth = HistoryPlinthState(screen: .agents)
+            let demScene = SwiftalEngine(root: SwiftalMainPanelView(state: demState, streams: .init(demMixed)),
+                                         viewport: .init(width: 380, height: Float(HistoryPlinth.panelHeight))).buildSceneSync()
+            let demKey = try #require(demScene.accessibilityNodes.first { $0.identifier == "history.key.agents" })
+            let demValue = try #require(demKey.value)
+            #expect(!demValue.contains("Active sessions"))
+            #expect(demValue.contains(L10n.text("collab.checking")))
+        }
+    }
+
+    @Test func m1ConnectedAgentsExcludesDeniedPeersRetainsUnreadOnIncompleteScanAndEvictsProvenExit() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cydeck-m1-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = ActivityStore(directory: dir)
+        let bootID = Alerts.bootID()
+        let goodID = UUID(), deniedID = UUID()
+        let goodPID: Int32 = 51001, deniedPID: Int32 = 51002
+
+        var goodPresence = ActivityStore.Presence(name: "claude-code", pid: goodPID, client: "claude-code",
+                                                  connectedAt: Self.now, lastSeen: Self.now, startToken: "101")
+        goodPresence.schema = ActivityStore.Presence.schemaVersion
+        goodPresence.peerID = goodID.uuidString
+        goodPresence.bootID = bootID
+        goodPresence.phase = .connected
+        goodPresence.evidence = .healthy
+        goodPresence.lastSeenAt = Self.now
+        goodPresence.lastReplyAt = Self.now
+        goodPresence.lastReplyUptimeNS = Proc.nowNs()
+
+        var deniedPresence = ActivityStore.Presence(name: "codex", pid: deniedPID, client: "codex",
+                                                    connectedAt: Self.now, lastSeen: Self.now, startToken: "202")
+        deniedPresence.schema = ActivityStore.Presence.schemaVersion
+        deniedPresence.peerID = deniedID.uuidString
+        deniedPresence.bootID = bootID
+        deniedPresence.phase = .connected
+        deniedPresence.evidence = .healthy
+        deniedPresence.lastSeenAt = Self.now
+        deniedPresence.lastReplyAt = Self.now
+        deniedPresence.lastReplyUptimeNS = Proc.nowNs()
+
+        #expect(store.writePeer(goodPresence))
+        #expect(store.writePeer(deniedPresence))
+
+        let deadMarker = dir.appendingPathComponent("good-dead")
+        let probeFactory: @Sendable () -> ProcessProbe = {
+            let goodDead = FileManager.default.fileExists(atPath: deadMarker.path)
+            return ProcessProbe(
+                bootID: bootID,
+                uid: geteuid(),
+                observe: { pid in
+                    if pid == goodPID { return goodDead ? .gone : .running(start: 101, uid: geteuid()) }
+                    if pid == deniedPID { return .denied }
+                    return Proc.observe(pid)
+                },
+                path: { pid in
+                    if pid == goodPID { return "/Applications/Cydeck.app/Contents/MacOS/cydeck" }
+                    return Proc.path(pid)
+                }
+            )
+        }
+
+        var sessionsChangedCount = 0
+        let model = AppModel(
+            directory: dir,
+            lanes: .init(fast: { try! PanelFixtures.screen().sample! }, processes: { _ in .init() }),
+            ticks: false,
+            peerProbe: probeFactory
+        )
+        defer { model.shutdown() }
+        model.sessionsChanged = { sessionsChangedCount += 1 }
+
+        // 1) Denied peer MUST NOT leak into screen.agents while surviving in collaboration.peers as unverified.
+        try await waitUntil { model.screen.collaboration.peers.count == 2 }
+        #expect(model.screen.agents.count == 1)
+        #expect(model.screen.agents.first?.peerID == goodID.uuidString)
+        let afterConnectCallbacks = sessionsChangedCount
+
+        // 2) Proven exit on unchanged directory token MUST evict the dead peer via recheckIfNeeded & fire sessionsChanged.
+        try Data("dead".utf8).write(to: deadMarker)
+        model.refresh()
+        try await waitUntil { model.screen.agents.isEmpty }
+        #expect(sessionsChangedCount == afterConnectCallbacks + 1)
+
+        // 3) Real ActivityStore incomplete scan (unreadable peer file) + recovery + nil-scan proven exit via ActivityPoll.
+        let pollDir = FileManager.default.temporaryDirectory.appendingPathComponent("cydeck-m1-poll-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: pollDir, withIntermediateDirectories: true)
+        let goodPeerURL = pollDir.appendingPathComponent("agents/peer-\(goodID.uuidString).json")
+        defer {
+            _ = chmod(goodPeerURL.path, 0o600)
+            try? FileManager.default.removeItem(at: pollDir)
+        }
+        let pollStore = ActivityStore(directory: pollDir)
+        #expect(pollStore.writePeer(goodPresence))
+        #expect(pollStore.writePeer(deniedPresence))
+
+        let poll = ActivityPoll()
+        let liveProbe = ProcessProbe(
+            bootID: bootID, uid: geteuid(),
+            observe: { pid in pid == goodPID ? .running(start: 101, uid: geteuid()) : .denied },
+            path: { _ in "/Applications/Cydeck.app/Contents/MacOS/cydeck" }
+        )
+        let fullScan = try #require(pollStore.scanPeers(prune: false, probe: liveProbe))
+        #expect(fullScan.complete)
+        let r1 = poll.reduce(bootID: bootID, uptimeNS: 10_000_000_000, scan: fullScan, registrations: [],
+                             siblingCLIBuildID: nil, probe: liveProbe)
+        #expect(r1.agents.map { $0.peerID } == [goodID.uuidString])
+
+        // Make goodPeerURL unreadable so scanPeers returns an incomplete scan reading only deniedPresence.
+        #expect(chmod(goodPeerURL.path, 0o000) == 0)
+        let partialScan = try #require(pollStore.scanPeers(prune: false, probe: liveProbe))
+        #expect(!partialScan.complete && partialScan.unreadableCount >= 1)
+        let r2 = poll.reduce(bootID: bootID, uptimeNS: 12_000_000_000, scan: partialScan, registrations: [],
+                             siblingCLIBuildID: nil, probe: liveProbe)
+        #expect(r2.agents.map { $0.peerID } == [goodID.uuidString], "incomplete scan must retain unread verified peer")
+
+        // Restore permissions: recovery returns full scan with zero connected-set churn.
+        #expect(chmod(goodPeerURL.path, 0o600) == 0)
+        let recoveredScan = try #require(pollStore.scanPeers(prune: false, probe: liveProbe))
+        #expect(recoveredScan.complete)
+        let r3 = poll.reduce(bootID: bootID, uptimeNS: 14_000_000_000, scan: recoveredScan, registrations: [],
+                             siblingCLIBuildID: nil, probe: liveProbe)
+        #expect(r3.agents.map { $0.peerID } == [goodID.uuidString])
+
+        // Nil scan with live probe proving exit MUST evict goodPresence immediately.
+        let deadProbe = ProcessProbe(
+            bootID: bootID, uid: geteuid(),
+            observe: { _ in .gone },
+            path: { _ in nil }
+        )
+        let r4 = poll.reduce(bootID: bootID, uptimeNS: 16_000_000_000, scan: nil, registrations: [],
+                             siblingCLIBuildID: nil, probe: deadProbe)
+        #expect(r4.agents.isEmpty, "nil scan must evict peers proven dead by live probe")
+    }
+
+    @Test func m2TargetCountsPreserveAuthoritativeTotalsBeyondSixteenRowDisplayCap() throws {
+        var reducer = CollaborationReducer()
+        let bootID = "boot-m2"
+        let uptime: UInt64 = 50_000_000_000
+        var records: [CollaborationReducer.Record] = []
+
+        // 17 verified claude-code peers + 1 verified codex peer (18 total; Core caps snapshot.peers at 16).
+        for i in 0..<17 {
+            let pid = Int32(60_000 + i)
+            var p = ActivityStore.Presence(name: "claude-code", pid: pid, client: "claude-code",
+                                           connectedAt: Self.now.addingTimeInterval(Double(i)),
+                                           lastSeen: Self.now.addingTimeInterval(Double(i)),
+                                           startToken: "\(1000 + i)")
+            p.schema = ActivityStore.Presence.schemaVersion
+            p.peerID = UUID().uuidString
+            p.bootID = bootID
+            p.phase = .connected
+            p.evidence = .healthy
+            p.lastSeenAt = Self.now.addingTimeInterval(Double(i))
+            p.lastReplyAt = Self.now.addingTimeInterval(Double(i))
+            p.lastReplyUptimeNS = uptime
+            records.append(CollaborationReducer.Record(presence: p, proof: .verified, parent: nil,
+                                                       target: AgentTarget.claudeCode.rawValue))
+        }
+        var codex = ActivityStore.Presence(name: "codex", pid: 61_000, client: "codex",
+                                           connectedAt: Self.now.addingTimeInterval(-100),
+                                           lastSeen: Self.now.addingTimeInterval(-100),
+                                           startToken: "2000")
+        codex.schema = ActivityStore.Presence.schemaVersion
+        codex.peerID = UUID().uuidString
+        codex.bootID = bootID
+        codex.phase = .connected
+        codex.evidence = .healthy
+        codex.lastSeenAt = Self.now.addingTimeInterval(-100)
+        codex.lastReplyAt = Self.now.addingTimeInterval(-100)
+        codex.lastReplyUptimeNS = uptime - 10_000_000_000
+        records.append(CollaborationReducer.Record(presence: codex, proof: .verified, parent: nil,
+                                                   target: AgentTarget.codex.rawValue))
+
+        let hints = [
+            RegistrationHint(target: AgentTarget.claudeCode.rawValue, state: .registered),
+            RegistrationHint(target: AgentTarget.codex.rawValue, state: .registered),
+        ]
+        let snap = reducer.reduce(
+            CollaborationReducer.Input(bootID: bootID, uptimeNS: uptime, records: records,
+                                       coverage: ScanCoverage(), endedPeerIDs: [], registrations: hints),
+            revalidate: { _ in .matched }
+        )
+        #expect(snap.peers.count == 16, "Core truncates visible rows at 16")
+        #expect(snap.activePeerCount == 18)
+
+        let summary = CollaborationLinkSummary(snapshot: snap)
+        #expect(summary.activeCount == 18)
+        #expect(summary.targetSummaries[.claudeCode]?.activePeerCount == 17)
+        #expect(summary.targetSummaries[.claudeCode]?.peerCount == 17)
+        #expect(summary.targetSummaries[.codex]?.activePeerCount == 1, "target with 0 visible rows in top 16 still preserves count from snapshot.targets")
+
+        var screen = try PanelFixtures.processScreen()
+        screen.agents = []
+        screen.collaboration = snap
+        let data = PanelData(screen)
+        #expect(data.agentRows[.claudeCode]?.sessions == 17)
+        #expect(data.agentRows[.codex]?.sessions == 1)
+    }
+
+    @Test func m3CueTrackerNeverInventsMutualHealthFromMixedInboundAndOutboundTraffic() {
+        let peerA = makePeer(clientName: "claude-code", target: .claudeCode)
+        let second: UInt64 = 1_000_000_000
+        var tracker = CollaborationCueTracker()
+
+        // Seed on attach.
+        _ = tracker.ingest(makeSnapshot(bootID: "boot-m3", peers: [peerA]), nowUptimeNS: 10 * second, gpuNow: 1.0, animated: true)
+
+        // 1) Mixed pending health request + unrelated ping response in one poll MUST NOT become .mutualHealthCheck.
+        let mixed = makeSnapshot(
+            bootID: "boot-m3",
+            peers: [peerA],
+            impulses: [
+                CollaborationImpulse(peerID: peerA.peerID, sequence: 1, uptimeNS: 11 * second, exchange: .inboundRequest(.health)),
+                CollaborationImpulse(peerID: peerA.peerID, sequence: 2, uptimeNS: 11 * second + 10_000_000, exchange: .outboundTelemetry(.ping))
+            ]
+        )
+        let mixedResult = tracker.ingest(mixed, nowUptimeNS: 12 * second, gpuNow: 2.0, animated: true)
+        #expect(mixedResult.acceptedNewCue)
+        #expect(mixedResult.batch.railCue?.exchange != .mutualHealthCheck)
+        #expect(mixedResult.batch.lastExchange?.exchange != .mutualHealthCheck)
+
+        // 2) Health request + error fault MUST report the fault, NEVER .mutualHealthCheck.
+        let errored = makeSnapshot(
+            bootID: "boot-m3",
+            peers: [peerA],
+            impulses: [
+                CollaborationImpulse(peerID: peerA.peerID, sequence: 3, uptimeNS: 13 * second, exchange: .inboundRequest(.health)),
+                CollaborationImpulse(peerID: peerA.peerID, sequence: 4, uptimeNS: 13 * second + 10_000_000, exchange: .degradedFault(.outputFailed))
+            ]
+        )
+        let errResult = tracker.ingest(errored, nowUptimeNS: 14 * second, gpuNow: 3.0, animated: true)
+        #expect(errResult.batch.railCue?.exchange == .degradedFault(.outputFailed))
+        #expect(errResult.batch.lastExchange?.exchange == .degradedFault(.outputFailed))
+
+        // 3) Explicit Core .mutualHealthCheck event IS preserved.
+        let explicit = makeSnapshot(
+            bootID: "boot-m3",
+            peers: [peerA],
+            impulses: [CollaborationImpulse(peerID: peerA.peerID, sequence: 5, uptimeNS: 15 * second, exchange: .mutualHealthCheck)]
+        )
+        let explicitResult = tracker.ingest(explicit, nowUptimeNS: 16 * second, gpuNow: 4.0, animated: true)
+        #expect(explicitResult.batch.railCue?.exchange == .mutualHealthCheck)
+        #expect(explicitResult.batch.lastExchange?.exchange == .mutualHealthCheck)
+    }
+
+    @Test func m5Crowded320PtCydeckRailDropsOptionalLinkGlyphBeforeSqueezingTags() {
+        let crowded = SwiftalMainPanelView.RailBadges(
+            load: .cyberpsychosis, score: 100, orphans: 120, culprit: true, agents: 120,
+            collaborationHealth: .degradedFault, collaborationDrift: true, showsCollaborationGlyph: true
+        )
+        // 320 pt panel -> innerWidth = 296 pt, with Back button active.
+        let narrow = SwiftalMainPanelView.RailLayout(width: 320 - 24, back: true, badges: crowded)
+        #expect(!narrow.showsLinkGlyph, "crowded 320 pt rail must drop optional link glyph before squeezing tags")
+        let agtParts = SwiftalMainPanelView.RailLayout.parts(
+            for: .agents, in: narrow.segments[2], badges: crowded, includeLink: narrow.showsLinkGlyph
+        )
+        let sysParts = SwiftalMainPanelView.RailLayout.parts(
+            for: .system, in: narrow.segments[0], badges: crowded, includeLink: narrow.showsLinkGlyph
+        )
+        let procParts = SwiftalMainPanelView.RailLayout.parts(
+            for: .processes, in: narrow.segments[1], badges: crowded, includeLink: narrow.showsLinkGlyph
+        )
+        #expect(agtParts.link == nil)
+        #expect(agtParts.tag.width >= 21.0)
+        #expect(sysParts.tag.width >= 22.0)
+        #expect(procParts.tag.width >= 27.0)
+
+        // 380 pt panel -> innerWidth = 356 pt has room for the link glyph even when crowded.
+        let wide = SwiftalMainPanelView.RailLayout(width: 380 - 24, back: true, badges: crowded)
+        #expect(wide.showsLinkGlyph)
+        let wideAgt = SwiftalMainPanelView.RailLayout.parts(
+            for: .agents, in: wide.segments[2], badges: crowded, includeLink: wide.showsLinkGlyph
+        )
+        #expect(wideAgt.link != nil)
+    }
+
+    @Test func m6LowPowerFlatRowAndDemTapeAndFooterPreventTruncationOverlapAndRimCollision() throws {
+        let driftClaude = makePeer(clientName: "claude-code", target: .claudeCode, phase: .connected, evidence: .healthy, buildMatch: .different)
+        let longUnknown = makePeer(clientName: String(repeating: "W", count: 64), target: nil, verified: false, phase: .observedWithoutReady, evidence: .unknown)
+        let last = CollaborationExchangeSummary(peerID: driftClaude.peerID, target: .claudeCode, exchange: .mutualHealthCheck, count: 2)
+
+        // 1) CYDECK Low Power 320 pt EN & KO: zero "CLI mismat…" truncation on agent cards.
+        for language in [L10n.Language.en, .ko] {
+            try L10n.withLocale(language.rawValue) {
+                var screen = try PanelFixtures.processScreen()
+                screen.panelAppearance = .cydeck
+                screen.collaboration = makeSnapshot(peers: [driftClaude, longUnknown], activePeerCount: 1, omittedPeers: 2, scanComplete: false)
+                var opts = DisplayOptions(lowPower: true)
+                opts.load = .stasis
+                var state = SwiftalPanelState(data: PanelData(screen), theme: Theme(options: opts),
+                                              size: CGSize(width: 320, height: S.panelHeight), stratum: .agents,
+                                              pinnedPhase: 0, language: language)
+                state.collaborationCues.lastExchange = last
+                let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
+                                          viewport: .init(width: 320, height: Float(S.panelHeight))).buildSceneSync()
+                let driftWord: String = L10n.text("collab.drift")
+                let healthyWord: String = L10n.text("collab.healthy")
+                #expect(scene.textRuns.contains { $0.text.contains(driftWord) && $0.text.contains(healthyWord) && !$0.text.contains("…") },
+                        "Low Power 320 pt \(language) must display full '\(healthyWord) · \(driftWord)' without truncation")
+            }
+        }
+
+        // 2) DEM Open Chamber 320 pt & 380 pt: paper text never overlaps stampBox; footer prioritizes status badges
+        // ahead of 64-char unknown client and keeps >= 1.5 pt clearance above inner well border (body y = 191 / panel y = 501).
+        try L10n.withLocale("en") {
+            var demScreen = try PanelFixtures.processScreen()
+            demScreen.panelAppearance = .dem
+            demScreen.collaboration = makeSnapshot(peers: [driftClaude, longUnknown], activePeerCount: 1, omittedPeers: 2, scanComplete: false)
+            demScreen.recentCalls = [
+                ActivityStore.Call(date: Self.now, agent: "claude-code-very-long-agent-name", tool: "get_developer_storage_detailed_report")
+            ]
+            let bodyTop = HistoryPlinth.top + HistoryPlinth.bodyTop
+            let cue = CollaborationCue(peerID: driftClaude.peerID, target: .claudeCode, exchange: .mutualHealthCheck, count: 2, startTime: 0, pinnedWeight: 0.9)
+
+            for width: CGFloat in [320, 380] {
+                // Animated check: paper text strictly clears the 13 pt stampBox on the right.
+                var animState = SwiftalPanelState(data: PanelData(demScreen), theme: Theme(),
+                                                  size: CGSize(width: width, height: HistoryPlinth.panelHeight),
+                                                  pinnedPhase: nil, language: .en)
+                animState.historyPlinth = HistoryPlinthState(screen: .agents)
+                animState.collaborationCues = CollaborationCueBatch(railCue: cue, rowCues: [.claudeCode: cue], peerCues: [driftClaude.peerID: cue], lastExchange: last)
+                let animScene = SwiftalEngine(root: SwiftalMainPanelView(state: animState, streams: .init(demScreen)),
+                                              viewport: .init(width: Float(width), height: Float(HistoryPlinth.panelHeight))).buildSceneSync()
+                let chamberW: Float = width == 320 ? 308 : 328
+                let chamberX: Float = (Float(width) - chamberW) / 2
+                let stripX = chamberX + 9
+                let stripW = chamberW - 18
+                let paperMaxX = stripX + 15 + (stripW - 16 - 15)
+                let stampMinX = paperMaxX - 15
+                let tapeMinY = bodyTop + 160
+                let tapeMaxY = bodyTop + 175
+                let tapeRuns = animScene.textRuns.filter { $0.frame.y >= tapeMinY - 1 && $0.frame.maxY <= tapeMaxY + 1 }
+                #expect(!tapeRuns.isEmpty)
+                for run in tapeRuns {
+                    #expect(run.frame.maxX <= stampMinX + 0.1,
+                            "DEM tape text '\(run.text)' (\(run.frame.maxX)) overlapped stampBox (\(stampMinX)) at \(width) pt")
+                }
+
+                // Static IC check: footer preserves priority badges ahead of 64-char client & clears y = 191 inner rim.
+                var icState = SwiftalPanelState(data: PanelData(demScreen), theme: Theme(options: DisplayOptions(increaseContrast: true)),
+                                                size: CGSize(width: width, height: HistoryPlinth.panelHeight),
+                                                pinnedPhase: 0, language: .en)
+                icState.historyPlinth = HistoryPlinthState(screen: .agents)
+                icState.collaborationCues.lastExchange = last
+                let icScene = SwiftalEngine(root: SwiftalMainPanelView(state: icState, streams: .init(demScreen)),
+                                            viewport: .init(width: Float(width), height: Float(HistoryPlinth.panelHeight))).buildSceneSync()
+                let footerRuns = icScene.textRuns.filter { $0.frame.y >= tapeMaxY }
+                #expect(!footerRuns.isEmpty)
+                let joinedFooter = footerRuns.map(\.text).joined(separator: " ")
+                let partialBadge: String = L10n.text("collab.partialScan")
+                let omittedBadge: String = L10n.text("collab.omitted", 2)
+                let driftBadge: String = L10n.text("collab.drift")
+                #expect(joinedFooter.contains(partialBadge), "Partial scan badge must not be pushed out by 64-char client")
+                #expect(joinedFooter.contains(omittedBadge), "+2 more badge must not be pushed out by 64-char client")
+                #expect(joinedFooter.contains(driftBadge), "CLI mismatch badge must not be pushed out by 64-char client")
+                for run in footerRuns {
+                    #expect(run.frame.maxY <= bodyTop + 189.5,
+                            "DEM footer '\(run.text)' maxY \(run.frame.maxY) intruded into inner rim clearance (\(bodyTop + 189.5))")
+                }
+            }
+        }
+    }
+
+    @Test func lowPolishCueTrackerBoundsHighWaterClearsOnBootChangeAndHostPreservesStasis() throws {
+        var tracker = CollaborationCueTracker()
+        let second: UInt64 = 1_000_000_000
+
+        // Blank bootID returns .empty.
+        let blank = tracker.ingest(makeSnapshot(bootID: ""), nowUptimeNS: second, gpuNow: 1.0, animated: true)
+        #expect(blank.batch == .empty && !blank.acceptedNewCue && !blank.bootChanged)
+
+        // Seed boot-A with 1 peer and an impulse so lastExchange is populated.
+        let p1 = makePeer(clientName: "claude-code", target: .claudeCode)
+        _ = tracker.ingest(
+            makeSnapshot(bootID: "boot-A", peers: [p1],
+                         impulses: [CollaborationImpulse(peerID: p1.peerID, sequence: 1, uptimeNS: second, exchange: .handshake)]),
+            nowUptimeNS: 2 * second, gpuNow: 2.0, animated: true
+        )
+        #expect(tracker.lastExchange != nil && tracker.highWater.count == 1)
+
+        // Incomplete scan with 300 distinct peer UUIDs bounds highWater <= maxHighWaterMarks (256).
+        let floodImpulses = (0..<300).map { i in
+            CollaborationImpulse(peerID: UUID(), sequence: UInt64(i + 1), uptimeNS: 3 * second, exchange: .inboundRequest(.tool))
+        }
+        _ = tracker.ingest(
+            makeSnapshot(bootID: "boot-A", peers: [p1], impulses: floodImpulses, scanComplete: false),
+            nowUptimeNS: 4 * second, gpuNow: 3.0, animated: true
+        )
+        #expect(tracker.highWater.count <= CollaborationCueTracker.maxHighWaterMarks)
+
+        // Complete authoritative scan evicts removed peers cleanly.
+        _ = tracker.ingest(
+            makeSnapshot(bootID: "boot-A", peers: [p1], scanComplete: true),
+            nowUptimeNS: 5 * second, gpuNow: 4.0, animated: true
+        )
+        #expect(tracker.highWater.count == 1 && tracker.highWater[p1.peerID] == 1)
+
+        // Boot change with NO impulses clears lastExchange and reports bootChanged == true.
+        let reboot = tracker.ingest(makeSnapshot(bootID: "boot-B", peers: []), nowUptimeNS: second, gpuNow: 5.0, animated: true)
+        #expect(reboot.bootChanged && tracker.lastExchange == nil && tracker.highWater.isEmpty)
+
+        // PanelHost preserves standalone upstream .stasis load when reduceMotion == false && lowPower == false.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cydeck-stasis-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = AppModel(directory: dir, ticks: false)
+        defer { model.shutdown() }
+        let stasisTheme = Theme(options: DisplayOptions(reduceMotion: false, increaseContrast: false, load: .stasis, lowPower: false))
+        let host = PanelHost(id: "stasis-test", model: model, theme: stasisTheme, confirm: { _, _ in })
+        #expect(host.effectiveDisplayOptions.load == .stasis)
     }
 
     // MARK: - 5. DEM Geometry Preservation & Registration Separation

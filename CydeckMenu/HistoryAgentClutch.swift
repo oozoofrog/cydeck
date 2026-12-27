@@ -108,8 +108,13 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthBody {
                     if row.hasCollabGauge {
                         let gaugeBox = Rect2D(x: size.width - 92, y: row.y + 2.0, width: 17.0, height: 6.0)
                         collab.status.drawRow(&out, gaugeBox, row.target, collabCtx)
-                        collab.motion?.drawRowImpulse(&out, gaugeBox, row.target, collabCtx)
                     }
+                }
+            }
+            if let motion = collab.motion {
+                rows.map { row in
+                    motion.overlayLayers(slot: .row(row.target), size: size,
+                                         frame: Rect2D(x: size.width - 92, y: row.y + 2.0, width: 17.0, height: 6.0))
                 }
             }
             rows.map { row in words(row) }
@@ -137,7 +142,7 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthBody {
         let collabBadge = state.collaboration?.badgeText()
         let enrichedStatus = [state.status, collabBadge].compactMap { $0 }.joined(separator: " · ")
         let status = state.operation ?? enrichedStatus
-        let liveSessions = max(state.share?.sessions ?? 0, state.collaboration?.peerCount ?? 0)
+        let liveSessions = max(state.share?.sessions ?? 0, state.collaboration?.activePeerCount ?? 0)
         let hasCollab = state.collaboration.map { $0.peerCount > 0 || $0.hasDrift || $0.fault != nil } ?? false
         return Row(target: target, id: PanelFocus.row(target).id, name: target.displayName, line: state.message ?? status, spoken: status, help: state.help, ink: ink,
                    clutch: clutch, sessions: liveSessions, heat: HistoryPlinthLoad.heat(state.share?.cpu, .cpu), y: y,
@@ -374,30 +379,39 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthBody {
     static let agedTapeTop = F.mix(F.parchment, F.brass, 0.22)
     static let agedTapeBottom = F.mix(agedTapeTop, F.walnut, 0.14)
 
+    /// Bounded unknown-client display entry so even 64-character names cannot push status badges off the DEM footer.
+    private static func boundedClientLabel(_ client: CollaborationUnknownClient) -> String {
+        let name = client.name.count > 18 ? String(client.name.prefix(17)) + "…" : client.name
+        return "◆ " + name + " · " + client.detailLabel()
+    }
+
     /// The calls of the agents on a recessed brass teleprinter paper-tape aperture with left and right guide rollers.
     private var tape: AnySwiftalView {
         let size = size, contrast = contrast, lowPower = lowPower, screen = panel.data.screen, calls = Array(panel.data.visibleCalls)
         let collab = collaboration, unknowns = collab.summary.unknownClients
-        let collabCtx = CollaborationDrawContext(
-            contrast: contrast, lowPower: lowPower, reduceMotion: panel.theme.options.reduceMotion, still: collab.isStatic
-        )
         let rightRollerSpace: Float = 15
-        let paperRoom = size.width - 18 - 17 - rightRollerSpace - (calls.count > 2 ? 30 : 0), lines = calls.map { call in
+        let stampReserve: Float = collab.motion != nil ? 17 : 0
+        let paperRoom = size.width - 18 - 17 - rightRollerSpace - stampReserve - (calls.count > 2 ? 30 : 0), lines = calls.map { call in
             call.date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: L10n.locale)) + "  " + call.agent + " · " + PanelView.toolLabel(call)
         }
-        // Two calls lie on the strip when both have room.
+        // Two calls lie on the strip when both have room inside the stamp-cleared aperture.
         let least = F.labelFont(6.5), slots = lines.allSatisfy { CoreTextMeasurer.shared.measure($0, font: least).width <= (paperRoom - 6) / 2 - 5 } ? 2 : 1, pages = max(1, (calls.count + slots - 1) / slots), start = (page % pages) * slots
         let shown = Array(lines.dropFirst(start).prefix(slots))
         let empty = L10n.text("plinth.noCalls"), error = screen.recordingError.map { L10n.text("calls.error", $0) }
-        let clients = unknowns.prefix(4).map { "◆ " + $0.name + " · " + $0.detailLabel() }
-            + (unknowns.count > 4 ? [L10n.text("client.more", unknowns.count - 4)] : [])
+        // Prioritize diagnostic/status badges & static last-exchange ahead of bounded unknown-client labels.
         let detailNotes = collab.summary.detailBadges()
         let staticLast = collab.isStatic ? collab.status.lastExchange?.shortLabel() : nil
-        let summaryParts = clients + detailNotes + (staticLast.map { [$0] } ?? [])
+        let maxInlineClients = detailNotes.isEmpty && staticLast == nil ? 3 : 2
+        let shownClients = unknowns.prefix(maxInlineClients).map(Self.boundedClientLabel)
+        let moreClients = unknowns.count > maxInlineClients ? [L10n.text("client.more", unknowns.count - maxInlineClients)] : []
+        let summaryParts = detailNotes + (staticLast.map { [$0] } ?? []) + shownClients + moreClients
         let note = error ?? summaryParts.joined(separator: "   "), strip = Rect2D(x: 9, y: Self.tapeTop, width: size.width - 18, height: 15)
         let pageReserve: Float = pages > 1 ? 30 : 0
         let paper = Rect2D(x: strip.x + 15, y: strip.y + 2.0, width: strip.width - 16 - rightRollerSpace - pageReserve, height: strip.height - 4.0)
-        let half = (paper.width - 6) / Float(slots)
+        let textSpan = max(36, paper.width - stampReserve)
+        let half = (textSpan - 6) / Float(slots)
+        let stampBox = Rect2D(x: paper.maxX - 15, y: paper.y + 2.2, width: 13, height: paper.height - 4.4)
+        let footerRect = Rect2D(x: 12, y: strip.maxY + 0.5, width: size.width - 24, height: 13.5)
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             picture { out in
                 // Recessed cast-iron & brass teleprinter housing window.
@@ -432,24 +446,22 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthBody {
                         out.circle(.disk(center, 0.9), fill: F.brassBright)
                     }
                 }
-                // Brass teleprinter stamp pip on live MCP exchange over 600 ms GPU decay.
-                if let motion = collab.motion, motion.batch.railCue != nil {
-                    let stampBox = Rect2D(x: paper.maxX - 16, y: paper.y + 2.2, width: 13, height: paper.height - 4.4)
-                    motion.drawChamberImpulse(&out, stampBox, collabCtx)
-                }
-                if shown.isEmpty { out.plinthText(empty, Rect2D(x: paper.x + 4, y: paper.y, width: paper.width - 8, height: paper.height), size: 7, F.rivetShadow) }
+                if shown.isEmpty { out.plinthText(empty, Rect2D(x: paper.x + 4, y: paper.y, width: textSpan - 8, height: paper.height), size: 7, F.rivetShadow) }
                 for (index, text) in shown.enumerated() {
                     out.plinthText(text, Rect2D(x: paper.x + 4 + half * Float(index), y: paper.y, width: half - 5, height: paper.height), size: 7, F.rivetShadow)
                 }
                 if !note.isEmpty {
                     let noteInk = error != nil || !collab.summary.registryAvailable ? F.amber
                         : collab.summary.overallHealth == .degradedFault ? F.rustBright : F.parchment
-                    out.plinthLines(note, Rect2D(x: 12, y: strip.maxY + 1, width: size.width - 24, height: 15), noteInk)
+                    out.plinthLines(note, footerRect, noteInk)
                 }
+            }
+            if let motion = collab.motion {
+                motion.overlayLayers(slot: .tape, size: size, frame: stampBox)
             }
             if shown.isEmpty { spoken("call.none", empty, paper) }
             shown.enumerated().map { index, text in spoken("call.\(start + index)", text, Rect2D(x: paper.x + half * Float(index), y: paper.y, width: half, height: paper.height)) }
-            if !note.isEmpty { spoken(error == nil ? "clients" : "calls.error", note, Rect2D(x: 12, y: strip.maxY + 2, width: size.width - 24, height: 12)) }
+            if !note.isEmpty { spoken(error == nil ? "clients" : "calls.error", note, footerRect) }
             if pages > 1 {
                 place(HistoryKey(id: "history.page", title: "▸", size: Size2D(width: 26, height: 13), contrast: contrast, focused: panel.focusedID == "history.page",
                                  label: L10n.text("section.calls") + ", " + L10n.text("plinth.next"), action: turnPage), strip.maxX - 28, strip.y + 1)

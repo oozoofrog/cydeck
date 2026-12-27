@@ -120,7 +120,7 @@ struct PanelData {
         let summary = CollaborationLinkSummary(snapshot: screen.collaboration, legacyAgents: screen.agents)
         self.collaboration = summary
         agentRows = Dictionary(uniqueKeysWithValues: AgentTarget.allCases.map { target in
-            let sessions = summary.targetSummaries[target]?.peerCount ?? screen.sessionCount(target)
+            let sessions = summary.targetSummaries[target]?.activePeerCount ?? 0
             return (target, AgentRow(registration: screen.registrations[target] ?? .init(), sessions: sessions))
         })
         let strain = SystemStrain(screen.sample)

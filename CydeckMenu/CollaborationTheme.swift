@@ -172,10 +172,11 @@ struct CollaborationLinkSummary: Sendable, Equatable, Hashable {
     let unknownClients: [CollaborationUnknownClient]
 
     var hasDrift: Bool { hasBuildMismatch || hasPathMismatch }
-    var displayCount: Int { activePeerCount > 0 ? activePeerCount : totalPeerCount }
+    /// Count of verified ready (`connected` with proven server) peers. Never falls back to checking/unverified counts.
+    var activeCount: Int { activePeerCount }
     var countBadgeText: String? {
-        guard displayCount > 0 else { return nil }
-        return displayCount > 99 ? "99+" : "\(displayCount)"
+        guard activePeerCount > 0 else { return nil }
+        return activePeerCount > 99 ? "99+" : "\(activePeerCount)"
     }
     var showsRailIndicator: Bool {
         overallHealth != .idle || hasDrift || !scanComplete || !registryAvailable || omittedPeers > 0
@@ -295,15 +296,35 @@ struct CollaborationLinkSummary: Sendable, Equatable, Hashable {
                 unknownMap[peer.clientName, default: []].append(peer)
             }
         }
+        // Authoritative pre-truncation per-target totals from `snapshot.targets` (covers > 16 peers and targets with
+        // no visible row in the 16-row display cap).
+        var snapshotTargets: [AgentTarget: TargetLinks] = [:]
+        for entry in snapshot.targets {
+            if let target = AgentTarget(rawValue: entry.target) {
+                snapshotTargets[target] = entry
+            }
+        }
         var targetSummaries: [AgentTarget: CollaborationTargetSummary] = [:]
-        for (target, rows) in targetMap {
-            let active = rows.count(where: { $0.verified && $0.phase == .connected })
+        for target in Set(targetMap.keys).union(snapshotTargets.keys) {
+            let rows = targetMap[target] ?? []
+            let coreTotals = snapshotTargets[target]
+            let peerCount = max(coreTotals?.peerCount ?? 0, rows.count)
+            let active = max(coreTotals?.activePeerCount ?? 0, rows.count(where: { $0.verified && $0.phase == .connected }))
+            guard peerCount > 0 || active > 0 || !rows.isEmpty else { continue }
             let unproven = rows.count(where: { !$0.verified || $0.phase == .observedWithoutReady })
-            let health = rows.map(\.health).max(by: { $0.severity < $1.severity }) ?? .idle
+            let health: CollaborationLinkHealth = if !rows.isEmpty {
+                rows.map(\.health).max(by: { $0.severity < $1.severity }) ?? .idle
+            } else if active > 0 {
+                .connected
+            } else if peerCount > 0 {
+                .unverified
+            } else {
+                .idle
+            }
             let drift = rows.contains(where: \.hasDrift)
             let fault = rows.compactMap(\.fault).first
             targetSummaries[target] = CollaborationTargetSummary(
-                target: target, peerCount: rows.count, activePeerCount: active, unprovenCount: unproven,
+                target: target, peerCount: peerCount, activePeerCount: active, unprovenCount: unproven,
                 health: health, hasDrift: drift, fault: fault
             )
         }
@@ -355,9 +376,10 @@ struct CollaborationLinkSummary: Sendable, Equatable, Hashable {
         return badges
     }
 
-    /// Primary localized summary line (count + state/fault) without secondary badges so narrow headers never truncate.
+    /// Primary localized summary line (verified active count + state/fault) without secondary badges so narrow headers never truncate.
+    /// Never labels checking or unverified peers as active sessions when `activePeerCount == 0`.
     func primaryHeaderLine() -> String {
-        let base = displayCount == 0 ? L10n.text("agent.idle") : L10n.text("agent.active", displayCount)
+        let base = activePeerCount == 0 ? L10n.text("agent.idle") : L10n.text("agent.active", activePeerCount)
         if !registryAvailable {
             return base + " · " + L10n.text("collab.registryUnavailable")
         }
@@ -394,7 +416,7 @@ struct CollaborationLinkSummary: Sendable, Equatable, Hashable {
 
     /// Localized VoiceOver summary exposed on focus (never announced live per MCP call).
     func railAccessibilitySummary() -> String? {
-        guard showsRailIndicator || displayCount > 0 else { return nil }
+        guard showsRailIndicator || activePeerCount > 0 else { return nil }
         var parts: [String] = []
         if overallHealth != .idle {
             parts.append(L10n.text("collab.railSummary", overallHealth.localizedLabel))
@@ -484,6 +506,11 @@ struct CollaborationCueBatch: Sendable, Equatable, Hashable {
     static let empty = CollaborationCueBatch(railCue: nil, rowCues: [:], peerCues: [:], lastExchange: nil)
 
     var hasActiveCues: Bool { railCue != nil || !rowCues.isEmpty || !peerCues.isEmpty }
+    var hasPinnedCues: Bool {
+        railCue?.pinnedWeight != nil
+            || rowCues.values.contains { $0.pinnedWeight != nil }
+            || peerCues.values.contains { $0.pinnedWeight != nil }
+    }
 
     mutating func dropActiveCues() {
         railCue = nil
@@ -493,11 +520,12 @@ struct CollaborationCueBatch: Sendable, Equatable, Hashable {
 }
 
 /// Host-owned exposed-only tracker that seeds high-water marks on attach and derives one 600 ms GPU-clock window
-/// per unseen impulse observed within 4 s of source `uptimeNS`. Never replays history and never restarts a window
-/// on repeated snapshots.
+/// per unseen impulse observed within 4 s of source `uptimeNS`. Never replays history, never invents mutual health
+/// checks, bounds retained marks, and clears summaries cleanly across boot changes.
 struct CollaborationCueTracker: Sendable, Equatable {
     static let maxImpulseAgeNS: UInt64 = 4_000_000_000
     static let windowDuration: Double = 0.6
+    static let maxHighWaterMarks = 256
 
     private(set) var bootID: String = ""
     private(set) var seeded: Bool = false
@@ -511,13 +539,20 @@ struct CollaborationCueTracker: Sendable, Equatable {
         activeCues.removeAll()
     }
 
-    /// Processes a snapshot. Returns `(batch, acceptedNewCue)` where `acceptedNewCue` is true ONLY when a genuinely
-    /// new animated cue was created (never on repeated snapshots or passive expiry).
+    struct IngestResult: Sendable, Equatable {
+        var batch: CollaborationCueBatch
+        /// True ONLY when a genuinely new animated cue was created (never on repeated snapshots or passive expiry).
+        var acceptedNewCue: Bool
+        /// True when a new boot invalidated prior cues and summaries so the host clears active GPU motion layers.
+        var bootChanged: Bool
+    }
+
+    /// Processes a snapshot. Preserves Core's explicit `Exchange` values without promoting mixed traffic.
     @discardableResult
     mutating func ingest(_ snapshot: CollaborationSnapshot, nowUptimeNS: UInt64, gpuNow: Double,
-                         animated: Bool) -> (batch: CollaborationCueBatch, acceptedNewCue: Bool) {
+                         animated: Bool) -> IngestResult {
         guard !snapshot.bootID.isEmpty else {
-            return (batch(at: gpuNow, peers: snapshot.peers), false)
+            return IngestResult(batch: .empty, acceptedNewCue: false, bootChanged: false)
         }
         let targetByPeer: [UUID: AgentTarget] = Dictionary(uniqueKeysWithValues: snapshot.peers.compactMap { peer in
             let target = peer.target.flatMap(AgentTarget.init(rawValue:)) ?? AppModel.target(client: peer.clientName)
@@ -526,19 +561,22 @@ struct CollaborationCueTracker: Sendable, Equatable {
 
         // Reboot or first attach: seed high-water marks WITHOUT replaying historical impulses.
         if !seeded || snapshot.bootID != bootID {
+            let wasBootChange = seeded && snapshot.bootID != bootID
             bootID = snapshot.bootID
             seeded = true
             highWater.removeAll()
             activeCues.removeAll()
+            lastExchange = nil
             for impulse in snapshot.impulses {
                 let prev = highWater[impulse.peerID] ?? 0
                 if impulse.sequence > prev { highWater[impulse.peerID] = impulse.sequence }
             }
-            if let top = snapshot.impulses.first {
+            if let top = Self.selectBest(snapshot.impulses) {
                 lastExchange = CollaborationExchangeSummary(peerID: top.peerID, target: targetByPeer[top.peerID],
                                                             exchange: top.exchange, count: top.count)
             }
-            return (batch(at: gpuNow, peers: snapshot.peers), false)
+            return IngestResult(batch: batch(at: gpuNow, peers: snapshot.peers),
+                                acceptedNewCue: false, bootChanged: wasBootChange)
         }
 
         // Drop expired cues from local map before evaluating incoming impulses.
@@ -546,32 +584,52 @@ struct CollaborationCueTracker: Sendable, Equatable {
 
         var acceptedNew = false
         var freshByPeer: [UUID: [CollaborationImpulse]] = [:]
-        // Collect strictly unseen impulses in sequence order.
+        // Collect strictly unseen, non-future impulses in sequence order.
         let ordered = snapshot.impulses.sorted { ($0.sequence, $0.uptimeNS) < ($1.sequence, $1.uptimeNS) }
         for impulse in ordered {
+            guard impulse.uptimeNS <= nowUptimeNS else { continue }
             let mark = highWater[impulse.peerID] ?? 0
             guard impulse.sequence > mark else { continue }
             highWater[impulse.peerID] = impulse.sequence
             freshByPeer[impulse.peerID, default: []].append(impulse)
         }
 
-        // Update static last-exchange summary from the highest-priority newly seen impulse.
+        // Evict marks of peers absent from a complete authoritative scan and bound total retained marks.
+        if snapshot.scanComplete && snapshot.registryAvailable {
+            let keep = Set(snapshot.peers.map(\.peerID)).union(freshByPeer.keys)
+            highWater = highWater.filter { keep.contains($0.key) }
+        }
+        if highWater.count > Self.maxHighWaterMarks {
+            let liveSet = Set(snapshot.peers.map(\.peerID))
+            let dropCandidates = highWater.keys.filter { !liveSet.contains($0) }.sorted { $0.uuidString < $1.uuidString }
+            for key in dropCandidates {
+                guard highWater.count > Self.maxHighWaterMarks else { break }
+                highWater.removeValue(forKey: key)
+            }
+            if highWater.count > Self.maxHighWaterMarks {
+                let overflow = highWater.count - Self.maxHighWaterMarks
+                for key in highWater.keys.sorted(by: { (highWater[$0] ?? 0, $0.uuidString) < (highWater[$1] ?? 0, $1.uuidString) }).prefix(overflow) {
+                    highWater.removeValue(forKey: key)
+                }
+            }
+        }
+
+        // Update static last-exchange summary from the highest-priority newly seen impulse (same selection rule as animated).
         let allFresh = freshByPeer.values.flatMap { $0 }
-        if let bestFresh = allFresh.max(by: { ($0.exchange.priority, $0.uptimeNS, $0.sequence) < ($1.exchange.priority, $1.uptimeNS, $1.sequence) }) {
+        if let bestFresh = Self.selectBest(allFresh) {
             lastExchange = CollaborationExchangeSummary(peerID: bestFresh.peerID, target: targetByPeer[bestFresh.peerID],
                                                         exchange: bestFresh.exchange, count: bestFresh.count)
         }
 
         guard animated else {
             activeCues.removeAll()
-            return (batch(at: gpuNow, peers: snapshot.peers), false)
+            return IngestResult(batch: batch(at: gpuNow, peers: snapshot.peers), acceptedNewCue: false, bootChanged: false)
         }
 
         for (peerID, impulses) in freshByPeer {
-            // Skip expired (> 4 s) or negative-age (`uptimeNS > nowUptimeNS`) impulses.
-            let timely = impulses.filter { $0.uptimeNS <= nowUptimeNS && nowUptimeNS - $0.uptimeNS <= Self.maxImpulseAgeNS }
-            guard !timely.isEmpty else { continue }
-            guard let chosen = Self.coalesce(timely) else { continue }
+            // Skip expired (> 4 s) impulses.
+            let timely = impulses.filter { nowUptimeNS - $0.uptimeNS <= Self.maxImpulseAgeNS }
+            guard let chosen = Self.selectBest(timely) else { continue }
             let target = targetByPeer[peerID]
             if let existing = activeCues[peerID], existing.isActive(at: gpuNow) {
                 // Upgrade priority within the window without endlessly extending equal/lower traffic.
@@ -589,7 +647,7 @@ struct CollaborationCueTracker: Sendable, Equatable {
             }
         }
 
-        return (batch(at: gpuNow, peers: snapshot.peers), acceptedNew)
+        return IngestResult(batch: batch(at: gpuNow, peers: snapshot.peers), acceptedNewCue: acceptedNew, bootChanged: false)
     }
 
     func batch(at gpuNow: Double, peers: [PeerLink]) -> CollaborationCueBatch {
@@ -613,30 +671,83 @@ struct CollaborationCueTracker: Sendable, Equatable {
         return CollaborationCueBatch(railCue: railCue, rowCues: rowCues, peerCues: peerCues, lastExchange: lastExchange)
     }
 
-    /// Folds simultaneous inbound+outbound traffic of the same kind into a single highest-priority impulse per peer.
-    private static func coalesce(_ impulses: [CollaborationImpulse]) -> CollaborationImpulse? {
-        guard !impulses.isEmpty else { return nil }
-        let sorted = impulses.sorted {
-            if $0.exchange.priority != $1.exchange.priority { return $0.exchange.priority > $1.exchange.priority }
-            return ($0.uptimeNS, $0.sequence) > ($1.uptimeNS, $1.sequence)
+    /// Selects the single highest-priority Core impulse without ever fabricating or promoting `.mutualHealthCheck`.
+    private static func selectBest(_ impulses: [CollaborationImpulse]) -> CollaborationImpulse? {
+        impulses.max { a, b in
+            if a.exchange.priority != b.exchange.priority { return a.exchange.priority < b.exchange.priority }
+            if a.uptimeNS != b.uptimeNS { return a.uptimeNS < b.uptimeNS }
+            return a.sequence < b.sequence
         }
-        let top = sorted[0]
-        if top.exchange.priority == 0 {
-            let hasIn = impulses.contains { if case .inboundRequest = $0.exchange { return true }; return false }
-            let hasOut = impulses.contains { if case .outboundTelemetry = $0.exchange { return true }; return false }
-            let isHealth = impulses.contains {
-                switch $0.exchange {
-                case .inboundRequest(.health), .outboundTelemetry(.health): true
-                default: false
+    }
+}
+
+// MARK: - Zero-Layout GPU Motion Layer Addressing
+
+/// Fixed-size GPU opacity channels driven by `SwiftalHostView.playSpatialTransition` with zero root rebuilds or layouts.
+enum CollaborationMotionChannel: String, CaseIterable, Sendable, Hashable {
+    case inbound = "in"
+    case outbound = "out"
+    case fault = "fault"
+
+    /// Maps each Core `Exchange` to the exact GPU channels that pulse over the 600 ms linear opacity window.
+    static func channels(for exchange: Exchange) -> [Self] {
+        switch exchange {
+        case .inboundRequest: [.inbound]
+        case .outboundTelemetry, .handshake: [.outbound]
+        case .mutualHealthCheck: [.inbound, .outbound]
+        case .peerDetached, .degradedFault: [.fault]
+        }
+    }
+}
+
+/// Named host slots that mount zero-fragment resting `Surface3D` impulse layers when animated.
+enum CollaborationMotionSlot: Sendable, Hashable {
+    case rail
+    case chamber
+    case tape
+    case row(AgentTarget)
+
+    var key: String {
+        switch self {
+        case .rail: "rail"
+        case .chamber: "chamber"
+        case .tape: "tape"
+        case .row(let target): "row." + target.rawValue
+        }
+    }
+
+    func layerID(_ channel: CollaborationMotionChannel) -> String {
+        "collab.\(key).\(channel.rawValue)"
+    }
+
+    static var allSlots: [Self] {
+        [.rail, .chamber, .tape] + AgentTarget.allCases.map(Self.row)
+    }
+
+    static var allLayerIDs: [String] {
+        allSlots.flatMap { slot in CollaborationMotionChannel.allCases.map { slot.layerID($0) } }
+    }
+
+    /// Builds exact linear `1 -> 0` GPU opacity `SpatialTransition`s for a coalesced batch (`weight = max(0, 1 - elapsed / 0.6)`).
+    static func transitions(for batch: CollaborationCueBatch) -> [SpatialTransition] {
+        var result: [SpatialTransition] = []
+        func append(_ cue: CollaborationCue, slots: [Self]) {
+            let timeline = GPUTimeline(startTime: cue.startTime, duration: cue.duration, curve: .linear)
+            let from = Transform3D(opacity: 1, interactive: false)
+            let to = Transform3D(opacity: 0, interactive: false)
+            for slot in slots {
+                for channel in CollaborationMotionChannel.channels(for: cue.exchange) {
+                    result.append(SpatialTransition(id: slot.layerID(channel), from: from, to: to, timeline: timeline))
                 }
             }
-            if hasIn && hasOut && isHealth {
-                let total = impulses.reduce(UInt16(0)) { $0 &+ min($1.count, UInt16.max &- $0) }
-                return CollaborationImpulse(peerID: top.peerID, sequence: top.sequence, uptimeNS: top.uptimeNS,
-                                            exchange: .mutualHealthCheck, count: max(1, total))
-            }
         }
-        return top
+        if let rail = batch.railCue {
+            append(rail, slots: [.rail, .chamber, .tape])
+        }
+        for (target, cue) in batch.rowCues {
+            append(cue, slots: [.row(target)])
+        }
+        return result
     }
 }
 
@@ -671,6 +782,37 @@ struct CollaborationMotionDrawing: Sendable {
     let drawRailImpulse: @Sendable (inout PrimitiveEmitter, Rect2D, CollaborationDrawContext) -> Void
     let drawRowImpulse: @Sendable (inout PrimitiveEmitter, Rect2D, AgentTarget, CollaborationDrawContext) -> Void
     let drawChamberImpulse: @Sendable (inout PrimitiveEmitter, Rect2D, CollaborationDrawContext) -> Void
+    /// Channel-specific artwork for zero-layout `Surface3D` GPU opacity layers (`collab.<slot>.<channel>`).
+    let drawChannel: @Sendable (inout PrimitiveEmitter, Rect2D, CollaborationMotionSlot, CollaborationMotionChannel) -> Void
+
+    /// Returns the static pinned opacity (`0...1`) for deterministic snapshot rendering, or `0` for live GPU layers.
+    func pinnedOpacity(slot: CollaborationMotionSlot, channel: CollaborationMotionChannel) -> Float {
+        let cue: CollaborationCue? = switch slot {
+        case .rail, .chamber, .tape: batch.railCue
+        case .row(let target): batch.rowCues[target]
+        }
+        guard let cue, let weight = cue.pinnedWeight,
+              CollaborationMotionChannel.channels(for: cue.exchange).contains(channel) else { return 0 }
+        return max(0, min(1, weight))
+    }
+
+    /// Mounts the three zero-fragment-at-rest `Surface3D` impulse layers for a host slot inside the active `Viewport3D`.
+    func overlayLayers(slot: CollaborationMotionSlot, size: Size2D, frame: Rect2D) -> AnySwiftalView {
+        let draw = drawChannel
+        return AnySwiftalView(ZStack(alignment: .topLeading) {
+            CollaborationMotionChannel.allCases.map { channel in
+                let opacity = pinnedOpacity(slot: slot, channel: channel)
+                return Surface3D(id: slot.layerID(channel),
+                                 transform: Transform3D(opacity: opacity, interactive: false)) {
+                    Canvas(size: size) { f, out in
+                        let local = Rect2D(x: f.x + frame.x, y: f.y + frame.y, width: frame.width, height: frame.height)
+                        draw(&out, local, slot, channel)
+                    }
+                    .frame(width: size.width, height: size.height)
+                }
+            }
+        }.frame(width: size.width, height: size.height, alignment: .topLeading))
+    }
 }
 
 /// Exhaustive per-theme collaboration contract. No default implementations, no empty fallback, no optional slot.
@@ -761,6 +903,9 @@ struct CydeckCollaboration: CollaborationTheme {
             drawChamberImpulse: { out, frame, ctx in
                 guard !ctx.still, !ctx.lowPower, !ctx.reduceMotion, !ctx.contrast, let cue = value.railCue else { return }
                 Self.drawPhosphorTrace(&out, in: frame, cue: cue)
+            },
+            drawChannel: { out, frame, _, channel in
+                Self.drawPhosphorChannel(&out, in: frame, channel: channel)
             }
         )
     }
@@ -876,6 +1021,29 @@ struct CydeckCollaboration: CollaborationTheme {
         }
     }
 
+    /// Channel artwork for zero-layout GPU spatial opacity layers (strictly local to rail/row terminal).
+    static func drawPhosphorChannel(_ out: inout PrimitiveEmitter, in frame: Rect2D,
+                                    channel: CollaborationMotionChannel) {
+        let traceY = frame.maxY - 2.4
+        let span = max(8, frame.width - 8)
+        let leftX = frame.x + 4
+        let midX = leftX + span * 0.5
+        let rightX = leftX + span
+        switch channel {
+        case .inbound:
+            out.roundedRect(Rect2D(x: leftX, y: traceY, width: span * 0.46, height: 2.0),
+                            fill: Ink.cyan.rgba, cornerRadius: 1.0, glow: 0)
+        case .outbound:
+            out.roundedRect(Rect2D(x: midX + 2, y: traceY, width: span * 0.46, height: 2.0),
+                            fill: Ink.green.rgba, cornerRadius: 1.0, glow: 0)
+        case .fault:
+            out.roundedRect(Rect2D(x: leftX, y: traceY, width: span * 0.36, height: 2.2),
+                            fill: Ink.danger.rgba, cornerRadius: 1.0, glow: 0)
+            out.roundedRect(Rect2D(x: rightX - span * 0.36, y: traceY, width: span * 0.36, height: 2.2),
+                            fill: Ink.danger.rgba, cornerRadius: 1.0, glow: 0)
+        }
+    }
+
     /// Local 600 ms GPU-clock phosphor trace strictly scoped to the rail segment or agent row terminal.
     private static func drawPhosphorTrace(_ out: inout PrimitiveEmitter, in frame: Rect2D, cue: CollaborationCue) {
         let traceY = frame.maxY - 1.8
@@ -969,12 +1137,11 @@ struct DEMCollaboration: CollaborationTheme {
             drawRow: { out, frame, target, ctx in
                 guard let info = value.targetSummaries[target], info.peerCount > 0 || info.hasDrift || info.fault != nil else { return }
                 Self.drawLinkHardware(&out, in: frame, health: info.health, hasDrift: info.hasDrift,
-                                      peerCount: info.activePeerCount > 0 ? info.activePeerCount : info.peerCount,
-                                      contrast: ctx.contrast)
+                                      peerCount: info.activePeerCount, contrast: ctx.contrast)
             },
             drawChamberBadge: { out, frame, ctx in
                 Self.drawLinkHardware(&out, in: frame, health: value.overallHealth, hasDrift: value.hasDrift,
-                                      peerCount: value.displayCount, contrast: ctx.contrast)
+                                      peerCount: value.activePeerCount, contrast: ctx.contrast)
             }
         )
     }
@@ -993,6 +1160,10 @@ struct DEMCollaboration: CollaborationTheme {
             drawChamberImpulse: { out, frame, ctx in
                 guard !ctx.still, !ctx.lowPower, !ctx.reduceMotion, !ctx.contrast, let cue = value.railCue else { return }
                 Self.drawHorologicalImpulse(&out, in: frame, cue: cue)
+            },
+            drawChannel: { out, frame, slot, channel in
+                let targetBox = slot == .rail ? Self.railRightFlank : frame
+                Self.drawHorologicalChannel(&out, in: targetBox, channel: channel)
             }
         )
     }
@@ -1008,8 +1179,7 @@ struct DEMCollaboration: CollaborationTheme {
             drawRow: { out, frame, target, ctx in
                 guard let info = value.targetSummaries[target], info.peerCount > 0 || info.hasDrift || info.fault != nil else { return }
                 Self.drawLinkHardware(&out, in: frame, health: info.health, hasDrift: info.hasDrift,
-                                      peerCount: info.activePeerCount > 0 ? info.activePeerCount : info.peerCount,
-                                      contrast: ctx.contrast)
+                                      peerCount: info.activePeerCount, contrast: ctx.contrast)
             },
             drawChamberBadge: { out, frame, ctx in
                 if let last {
@@ -1018,7 +1188,7 @@ struct DEMCollaboration: CollaborationTheme {
                     let leftBox = Rect2D(x: frame.x, y: frame.y, width: leftW, height: frame.height)
                     let rightBox = Rect2D(x: leftBox.maxX + 1.5, y: frame.y, width: max(6, frame.maxX - leftBox.maxX - 1.5), height: frame.height)
                     Self.drawLinkHardware(&out, in: leftBox, health: value.overallHealth, hasDrift: value.hasDrift,
-                                          peerCount: value.displayCount, contrast: ctx.contrast)
+                                          peerCount: value.activePeerCount, contrast: ctx.contrast)
                     out.chamferRect(rightBox.expanded(0.3), cut: 0.7, fill: F.rivetShadow)
                     out.chamferRect(rightBox, cut: 0.6, fill: F.rivetShadow,
                                     border: ctx.contrast ? F.ivory : F.brassDark, borderWidth: 0.55)
@@ -1026,7 +1196,7 @@ struct DEMCollaboration: CollaborationTheme {
                                                   exchange: last.exchange, contrast: ctx.contrast)
                 } else {
                     Self.drawLinkHardware(&out, in: frame, health: value.overallHealth, hasDrift: value.hasDrift,
-                                          peerCount: value.displayCount, contrast: ctx.contrast)
+                                          peerCount: value.activePeerCount, contrast: ctx.contrast)
                 }
             }
         )
@@ -1037,7 +1207,7 @@ struct DEMCollaboration: CollaborationTheme {
                                last: CollaborationExchangeSummary?, contrast: Bool, still: Bool) {
         // Left flank: persistent horological link detent (pawl / raised shutter / split index / notched fault flag).
         drawLinkHardware(&out, in: railLeftFlank, health: summary.overallHealth, hasDrift: false,
-                         peerCount: summary.displayCount, contrast: contrast)
+                         peerCount: summary.activePeerCount, contrast: contrast)
 
         // Right flank: drift vernier collar and/or static last-exchange escapement marks (or quiet ratchet housing).
         let right = railRightFlank
@@ -1152,6 +1322,28 @@ struct DEMCollaboration: CollaborationTheme {
             // Compact copper-amber vernier notch on the right cheek of the gauge.
             let notch = Rect2D(x: box.maxX - 2.6, y: box.y + 0.6, width: 2.0, height: max(1.6, box.height - 1.2))
             out.roundedRect(notch, fill: contrast ? F.ivory : F.amber, cornerRadius: 0.25)
+        }
+    }
+
+    /// Channel artwork for zero-layout GPU spatial opacity layers on DEM rail/chamber/tape/row slots.
+    static func drawHorologicalChannel(_ out: inout PrimitiveEmitter, in box: Rect2D,
+                                       channel: CollaborationMotionChannel) {
+        let inner = box.expanded(-0.8)
+        let half = max(2.5, (inner.width - 2.0) * 0.48)
+        let h = max(1.6, inner.height - 0.7)
+        let y = inner.y + 0.35
+        switch channel {
+        case .inbound:
+            out.roundedRect(Rect2D(x: inner.x + 0.4, y: y, width: half, height: h),
+                            fill: F.brassBright, cornerRadius: 0.4, glow: 0)
+        case .outbound:
+            out.roundedRect(Rect2D(x: inner.maxX - 0.4 - half, y: y, width: half, height: h),
+                            fill: F.verdigrisBright, cornerRadius: 0.4, glow: 0)
+        case .fault:
+            out.roundedRect(Rect2D(x: inner.x + 0.4, y: y, width: max(4, inner.width - 0.8), height: h),
+                            fill: F.rustBright, cornerRadius: 0.4, glow: 0)
+            out.line(from: Point2D(x: inner.midX, y: y), to: Point2D(x: inner.midX, y: y + h),
+                     color: F.rivetShadow, width: 0.85, glow: 0)
         }
     }
 

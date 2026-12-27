@@ -77,27 +77,33 @@ extension SwiftalMainPanelView {
         )
         return VStack(alignment: .leading, spacing: 6) {
             heading("AGENTS", "section.agents")
-            Canvas { f, out in
-                out.chamferRect(f, cut: 4, fill: Ink.surface.rgba,
-                                border: state.theme.options.increaseContrast ? Ink.text.rgba : headerInk.opacity(0.65),
-                                borderWidth: Float(state.theme.boundary))
-                let glyphRect = Rect2D(x: f.x + 6, y: f.y + 6, width: 14, height: 12)
-                collaboration.status.drawChamberBadge(&out, glyphRect, ctx)
-                let trailingW: Float = staticLast == nil ? 0 : 76
-                let textRect = Rect2D(x: f.x + 24, y: f.y + 5, width: max(40, f.width - 30 - trailingW), height: 14)
-                out.fitted(primaryLine, textRect, FontSpec(size: 11, weight: .semibold), headerInk, alignment: .leading)
-                if let staticLast {
-                    out.fitted(staticLast, Rect2D(x: f.maxX - 76, y: f.y + 5, width: 70, height: 14),
-                               FontSpec(size: 10, weight: .medium, monospacedDigits: true), Ink.text.rgba, alignment: .trailing)
+            ZStack(alignment: .topLeading) {
+                Canvas { f, out in
+                    out.chamferRect(f, cut: 4, fill: Ink.surface.rgba,
+                                    border: state.theme.options.increaseContrast ? Ink.text.rgba : headerInk.opacity(0.65),
+                                    borderWidth: Float(state.theme.boundary))
+                    let glyphRect = Rect2D(x: f.x + 6, y: f.y + 6, width: 14, height: 12)
+                    collaboration.status.drawChamberBadge(&out, glyphRect, ctx)
+                    let trailingW: Float = staticLast == nil ? 0 : 76
+                    let textRect = Rect2D(x: f.x + 24, y: f.y + 5, width: max(40, f.width - 30 - trailingW), height: 14)
+                    out.fitted(primaryLine, textRect, FontSpec(size: 11, weight: .semibold), headerInk, alignment: .leading)
+                    if let staticLast {
+                        out.fitted(staticLast, Rect2D(x: f.maxX - 76, y: f.y + 5, width: 70, height: 14),
+                                   FontSpec(size: 10, weight: .medium, monospacedDigits: true), Ink.text.rgba, alignment: .trailing)
+                    }
+                    if let secondaryLine {
+                        let subInk = state.theme.options.increaseContrast ? Ink.text.rgba : Ink.amber.rgba
+                        out.fitted(secondaryLine, Rect2D(x: f.x + 24, y: f.y + 20, width: max(40, f.width - 30), height: 13),
+                                   FontSpec(size: 10, weight: .medium), subInk, alignment: .leading)
+                    }
                 }
-                if let secondaryLine {
-                    let subInk = state.theme.options.increaseContrast ? Ink.text.rgba : Ink.amber.rgba
-                    out.fitted(secondaryLine, Rect2D(x: f.x + 24, y: f.y + 20, width: max(40, f.width - 30), height: 13),
-                               FontSpec(size: 10, weight: .medium), subInk, alignment: .leading)
+                .frame(width: width, height: bannerH)
+                if let motion = collaboration.motion {
+                    motion.overlayLayers(slot: .chamber, size: Size2D(width: width, height: bannerH),
+                                         frame: Rect2D(width: width, height: bannerH))
                 }
-                collaboration.motion?.drawChamberImpulse(&out, f, ctx)
             }
-            .frame(width: width, height: bannerH)
+            .frame(width: width, height: bannerH, alignment: .topLeading)
             .accessibility(identifier: "agent.sessions", label: [spokenSummary, staticLast].compactMap { $0 }.joined(separator: ", "),
                            role: .staticText)
             AgentTarget.allCases.map { target in
@@ -155,13 +161,25 @@ extension SwiftalMainPanelView {
             .background(Ink.surface.rgba)
             .chamfer(7, border: (row.message == nil ? Ink.muted : result).rgba, borderWidth: Float(state.theme.boundary))
             .overlay {
-                Canvas { f, out in
+                ZStack(alignment: .topLeading) {
                     if state.animated, let epoch = state.resultEpochs[target] {
-                        let pulse = GPUEffectDescriptor(kind: .pulse, speed: 4, startTime: epoch,
-                                                        duration: Float(Motion.resultRise + Motion.resultDecay))
-                        out.effect(pulse, in: Rect2D(x: f.x, y: f.y, width: 3, height: f.height), color: result.rgba)
+                        Canvas { f, out in
+                            let pulse = GPUEffectDescriptor(kind: .pulse, speed: 4, startTime: epoch,
+                                                            duration: Float(Motion.resultRise + Motion.resultDecay))
+                            out.effect(pulse, in: Rect2D(x: f.x, y: f.y, width: 3, height: f.height), color: result.rgba)
+                        }
                     }
-                    collaboration.motion?.drawRowImpulse(&out, f, target, ctx)
+                    // Render deterministic snapshot-pinned row cues directly on Canvas (0 extra Surface3D layers so
+                    // scrollable Z2 AGT stays strictly inside the 4 KiB inline spatial table budget, 0 meshBufferBytes).
+                    // Live animated cues drive the host-owned `.rail` and `.chamber` Surface3D layers with 0 layout passes.
+                    if let motion = collaboration.motion,
+                       CollaborationMotionChannel.allCases.contains(where: { motion.pinnedOpacity(slot: .row(target), channel: $0) > 0 }) {
+                        Canvas { f, out in
+                            for channel in CollaborationMotionChannel.allCases where motion.pinnedOpacity(slot: .row(target), channel: channel) > 0 {
+                                motion.drawChannel(&out, f, .row(target), channel)
+                            }
+                        }
+                    }
                 }
             }
             .proximityFocus(id: id, ink: (row.message == nil ? Ink.cyan : result).rgba, cut: 7, options: state.theme.options)

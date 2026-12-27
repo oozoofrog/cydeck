@@ -285,6 +285,7 @@ final class AppModel {
     private let siblingCLIBuildID: String?
     private var menuInstance: MenuInstance?
     private var menuInstanceRole: String?
+    private var menuInstanceShutDown = false
     private let processGate: ProcessGeneration
     private var lastOrphanRead: TimeInterval = -.infinity
     private let activityLease: ActivityLease
@@ -455,6 +456,8 @@ final class AppModel {
         if let registration { self.registration = registration }
         let initialRole = "history"
         menuInstanceRole = initialRole
+        // Bounded startup cleanup of verified-dead MenuInstance records prevents >64 file accumulation.
+        MenuInstance.prune(home: directory, probe: peerProbe())
         if let current = MenuInstance.current(collectorRole: initialRole, bundle: .main) {
             menuInstance = current
             current.write(home: directory)
@@ -482,8 +485,9 @@ final class AppModel {
         scheduleTimer()
     }
 
-    /// Removes this launch's `MenuInstance` file cleanly on quit. Never called periodically.
+    /// Removes this launch's `MenuInstance` file cleanly on quit. Serialized on MainActor with startup and role updates.
     func shutdown() {
+        menuInstanceShutDown = true
         timer?.invalidate()
         timer = nil
         primeFollowUp?.cancel()
@@ -494,14 +498,15 @@ final class AppModel {
         }
     }
 
-    private func updateMenuInstanceCollectorRole(_ role: String?) {
-        guard role != menuInstanceRole else { return }
+    /// Serialized synchronously on MainActor (same isolation as startup and `shutdown()`) so a role change can never
+    /// race removal on quit. Only writes on an actual transition.
+    func updateMenuInstanceCollectorRole(_ role: String?) {
+        guard !menuInstanceShutDown, role != menuInstanceRole else { return }
         menuInstanceRole = role
         guard var current = menuInstance else { return }
         current.collectorRole = role.map { String($0.prefix(32)) }
         menuInstance = current
-        let dir = homeDirectory
-        store.add { _ = current.write(home: dir) }
+        current.write(home: homeDirectory)
     }
 
     deinit {
@@ -665,7 +670,7 @@ final class AppModel {
             RegistrationHint(target: target.rawValue, state: Self.registrationHintState(screen.registrations[target]?.state))
         }
         Task { @concurrent [weak self, store, activity, activityPoll, peerProbe, siblingCLIBuildID] in
-            let update = await store.run { () -> (agents: [ActivityStore.Presence]?, calls: [ActivityStore.Call]?, collaboration: CollaborationSnapshot)? in
+            let update = await store.run { () -> (agents: [ActivityStore.Presence], calls: [ActivityStore.Call]?, collaboration: CollaborationSnapshot)? in
                 let probe = peerProbe()
                 let uptimeNS = Proc.nowNs()
                 let due = activityPoll.due(token: activity.changeToken(), recheck: Self.agentRecheckInterval)
@@ -677,11 +682,11 @@ final class AppModel {
                         }
                         scan = loaded
                     }
-                    let snapshot = activityPoll.reduce(bootID: probe.bootID, uptimeNS: uptimeNS, scan: scan,
-                                                       registrations: hints, siblingCLIBuildID: siblingCLIBuildID,
-                                                       revalidate: probe.check)
+                    let reduced = activityPoll.reduce(bootID: probe.bootID, uptimeNS: uptimeNS, scan: scan,
+                                                      registrations: hints, siblingCLIBuildID: siblingCLIBuildID,
+                                                      probe: probe)
                     let calls = activity.recentCalls(limit: Self.visibleCallLimit).reversed()
-                    return (scan?.records.map(\.presence), Array(calls), snapshot)
+                    return (reduced.agents, Array(calls), reduced.collaboration)
                 }
                 guard let rechecked = activityPoll.recheckIfNeeded(probe: probe, uptimeNS: uptimeNS,
                                                                    registrations: hints,
@@ -695,9 +700,9 @@ final class AppModel {
                 activityInFlight = false
                 guard let update else { return }
                 var changed = false
-                if let agents = update.agents, screen.agents != agents {
-                    let identitiesChanged = Self.sessionIdentities(screen.agents) != Self.sessionIdentities(agents)
-                    screen.agents = agents
+                if screen.agents != update.agents {
+                    let identitiesChanged = Self.sessionIdentities(screen.agents) != Self.sessionIdentities(update.agents)
+                    screen.agents = update.agents
                     if identitiesChanged { sessionsChanged?() }
                     changed = true
                 }
@@ -1068,13 +1073,18 @@ final class AppModel {
 
 }
 
-/// Remembers the last activity change token, cached scan, and `CollaborationReducer`; used only on `AppModel.store`.
-private final class ActivityPoll: @unchecked Sendable {
+/// Remembers the last activity change token, cached scan, reconciled verified connected sessions, and
+/// `CollaborationReducer`; used only on `AppModel.store`.
+final class ActivityPoll: @unchecked Sendable {
     private var token: String?
     private var lastRead = Date.distantPast
+    private var lastBootID: String?
     private var lastScan: ActivityStore.Scan?
     private var lastHints: [RegistrationHint] = []
     private var lastSnapshot: CollaborationSnapshot?
+    /// Reconciled live verified/legacy presences for `screen.agents` (`StatusItem`, `OverlayPresentation`, `ProcessTree`).
+    /// Never includes `.unverified`/denied rows; preserves unread peers across partial scans; removes proven exits immediately.
+    private var connectedByID: [UUID: ActivityStore.Presence] = [:]
     private var reducer = CollaborationReducer()
 
     func due(token new: String, recheck: TimeInterval) -> Bool {
@@ -1086,22 +1096,72 @@ private final class ActivityPoll: @unchecked Sendable {
     }
 
     func reduce(bootID: String, uptimeNS: UInt64, scan: ActivityStore.Scan?, registrations: [RegistrationHint],
-                siblingCLIBuildID: String?, revalidate: @escaping (ProcessKey) -> ProcessCheck) -> CollaborationSnapshot {
+                siblingCLIBuildID: String?, probe: ProcessProbe) -> (agents: [ActivityStore.Presence], collaboration: CollaborationSnapshot) {
         lastScan = scan
         lastHints = registrations
+        if !bootID.isEmpty {
+            if let old = lastBootID, old != bootID { connectedByID.removeAll() }
+            lastBootID = bootID
+        }
         let input = CollaborationReducer.Input(bootID: bootID, uptimeNS: uptimeNS, scan: scan,
                                                registrations: registrations, siblingCLIBuildID: siblingCLIBuildID)
-        let snapshot = reducer.reduce(input, revalidate: revalidate)
+        let snapshot = reducer.reduce(input, revalidate: probe.check)
         lastSnapshot = snapshot
-        return snapshot
+        let agents = reconcileConnected(scan: scan, snapshot: snapshot, probe: probe)
+        return (agents, snapshot)
+    }
+
+    /// Reconciles `connectedByID` with proof, scan coverage, `endedPeerIDs`, and live `probe` revalidation so:
+    /// - `.unverified` / denied records never leak into `screen.agents`,
+    /// - incomplete scans retain unread verified peers without dropping/re-adding them on recovery,
+    /// - proven-dead peers are evicted immediately even on `nil` scans or unchanged-token ticks.
+    private func reconcileConnected(scan: ActivityStore.Scan?, snapshot: CollaborationSnapshot,
+                                    probe: ProcessProbe) -> [ActivityStore.Presence] {
+        var ended = scan?.endedPeerIDs ?? []
+        for peer in snapshot.peers where peer.phase == .disconnected {
+            ended.insert(peer.peerID)
+        }
+        for id in ended { connectedByID.removeValue(forKey: id) }
+
+        if let scan {
+            var seenProven = Set<UUID>()
+            for record in scan.records {
+                let id = CollaborationReducer.peerID(of: record)
+                switch record.proof {
+                case .verified, .legacy:
+                    connectedByID[id] = record.presence
+                    seenProven.insert(id)
+                case .unverified, .dead:
+                    // A read record whose proof is denied/unverified or dead must never remain in connectedAgents.
+                    connectedByID.removeValue(forKey: id)
+                }
+            }
+            if scan.coverage.complete {
+                connectedByID = connectedByID.filter { seenProven.contains($0.key) }
+            } else {
+                // Incomplete scan: keep unread peers unless live probe proves them dead.
+                for (id, presence) in connectedByID where !seenProven.contains(id) {
+                    if presence.proof(probe) == .dead { connectedByID.removeValue(forKey: id) }
+                }
+            }
+        } else {
+            // Failed/nil scan: never fabricate disconnects, but evict peers proven dead by process table.
+            for (id, presence) in connectedByID {
+                if presence.proof(probe) == .dead { connectedByID.removeValue(forKey: id) }
+            }
+        }
+
+        return connectedByID.values.sorted {
+            ($0.connectedAt, $0.name, $0.peerID ?? "") < ($1.connectedAt, $1.name, $1.peerID ?? "")
+        }
     }
 
     /// Rechecks cached live process identities on ticks where the directory token did not change so a crashed peer
     /// detaches on the next 2 s tick without waiting for the 30 s forced recheck.
     func recheckIfNeeded(probe: ProcessProbe, uptimeNS: UInt64, registrations: [RegistrationHint],
-                         siblingCLIBuildID: String?) -> (agents: [ActivityStore.Presence]?, collaboration: CollaborationSnapshot)? {
+                         siblingCLIBuildID: String?) -> (agents: [ActivityStore.Presence], collaboration: CollaborationSnapshot)? {
         let hasCachedRecords = !(lastScan?.records.isEmpty ?? true)
-        let hasRetainedOrLeaving = !(lastSnapshot?.peers.isEmpty ?? true)
+        let hasRetainedOrLeaving = !(lastSnapshot?.peers.isEmpty ?? true) || !connectedByID.isEmpty
         let hintsChanged = registrations != lastHints
         guard hasCachedRecords || hasRetainedOrLeaving || hintsChanged else { return nil }
         var updatedScan = lastScan
@@ -1122,9 +1182,7 @@ private final class ActivityPoll: @unchecked Sendable {
             scan.endedPeerIDs = ended
             updatedScan = scan
         }
-        let next = reduce(bootID: probe.bootID, uptimeNS: uptimeNS, scan: updatedScan,
-                          registrations: registrations, siblingCLIBuildID: siblingCLIBuildID,
-                          revalidate: probe.check)
-        return (updatedScan?.records.map(\.presence), next)
+        return reduce(bootID: probe.bootID, uptimeNS: uptimeNS, scan: updatedScan,
+                      registrations: registrations, siblingCLIBuildID: siblingCLIBuildID, probe: probe)
     }
 }

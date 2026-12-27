@@ -45,13 +45,17 @@ public struct ZoneProcessSnapshot: Equatable, Sendable {
     public var rows: [ZoneProcessMetric: [ZoneProcessRow]]
     /// True once delta-based rates (CPU, GPU, Disk, Net, Energy) have completed at least one paired interval.
     public var isPrimed: Bool
+    /// True when the active NET scan fell back from `nettop` byte deltas to socket counts (even with zero matches).
+    public let networkSocketFallback: Bool
 
-    public static let empty = Self(observedAt: .distantPast, rows: [:], isPrimed: false)
+    public static let empty = Self(observedAt: .distantPast, rows: [:], isPrimed: false, networkSocketFallback: false)
 
-    public init(observedAt: Date, rows: [ZoneProcessMetric: [ZoneProcessRow]], isPrimed: Bool) {
+    public init(observedAt: Date, rows: [ZoneProcessMetric: [ZoneProcessRow]], isPrimed: Bool,
+                networkSocketFallback: Bool = false) {
         self.observedAt = observedAt
         self.rows = rows
         self.isPrimed = isPrimed
+        self.networkSocketFallback = networkSocketFallback
     }
 
     public func rows(for metric: ZoneProcessMetric) -> [ZoneProcessRow] {
@@ -91,10 +95,12 @@ public final class ZoneProcessSampler: @unchecked Sendable {
         }
         var netRows: [ZoneProcessRow] = []
         var netPrimed = false
+        var netSocketFallback = false
         if active == .network {
             let net = await sampleNetwork(now: now, pids: pids)
             netRows = net.rows
             netPrimed = net.primed
+            netSocketFallback = net.socketFallback
         }
         let rows = Self.build(from: processes, logicalCores: logicalCores, memoryTotal: memoryTotal,
                               gpu: gpuRows, network: netRows, limit: Self.rowLimit)
@@ -104,7 +110,8 @@ public final class ZoneProcessSampler: @unchecked Sendable {
         case .network: netPrimed
         case .cpu, .disk, .battery: cpuFresh
         }
-        return ZoneProcessSnapshot(observedAt: date, rows: rows, isPrimed: primed)
+        return ZoneProcessSnapshot(observedAt: date, rows: rows, isPrimed: primed,
+                                   networkSocketFallback: netSocketFallback)
     }
 
     // MARK: - Pure ranking builder
@@ -249,7 +256,7 @@ public final class ZoneProcessSampler: @unchecked Sendable {
 
     // MARK: - Network (nettop non-root CSV delta + socket count fallback)
 
-    private func sampleNetwork(now: UInt64, pids: [Int32]) async -> (rows: [ZoneProcessRow], primed: Bool) {
+    private func sampleNetwork(now: UInt64, pids: [Int32]) async -> (rows: [ZoneProcessRow], primed: Bool, socketFallback: Bool) {
         if let result = try? await Subprocess.run("/usr/bin/nettop",
                                                   ["-P", "-L", "1", "-n", "-x", "-J", "bytes_in,bytes_out"],
                                                   timeout: 1.5),
@@ -261,11 +268,11 @@ public final class ZoneProcessSampler: @unchecked Sendable {
                     let initial = current.sorted { ($0.value.rx &+ $0.value.tx, -$0.key) > ($1.value.rx &+ $1.value.tx, -$1.key) }
                         .prefix(Self.rowLimit)
                         .map { ZoneProcessRow(pid: $0.key, name: Proc.name($0.key) ?? $0.value.name, fraction: 0, primaryValue: 0) }
-                    return (Array(initial), false)
+                    return (Array(initial), false, false)
                 }
                 let wallSec = Double(now &- prev.at) / 1e9
                 guard wallSec >= Self.minInterval, wallSec <= Self.maxInterval else {
-                    return ([], false)
+                    return ([], false, false)
                 }
                 var rows: [(row: ZoneProcessRow, lifetime: UInt64)] = []
                 for (pid, entry) in current {
@@ -285,10 +292,10 @@ public final class ZoneProcessSampler: @unchecked Sendable {
                     rows.append((row, entry.rx &+ entry.tx))
                 }
                 let sorted = rows.sorted { ($0.row.primaryValue, $0.lifetime, -$0.row.pid) > ($1.row.primaryValue, $1.lifetime, -$1.row.pid) }
-                return (sorted.prefix(Self.rowLimit).map(\.row), true)
+                return (sorted.prefix(Self.rowLimit).map(\.row), true, false)
             }
         }
-        return (Self.sampleNetworkSockets(pids: pids, limit: Self.rowLimit), true)
+        return (Self.sampleNetworkSockets(pids: pids, limit: Self.rowLimit), true, true)
     }
 
     /// Parses `nettop -P -L 1 -n -x -J bytes_in,bytes_out` CSV output (`Name.PID,bytes_in,bytes_out,`).

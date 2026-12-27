@@ -575,10 +575,10 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthBody {
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             picture { out in
                 out.plinthWell(Rect2D(x: 9, y: y, width: size.width - 18, height: Self.rowPitch - 3), contrast: contrast)
-                // The severed suspension hook ends in mid-air above the orphaned counterweight (kept strictly inside 27 pt trough even at h=1.0).
+                // The severed suspension hook ends in mid-air above the orphaned counterweight (2.2 stem starts at y+2.2 so 1.1 cap clears 1.05 lip).
                 let x: Float = 26, steel = F.mix(F.parchment, F.castIron, 0.35)
-                out.line(from: Point2D(x: x, y: y + 1.3), to: Point2D(x: x, y: y + 3.8), color: F.rivetShadow, width: 2.2, glow: 0)
-                out.line(from: Point2D(x: x, y: y + 1.3), to: Point2D(x: x, y: y + 3.8), color: steel, width: 1.2, glow: 0)
+                out.line(from: Point2D(x: x, y: y + 2.2), to: Point2D(x: x, y: y + 3.8), color: F.rivetShadow, width: 2.2, glow: 0)
+                out.line(from: Point2D(x: x, y: y + 2.2), to: Point2D(x: x, y: y + 3.8), color: steel, width: 1.2, glow: 0)
                 out.line(from: Point2D(x: x - 2.4, y: y + 5.6), to: Point2D(x: x, y: y + 3.6), color: F.rustBright, width: 1.25, glow: 0)
                 out.line(from: Point2D(x: x, y: y + 3.6), to: Point2D(x: x + 2.4, y: y + 5.6), color: F.rustBright, width: 1.25, glow: 0)
                 HistoryScalesView.drawWeight(&out, at: x, y + 9.4, heat: heat, metal: contrast ? nil : F.mix(HistoryPlinthLoad.metal(heat, contrast: false), F.rustRed, 0.4), contrast: contrast, lowPower: lowPower, maxRadius: 8.6)

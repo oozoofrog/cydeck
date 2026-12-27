@@ -33,7 +33,7 @@ struct HistoryProcessBayView: SwiftalView {
         let lowPower = options.lowPower
         let still = options.still
         let load = zoneLoad
-        let useSocketFallback = bay.zone == .network && rows.contains(where: \.isSocketFallback)
+        let useSocketFallback = bay.zone == .network && (snapshot.networkSocketFallback || rows.contains(where: \.isSocketFallback))
         let markerID = HistoryProcessBayDrive.markerID(zone: bay.zone, phase: bay.phase)
         return L10n.withLocale(language.rawValue) {
             let titleText = HistoryProcessBayMechanisms.zoneTitle(bay.zone, hasBattery: readings.hasBattery)

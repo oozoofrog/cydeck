@@ -71,7 +71,7 @@ struct HistoryProcessBayTests {
         ]
         return ZoneProcessSnapshot(observedAt: Date(), rows: [
             .cpu: cpu, .memory: mem, .gpu: gpu, .disk: disk, .network: net, .battery: power
-        ], isPrimed: true)
+        ], isPrimed: true, networkSocketFallback: socketsFallback)
     }
 
     private func bayState(zone: MetricID, phase: HistoryBayState.Phase = .open,
@@ -254,13 +254,13 @@ struct HistoryProcessBayTests {
             ZoneProcessRow(pid: Int32(4600 + i), name: "daemon\(i)", fraction: max(0.15, 1.0 - Double(i) * 0.2),
                            primaryValue: Double(100 - i * 15), isSocketFallback: true)
         }
-        screen.zoneProcesses = ZoneProcessSnapshot(observedAt: Date(), rows: [.network: socketRows], isPrimed: true)
+        screen.zoneProcesses = ZoneProcessSnapshot(observedAt: Date(), rows: [.network: socketRows], isPrimed: true, networkSocketFallback: true)
         var state = SwiftalPanelState(data: PanelData(screen), theme: Theme(options: .init()),
                                       size: CGSize(width: 360, height: HistoryProcessBayGeometry.expandedPanelHeight),
                                       pinnedPhase: 0, language: .ko)
         state.historyBay = HistoryBayState(zone: .network, phase: .open, generation: 1)
         let built = scene(state)
-        // Zero pneumatic arrows (`↓` / `↑`) anywhere in the bay (`y >= bayTop + 16`).
+        // Zero pneumatic arrows (`↓` / `↑`) anywhere in the bay (`y >= bayTop`).
         let bayArrows = built.textRuns.filter { $0.frame.y >= HistoryProcessBayGeometry.bayTop && ($0.text == "↓" || $0.text == "↑") }
         #expect(bayArrows.isEmpty, "P2-M1: socket fallback must not emit pneumatic direction arrows for nil rows (rowCount=\(rowCount))")
         // All 5 rows render 10-jack plugboards (`50` dark outer jack circles with diameter 6.2).
@@ -268,6 +268,78 @@ struct HistoryProcessBayTests {
             $0.kind == .circle && abs($0.frame.width - 6.2) < 0.15 && $0.frame.y >= HistoryProcessBayGeometry.bayTop + 30
         }
         #expect(jackBezels.count == 50, "P2-M1: expected 50 socket jack bezels across all 5 rows, got \(jackBezels.count)")
+        // Placeholder (nil) rows must emit zero lit jack cores (`diameter 2.6`, steamBright).
+        let g = HistoryProcessBayGeometry(zone: .network, board: HistoryBoard(screen.sample))
+        for idx in rowCount..<HistoryProcessBayGeometry.rowCount {
+            let rowY0 = g.rowRect(idx).y + HistoryPlinth.boardTop
+            let rowY1 = g.rowRect(idx).maxY + HistoryPlinth.boardTop
+            let litInPlaceholder = built.primitives.filter {
+                $0.kind == .circle && abs($0.frame.width - 2.6) < 0.15 && $0.fill == HistoryFoundry.steamBright
+                    && $0.frame.midY >= rowY0 && $0.frame.midY <= rowY1
+            }
+            #expect(litInPlaceholder.isEmpty, "P2-M1: placeholder row \(idx) emitted lit jacks")
+        }
+    }
+
+    @Test func netEmptyPrimedSocketFallbackAndUnprimedTrafficUseDistinctInstruments() throws {
+        var screen = try PanelFixtures.screen(formFactor: .macBookPro)
+        screen.panelAppearance = .dem
+
+        // 1. Primed-empty socket fallback (`rows: []`, `networkSocketFallback: true`) -> 50 unlit jack bezels, 0 lit jacks, 0 arrows.
+        screen.zoneProcesses = ZoneProcessSnapshot(observedAt: Date(), rows: [.network: []], isPrimed: true, networkSocketFallback: true)
+        var fallbackState = SwiftalPanelState(data: PanelData(screen), theme: Theme(options: .init()),
+                                              size: CGSize(width: 360, height: HistoryProcessBayGeometry.expandedPanelHeight),
+                                              pinnedPhase: 0, language: .ko)
+        fallbackState.historyBay = HistoryBayState(zone: .network, phase: .open, generation: 1)
+        let fbScene = scene(fallbackState)
+        let fbArrows = fbScene.textRuns.filter { $0.frame.y >= HistoryProcessBayGeometry.bayTop && ($0.text == "↓" || $0.text == "↑") }
+        let fbBezels = fbScene.primitives.filter {
+            $0.kind == .circle && abs($0.frame.width - 6.2) < 0.15 && $0.frame.y >= HistoryProcessBayGeometry.bayTop + 30
+        }
+        let fbLit = fbScene.primitives.filter {
+            $0.kind == .circle && abs($0.frame.width - 2.6) < 0.15 && $0.fill == HistoryFoundry.steamBright
+                && $0.frame.y >= HistoryProcessBayGeometry.bayTop + 30
+        }
+        #expect(fbArrows.isEmpty && fbBezels.count == 50 && fbLit.isEmpty,
+                "P2-M1: 0-hit primed socket fallback must render 50 unlit jack bezels and 0 arrows (arrows=\(fbArrows.count), bezels=\(fbBezels.count), lit=\(fbLit.count))")
+
+        // 2. Unprimed/non-fallback empty (`rows: []`, `networkSocketFallback: false`) -> pneumatic tubes (0 jack bezels, 10 arrows).
+        screen.zoneProcesses = ZoneProcessSnapshot(observedAt: Date(), rows: [.network: []], isPrimed: false, networkSocketFallback: false)
+        var trafficState = SwiftalPanelState(data: PanelData(screen), theme: Theme(options: .init()),
+                                             size: CGSize(width: 360, height: HistoryProcessBayGeometry.expandedPanelHeight),
+                                             pinnedPhase: 0, language: .ko)
+        trafficState.historyBay = HistoryBayState(zone: .network, phase: .open, generation: 1)
+        let trScene = scene(trafficState)
+        let trArrows = trScene.textRuns.filter { $0.frame.y >= HistoryProcessBayGeometry.bayTop && ($0.text == "↓" || $0.text == "↑") }
+        let trBezels = trScene.primitives.filter {
+            $0.kind == .circle && abs($0.frame.width - 6.2) < 0.15 && $0.frame.y >= HistoryProcessBayGeometry.bayTop + 30
+        }
+        #expect(trBezels.isEmpty && trArrows.count == 10,
+                "non-fallback empty NET must stay on pneumatic path (bezels=\(trBezels.count), arrows=\(trArrows.count))")
+    }
+
+    @Test func positiveSocketCountLightsAtLeastOneJackWhileNilRowLightsZero() {
+        let rect = Rect2D(x: 0, y: 0, width: 100, height: 31)
+        // Populated row with 1 / 200 sockets (`fraction = 0.005`) must light >= 1 jack core (`diameter 2.6`).
+        var populated = PrimitiveEmitter(bounds: rect)
+        HistoryProcessBayMechanisms.drawRowCenter(&populated, rect: rect, zone: .network, rank: 0,
+                                                  row: ZoneProcessRow(pid: 99, name: "tiny", fraction: 0.005, primaryValue: 1, isSocketFallback: true),
+                                                  hasBattery: true, memoryPressure: nil, still: false, contrast: false,
+                                                  lowPower: false, socketsFallback: true)
+        let litPopulated = populated.primitives.filter {
+            $0.kind == .circle && abs($0.frame.width - 2.6) < 0.15 && $0.fill == HistoryFoundry.steamBright
+        }
+        #expect(litPopulated.count == 1, "positive 1/200 socket count must light at least 1 jack, got \(litPopulated.count)")
+
+        // Nil placeholder row in socket fallback mode must light 0 jack cores.
+        var empty = PrimitiveEmitter(bounds: rect)
+        HistoryProcessBayMechanisms.drawRowCenter(&empty, rect: rect, zone: .network, rank: 4, row: nil,
+                                                  hasBattery: true, memoryPressure: nil, still: false, contrast: false,
+                                                  lowPower: false, socketsFallback: true)
+        let litEmpty = empty.primitives.filter {
+            $0.kind == .circle && abs($0.frame.width - 2.6) < 0.15 && $0.fill == HistoryFoundry.steamBright
+        }
+        #expect(litEmpty.isEmpty, "nil socket placeholder must light 0 jacks")
     }
 
     @Test func b2RecessInstrumentsRespectHoodRimAndMotionClearances() {

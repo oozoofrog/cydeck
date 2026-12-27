@@ -717,7 +717,8 @@ enum HistoryProcessBayMechanisms {
                      color: F.brass, width: 2.2, glow: 0)
             let jacks = 10, sSpan = right - (bay.x + 6)
             let clamped = rxLevel.isFinite ? min(max(rxLevel, 0), 1) : 0
-            let lit = active && clamped > 0.005 ? max(1, min(jacks, Int(round(clamped * Float(jacks))))) : 0
+            // Guarantee >= 1 lit jack for any populated row with positive socket count (even 1/200 = 0.005); nil/zero stays 0.
+            let lit = active && clamped > 0 ? max(1, min(jacks, Int(round(clamped * Float(jacks))))) : 0
             for i in 0..<jacks {
                 let x = bay.x + 6 + (Float(i) + 0.5) * sSpan / Float(jacks)
                 let plugged = i < lit

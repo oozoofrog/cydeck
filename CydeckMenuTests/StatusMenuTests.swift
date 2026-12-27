@@ -180,10 +180,11 @@ struct AppCommandTests {
         #expect(model.overlayOptions.preset == .topLeft && model.overlayOptions.surfaceLock == .hud)
         it.perform(.metric(.gpu))
         #expect(state().menuBar == start.menuBar.toggling(.gpu))
+        let initialCRT = model.crtEffectEnabled
         it.perform(.sound)
-        #expect(state().soundEnabled != start.soundEnabled)
+        #expect(state().soundEnabled != start.soundEnabled && model.crtEffectEnabled == initialCRT)
         it.perform(.sound)
-        #expect(state().soundEnabled == start.soundEnabled)
+        #expect(state().soundEnabled == start.soundEnabled && model.crtEffectEnabled == initialCRT)
         it.perform(.zoneLabels)
         #expect(state().zoneLabelsEnabled != start.zoneLabelsEnabled)
         let shield = try #require(ICEShieldLevel.allCases.first { $0 != start.iceShield })

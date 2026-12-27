@@ -682,10 +682,48 @@ struct SwiftalMainPanelView: SwiftalView {
         static let backWidth: Float = 24
         static let crtWidth: Float = 42
         static let settingsWidth: Float = 26
-        // With four tabs, a badge replaces the visual depth prefix. VoiceOver keeps both.
+        static let segmentGap: Float = 3
+        static let culpritDotReserve: Float = 8
+
+        struct SegmentParts: Equatable {
+            let tag: Rect2D
+            let dot: Rect2D?
+            let badge: Rect2D?
+        }
+
+        // With three tabs + CRT + gear, a badge replaces the visual depth prefix. VoiceOver keeps both.
         static func tagRect(_ rect: Rect2D, trailing: Float) -> Rect2D {
             let leading: Float = trailing == 0 && rect.width >= 74 ? 20 : 3
             return Rect2D(x: rect.x + leading, y: rect.y + 4, width: max(12, rect.width - leading - 3 - trailing), height: 14)
+        }
+
+        /// Exact minimum width a segment needs to display its full-size tag, culprit dot and badge without shrinking or overlap.
+        static func minimumWidth(for stratum: PanelStratum, badges: RailBadges) -> Float {
+            let tagW = CoreTextMeasurer.shared.measure(SwiftalMainPanelView.railTag(stratum, badges),
+                                                       font: SwiftalMainPanelView.railTagFont).width.rounded(.up)
+            let badgeW = SwiftalMainPanelView.railBadge(stratum, badges).map {
+                SwiftalMainPanelView.railBadgeWidth($0.text, readout: stratum == .system)
+            } ?? 0
+            let dotW: Float = stratum == .processes && badges.culprit ? culpritDotReserve : 0
+            return tagW + 6 + badgeW + dotW
+        }
+
+        /// Computes the non-overlapping tag, culprit dot and badge rectangles inside a laid-out segment.
+        static func parts(for stratum: PanelStratum, in rect: Rect2D, badges: RailBadges) -> SegmentParts {
+            let badge = SwiftalMainPanelView.railBadge(stratum, badges)
+            let badgeW: Float = badge.map { SwiftalMainPanelView.railBadgeWidth($0.text, readout: stratum == .system) } ?? 0
+            let hasDot = stratum == .processes && badges.culprit
+            let tag = tagRect(rect, trailing: badgeW + (hasDot ? culpritDotReserve : 0))
+            var bx = rect.maxX - 3
+            let badgeRect: Rect2D?
+            if badge != nil {
+                bx -= badgeW
+                badgeRect = Rect2D(x: bx, y: rect.y + 4, width: badgeW, height: 14)
+            } else {
+                badgeRect = nil
+            }
+            let dotRect = hasDot ? Rect2D(x: bx - 7, y: rect.y + 8, width: 5, height: 5) : nil
+            return SegmentParts(tag: tag, dot: dotRect, badge: badgeRect)
         }
 
         let back: Rect2D?
@@ -693,7 +731,7 @@ struct SwiftalMainPanelView: SwiftalView {
         let crt: Rect2D
         let settings: Rect2D
 
-        init(width: Float, back hasBack: Bool) {
+        init(width: Float, back hasBack: Bool, badges: RailBadges = RailBadges()) {
             let h = Float(S.railHeight)
             var x: Float = 0
             if hasBack {
@@ -705,13 +743,46 @@ struct SwiftalMainPanelView: SwiftalView {
             settings = Rect2D(x: width - Self.settingsWidth, y: 0, width: Self.settingsWidth, height: h)
             crt = Rect2D(x: settings.x - Self.controlGap - Self.crtWidth, y: 0, width: Self.crtWidth, height: h)
             let rail = crt.x - Self.gap - x
-            let count = PanelStratum.allCases.count
-            let segment = (rail - Float(count - 1) * 3) / Float(count)
-            segments = PanelStratum.allCases.map { _ in
-                let w = segment
-                defer { x += w + 3 }
+            let strata = PanelStratum.allCases
+            let available = max(0, rail - Float(strata.count - 1) * Self.segmentGap)
+            let minima = strata.map { Self.minimumWidth(for: $0, badges: badges) }
+            let widths = Self.allocate(available: available, minima: minima)
+            segments = widths.map { w in
+                defer { x += w + Self.segmentGap }
                 return Rect2D(x: x, y: 0, width: w, height: h)
             }
+        }
+
+        /// Water-filling allocation: keeps segments equal whenever all minima fit, and lends room from
+        /// lighter tabs (`SYS`, `AGT`) to a crowded tab (`PROC` with Back + culprit + multi-digit badge).
+        private static func allocate(available: Float, minima: [Float]) -> [Float] {
+            let count = minima.count
+            guard count > 0 else { return [] }
+            let totalMin = minima.reduce(0, +)
+            if totalMin >= available, totalMin > 0 {
+                let scale = available / totalMin
+                return minima.map { $0 * scale }
+            }
+            var widths = [Float](repeating: 0, count: count)
+            var locked = [Bool](repeating: false, count: count)
+            var remaining = available
+            var unlocked = count
+            while unlocked > 0 {
+                let share = remaining / Float(unlocked)
+                var newlyLocked = false
+                for i in 0..<count where !locked[i] && minima[i] > share {
+                    widths[i] = minima[i]
+                    locked[i] = true
+                    remaining -= minima[i]
+                    unlocked -= 1
+                    newlyLocked = true
+                }
+                if !newlyLocked {
+                    for i in 0..<count where !locked[i] { widths[i] = share }
+                    break
+                }
+            }
+            return widths
         }
     }
 
@@ -727,6 +798,17 @@ struct SwiftalMainPanelView: SwiftalView {
         var orphans = 0
         var culprit = false
         var agents = 0
+
+        init(warnings: [String] = [], severity: ComponentFault = .none, load: DeckLoad = .normal,
+             score: Int = 0, orphans: Int = 0, culprit: Bool = false, agents: Int = 0) {
+            self.warnings = warnings
+            self.severity = severity
+            self.load = load
+            self.score = score
+            self.orphans = orphans
+            self.culprit = culprit
+            self.agents = agents
+        }
 
         init(_ data: PanelData) {
             let alerts = data.hardwareAlerts
@@ -762,8 +844,8 @@ struct SwiftalMainPanelView: SwiftalView {
 
     private var depthRail: AnySwiftalView {
         let width = state.contentWidth
-        let layout = RailLayout(width: width, back: state.canGoBack)
         let badges = RailBadges(state.data)
+        let layout = RailLayout(width: width, back: state.canGoBack, badges: badges)
         let active = state.stratum.index
         let from = state.transitions.stratumFrom
         let reveal = SwiftalSharedComponents.clamp01(state.transitions.stratumReveal)
@@ -806,9 +888,8 @@ struct SwiftalMainPanelView: SwiftalView {
                         out.effect(pulseFX, in: rect, color: SwiftalBezelFrame.criticalRim.opacity(0.32), cornerRadius: 4)
                     }
                     let badge = Self.railBadge(stratum, badges)
-                    let badgeWidth: Float = badge.map { Self.railBadgeWidth($0.text, readout: stratum == .system) } ?? 0
-                    let dot: Bool = stratum == .processes && badges.culprit
-                    let tag = RailLayout.tagRect(rect, trailing: badgeWidth + (dot ? 8 : 0))
+                    let parts = RailLayout.parts(for: stratum, in: rect, badges: badges)
+                    let tag = parts.tag
                     if tag.x - rect.x >= 20 {
                         let depthInk = covered ? Ink.ground.rgba.opacity(0.7) : detail
                         out.emit(TextRun(text: stratum.depth, frame: Rect2D(x: rect.x + 5, y: rect.y + 5, width: 16, height: 12),
@@ -816,10 +897,7 @@ struct SwiftalMainPanelView: SwiftalView {
                                          color: depthInk, alignment: .leading, lineLimit: 1))
                     }
                     out.fitted(Self.railTag(stratum, badges), tag, Self.railTagFont, ink, alignment: .center)
-                    var bx = rect.maxX - 3
-                    if let badge {
-                        bx -= badgeWidth
-                        let box = Rect2D(x: bx, y: rect.y + 4, width: badgeWidth, height: 14)
+                    if let badge, let box = parts.badge {
                         if badge.dot {
                             let cx = box.x + box.width / 2, cy = box.y + 7
                             if badges.severity == .critical && !contrast {
@@ -836,8 +914,8 @@ struct SwiftalMainPanelView: SwiftalView {
                                        alignment: .center)
                         }
                     }
-                    if dot {
-                        out.circle(Rect2D(x: bx - 7, y: rect.y + 8, width: 5, height: 5), fill: Ink.magenta.rgba)
+                    if let dotRect = parts.dot {
+                        out.circle(dotRect, fill: Ink.magenta.rgba)
                     }
                     if focused == stratum.focusID {
                         out.chamferRect(rect, cut: 4, fill: .clear, border: Ink.focus.rgba, borderWidth: 2)
@@ -855,17 +933,38 @@ struct SwiftalMainPanelView: SwiftalView {
                 let crtLabelRect = Rect2D(x: crtRect.x + 12, y: crtRect.y + 4, width: max(12, crtRect.width - 15), height: 14)
                 if crtOn {
                     out.chamferRect(crtRect, cut: 4, fill: Ink.cyan.rgba,
-                                    border: crtFocused ? Ink.focus.rgba : (contrast ? Ink.text.rgba : Ink.cyan.rgba),
-                                    borderWidth: crtFocused ? 2 : boundary,
+                                    border: contrast ? Ink.text.rgba : Ink.cyan.rgba,
+                                    borderWidth: boundary,
                                     glow: state.theme.options.gutterEffects ? 3 : 0)
                     out.circle(dotRect, fill: Ink.ground.rgba)
                     out.fitted("CRT", crtLabelRect, Self.crtFont, Ink.ground.rgba, alignment: .center)
                 } else {
                     out.chamferRect(crtRect, cut: 4, fill: Ink.ground.rgba,
-                                    border: crtFocused ? Ink.focus.rgba : (contrast ? Ink.text.rgba : Ink.muted.rgba.opacity(0.55)),
-                                    borderWidth: crtFocused ? 2 : boundary)
+                                    border: contrast ? Ink.text.rgba : Ink.muted.rgba.opacity(0.55),
+                                    borderWidth: boundary)
                     out.circle(dotRect, fill: detail, ringWidth: 1.2)
                     out.fitted("CRT", crtLabelRect, Self.crtFont, detail, alignment: .center)
+                }
+                if crtFocused {
+                    // Distinct keyboard focus cue in both default and Increase Contrast modes:
+                    // contrasting inner separator + outer focus ring + opposite-corner L-brackets.
+                    let separator = crtOn ? Ink.ground.rgba : Ink.cyan.rgba
+                    out.chamferRect(crtRect.expanded(-1.8), cut: 3, fill: .clear, border: separator, borderWidth: 1.4)
+                    out.chamferRect(crtRect, cut: 4, fill: .clear, border: Ink.focus.rgba, borderWidth: contrast ? 2.5 : 2)
+                    let bracketInk = crtOn ? Ink.ground.rgba : Ink.yellow.rgba
+                    let inset: Float = 2.2, arm: Float = 4.0, stroke: Float = 1.6
+                    out.line(from: Point2D(x: crtRect.x + inset, y: crtRect.y + inset),
+                             to: Point2D(x: crtRect.x + inset + arm, y: crtRect.y + inset),
+                             color: bracketInk, width: stroke, glow: 0)
+                    out.line(from: Point2D(x: crtRect.x + inset, y: crtRect.y + inset),
+                             to: Point2D(x: crtRect.x + inset, y: crtRect.y + inset + arm),
+                             color: bracketInk, width: stroke, glow: 0)
+                    out.line(from: Point2D(x: crtRect.maxX - inset, y: crtRect.maxY - inset),
+                             to: Point2D(x: crtRect.maxX - inset - arm, y: crtRect.maxY - inset),
+                             color: bracketInk, width: stroke, glow: 0)
+                    out.line(from: Point2D(x: crtRect.maxX - inset, y: crtRect.maxY - inset),
+                             to: Point2D(x: crtRect.maxX - inset, y: crtRect.maxY - inset - arm),
+                             color: bracketInk, width: stroke, glow: 0)
                 }
                 let gear = local(layout.settings)
                 out.chamferRect(gear, cut: 4, fill: Ink.ground.rgba,
@@ -884,7 +983,6 @@ struct SwiftalMainPanelView: SwiftalView {
                            selected: stratum == state.stratum) { actions.onSelectStratum(stratum) }
             }
             railTarget(id: Self.crtControlID, rect: layout.crt, label: L10n.text("settings.crt"),
-                       value: state.data.screen.crtEffectEnabled ? "ON" : "OFF",
                        help: L10n.text("menu.themeOnly", PanelAppearance.cydeck.title),
                        role: .checkBox, selected: state.data.screen.crtEffectEnabled,
                        ink: (state.data.screen.crtEffectEnabled ? Ink.cyan : Ink.muted).rgba,
@@ -925,20 +1023,27 @@ struct SwiftalMainPanelView: SwiftalView {
             case .warning: return ("", Ink.amber.rgba, true)
             case .critical: return ("", SwiftalBezelFrame.criticalRim, true)
             }
-        case .processes: return badges.orphans > 0 ? ("▲\(badges.orphans)", Ink.danger.rgba, false) : nil
-        case .agents: return badges.agents > 0 ? ("\(badges.agents)", Ink.green.rgba, false) : nil
+        case .processes:
+            guard badges.orphans > 0 else { return nil }
+            let count = badges.orphans > 99 ? "99+" : "\(badges.orphans)"
+            return ("▲" + count, Ink.danger.rgba, false)
+        case .agents:
+            guard badges.agents > 0 else { return nil }
+            let count = badges.agents > 99 ? "99+" : "\(badges.agents)"
+            return (count, Ink.green.rgba, false)
         }
     }
 
     static let railBadgeFont = FontSpec(family: "JetBrainsMono-Bold", size: 9, monospaced: true)
     static let railTagFont = FontSpec(family: "Orbitron-Bold", size: 9.5, tracking: 0.4)
 
-    /// Count badges (`▲15`, `3`) keep their fixed pitch; the `Z0` strain readout (`84`, `96`, `100`) is measured in
-    /// its own font so it never truncates and leaves the `OVR` tag room on a 320 pt rail with the back button.
+    /// Count badges (`▲15`, `▲99+`, `3`) and `Z0` strain readouts (`84`, `96`, `100`) are measured in their
+    /// own font so they never truncate and leave each rail tag room on a 320 pt rail with the back button.
     static func railBadgeWidth(_ text: String, readout: Bool = false) -> Float {
         if text.isEmpty { return 8 }
-        return readout ? (CoreTextMeasurer.shared.measure(text, font: railBadgeFont).width + 5).rounded(.up)
-            : 8 + 6 * Float(text.count)
+        let font = readout ? railBadgeFont : .caption
+        let measured = (CoreTextMeasurer.shared.measure(text, font: font).width + (readout ? 5 : 6)).rounded(.up)
+        return readout ? measured : max(8 + 6 * Float(text.count), measured)
     }
 
     /// `Z0` reads `OVR` in cyberpsychosis; every other tag is the stratum's own.

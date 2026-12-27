@@ -1,5 +1,5 @@
 import AppKit
-import CydeckCore
+@_spi(Fixtures) import CydeckCore
 import Swiftal
 import Testing
 @testable import CydeckMenu
@@ -486,9 +486,10 @@ struct CRTTransitionTests {
         #expect(!PanelAppearance.dem.allowsCRT)
     }
 
-    @MainActor @Test func cydeckInPanelCRTTogglePersistsAndIsAbsentInDEMAndLowPower() async throws {
+    @MainActor @Test(KoreanUI()) func cydeckInPanelCRTTogglePersistsAndIsAbsentInDEMAndLowPower() async throws {
         let fixture = try ThemeHostFixture(.cydeck)
         defer { fixture.tearDown() }
+        let initialSound = fixture.model.soundEnabled
         let panel = PanelHost(id: "crt-toggle", model: fixture.model, theme: Theme(options: .init(reduceMotion: true)), confirm: { _, _ in })
         panel.open(on: nil)
         panel.crt.snapOpen()
@@ -503,30 +504,41 @@ struct CRTTransitionTests {
             return try #require(scene.accessibilityNodes.first { $0.identifier == SwiftalMainPanelView.crtControlID })
         }
 
-        // Initially ON on CYDECK.
+        func axToggleElement() throws -> NSAccessibilityElement {
+            let children = try #require(host.metalView.accessibilityChildren() as? [NSAccessibilityElement])
+            return try #require(children.first { $0.accessibilityIdentifier() == SwiftalMainPanelView.crtControlID })
+        }
+
+        // Initially ON on CYDECK: native checkbox semantics in Korean locale without hardcoded English ON/OFF value.
         let initial = try crtNode()
         #expect(initial.role == .checkBox)
         #expect(initial.label == L10n.text("settings.crt"))
-        #expect(initial.isSelected && initial.value == "ON")
+        #expect(initial.isSelected && initial.value == nil)
         #expect(panel.screenEffect.enabled)
+        let axInitial = try axToggleElement()
+        #expect(axInitial.accessibilityRole() == .checkBox && axInitial.isAccessibilitySelected())
+        #expect((axInitial.accessibilityValue() as? String) != "ON")
 
-        // Pressing the AX control toggles CRT OFF immediately and persists it.
-        let children = try #require(host.metalView.accessibilityChildren() as? [NSAccessibilityElement])
-        let axToggle = try #require(children.first { $0.accessibilityIdentifier() == SwiftalMainPanelView.crtControlID })
-        try #require(axToggle.accessibilityPerformPress())
+        // Pressing the AX control toggles CRT OFF immediately, persists it, and leaves sound unchanged.
+        try #require(axInitial.accessibilityPerformPress())
         try await waitUntil { !fixture.model.crtEffectEnabled && !panel.screenEffect.enabled }
+        #expect(fixture.model.soundEnabled == initialSound)
         await host.engine.waitUntilIdle()
         let off = try crtNode()
-        #expect(!off.isSelected && off.value == "OFF")
+        #expect(!off.isSelected && off.value == nil)
+        let axOff = try axToggleElement()
+        #expect(axOff.accessibilityRole() == .checkBox && !axOff.isAccessibilitySelected())
+        #expect((axOff.accessibilityValue() as? String) != "OFF")
 
-        // Pressing again toggles CRT back ON.
-        let children2 = try #require(host.metalView.accessibilityChildren() as? [NSAccessibilityElement])
-        let axToggle2 = try #require(children2.first { $0.accessibilityIdentifier() == SwiftalMainPanelView.crtControlID })
-        try #require(axToggle2.accessibilityPerformPress())
+        // Pressing again toggles CRT back ON and leaves sound unchanged.
+        try #require(axOff.accessibilityPerformPress())
         try await waitUntil { fixture.model.crtEffectEnabled && panel.screenEffect.enabled }
+        #expect(fixture.model.soundEnabled == initialSound)
         await host.engine.waitUntilIdle()
         let onAgain = try crtNode()
-        #expect(onAgain.isSelected && onAgain.value == "ON")
+        #expect(onAgain.isSelected && onAgain.value == nil)
+        let axOnAgain = try axToggleElement()
+        #expect(axOnAgain.accessibilityRole() == .checkBox && axOnAgain.isAccessibilitySelected())
 
         // Low Power Mode hides the in-panel CRT toggle and ignores toggleCRT().
         panel.lowPower = true
@@ -535,7 +547,7 @@ struct CRTTransitionTests {
         #expect(!lowScene.accessibilityNodes.contains { $0.identifier == SwiftalMainPanelView.crtControlID })
         #expect(!panel.screenEffect.enabled)
         panel.toggleCRT()
-        #expect(fixture.model.crtEffectEnabled)
+        #expect(fixture.model.crtEffectEnabled && fixture.model.soundEnabled == initialSound)
         panel.lowPower = false
         await host.engine.waitUntilIdle()
         #expect(panel.screenEffect.enabled)
@@ -547,7 +559,40 @@ struct CRTTransitionTests {
         #expect(!demScene.accessibilityNodes.contains { $0.identifier == SwiftalMainPanelView.crtControlID })
         #expect(!panel.screenEffect.enabled)
         panel.toggleCRT()
-        #expect(fixture.model.crtEffectEnabled)
+        #expect(fixture.model.crtEffectEnabled && fixture.model.soundEnabled == initialSound)
+    }
+
+    @MainActor @Test func crtToggleFocusDiffersUnderIncreaseContrast() throws {
+        var screen = try PanelFixtures.processScreen()
+        let theme = Theme(options: DisplayOptions(increaseContrast: true))
+        let size = CGSize(width: 320, height: S.panelHeight)
+        let vp = Size2D(width: Float(size.width), height: Float(size.height))
+        for crtOn in [true, false] {
+            screen.crtEffectEnabled = crtOn
+            let base = SwiftalPanelState(data: PanelData(screen), theme: theme, size: size,
+                                         focusedID: nil, pinnedPhase: 0)
+            let focused = SwiftalPanelState(data: PanelData(screen), theme: theme, size: size,
+                                            focusedID: SwiftalMainPanelView.crtControlID, pinnedPhase: 0)
+            let baseScene = SwiftalEngine(root: SwiftalMainPanelView(state: base, streams: .init(screen)), viewport: vp).buildSceneSync()
+            let focusScene = SwiftalEngine(root: SwiftalMainPanelView(state: focused, streams: .init(screen)), viewport: vp).buildSceneSync()
+            let crtNode = try #require(focusScene.accessibilityNodes.first { $0.identifier == SwiftalMainPanelView.crtControlID })
+            func inCRT(_ p: RenderPrimitive) -> Bool {
+                p.frame.minX >= crtNode.frame.minX - 1 && p.frame.maxX <= crtNode.frame.maxX + 1
+                    && p.frame.minY >= crtNode.frame.minY - 1 && p.frame.maxY <= crtNode.frame.maxY + 1
+            }
+            let basePrims = baseScene.primitives.filter(inCRT)
+            let focusPrims = focusScene.primitives.filter(inCRT)
+            // Focus adds contrasting inner separator, 2.5 pt outer focus ring, and 4 corner bracket lines.
+            #expect(focusPrims.count >= basePrims.count + 6, "crtOn=\(crtOn)")
+            #expect(focusPrims.contains { $0.kind == .chamferRect && $0.borderColor == Ink.focus.rgba && $0.borderWidth == 2.5 },
+                    "crtOn=\(crtOn): missing 2.5 pt outer focus ring")
+            let expectedSeparator = crtOn ? Ink.ground.rgba : Ink.cyan.rgba
+            #expect(focusPrims.contains { $0.kind == .chamferRect && $0.borderColor == expectedSeparator && abs($0.borderWidth - 1.4) < 0.01 },
+                    "crtOn=\(crtOn): missing inner focus separator")
+            let baseLines = basePrims.filter { $0.kind == .lineSegment }.count
+            let focusLines = focusPrims.filter { $0.kind == .lineSegment }.count
+            #expect(focusLines - baseLines == 4, "crtOn=\(crtOn): expected 4 corner bracket lines")
+        }
     }
 
     @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["CYDECK_CRT_PREVIEW_DIR"] != nil))
@@ -570,6 +615,36 @@ struct CRTTransitionTests {
                         print(dir.appendingPathComponent(name).path)
                     }
                 }
+            }
+        }
+        // Crowded 320 pt preview: Back ON + culprit dot + 15 orphans (`▲15`) + CRT ON/OFF.
+        try L10n.withLocale("en") {
+            let now = Date(timeIntervalSince1970: 650_000_000)
+            let ended = LineageIdentity(pid: 90, startToken: "649990000")
+            let mib: UInt64 = 1_048_576
+            var orphanRows: [OrphanReport.Row] = []
+            for i in 0..<15 {
+                let pid = Int32(7300 + i)
+                let token = String(649_995_000 + i)
+                let memory = UInt64(100 + i) * mib
+                orphanRows.append(OrphanReport.Row(pid: pid, startToken: token, name: "orphaned-node-\(i)",
+                                                   memoryBytes: memory, cpuSeconds: Double(i) * 3.1,
+                                                   startedAt: now.addingTimeInterval(-5000), session: "claude-7f3a",
+                                                   endedAt: now.addingTimeInterval(-240), endedAfter: nil, agent: ended))
+            }
+            for crtOn in [true, false] {
+                var screen = try PanelFixtures.processScreen()
+                screen.orphans = OrphanReport(observedAt: now, coverageSince: now.addingTimeInterval(-2 * 86400),
+                                              coverageGaps: 1, processes: orphanRows)
+                screen.crtEffectEnabled = crtOn
+                let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 320, height: S.panelHeight),
+                                              stratum: .system, canGoBack: true, pinnedPhase: 0, standalone: true, language: .en)
+                let effect: CRTScreenEffect = crtOn ? .screen(glitch: 0, time: 0, options: .init()) : .off
+                let image = try PanelFixtures.renderPanel(state, effect: effect, scale: 2)
+                let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+                let name = "cydeck_en_320_crowded_back_crt_\(crtOn ? "on" : "off").png"
+                try png.write(to: dir.appendingPathComponent(name), options: .atomic)
+                print(dir.appendingPathComponent(name).path)
             }
         }
     }

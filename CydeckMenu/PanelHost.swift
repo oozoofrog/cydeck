@@ -244,7 +244,7 @@ final class PanelHost {
     private var beatEpoch = 0.0, heldBeat = 0.0
     /// Angles of runaway core rings captured at detach so occlusion resumes their phase (`ANI-008`).
     private var heldRunaways: [String: [HistoryMovement.Part: Float]] = [:]
-    private var allowsCRT: Bool { appearance == .cydeck && !lowPower }
+    private var allowsCRT: Bool { appearance.allowsCRT && !lowPower }
     private var transitionID: UInt64 = 0
     private var transition: CRTTransitionKind?
     // Low-Load Visual Language: the expanded panel's tier and drive pace (the deck owns the compact HUD's).
@@ -1156,6 +1156,7 @@ final class PanelHost {
                 if let embedded = host.embedded { embedded.unavailable() } else { NSApp.terminateFromRunLoop() }
             } },
             onTerminateOrphan: { row in runDialog { $0.terminate($0, row) } },
+            onToggleCRT: { run { $0.toggleCRT() } },
             onOpenSettings: { run { $0.openSettings() } },
             onSelectStratum: { stratum in run { $0.railSelect(stratum) } },
             onBack: { run { $0.goBack() } },
@@ -1892,6 +1893,13 @@ final class PanelHost {
         let offset = swiftalHostView?.engine.scrollOffset(forRegion: source.scrollRegion).y ?? 0
         transitions.updateFrom = state.updatePose(scroll: state.transitions.updateFrom == nil ? offset : state.transitions.updateScroll)
         transitions.updateScroll = scrollOffsets[source] ?? 0
+    }
+
+    /// Toggles the CYDECK CRT shader directly from the panel rail. Ignored on DEM and under Low Power Mode.
+    func toggleCRT() {
+        guard allowsCRT else { return }
+        viewModel.send(.crtEffect(!viewModel.crtEffectEnabled))
+        playSound(.toggle)
     }
 
     /// `⚙` / `⌘,`: opens the settings window. The panel stays as it is.

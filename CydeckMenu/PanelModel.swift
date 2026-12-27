@@ -12,12 +12,14 @@ import Foundation
     func refreshRegistrations()
     func setOverlayOptions(_ next: OverlayHUDOptions)
     func setPanelAppearance(_ appearance: PanelAppearance)
+    func setCRTEffectEnabled(_ enabled: Bool)
     func setDebugZoneLabelsEnabled(_ enabled: Bool)
     func setInspectedZone(_ zone: MetricID?)
     func setProcessScreen(_ open: Bool)
 }
 
 extension PanelModel {
+    func setCRTEffectEnabled(_ enabled: Bool) {}
     func setDebugZoneLabelsEnabled(_ enabled: Bool) {}
     func setInspectedZone(_ zone: MetricID?) {}
     func setProcessScreen(_ open: Bool) {}

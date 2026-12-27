@@ -34,9 +34,10 @@ struct StatusMenuTests {
         for expected in PanelAppearance.allCases.map(AppCommand.theme) + DeckSurfaceLock.allCases.map(AppCommand.surface)
             + PanelStratum.allCases.map(AppCommand.show) + OverlayStyle.allCases.map(AppCommand.style)
             + OverlayCorner.allCases.map(AppCommand.corner) + ICEShieldLevel.allCases.map(AppCommand.shield)
-            + MenuBarMetric.allCases.map(AppCommand.metric) + [.open, .hud, .sound, .crt, .zoneLabels, .login, .loginSettings, .originAlerts] {
+            + MenuBarMetric.allCases.map(AppCommand.metric) + [.open, .hud, .sound, .zoneLabels, .login, .loginSettings, .originAlerts] {
             #expect(all.contains(expected), "\(expected)")
         }
+        #expect(!cydeck.contains { $0.title == "CRT Mode" } && !dem.contains { $0.title == "CRT Mode" })
     }
 
     @Test func anOptionThatCannotBeUsedSaysWhy() throws {
@@ -80,7 +81,7 @@ struct StatusMenuTests {
         #expect(try checked("Show in Menu Bar", in: menu) == ["CPU", "NET"])
         #expect(try checked("ICE Shield", in: menu) == [ICEShieldLevel.damp].map { level in L10n.withLocale("en") { level.title } })
         #expect(try find("Sound Effects", in: menu).state == .off)
-        #expect(try find("CRT Mode", in: menu).state == .on)
+        #expect(!menu.contains { $0.title == "CRT Mode" })
         #expect(try find("Launch at Login", in: menu).state == .on)
 
         state.menuBar.metrics = []
@@ -179,11 +180,11 @@ struct AppCommandTests {
         #expect(model.overlayOptions.preset == .topLeft && model.overlayOptions.surfaceLock == .hud)
         it.perform(.metric(.gpu))
         #expect(state().menuBar == start.menuBar.toggling(.gpu))
+        let initialCRT = model.crtEffectEnabled
         it.perform(.sound)
-        #expect(state().soundEnabled != start.soundEnabled && state().crtEffectEnabled == start.crtEffectEnabled)
+        #expect(state().soundEnabled != start.soundEnabled && model.crtEffectEnabled == initialCRT)
         it.perform(.sound)
-        it.perform(.crt)
-        #expect(state().crtEffectEnabled != start.crtEffectEnabled && state().soundEnabled == start.soundEnabled)
+        #expect(state().soundEnabled == start.soundEnabled && model.crtEffectEnabled == initialCRT)
         it.perform(.zoneLabels)
         #expect(state().zoneLabelsEnabled != start.zoneLabelsEnabled)
         let shield = try #require(ICEShieldLevel.allCases.first { $0 != start.iceShield })

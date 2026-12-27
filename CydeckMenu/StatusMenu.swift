@@ -24,7 +24,6 @@ import AppKit
             builder.metrics(state.menuBar),
             .sectionHeader(title: L10n.text("settings.behavior")),
             builder.item(L10n.text("settings.sound"), .sound, on: state.soundEnabled),
-            builder.item(L10n.text("settings.crt"), .crt, on: state.crtEffectEnabled),
             builder.choices(L10n.text("settings.ice"), ICEShieldLevel.allCases, current: state.iceShield,
                             title: \.title) { .shield($0) },
             builder.item(L10n.text("settings.login"), .login),

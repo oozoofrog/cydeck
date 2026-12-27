@@ -294,9 +294,9 @@ extension MacAnatomyAndCRTHostTests {
                 let size = CGSize(width: width - S.panelInset - columns.column - left, height: MacAnatomyLayout.stageHeight)
                 let top = CGFloat(gauge.frame.y)
                 #expect(!tap(Point2D(x: Float(left + 1), y: Float(top + 1))))
-                // Advance past the fixed Z-depth rail (SYS | PROC | AGT | ⚙), then the two anatomy mode radio
+                // Advance past the fixed Z-depth rail (SYS | PROC | AGT | CRT | ⚙), then the two anatomy mode radio
                 // buttons (INTERNAL | IMPLANTS).
-                for id in PanelStratum.allCases.map(\.focusID) + [PanelFocus.menuBarToggle.id] {
+                for id in PanelStratum.allCases.map(\.focusID) + [SwiftalMainPanelView.crtControlID, PanelFocus.menuBarToggle.id] {
                     #expect(host.engine.moveFocus())
                     #expect(host.focusedID == id)
                 }

@@ -11,7 +11,7 @@ import os
 @MainActor
 @Suite(.serialized) struct StrataNavigationTests {
     /// Fixed chrome that every stratum shares (header, Z-depth rail, footer). Warnings add no banner.
-    private static let chrome = ["stratum.", "panel.settings", "panel.back", "panel.pin", "panel.close", "panel.header",
+    private static let chrome = ["stratum.", "panel.crt", "panel.settings", "panel.back", "panel.pin", "panel.close", "panel.header",
                                  "panel.githubStar", "panel.quit"]
 
     private func directory() throws -> URL {
@@ -123,8 +123,8 @@ import os
                 if ring.first == id { break }
                 ring.append(id)
             }
-            #expect(ring.count > PanelStratum.allCases.count + 1, "\(body) ring \(ring)")
-            #expect(Array(ring.prefix(PanelStratum.allCases.count + 1)) == PanelStratum.allCases.map(\.focusID) + [PanelFocus.menuBarToggle.id])
+            #expect(ring.count > PanelStratum.allCases.count + 2, "\(body) ring \(ring)")
+            #expect(Array(ring.prefix(PanelStratum.allCases.count + 2)) == PanelStratum.allCases.map(\.focusID) + [SwiftalMainPanelView.crtControlID, PanelFocus.menuBarToggle.id])
             for id in ring { #expect(isOwn(id), "\(body) focuses \(id)") }
             #expect(ring.contains { id in body.focusPrefixes.contains { id.hasPrefix($0) } }, "\(body) has no own control")
 
@@ -816,6 +816,82 @@ extension StrataNavigationTests {
             let contrastCRT = CRTScreenEffect.panel(options: .init(increaseContrast: true), launching: false, overdrive: true,
                                                     strain: data.strain)
             #expect(contrastCRT.furyVignette == 0 && contrastCRT.blackwall == 0, "\(label)")
+        }
+    }
+
+    /// Crowded rail matrix: Back on/off × culprit on/off × orphan counts 2, 15, 100, 1000 at 320 pt and 380 pt.
+    /// Water-filling gives `PROC` room from `SYS` and `AGT` so every tag fits untruncated, `tag`, `dot` and `badge`
+    /// stay strictly disjoint, counts ≥ 100 cap visually at `▲99+`, and VoiceOver keeps the exact full orphan count.
+    @Test(arguments: [CGFloat(320), 380])
+    func crowdedRailFitsBackCulpritAndMultiDigitOrphansWithoutOverlap(width: CGFloat) throws {
+        let measure = CoreTextMeasurer.shared
+        let contentWidth = Float(width - 2 * S.panelInset)
+        for back in [false, true] {
+            for culprit in [false, true] {
+                for orphans in [2, 15, 100, 1000] {
+                    let badges = SwiftalMainPanelView.RailBadges(
+                        load: .cyberpsychosis, score: 100, orphans: orphans, culprit: culprit, agents: 3
+                    )
+                    let expectedBadge = orphans > 99 ? "▲99+" : "▲\(orphans)"
+                    let procBadge = try #require(SwiftalMainPanelView.railBadge(.processes, badges))
+                    #expect(procBadge.text == expectedBadge)
+                    let spoken = L10n.withLocale("en") { badges.label(.processes) }
+                    #expect(spoken.contains("\(orphans)"), "VoiceOver must keep full count \(orphans): \(spoken)")
+
+                    let layout = SwiftalMainPanelView.RailLayout(width: contentWidth, back: back, badges: badges)
+                    #expect(layout.settings.maxX <= contentWidth + 0.01)
+                    #expect(layout.crt.maxX < layout.settings.x)
+                    #expect((layout.segments.last?.maxX ?? 0) < layout.crt.x)
+                    if let backRect = layout.back {
+                        #expect(backRect.maxX < (layout.segments.first?.x ?? 0))
+                    }
+
+                    for stratum in PanelStratum.allCases {
+                        let seg = layout.segments[stratum.index]
+                        let parts = SwiftalMainPanelView.RailLayout.parts(for: stratum, in: seg, badges: badges)
+                        let tagText = SwiftalMainPanelView.railTag(stratum, badges)
+                        let tagMeasured = measure.measure(tagText, font: SwiftalMainPanelView.railTagFont).width
+                        #expect(parts.tag.x >= seg.x && parts.tag.maxX <= seg.maxX,
+                                "\(Int(width)) back=\(back) culprit=\(culprit) orphans=\(orphans) \(stratum)")
+                        #expect(tagMeasured <= parts.tag.width + 0.5,
+                                "\(Int(width)) back=\(back) culprit=\(culprit) orphans=\(orphans) \(stratum): '\(tagText)' needs \(tagMeasured) of \(parts.tag.width)")
+                        if let badge = SwiftalMainPanelView.railBadge(stratum, badges), let box = parts.badge {
+                            #expect(box.x >= seg.x && box.maxX <= seg.maxX)
+                            let font = stratum == .system ? SwiftalMainPanelView.railBadgeFont : .caption
+                            #expect(measure.measure(badge.text, font: font).width <= box.width + 0.5,
+                                    "\(Int(width)) \(stratum) badge '\(badge.text)'")
+                            #expect(parts.tag.maxX <= box.x + 0.01,
+                                    "\(Int(width)) \(stratum) tag \(parts.tag) overlaps badge \(box)")
+                            if let dot = parts.dot {
+                                #expect(parts.tag.maxX < dot.x && dot.maxX < box.x,
+                                        "\(Int(width)) PROC tag \(parts.tag), dot \(dot), badge \(box) must be strictly disjoint")
+                            }
+                        } else if let dot = parts.dot {
+                            #expect(parts.tag.maxX < dot.x && dot.maxX <= seg.maxX)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Render-scene verification on the real crowded fixture with Back, culprit dot and 15 orphans active together.
+        try L10n.withLocale("en") {
+            var crowded = try PanelFixtures.processScreen()
+            crowded.orphans = try Self.crowdedScreen().orphans
+            var panelState = state(crowded, .processes, width: width)
+            panelState.canGoBack = true
+            let rendered = scene(panelState)
+            let procNode = try #require(rendered.accessibilityNodes.first { $0.identifier == PanelStratum.processes.focusID })
+            let procTag = try #require(rendered.textRuns.first { $0.text == "PROC" && $0.frame.minX >= procNode.frame.minX - 0.5 && $0.frame.maxX <= procNode.frame.maxX + 0.5 })
+            let procBadge = try #require(rendered.textRuns.first { $0.text == "▲15" && $0.frame.minX >= procNode.frame.minX - 0.5 && $0.frame.maxX <= procNode.frame.maxX + 0.5 })
+            let culpritDot = try #require(rendered.primitives.first {
+                $0.kind == .circle && $0.fill == Ink.magenta.rgba
+                    && $0.frame.minX >= procNode.frame.minX && $0.frame.maxX <= procNode.frame.maxX
+                    && $0.frame.minY >= procNode.frame.minY && $0.frame.maxY <= procNode.frame.maxY
+            })
+            #expect(measure.measure(procTag.text, font: procTag.font).width <= procTag.frame.width + 0.5)
+            #expect(measure.measure(procBadge.text, font: procBadge.font).width <= procBadge.frame.width + 0.5)
+            #expect(procTag.frame.maxX < culpritDot.frame.minX && culpritDot.frame.maxX < procBadge.frame.minX)
         }
     }
 }

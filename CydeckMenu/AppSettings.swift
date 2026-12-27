@@ -6,7 +6,6 @@ struct AppSettings: Equatable {
     var menuBar = MenuBarOptions()
     var overlay = OverlayHUDOptions()
     var soundEnabled = true
-    var crtEffectEnabled = true
     var iceShield = ICEShieldLevel.standard
     var zoneLabelsEnabled = false
     var login = LaunchAtLoginState()
@@ -22,7 +21,7 @@ struct AppSettings: Equatable {
 extension AppSettings {
     @MainActor init(model: AppModel, panel: PanelHost) {
         self.init(appearance: panel.chosenAppearance, menuBar: model.menuBarOptions, overlay: model.overlayOptions,
-                  soundEnabled: model.soundEnabled, crtEffectEnabled: model.crtEffectEnabled, iceShield: model.iceShield,
+                  soundEnabled: model.soundEnabled, iceShield: model.iceShield,
                   zoneLabelsEnabled: model.debugZoneLabelsEnabled, login: model.screen.launchAtLogin,
                   process: panel.processController.state.peek())
     }
@@ -53,7 +52,7 @@ enum AppCommand: Equatable {
     case style(OverlayStyle)
     case corner(OverlayCorner)
     case metric(MenuBarMetric)
-    case sound, crt, zoneLabels
+    case sound, zoneLabels
     case shield(ICEShieldLevel)
     case login, loginSettings
     case originAlerts, alertSettings
@@ -96,7 +95,6 @@ enum AppCommand: Equatable {
         case let .corner(corner): model.setOverlayOptions(overlay.pinned(to: corner))
         case let .metric(metric): model.setMenuBarOptions(model.menuBarOptions.toggling(metric))
         case .sound: model.setSoundEnabled(!model.soundEnabled)
-        case .crt: model.setCRTEffectEnabled(!model.crtEffectEnabled)
         case .zoneLabels: model.setDebugZoneLabelsEnabled(!model.debugZoneLabelsEnabled)
         case let .shield(level): model.setICEShield(level)
         case .login: model.setLaunchAtLogin(!model.screen.launchAtLogin.isEnabled)

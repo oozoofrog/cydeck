@@ -24,8 +24,8 @@ struct SettingsWindowTests {
         settings.opened()
         app.setOverlayOptions(OverlayHUDOptions(isEnabled: false, style: .strip))
         #expect(!settings.settings.overlay.isEnabled && settings.settings.overlay.style == .strip)
-        app.setCRTEffectEnabled(!app.crtEffectEnabled)
-        try await waitUntil { settings.settings.crtEffectEnabled == app.crtEffectEnabled }
+        app.setSoundEnabled(!app.soundEnabled)
+        try await waitUntil { settings.settings.soundEnabled == app.soundEnabled }
         settings.closed()
         let last = settings.settings
         app.setICEShield(try #require(ICEShieldLevel.allCases.first { $0 != app.iceShield }))
@@ -137,6 +137,9 @@ struct SettingsWindowTests {
                                 "\(label): \(type(of: control)) needs \(control.intrinsicContentSize.width) of \(control.frame.width)")
                         let frame = control.convert(control.bounds, to: view)
                         #expect(frame.minX >= 0 && frame.maxX <= 500, "\(label) \(frame)")
+                    }
+                    if pane == .effects {
+                        #expect(!controls.contains { $0.accessibilityIdentifier() == "settings.crt" }, "\(label) must not show CRT toggle")
                     }
                     if let directory = ProcessInfo.processInfo.environment["CYDECK_SETTINGS_SHOTS"] {
                         let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))

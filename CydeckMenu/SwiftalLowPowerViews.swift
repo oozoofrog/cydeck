@@ -409,11 +409,23 @@ private struct LowPowerUpdateStatusRow: SwiftalView {
 struct SwiftalLowPowerPanelView: SwiftalView {
     let state: SwiftalPanelState
     let actions: SwiftalPanelActions
+    let collaboration: CollaborationPresentation
     let numericStreams: CydeckNumericStreams?
 
-    init(state: SwiftalPanelState, actions: SwiftalPanelActions, numericStreams: CydeckNumericStreams? = nil) {
+    init(state: SwiftalPanelState, actions: SwiftalPanelActions,
+         collaboration: CollaborationPresentation? = nil,
+         numericStreams: CydeckNumericStreams? = nil) {
         self.state = state
         self.actions = actions
+        self.collaboration = collaboration ?? L10n.withLocale(state.language.rawValue) {
+            CollaborationPresentation(
+                appearance: state.data.screen.panelAppearance,
+                summary: state.data.collaboration,
+                cues: state.collaborationCues,
+                options: state.theme.options,
+                pinnedPhase: state.pinnedPhase
+            )
+        }
         self.numericStreams = numericStreams
     }
 
@@ -552,40 +564,62 @@ struct SwiftalLowPowerPanelView: SwiftalView {
         let gap: Float = 4
         let segW = (innerWidth - (hasBack ? backW + gap : 0) - gap * 2) / 3
         let badges = SwiftalMainPanelView.RailBadges(state.data)
-        return HStack(spacing: gap) {
-            if hasBack {
-                flatIconButton("panel.back", "‹", label: L10n.text("rail.back"), width: 28, height: 28, action: actions.onBack)
-            }
-            ForEach(PanelStratum.allCases, id: \.rawValue) { stratum in
+        // Eagerly capture all localized titles and accessibility labels inside L10n.withLocale before ForEach.
+        let agentCountText = badges.agents > 99 ? "99+" : "\(badges.agents)"
+        let tabSpecs: [(stratum: PanelStratum, selected: Bool, text: String, label: String, showGlyph: Bool, rim: ColorRGBA)] =
+            PanelStratum.allCases.map { stratum in
                 let selected = state.stratum == stratum
                 let text: String = switch stratum {
                 case .system: badges.load >= .elevated ? "\(stratum.tag) \(badges.score)" : stratum.title
                 case .processes: badges.orphans > 0 ? "\(stratum.title) (\(badges.orphans))" : stratum.title
-                case .agents: badges.agents > 0 ? "\(stratum.title) (\(badges.agents))" : stratum.title
+                case .agents: badges.agents > 0 ? "\(stratum.title) (\(agentCountText))" : stratum.title
                 }
                 let rim: ColorRGBA = selected ? palette.activeBorder
                     : (stratum == .system && badges.severity == .critical) ? palette.critical : palette.border
+                return (stratum, selected, text, badges.label(stratum),
+                        stratum == .agents && collaboration.summary.showsRailIndicator, rim)
+            }
+        let backLabel = L10n.text("rail.back")
+        return HStack(spacing: gap) {
+            if hasBack {
+                flatIconButton("panel.back", "‹", label: backLabel, width: 28, height: 28, action: actions.onBack)
+            }
+            ForEach(tabSpecs.indices, id: \.self) { idx in
+                let spec = tabSpecs[idx]
+                let collabCtx = CollaborationDrawContext(
+                    contrast: state.theme.options.increaseContrast,
+                    lowPower: true,
+                    reduceMotion: state.theme.options.reduceMotion,
+                    selected: false,
+                    focused: state.focusedID == spec.stratum.focusID,
+                    still: true
+                )
                 Canvas { f, out in
-                    palette.plate(&out, f, border: rim,
-                                  borderWidth: selected ? palette.activeBorderWidth : palette.borderWidth,
-                                  fill: selected ? (Ink.surface.rgba) : palette.plateFill)
-                    out.fitted(text, Rect2D(x: f.x + 4, y: f.y + 5, width: max(12, f.width - 8), height: 16),
-                               palette.bodyFont(11, weight: selected ? .bold : .medium),
-                               selected ? palette.text : palette.muted, alignment: .center)
-                    if selected {
+                    palette.plate(&out, f, border: spec.rim,
+                                  borderWidth: spec.selected ? palette.activeBorderWidth : palette.borderWidth,
+                                  fill: spec.selected ? (Ink.surface.rgba) : palette.plateFill)
+                    let textRightInset: Float = spec.showGlyph ? 16 : 4
+                    out.fitted(spec.text, Rect2D(x: f.x + 4, y: f.y + 5, width: max(12, f.width - 4 - textRightInset), height: 16),
+                               palette.bodyFont(11, weight: spec.selected ? .bold : .medium),
+                               spec.selected ? palette.text : palette.muted, alignment: .center)
+                    if spec.showGlyph {
+                        let glyphRect = Rect2D(x: f.maxX - 15, y: f.midY - 5, width: 12, height: 10)
+                        collaboration.status.drawRail(&out, glyphRect, collabCtx)
+                    }
+                    if spec.selected {
                         out.roundedRect(Rect2D(x: f.x + 6, y: f.maxY - 2.5, width: max(8, f.width - 12), height: 2),
                                         fill: palette.accent, cornerRadius: 0.5, glow: 0)
                     }
-                    if state.focusedID == stratum.focusID {
+                    if state.focusedID == spec.stratum.focusID {
                         palette.focusFrame(&out, f, compact: true)
                     }
                 }
                 .frame(width: segW, height: 28)
-                .onTap { actions.onSelectStratum(stratum) }
-                .focusable(id: stratum.focusID, action: { actions.onSelectStratum(stratum) })
+                .onTap { actions.onSelectStratum(spec.stratum) }
+                .focusable(id: spec.stratum.focusID, action: { actions.onSelectStratum(spec.stratum) })
                 .cursor(.pointingHand)
-                .accessibility(identifier: stratum.focusID, label: badges.label(stratum),
-                               role: .radioButton, isSelected: selected)
+                .accessibility(identifier: spec.stratum.focusID, label: spec.label,
+                               role: .radioButton, isSelected: spec.selected)
             }
         }
     }
@@ -894,25 +928,133 @@ struct SwiftalLowPowerPanelView: SwiftalView {
 
     // MARK: - Agents Stratum
 
+    private struct LowPowerAgentCardSpec {
+        let target: AgentTarget
+        let rowID: String
+        let statusText: String
+        let displayLine: String
+        let messageIsError: Bool
+        let valueLabel: String
+        let hasCollab: Bool
+        let button: (id: String, title: String, ink: ColorRGBA, action: @Sendable () -> Void)?
+    }
+
     private var agentsBody: some SwiftalView {
-        let countText = screen.agents.isEmpty ? L10n.text("agent.idle") : L10n.text("agent.active", screen.agents.count)
+        // Capture all localized strings eagerly inside L10n.withLocale before any lazy ForEach or Canvas closure.
+        let summary = collaboration.summary
+        let primaryLine = summary.primaryHeaderLine()
+        let secondaryBadges = summary.secondaryBadges()
+        let secondaryLine = secondaryBadges.isEmpty ? nil : secondaryBadges.joined(separator: " · ")
+        let spokenSummary = summary.headerLine()
+        let lastExchangeText = collaboration.status.lastExchange?.shortLabel()
+        let agentsHeader = L10n.text("section.agents")
+        let clientsHeader = L10n.text("section.clients")
+        let callsHeader = L10n.text("section.calls")
+        let cardSpecs: [LowPowerAgentCardSpec] = AgentTarget.allCases.map { target in
+            let row = state.data.agentPresentation(target)
+            let btnSpec: (key: String, ink: ColorRGBA, action: @Sendable () -> Void)? = switch row.state {
+            case .notInstalled?: ("agent.connect", palette.secondaryAccent, { actions.perform(.connect, target) })
+            case .installed?: ("agent.disconnect", palette.critical, { actions.perform(.disconnect, target) })
+            case .pathUpdateNeeded?: ("agent.reconnect", palette.secondaryAccent, { actions.perform(.connect, target) })
+            case .checkFailed?: ("agent.retry", palette.secondaryAccent, actions.refreshRegistrations)
+            case .nameConflict?: ("agent.replace", palette.warning, { actions.confirm(target) })
+            default: nil
+            }
+            let collabBadge = row.collaboration?.badgeText()
+            let statusText = [row.status, collabBadge, row.operation].compactMap { $0 }.joined(separator: " · ")
+            let hasCollab = row.collaboration.map { $0.peerCount > 0 || $0.hasDrift || $0.fault != nil } ?? false
+            let button: (id: String, title: String, ink: ColorRGBA, action: @Sendable () -> Void)? = btnSpec.map { spec in
+                let title = L10n.text(spec.key)
+                return (PanelFocus.action(target, title).id, title, spec.ink, spec.action)
+            }
+            return LowPowerAgentCardSpec(
+                target: target,
+                rowID: PanelFocus.row(target).id,
+                statusText: statusText,
+                displayLine: row.message ?? statusText,
+                messageIsError: row.messageIsError,
+                valueLabel: row.operation ?? statusText,
+                hasCollab: hasCollab,
+                button: button
+            )
+        }
+        let unknownRows: [(id: String, text: String, ink: ColorRGBA)] = summary.unknownClients.prefix(4).map { client in
+            let ink: ColorRGBA = switch client.health {
+            case .degradedFault: palette.critical
+            case .stale, .unverified, .checking: palette.warning
+            case .healthy: palette.ok
+            case .connected, .idle: palette.text
+            }
+            return ("client." + client.name, "◆ " + client.name + " · " + client.detailLabel(), ink)
+        }
+        let moreClientsText = summary.unknownClients.count > 4 ? L10n.text("client.more", summary.unknownClients.count - 4) : nil
         let callLines = state.data.visibleCalls.prefix(6).map { call in
             let time = call.date.formatted(Date.FormatStyle(date: .omitted, time: .standard, locale: L10n.locale))
             return time + "  " + call.agent + " · " + PanelView.toolLabel(call)
         }
+        let headerInk: ColorRGBA = switch summary.overallHealth {
+        case .degradedFault: palette.critical
+        case .stale, .unverified, .checking: palette.warning
+        case .healthy: palette.ok
+        case .connected, .idle: palette.secondaryAccent
+        }
+        let bannerH: Float = secondaryLine == nil ? 24 : 38
+        let collabCtx = CollaborationDrawContext(
+            contrast: state.theme.options.increaseContrast,
+            lowPower: true,
+            reduceMotion: state.theme.options.reduceMotion,
+            still: true
+        )
         return VStack(alignment: .leading, spacing: 5) {
-            sectionHeader(L10n.text("section.agents"))
+            sectionHeader(agentsHeader)
             Canvas { f, out in
-                palette.plate(&out, f)
-                out.fitted(countText, Rect2D(x: f.x + 8, y: f.y + 5, width: max(20, f.width - 16), height: 14),
-                           palette.bodyFont(10.5, weight: .semibold), palette.secondaryAccent, alignment: .leading)
+                palette.plate(&out, f, border: summary.overallHealth == .degradedFault ? palette.critical : palette.border,
+                              borderWidth: palette.borderWidth)
+                let glyphRect = Rect2D(x: f.x + 6, y: f.y + 6, width: 14, height: 12)
+                collaboration.status.drawChamberBadge(&out, glyphRect, collabCtx)
+                let exchangeReserve: Float = lastExchangeText == nil ? 0 : 76
+                out.fitted(primaryLine, Rect2D(x: f.x + 24, y: f.y + 5, width: max(20, f.width - 30 - exchangeReserve), height: 14),
+                           palette.bodyFont(10.5, weight: .semibold), headerInk, alignment: .leading)
+                if let lastExchangeText {
+                    out.fitted(lastExchangeText, Rect2D(x: f.maxX - 76, y: f.y + 5, width: 70, height: 14),
+                               palette.valueFont(9.5, weight: .semibold), palette.text, alignment: .trailing)
+                }
+                if let secondaryLine {
+                    out.fitted(secondaryLine, Rect2D(x: f.x + 24, y: f.y + 20, width: max(20, f.width - 30), height: 13),
+                               palette.bodyFont(9.5, weight: .medium), palette.warning, alignment: .leading)
+                }
             }
-            .frame(width: innerWidth, height: 24)
-            ForEach(AgentTarget.allCases, id: \.rawValue) { target in
-                agentCard(target, state.data.agentPresentation(target))
+            .frame(width: innerWidth, height: bannerH)
+            .accessibility(identifier: "agent.sessions",
+                           label: [spokenSummary, lastExchangeText].compactMap { $0 }.joined(separator: ", "),
+                           role: .staticText)
+            ForEach(cardSpecs.indices, id: \.self) { index in
+                agentCard(cardSpecs[index])
+            }
+            if !unknownRows.isEmpty {
+                sectionHeader(clientsHeader)
+                ForEach(unknownRows.indices, id: \.self) { index in
+                    let item = unknownRows[index]
+                    Canvas { f, out in
+                        palette.plate(&out, f)
+                        out.fitted(item.text, Rect2D(x: f.x + 8, y: f.y + 5, width: max(20, f.width - 16), height: 13),
+                                   palette.bodyFont(9.5, weight: .medium), item.ink, alignment: .leading)
+                    }
+                    .frame(width: innerWidth, height: 23)
+                    .accessibility(identifier: item.id, label: item.text, role: .staticText)
+                }
+                if let moreClientsText {
+                    Canvas { f, out in
+                        palette.plate(&out, f)
+                        out.fitted(moreClientsText, Rect2D(x: f.x + 8, y: f.y + 5, width: max(20, f.width - 16), height: 13),
+                                   palette.bodyFont(9.5), palette.muted, alignment: .leading)
+                    }
+                    .frame(width: innerWidth, height: 22)
+                    .accessibility(identifier: "client.more", label: moreClientsText, role: .staticText)
+                }
             }
             if !callLines.isEmpty {
-                sectionHeader(L10n.text("section.calls"))
+                sectionHeader(callsHeader)
                 ForEach(callLines.indices, id: \.self) { index in
                     let lineText = callLines[index]
                     Canvas { f, out in
@@ -927,37 +1069,35 @@ struct SwiftalLowPowerPanelView: SwiftalView {
         }
     }
 
-    private func agentCard(_ target: AgentTarget, _ row: PanelAgentPresentation) -> some SwiftalView {
-        let btnSpec: (key: String, ink: ColorRGBA, action: @Sendable () -> Void)? = switch row.state {
-        case .notInstalled?: ("agent.connect", palette.secondaryAccent, { actions.perform(.connect, target) })
-        case .installed?: ("agent.disconnect", palette.critical, { actions.perform(.disconnect, target) })
-        case .pathUpdateNeeded?: ("agent.reconnect", palette.secondaryAccent, { actions.perform(.connect, target) })
-        case .checkFailed?: ("agent.retry", palette.secondaryAccent, actions.refreshRegistrations)
-        case .nameConflict?: ("agent.replace", palette.warning, { actions.confirm(target) })
-        default: nil
-        }
-        let statusText = [row.status, row.operation].compactMap { $0 }.joined(separator: " · ")
-        let btnW: Float = btnSpec == nil ? 0 : 76
-        let rowID = PanelFocus.row(target).id
+    private func agentCard(_ spec: LowPowerAgentCardSpec) -> some SwiftalView {
+        let collabCtx = CollaborationDrawContext(
+            contrast: state.theme.options.increaseContrast,
+            lowPower: true,
+            reduceMotion: state.theme.options.reduceMotion,
+            still: true
+        )
+        let btnW: Float = spec.button == nil ? 0 : 76
         return HStack(spacing: 4) {
             Canvas { f, out in
-                palette.plate(&out, f, border: row.messageIsError ? palette.critical : palette.border, borderWidth: palette.borderWidth)
-                out.fitted(target.displayName, Rect2D(x: f.x + 8, y: f.y + 4, width: max(20, f.width - 16), height: 14),
+                palette.plate(&out, f, border: spec.messageIsError ? palette.critical : palette.border, borderWidth: palette.borderWidth)
+                out.fitted(spec.target.displayName, Rect2D(x: f.x + 8, y: f.y + 4, width: max(20, f.width - (spec.hasCollab ? 34 : 16)), height: 14),
                            palette.bodyFont(11, weight: .bold), palette.accent, alignment: .leading)
-                out.fitted(row.message ?? statusText, Rect2D(x: f.x + 8, y: f.y + 19, width: max(20, f.width - 16), height: 13),
-                           palette.bodyFont(9.5), row.messageIsError ? palette.critical : palette.muted, alignment: .leading)
-                if state.focusedID == rowID {
+                if spec.hasCollab {
+                    collaboration.status.drawRow(&out, Rect2D(x: f.maxX - 20, y: f.y + 5, width: 14, height: 10), spec.target, collabCtx)
+                }
+                out.fitted(spec.displayLine, Rect2D(x: f.x + 8, y: f.y + 19, width: max(20, f.width - 16), height: 13),
+                           palette.bodyFont(9.5), spec.messageIsError ? palette.critical : palette.muted, alignment: .leading)
+                if state.focusedID == spec.rowID {
                     palette.focusFrame(&out, f)
                 }
             }
-            .frame(width: max(60, innerWidth - (btnSpec == nil ? 0 : btnW + 4)), height: 36)
-            .focusable(id: rowID)
-            .accessibility(identifier: rowID, label: target.displayName,
-                           value: row.operation ?? row.status, role: .group)
-            if let btnSpec {
-                let title = L10n.text(btnSpec.key)
-                flatButton(PanelFocus.action(target, title).id, title, btnW, height: 36,
-                           ink: btnSpec.ink, action: btnSpec.action)
+            .frame(width: max(60, innerWidth - (spec.button == nil ? 0 : btnW + 4)), height: 36)
+            .focusable(id: spec.rowID)
+            .accessibility(identifier: spec.rowID, label: spec.target.displayName,
+                           value: spec.valueLabel, role: .group)
+            if let button = spec.button {
+                flatButton(button.id, button.title, btnW, height: 36,
+                           ink: button.ink, action: button.action)
             }
         }
     }

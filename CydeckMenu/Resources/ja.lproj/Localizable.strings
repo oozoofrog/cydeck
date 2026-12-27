@@ -446,3 +446,27 @@
 "origin.uptime" = "稼働";
 "origin.source" = "起点";
 "alerts.thresholdShort" = "しきい値 · %@";
+
+/* MCP Collaboration */
+"collab.healthy" = "正常";
+"collab.connected" = "接続済み";
+"collab.checking" = "確認中";
+"collab.unverified" = "未検証";
+"collab.stale" = "遅延";
+"collab.degraded" = "接続異常";
+"collab.detached" = "切断済み";
+"collab.drift" = "CLI不一致";
+"collab.partialScan" = "一部のみ読取";
+"collab.omitted" = "+%@件";
+"collab.registryUnavailable" = "レジストリ読取不可";
+"collab.fault.outputFailed" = "出力失敗";
+"collab.fault.registryUnavailable" = "レジストリ読取不可";
+"collab.fault.clientCheckFailed" = "クライアント確認失敗";
+"collab.fault.protocolMismatch" = "プロトコル不一致";
+"collab.exchange.in" = "受信 ×%@";
+"collab.exchange.out" = "送信 ×%@";
+"collab.exchange.health" = "状態 ×%@";
+"collab.exchange.handshake" = "接続確立";
+"collab.exchange.detached" = "切断";
+"collab.exchange.fault" = "異常";
+"collab.railSummary" = "MCP接続: %@";

@@ -107,6 +107,7 @@ struct PanelData {
     }
 
     let screen: ScreenSnapshot
+    let collaboration: CollaborationLinkSummary
     let agentRows: [AgentTarget: AgentRow]
     let processRows: [ProcessRow]
     /// Gauge score and per-component faults, from the same sample as `metrics`.
@@ -116,8 +117,11 @@ struct PanelData {
 
     init(_ screen: ScreenSnapshot) {
         self.screen = screen
+        let summary = CollaborationLinkSummary(snapshot: screen.collaboration, legacyAgents: screen.agents)
+        self.collaboration = summary
         agentRows = Dictionary(uniqueKeysWithValues: AgentTarget.allCases.map { target in
-            (target, AgentRow(registration: screen.registrations[target] ?? .init(), sessions: screen.sessionCount(target)))
+            let sessions = summary.targetSummaries[target]?.peerCount ?? screen.sessionCount(target)
+            return (target, AgentRow(registration: screen.registrations[target] ?? .init(), sessions: sessions))
         })
         let strain = SystemStrain(screen.sample)
         self.strain = strain

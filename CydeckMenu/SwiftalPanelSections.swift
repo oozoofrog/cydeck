@@ -55,24 +55,73 @@ extension SwiftalMainPanelView {
             .accessibility(identifier: id, label: text, help: help, role: .staticText))
     }
 
-    var registrations: some SwiftalView {
-        VStack(alignment: .leading, spacing: 6) {
+    func registrations(_ collaboration: CollaborationPresentation) -> some SwiftalView {
+        let summary = collaboration.summary
+        let primaryLine = summary.primaryHeaderLine()
+        let secondaryBadges = summary.secondaryBadges()
+        let secondaryLine = secondaryBadges.isEmpty ? nil : secondaryBadges.joined(separator: " · ")
+        let spokenSummary = summary.headerLine()
+        let staticLast = collaboration.isStatic ? collaboration.status.lastExchange?.shortLabel() : nil
+        let headerInk: ColorRGBA = switch summary.overallHealth {
+        case .degradedFault: Ink.danger.rgba
+        case .stale, .unverified, .checking: Ink.amber.rgba
+        case .healthy: Ink.green.rgba
+        case .connected, .idle: Ink.cyan.rgba
+        }
+        let bannerH: Float = secondaryLine == nil ? 24 : 38
+        let ctx = CollaborationDrawContext(
+            contrast: state.theme.options.increaseContrast,
+            lowPower: state.theme.options.lowPower,
+            reduceMotion: state.theme.options.reduceMotion,
+            still: collaboration.isStatic
+        )
+        return VStack(alignment: .leading, spacing: 6) {
             heading("AGENTS", "section.agents")
-            message(screen.agents.isEmpty ? L10n.text("agent.idle") : L10n.text("agent.active", screen.agents.count),
-                    "agent.sessions", ink: .cyan)
+            Canvas { f, out in
+                out.chamferRect(f, cut: 4, fill: Ink.surface.rgba,
+                                border: state.theme.options.increaseContrast ? Ink.text.rgba : headerInk.opacity(0.65),
+                                borderWidth: Float(state.theme.boundary))
+                let glyphRect = Rect2D(x: f.x + 6, y: f.y + 6, width: 14, height: 12)
+                collaboration.status.drawChamberBadge(&out, glyphRect, ctx)
+                let trailingW: Float = staticLast == nil ? 0 : 76
+                let textRect = Rect2D(x: f.x + 24, y: f.y + 5, width: max(40, f.width - 30 - trailingW), height: 14)
+                out.fitted(primaryLine, textRect, FontSpec(size: 11, weight: .semibold), headerInk, alignment: .leading)
+                if let staticLast {
+                    out.fitted(staticLast, Rect2D(x: f.maxX - 76, y: f.y + 5, width: 70, height: 14),
+                               FontSpec(size: 10, weight: .medium, monospacedDigits: true), Ink.text.rgba, alignment: .trailing)
+                }
+                if let secondaryLine {
+                    let subInk = state.theme.options.increaseContrast ? Ink.text.rgba : Ink.amber.rgba
+                    out.fitted(secondaryLine, Rect2D(x: f.x + 24, y: f.y + 20, width: max(40, f.width - 30), height: 13),
+                               FontSpec(size: 10, weight: .medium), subInk, alignment: .leading)
+                }
+                collaboration.motion?.drawChamberImpulse(&out, f, ctx)
+            }
+            .frame(width: width, height: bannerH)
+            .accessibility(identifier: "agent.sessions", label: [spokenSummary, staticLast].compactMap { $0 }.joined(separator: ", "),
+                           role: .staticText)
             AgentTarget.allCases.map { target in
-                registration(target, state.data.agentPresentation(target))
+                registration(target, state.data.agentPresentation(target), collaboration)
             }
         }
     }
 
-    private func registration(_ target: AgentTarget, _ row: PanelAgentPresentation) -> some SwiftalView {
+    private func registration(_ target: AgentTarget, _ row: PanelAgentPresentation,
+                              _ collaboration: CollaborationPresentation) -> some SwiftalView {
         let id = PanelFocus.row(target).id
-        let status = row.status
+        let collabBadge = row.collaboration?.badgeText()
+        let status = [row.status, collabBadge].compactMap { $0 }.joined(separator: " · ")
         let help = row.help
         let busy = row.busy
         let share = row.share
         let result: Ink = row.messageIsError ? .magenta : .green
+        let hasCollab = row.collaboration.map { $0.peerCount > 0 || $0.hasDrift || $0.fault != nil } ?? false
+        let ctx = CollaborationDrawContext(
+            contrast: state.theme.options.increaseContrast,
+            lowPower: state.theme.options.lowPower,
+            reduceMotion: state.theme.options.reduceMotion,
+            still: collaboration.isStatic
+        )
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
                 if busy {
@@ -81,6 +130,11 @@ extension SwiftalMainPanelView {
                     }.frame(width: 10, height: 10)
                 }
                 Text(target.displayName).font(FontSpec(size: 12, weight: .bold)).foregroundColor(Ink.yellow.rgba)
+                if hasCollab {
+                    Canvas { frame, out in
+                        collaboration.status.drawRow(&out, frame, target, ctx)
+                    }.frame(width: 14, height: 12)
+                }
                 Spacer()
                 if !busy { agentActions(target, row) }
             }.frame(width: width - 16, height: 26)
@@ -101,12 +155,13 @@ extension SwiftalMainPanelView {
             .background(Ink.surface.rgba)
             .chamfer(7, border: (row.message == nil ? Ink.muted : result).rgba, borderWidth: Float(state.theme.boundary))
             .overlay {
-                if state.animated, let epoch = state.resultEpochs[target] {
-                    Canvas { f, out in
+                Canvas { f, out in
+                    if state.animated, let epoch = state.resultEpochs[target] {
                         let pulse = GPUEffectDescriptor(kind: .pulse, speed: 4, startTime: epoch,
                                                         duration: Float(Motion.resultRise + Motion.resultDecay))
                         out.effect(pulse, in: Rect2D(x: f.x, y: f.y, width: 3, height: f.height), color: result.rgba)
                     }
+                    collaboration.motion?.drawRowImpulse(&out, f, target, ctx)
                 }
             }
             .proximityFocus(id: id, ink: (row.message == nil ? Ink.cyan : result).rgba, cut: 7, options: state.theme.options)
@@ -174,15 +229,21 @@ extension SwiftalMainPanelView {
                        label: target.displayName + ", " + title, help: help, ink: ink, action: action)
     }
 
-    var activity: some SwiftalView {
-        let others = screen.otherClients
+    func activity(_ collaboration: CollaborationPresentation) -> some SwiftalView {
+        let unknowns = collaboration.summary.unknownClients
         return VStack(alignment: .leading, spacing: 6) {
-            if !others.isEmpty {
+            if !unknowns.isEmpty {
                 heading("CLIENTS", "section.clients")
-                others.prefix(4).map { client in
-                    message("◆ " + client.name + " · " + L10n.text("client.sessions", client.count), "client." + client.name)
+                unknowns.prefix(4).map { client in
+                    let ink: Ink = switch client.health {
+                    case .degradedFault: .danger
+                    case .stale, .unverified, .checking: .amber
+                    case .healthy: .green
+                    case .connected, .idle: .text
+                    }
+                    return message("◆ " + client.name + " · " + client.detailLabel(), "client." + client.name, ink: ink)
                 }
-                if others.count > 4 { message(L10n.text("client.more", others.count - 4), "client.more") }
+                if unknowns.count > 4 { message(L10n.text("client.more", unknowns.count - 4), "client.more") }
             }
             if !screen.recentCalls.isEmpty {
                 heading("CALLS", "section.calls")

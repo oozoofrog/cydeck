@@ -446,3 +446,27 @@
 "origin.uptime" = "运行";
 "origin.source" = "来源";
 "alerts.thresholdShort" = "阈值 · %@";
+
+/* MCP Collaboration */
+"collab.healthy" = "正常";
+"collab.connected" = "已连接";
+"collab.checking" = "检查中";
+"collab.unverified" = "未验证";
+"collab.stale" = "已过期";
+"collab.degraded" = "连接异常";
+"collab.detached" = "已断开";
+"collab.drift" = "CLI 不匹配";
+"collab.partialScan" = "部分读取";
+"collab.omitted" = "另有 %@ 个";
+"collab.registryUnavailable" = "无法读取注册表";
+"collab.fault.outputFailed" = "输出失败";
+"collab.fault.registryUnavailable" = "无法读取注册表";
+"collab.fault.clientCheckFailed" = "客户端检查失败";
+"collab.fault.protocolMismatch" = "协议不匹配";
+"collab.exchange.in" = "请求 ×%@";
+"collab.exchange.out" = "响应 ×%@";
+"collab.exchange.health" = "状态 ×%@";
+"collab.exchange.handshake" = "握手";
+"collab.exchange.detached" = "已断开";
+"collab.exchange.fault" = "故障";
+"collab.railSummary" = "MCP 连接：%@";

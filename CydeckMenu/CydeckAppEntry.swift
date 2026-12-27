@@ -167,6 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationWillTerminate(_ notification: Notification) {
         deck.flushMotion()
+        model.shutdown()
     }
 
     private func updateSettings() {

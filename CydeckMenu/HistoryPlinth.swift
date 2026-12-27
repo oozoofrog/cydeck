@@ -60,7 +60,7 @@ enum HistoryPlinthScreen: String, CaseIterable, Sendable {
         case .trace:
             return .idle
         case .agents:
-            return data.screen.agents.isEmpty ? .idle : .active(F.verdigrisBright)
+            return data.collaboration.displayCount == 0 ? .idle : .active(F.verdigrisBright)
         case .alerts:
             return process.alerts ? .active(F.amberWarm) : .idle
         }
@@ -354,11 +354,12 @@ struct HistoryPlinthKey: SwiftalView {
     var focused = false
     var signal: Signal = .idle
     let label: String
+    var value: String? = nil
     let help: String
     let action: @Sendable () -> Void
 
     var body: some SwiftalView {
-        let (id, engraving, size, down, contrast, focused, signal, label, help) = (id, engraving, size, down, contrast, focused, signal, label, help)
+        let (id, engraving, size, down, contrast, focused, signal, label, value, help) = (id, engraving, size, down, contrast, focused, signal, label, value, help)
         return Canvas(size: size) { f, out in
             var key = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
             Self.draw(&key, engraving: engraving, size: size, down: down, contrast: contrast, focused: focused, signal: signal)
@@ -368,7 +369,7 @@ struct HistoryPlinthKey: SwiftalView {
         .onTap(action)
         .focusable(id: id, action: action)
         .cursor(.pointingHand)
-        .accessibility(identifier: id, label: label, help: help, role: .button, isSelected: down, isEnabled: true)
+        .accessibility(identifier: id, label: label, value: value, help: help, role: .button, isSelected: down, isEnabled: true)
     }
 
     /// Deep patinated gunmetal-bronze key cap endpoints:
@@ -602,6 +603,7 @@ struct HistoryPlinthKey: SwiftalView {
 struct HistoryKeyRail: SwiftalView {
     let panel: SwiftalPanelState
     let process: SwiftalProcessPanelState
+    let collaboration: CollaborationPresentation
     let onSelect: @Sendable (HistoryPlinthScreen) -> Void
 
     var body: some SwiftalView {
@@ -609,15 +611,29 @@ struct HistoryKeyRail: SwiftalView {
         let contrast = panel.theme.options.increaseContrast, lowPower = panel.theme.options.lowPower
         let open = panel.historyPlinth.flatMap { $0.phase == .closing ? nil : $0.screen }
         let activeBay = panel.historyBay.flatMap { $0.phase == .closing ? nil : $0.zone }
+        let collab = collaboration
+        let collabCtx = CollaborationDrawContext(
+            contrast: contrast,
+            lowPower: lowPower,
+            reduceMotion: panel.theme.options.reduceMotion,
+            selected: open == .agents,
+            focused: panel.focusedID == "history.key.agents",
+            still: collab.isStatic
+        )
         var camera = PanelSpatial.nestedCamera(size, distance: PanelSpatial.distance(panelHeight: Float(S.panelHeight)))
         camera.orthographic = true
         return L10n.withLocale(panel.language.rawValue) {
-            Viewport3D(id: "history.rail", camera: camera, depthBuffer: .automatic) {
+            let agentCollabA11y = collab.status.railAccessibilitySummary
+            return Viewport3D(id: "history.rail", camera: camera, depthBuffer: .automatic) {
                 Surface3D(id: panel.assembly == nil ? "history.height.keys" : HistoryAssembly.keys, transform: HistoryAssembly.keysPose(stands: stands)) {
                     ZStack(alignment: .topLeading) {
                         Canvas(size: size) { f, out in
                             var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
                             Self.drawHousing(&local, size: size, open: open, bayActive: activeBay != nil, contrast: contrast, lowPower: lowPower)
+                            // Mechanically distinct horological MCP link hardware mounted on the two open sole-plate flanks
+                            // above AGENT, strictly clear of AGENT engraving, 4.1×3.4 registration semaphore, and bay collar.
+                            collab.status.drawRail(&local, Rect2D(width: size.width, height: size.height), collabCtx)
+                            collab.motion?.drawRailImpulse(&local, Rect2D(width: size.width, height: size.height), collabCtx)
                             out.emitTranslated(local, dx: f.x, dy: f.y)
                         }.frame(width: size.width, height: size.height)
                         HStack(spacing: HistoryPlinth.keySpacing) {
@@ -634,6 +650,7 @@ struct HistoryKeyRail: SwiftalView {
                                     focused: panel.focusedID == keyID,
                                     signal: signal,
                                     label: flag ? screen.title + ", " + L10n.text("fault.warn") : screen.title,
+                                    value: screen == .agents ? agentCollabA11y : nil,
                                     help: L10n.text("plinth.keyHelp")
                                 ) { onSelect(screen) }
                             }
@@ -811,6 +828,7 @@ struct HistoryPlinthView: SwiftalView, HistoryPlinthDrawing {
     let state: HistoryPlinthState
     let actions: SwiftalPanelActions
     let processes: SwiftalProcessController
+    let collaboration: CollaborationPresentation
 
     var size: Size2D { Size2D(width: HistoryPlinth.width(in: panel.size.width), height: HistoryPlinth.stageHeight) }
 
@@ -844,7 +862,7 @@ struct HistoryPlinthView: SwiftalView, HistoryPlinthDrawing {
         case .trace:
             AnySwiftalView(HistoryScalesView(panel: panel, process: process, controller: processes, jumpToAgent: actions.onJumpToAgent))
         case .agents:
-            AnySwiftalView(HistoryClutchView(panel: panel, actions: actions, page: process.page) { [processes] in
+            AnySwiftalView(HistoryClutchView(panel: panel, actions: actions, collaboration: collaboration, page: process.page) { [processes] in
                 processes.update(focus: "history.page") { $0.page += 1 }
             })
         case .alerts:
@@ -856,7 +874,11 @@ struct HistoryPlinthView: SwiftalView, HistoryPlinthDrawing {
         let width = size.width, y = HistoryPlinth.hinge, metrics = state.screen != .agents, contrast = contrast, lowPower = lowPower, title = state.screen.title
         let leftovers = state.screen == .trace, count = panel.data.screen.orphans?.matched ?? 0, showsLeftovers = process.tab == .orphan
         let keyY = y + 5.5, keyHeight: Float = 15, stow: Float = 50, stowX = width - 11 - stow, metricX: Float = 12, leftX = metricX + 3 * 31 + 5
-        let note = state.screen == .agents ? (panel.data.screen.agents.isEmpty ? L10n.text("agent.idle") : L10n.text("agent.active", panel.data.screen.agents.count)) : nil
+        let collab = collaboration
+        let collabCtx = CollaborationDrawContext(
+            contrast: contrast, lowPower: lowPower, reduceMotion: panel.theme.options.reduceMotion, still: collab.isStatic
+        )
+        let note = state.screen == .agents ? collab.summary.primaryHeaderLine() : nil
         let activeKeyIndex = Float(HistoryPlinthScreen.allCases.firstIndex(of: state.screen) ?? 0)
         let activeKeyOffset = (activeKeyIndex - 1) * (HistoryPlinth.keyWidth + HistoryPlinth.keySpacing)
         return AnySwiftalView(ZStack(alignment: .topLeading) {
@@ -958,13 +980,17 @@ struct HistoryPlinthView: SwiftalView, HistoryPlinthDrawing {
                              color: contrast ? F.ivory : F.brassBright, width: 2.4, glow: 0)
                     if !contrast { F.jewel(&out, at: gc, radius: 1.1) }
 
-                    // Engraved dark-bronze session counter plaque mounted right beside the worm crown.
+                    // Engraved dark-bronze session counter plaque mounted right beside the worm crown, with a recessed
+                    // horological MCP link detent gauge on its right cheek.
                     let plaque = Rect2D(x: 24.5, y: y + 5.6, width: stowX - 31.5, height: 15.0)
                     out.chamferRect(plaque.expanded(0.45), cut: 2.0, fill: F.rivetShadow)
                     out.chamferRect(plaque, cut: 1.6, fill: F.rivetShadow,
                                     border: contrast ? F.ivory : F.brassDark, borderWidth: 0.7)
-                    out.plinthText(note, Rect2D(x: plaque.x + 5, y: plaque.y + 1.0, width: plaque.width - 10, height: plaque.height - 2),
+                    let gaugeRect = Rect2D(x: plaque.maxX - 27.5, y: plaque.y + 2.4, width: 24.0, height: plaque.height - 4.8)
+                    out.plinthText(note, Rect2D(x: plaque.x + 5, y: plaque.y + 1.0, width: max(40, plaque.width - 36), height: plaque.height - 2),
                                    size: 8, F.parchment)
+                    collab.status.drawChamberBadge(&out, gaugeRect, collabCtx)
+                    collab.motion?.drawChamberImpulse(&out, gaugeRect, collabCtx)
                 }
             }
             place(Canvas(size: Size2D(width: 60, height: 12)) { _, _ in }.frame(width: 60, height: 12)

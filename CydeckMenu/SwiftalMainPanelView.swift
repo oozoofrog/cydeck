@@ -198,8 +198,11 @@ struct SwiftalPanelState: Equatable, Sendable {
     var softwareUpdate: UpdateNotice?
     var gitHubStarState: GitHubStarState = .idle
     var transitions = SwiftalPanelTransitions.settled
+    var collaborationCues = CollaborationCueBatch.empty
     // Swiftal resolves bodies on its own queue, outside the caller's task-local scope.
     var language = L10n.language
+
+    var showsRecentCalls: Bool { isHistoryScreen ? historyPlinth?.screen == .agents : stratum == .agents }
 
     var anatomyLayout: MacAnatomyLayout { MacAnatomyLayout(data.screen.hardware.formFactor) }
     var hasAnatomy: Bool { !isHistoryScreen && !cutawayHidden && data.screen.sample != nil }
@@ -226,12 +229,24 @@ struct SwiftalPanelState: Equatable, Sendable {
         return CutawayReadings(screen, strain: data.strain, options: theme.options, metrics: data.metrics)
     }
 
-    // A revision that only changes chart history goes directly to the GPU streams.
+    // A revision that only changes chart history or volatile collaboration timestamps/impulses skips view rebuilds.
     static func == (lhs: Self, rhs: Self) -> Bool {
         let a = lhs.data, b = rhs.data
+        let callsMatch = (!lhs.showsRecentCalls && !rhs.showsRecentCalls) || a.screen.recentCalls == b.screen.recentCalls
+        let activeCuesMatch = lhs.collaborationCues.railCue == rhs.collaborationCues.railCue
+            && lhs.collaborationCues.rowCues == rhs.collaborationCues.rowCues
+            && lhs.collaborationCues.peerCues == rhs.collaborationCues.peerCues
+        let showsStaticLast = (CollaborationPresentation.usesStatic(lhs.theme.options)
+            && (lhs.isHistoryScreen || lhs.stratum == .agents))
+            || (CollaborationPresentation.usesStatic(rhs.theme.options)
+                && (rhs.isHistoryScreen || rhs.stratum == .agents))
+        let lastExchangeMatch = !showsStaticLast || lhs.collaborationCues.lastExchange == rhs.collaborationCues.lastExchange
         return lhs.resultEpochs == rhs.resultEpochs && lhs.pinnedBoot == rhs.pinnedBoot
-            && a.screen.registrations == b.screen.registrations && a.screen.agents == b.screen.agents
-            && a.screen.recentCalls == b.screen.recentCalls && a.screen.recordingError == b.screen.recordingError
+            && a.screen.registrations == b.screen.registrations
+            && a.screen.agentLayoutEntries == b.screen.agentLayoutEntries
+            && a.screen.collaboration.layout == b.screen.collaboration.layout
+            && activeCuesMatch && lastExchangeMatch
+            && callsMatch && a.screen.recordingError == b.screen.recordingError
             && a.screen.menuBarOptions == b.screen.menuBarOptions && a.screen.overlayOptions == b.screen.overlayOptions
             && a.screen.panelAppearance == b.screen.panelAppearance
             && a.screen.soundEnabled == b.screen.soundEnabled
@@ -251,7 +266,6 @@ struct SwiftalPanelState: Equatable, Sendable {
             && lhs.transitions == rhs.transitions && lhs.language == rhs.language && a.screen.hardware == b.screen.hardware
             && a.warnings == b.warnings
             && a.screen.topProcesses == b.screen.topProcesses && a.screen.terminations == b.screen.terminations
-            && a.screen.agents == b.screen.agents
             && a.screen.tree?.observedAt == b.screen.tree?.observedAt
             && a.screen.orphans?.observedAt == b.screen.orphans?.observedAt
             && a.screen.orphans?.processes == b.screen.orphans?.processes
@@ -379,10 +393,19 @@ struct SwiftalMainPanelView: SwiftalView {
     }
 
     private var panel: AnySwiftalView {
+        // Resolve the exhaustive CollaborationTheme once on the shared panel composition path for all branches.
+        let collaboration = CollaborationPresentation(
+            appearance: state.data.screen.panelAppearance,
+            summary: state.data.collaboration,
+            cues: state.collaborationCues,
+            options: state.theme.options,
+            pinnedPhase: state.pinnedPhase
+        )
         // Low Power and Reduce Motion stop the board in place, so DEM needs no separate flat panel.
-        if state.isHistoryScreen { return historyScreen }
+        if state.isHistoryScreen { return historyScreen(collaboration) }
         if state.theme.options.lowPower {
             return AnySwiftalView(SwiftalLowPowerPanelView(state: state, actions: actions,
+                                                           collaboration: collaboration,
                                                            numericStreams: numericStreams))
         }
         let size = Size2D(width: Float(state.size.width), height: Float(state.size.height))
@@ -406,7 +429,7 @@ struct SwiftalMainPanelView: SwiftalView {
                     }
                     .frame(width: size.width, height: size.height)
                 }
-                content.inert(state.altUpdate?.ownsInput == true)
+                content(collaboration).inert(state.altUpdate?.ownsInput == true)
                 if state.holdsUpdate, case .arriving(let origin, let release) = state.altUpdate?.transit {
                     Canvas(size: size) { frame, out in
                         let point = Point2D(x: frame.x + origin.x, y: frame.y + origin.y)
@@ -458,15 +481,15 @@ struct SwiftalMainPanelView: SwiftalView {
         return style
     }
 
-    private var content: AnySwiftalView {
+    private func content(_ collaboration: CollaborationPresentation) -> AnySwiftalView {
         let width = Float(state.size.width)
         let gap = Float(S.sectionGap), inset = Float(S.panelInset)
         return AnySwiftalView(VStack(spacing: 0) {
-            header
+            header(collaboration)
                 .padding(EdgeInsets(top: inset, bottom: gap))
                 .frame(width: width)
                 .zIndex(1)
-            body(of: state.stratum)
+            body(of: state.stratum, collaboration: collaboration)
                 .background(Ink.ground.rgba.opacity(state.cutawayHidden && state.theme.options.gutterEffects ? 0.42 : 0))
             footer
                 .background(Ink.ground.rgba.opacity(state.theme.options.gutterEffects ? 0.4 : 0))
@@ -486,14 +509,14 @@ struct SwiftalMainPanelView: SwiftalView {
 
     /// The single mounted body: the active stratum. While it rises (`reveal < 1`) it rides a `panel.stratum` plane from `z = -22`; settled it is flat (a `Surface3D` would not clip to the scroll
     /// viewport and costs a layer).
-    private func body(of stratum: PanelStratum) -> AnySwiftalView {
+    private func body(of stratum: PanelStratum, collaboration: CollaborationPresentation) -> AnySwiftalView {
         let reveal = SwiftalSharedComponents.clamp01(state.transitions.stratumReveal)
         let height = Self.bodyHeight(panelHeight: Float(state.size.height))
         let body: AnySwiftalView
         switch stratum {
         case .system: body = systemStratum
         case .processes: body = processStratum
-        case .agents: body = agentStratum
+        case .agents: body = agentStratum(collaboration)
         }
         let framed = AnySwiftalView(body.frame(width: Float(state.size.width), height: height, alignment: .top))
         guard reveal < 1 else { return framed }
@@ -541,12 +564,12 @@ struct SwiftalMainPanelView: SwiftalView {
         })
     }
 
-    /// `Z2 AGT`: agent targets (with live CPU `L3` jumps), other clients and recent calls.
-    private var agentStratum: AnySwiftalView {
+    /// `Z2 AGT`: agent targets (with live CPU `L3` jumps), collaboration status, other clients and recent calls.
+    private func agentStratum(_ collaboration: CollaborationPresentation) -> AnySwiftalView {
         AnySwiftalView(VStack(alignment: .leading, spacing: Float(S.rowGap)) {
             stratumScroll(PanelStratum.agents.scrollRegion) {
-                registrations
-                activity
+                registrations(collaboration)
+                activity(collaboration)
             }
         })
     }
@@ -593,7 +616,7 @@ struct SwiftalMainPanelView: SwiftalView {
         }
     }
 
-    private var header: some SwiftalView {
+    private func header(_ collaboration: CollaborationPresentation) -> some SwiftalView {
         let hardware = state.data.screen.hardware
         let model = hardware.modelName.uppercased()
         let chip = hardware.chipName.replacingOccurrences(of: "Apple ", with: "").uppercased()
@@ -628,7 +651,7 @@ struct SwiftalMainPanelView: SwiftalView {
                 UpdateStatus(notice: notice, width: badgeWidth, language: state.language, perform: { actions.onUpdate(notice) })
                     .padding(EdgeInsets(top: 9, leading: 144))
             }
-            depthRail
+            depthRail(collaboration)
                 .padding(EdgeInsets(top: height - Float(S.railHeight)))
             if showPin {
                 let pinned = overlay.surfaceLock == .panel
@@ -684,10 +707,12 @@ struct SwiftalMainPanelView: SwiftalView {
         static let settingsWidth: Float = 26
         static let segmentGap: Float = 3
         static let culpritDotReserve: Float = 8
+        static let linkGlyphReserve: Float = 14
 
         struct SegmentParts: Equatable {
             let tag: Rect2D
             let dot: Rect2D?
+            let link: Rect2D?
             let badge: Rect2D?
         }
 
@@ -697,7 +722,7 @@ struct SwiftalMainPanelView: SwiftalView {
             return Rect2D(x: rect.x + leading, y: rect.y + 4, width: max(12, rect.width - leading - 3 - trailing), height: 14)
         }
 
-        /// Exact minimum width a segment needs to display its full-size tag, culprit dot and badge without shrinking or overlap.
+        /// Exact minimum width a segment needs to display its full-size tag, culprit dot, link symbol and badge without shrinking or overlap.
         static func minimumWidth(for stratum: PanelStratum, badges: RailBadges) -> Float {
             let tagW = CoreTextMeasurer.shared.measure(SwiftalMainPanelView.railTag(stratum, badges),
                                                        font: SwiftalMainPanelView.railTagFont).width.rounded(.up)
@@ -705,15 +730,17 @@ struct SwiftalMainPanelView: SwiftalView {
                 SwiftalMainPanelView.railBadgeWidth($0.text, readout: stratum == .system)
             } ?? 0
             let dotW: Float = stratum == .processes && badges.culprit ? culpritDotReserve : 0
-            return tagW + 6 + badgeW + dotW
+            let linkW: Float = stratum == .agents && badges.showsCollaborationGlyph ? linkGlyphReserve : 0
+            return tagW + 6 + badgeW + dotW + linkW
         }
 
-        /// Computes the non-overlapping tag, culprit dot and badge rectangles inside a laid-out segment.
+        /// Computes the non-overlapping tag, culprit dot, link glyph and badge rectangles inside a laid-out segment.
         static func parts(for stratum: PanelStratum, in rect: Rect2D, badges: RailBadges) -> SegmentParts {
             let badge = SwiftalMainPanelView.railBadge(stratum, badges)
             let badgeW: Float = badge.map { SwiftalMainPanelView.railBadgeWidth($0.text, readout: stratum == .system) } ?? 0
             let hasDot = stratum == .processes && badges.culprit
-            let tag = tagRect(rect, trailing: badgeW + (hasDot ? culpritDotReserve : 0))
+            let hasLink = stratum == .agents && badges.showsCollaborationGlyph
+            let tag = tagRect(rect, trailing: badgeW + (hasDot ? culpritDotReserve : 0) + (hasLink ? linkGlyphReserve : 0))
             var bx = rect.maxX - 3
             let badgeRect: Rect2D?
             if badge != nil {
@@ -722,8 +749,15 @@ struct SwiftalMainPanelView: SwiftalView {
             } else {
                 badgeRect = nil
             }
+            let linkRect: Rect2D?
+            if hasLink {
+                bx -= linkGlyphReserve
+                linkRect = Rect2D(x: bx + 1, y: rect.y + 6, width: 12, height: 10)
+            } else {
+                linkRect = nil
+            }
             let dotRect = hasDot ? Rect2D(x: bx - 7, y: rect.y + 8, width: 5, height: 5) : nil
-            return SegmentParts(tag: tag, dot: dotRect, badge: badgeRect)
+            return SegmentParts(tag: tag, dot: dotRect, link: linkRect, badge: badgeRect)
         }
 
         let back: Rect2D?
@@ -798,9 +832,15 @@ struct SwiftalMainPanelView: SwiftalView {
         var orphans = 0
         var culprit = false
         var agents = 0
+        var collaborationHealth: CollaborationLinkHealth = .idle
+        var collaborationDrift = false
+        var showsCollaborationGlyph = false
+        var collaborationSummary: String?
 
         init(warnings: [String] = [], severity: ComponentFault = .none, load: DeckLoad = .normal,
-             score: Int = 0, orphans: Int = 0, culprit: Bool = false, agents: Int = 0) {
+             score: Int = 0, orphans: Int = 0, culprit: Bool = false, agents: Int = 0,
+             collaborationHealth: CollaborationLinkHealth = .idle, collaborationDrift: Bool = false,
+             showsCollaborationGlyph: Bool = false, collaborationSummary: String? = nil) {
             self.warnings = warnings
             self.severity = severity
             self.load = load
@@ -808,6 +848,10 @@ struct SwiftalMainPanelView: SwiftalView {
             self.orphans = orphans
             self.culprit = culprit
             self.agents = agents
+            self.collaborationHealth = collaborationHealth
+            self.collaborationDrift = collaborationDrift
+            self.showsCollaborationGlyph = showsCollaborationGlyph
+            self.collaborationSummary = collaborationSummary
         }
 
         init(_ data: PanelData) {
@@ -820,7 +864,12 @@ struct SwiftalMainPanelView: SwiftalView {
             score = data.strain.score
             orphans = data.screen.orphans?.matched ?? 0
             culprit = data.processRows.contains { $0.isCulprit }
-            agents = data.screen.agents.count
+            let collab = data.collaboration
+            agents = collab.displayCount
+            collaborationHealth = collab.overallHealth
+            collaborationDrift = collab.hasDrift
+            showsCollaborationGlyph = collab.showsRailIndicator
+            collaborationSummary = collab.railAccessibilitySummary()
         }
 
         func label(_ stratum: PanelStratum) -> String {
@@ -837,12 +886,13 @@ struct SwiftalMainPanelView: SwiftalView {
                 if culprit { parts.append(L10n.text("scan.culprit")) }
             case .agents:
                 if agents > 0 { parts.append(L10n.text("agent.active", agents)) }
+                if let summary = collaborationSummary { parts.append(summary) }
             }
             return parts.joined(separator: ", ")
         }
     }
 
-    private var depthRail: AnySwiftalView {
+    private func depthRail(_ collaboration: CollaborationPresentation) -> AnySwiftalView {
         let width = state.contentWidth
         let badges = RailBadges(state.data)
         let layout = RailLayout(width: width, back: state.canGoBack, badges: badges)
@@ -916,6 +966,20 @@ struct SwiftalMainPanelView: SwiftalView {
                     }
                     if let dotRect = parts.dot {
                         out.circle(dotRect, fill: Ink.magenta.rgba)
+                    }
+                    if stratum == .agents {
+                        let ctx = CollaborationDrawContext(
+                            contrast: contrast,
+                            lowPower: state.theme.options.lowPower,
+                            reduceMotion: state.theme.options.reduceMotion,
+                            selected: covered,
+                            focused: focused == stratum.focusID,
+                            still: collaboration.isStatic
+                        )
+                        if let linkRect = parts.link {
+                            collaboration.status.drawRail(&out, linkRect, ctx)
+                        }
+                        collaboration.motion?.drawRailImpulse(&out, rect, ctx)
                     }
                     if focused == stratum.focusID {
                         out.chamferRect(rect, cut: 4, fill: .clear, border: Ink.focus.rgba, borderWidth: 2)

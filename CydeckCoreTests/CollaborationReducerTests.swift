@@ -624,6 +624,7 @@ struct CollaborationReducerTests {
         let left = ended.reduce(input([], uptime: 61 * second, coverage: Self.unread), revalidate: probe([parent.pid: running(5)]).check)
         #expect(left.impulses == [impulse(id, 8, .peerDetached, at: 61 * second)] && left.activePeerCount == 0)
         #expect(left.peers.map(\.phase) == [.disconnected] && ended.retained.peers == 0 && ended.retained.marks == 0)
+        #expect(left.peers.map(\.server) == [nil] && left.peers.map(\.parent) == [nil] && left.layout.peers.map(\.verified) == [false])
     }
 
     /// The kernel refuses the read of a server that was verified (`EPERM`): neither alive nor gone. More than 10 s

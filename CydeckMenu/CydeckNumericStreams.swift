@@ -228,13 +228,16 @@ final class CydeckNumericStreams: Sendable {
               old.data.screen.overlayOptions == next.data.screen.overlayOptions,
               (old.data.screen.sample != nil) == (next.data.screen.sample != nil) else { return false }
 
-        // Rail badges on tab bar.
+        // Rail badges & collaboration layout on tab bar.
+        guard old.data.screen.collaboration.layout == next.data.screen.collaboration.layout else { return false }
         let ba = SwiftalMainPanelView.RailBadges(old.data)
         let bb = SwiftalMainPanelView.RailBadges(next.data)
         guard ba.load == bb.load,
               (bb.load < .elevated || ba.score == bb.score),
               ba.orphans == bb.orphans,
               ba.agents == bb.agents,
+              ba.collaborationHealth == bb.collaborationHealth,
+              ba.collaborationDrift == bb.collaborationDrift,
               ba.severity == bb.severity else { return false }
 
         // Strain summary bar width (quantized to 1 pt so bar never goes stale).

@@ -268,6 +268,8 @@ final class PanelHost {
                 cancelTransition()
                 settleTransitions()
                 bootEpoch = nil
+                collaborationTracker?.dropActiveCues()
+                collaborationCues.dropActiveCues()
                 if appearance == .dem { clearPointerEffects() }
                 if crt.isClosing { crt.snapClosed() }
                 else if shown { crt.snapOpen() }
@@ -280,6 +282,9 @@ final class PanelHost {
     }
     private var bootEpoch: Double?
     private var resultEpochs: [AgentTarget: Double] = [:]
+    /// Exposed-only collaboration cue tracker. Nil at zero exposure (zero streams/allocations while closed).
+    private var collaborationTracker: CollaborationCueTracker?
+    private var collaborationCues = CollaborationCueBatch.empty
     private let viewModel: PanelViewModel
     struct EmbeddedActions {
         let collapse: @MainActor () -> Void
@@ -692,6 +697,10 @@ final class PanelHost {
             bootEpoch = nil
             clearPointerEffects()
         }
+        if CollaborationPresentation.usesStatic(effectiveDisplayOptions) {
+            collaborationTracker?.dropActiveCues()
+            collaborationCues.dropActiveCues()
+        }
         render()
         if altUpdate?.canInstall == true { refreshInstallHover() }
         PanelTrace.event("Display options applied", id)
@@ -807,6 +816,8 @@ final class PanelHost {
         guard shown, exposure == nil else { return }
         let token = Exposure()
         exposure = token
+        collaborationTracker = CollaborationCueTracker()
+        collaborationCues = .empty
         if allowsCRT, case .turningOn = crt.phase, !theme.options.reduceMotion { bootEpoch = GPUMotionClock.now() }
         followTheme()
         if lostBay {
@@ -854,6 +865,20 @@ final class PanelHost {
         let changed = previous.map { $0.screen.panelAppearance != next.screen.panelAppearance } ?? false
         let afterRender = changed ? stratumCompletion : nil
         if changed { resetForAppearanceChange() }
+        let staticCollab = CollaborationPresentation.usesStatic(effectiveDisplayOptions)
+        if var tracker = collaborationTracker {
+            let result = tracker.ingest(snapshot.collaboration, nowUptimeNS: Proc.nowNs(),
+                                        gpuNow: GPUMotionClock.now(), animated: !staticCollab)
+            collaborationTracker = tracker
+            if staticCollab {
+                collaborationCues.dropActiveCues()
+                collaborationCues.lastExchange = result.batch.lastExchange
+            } else if result.acceptedNewCue {
+                collaborationCues = result.batch
+            } else {
+                collaborationCues.lastExchange = result.batch.lastExchange
+            }
+        }
         if let previous, !changed { scheduleDataTransitions(from: previous, to: next) }
         else { primeDataTransitions(next) }
         if changed || previousResults != resultEpochs { onMotionChange?() }
@@ -893,6 +918,8 @@ final class PanelHost {
         bootEpoch = nil
         tierScrambleEpoch = nil
         resultEpochs.removeAll()
+        collaborationTracker?.dropActiveCues()
+        collaborationCues.dropActiveCues()
         impactLimiter = CRTImpactLimiter()
 
         layoutFocusTask?.cancel()
@@ -921,6 +948,7 @@ final class PanelHost {
         state.historyPlinth = historyPlinth
         state.assembly = assembly
         state.transitions = transitions
+        state.collaborationCues = collaborationCues
         return state
     }
 
@@ -2510,6 +2538,8 @@ final class PanelHost {
         viewModel.releaseData()
         appliedFocusRequest = nil
         resultEpochs.removeAll()
+        collaborationTracker = nil
+        collaborationCues = .empty
         hideSharedElements = false
         if wasExposed { PanelTrace.event("Exposure end", id) }
     }

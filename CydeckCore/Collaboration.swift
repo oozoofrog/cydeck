@@ -701,7 +701,7 @@ public struct CollaborationReducer: Sendable, Equatable {
         func detach(_ id: UUID, _ link: PeerLink) {
             let sequence = (seen[id]?.sequence ?? 0) &+ 1
             fresh.append(.init(peerID: id, sequence: sequence, uptimeNS: now, exchange: .peerDetached))
-            leaving[id] = link.with(phase: .disconnected, evidence: .unknown)
+            leaving[id] = link.with(phase: .disconnected, evidence: .unknown, serverProven: false, parentProven: false)
             seen[id] = nil
         }
         // The ones whose record was read last come first: they are the ones worth a check and a place.

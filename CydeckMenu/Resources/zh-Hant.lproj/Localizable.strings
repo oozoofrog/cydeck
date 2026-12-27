@@ -446,3 +446,27 @@
 "origin.uptime" = "執行";
 "origin.source" = "來源";
 "alerts.thresholdShort" = "臨界值 · %@";
+
+/* MCP Collaboration */
+"collab.healthy" = "正常";
+"collab.connected" = "已連線";
+"collab.checking" = "檢查中";
+"collab.unverified" = "未驗證";
+"collab.stale" = "已過期";
+"collab.degraded" = "連線異常";
+"collab.detached" = "已中斷";
+"collab.drift" = "CLI 不符";
+"collab.partialScan" = "部分讀取";
+"collab.omitted" = "另有 %@ 個";
+"collab.registryUnavailable" = "無法讀取登錄表";
+"collab.fault.outputFailed" = "輸出失敗";
+"collab.fault.registryUnavailable" = "無法讀取登錄表";
+"collab.fault.clientCheckFailed" = "用戶端檢查失敗";
+"collab.fault.protocolMismatch" = "通訊協定不符";
+"collab.exchange.in" = "請求 ×%@";
+"collab.exchange.out" = "回應 ×%@";
+"collab.exchange.health" = "狀態 ×%@";
+"collab.exchange.handshake" = "交握";
+"collab.exchange.detached" = "已中斷";
+"collab.exchange.fault" = "異常";
+"collab.railSummary" = "MCP 連線：%@";

@@ -446,3 +446,27 @@
 "origin.uptime" = "Laufzeit";
 "origin.source" = "Ursprung";
 "alerts.thresholdShort" = "Schwelle · %@";
+
+/* MCP Collaboration */
+"collab.healthy" = "Intakt";
+"collab.connected" = "Verbunden";
+"collab.checking" = "Prüfung";
+"collab.unverified" = "Ungeprüft";
+"collab.stale" = "Veraltet";
+"collab.degraded" = "Verbindungsfehler";
+"collab.detached" = "Getrennt";
+"collab.drift" = "CLI-Abweichung";
+"collab.partialScan" = "Teilprüfung";
+"collab.omitted" = "+%@ weitere";
+"collab.registryUnavailable" = "Register unlesbar";
+"collab.fault.outputFailed" = "Ausgabe fehlgeschlagen";
+"collab.fault.registryUnavailable" = "Register unlesbar";
+"collab.fault.clientCheckFailed" = "Clientprüfung fehlgeschlagen";
+"collab.fault.protocolMismatch" = "Protokollabweichung";
+"collab.exchange.in" = "Ein ×%@";
+"collab.exchange.out" = "Aus ×%@";
+"collab.exchange.health" = "Status ×%@";
+"collab.exchange.handshake" = "Kopplung";
+"collab.exchange.detached" = "Getrennt";
+"collab.exchange.fault" = "Fehler";
+"collab.railSummary" = "MCP-Link: %@";

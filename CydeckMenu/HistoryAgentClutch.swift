@@ -54,6 +54,7 @@ struct HistoryClutch: Equatable, Sendable {
 struct HistoryClutchView: SwiftalView, HistoryPlinthBody {
     let panel: SwiftalPanelState
     let actions: SwiftalPanelActions
+    let collaboration: CollaborationPresentation
     let page: Int
     let turnPage: @Sendable () -> Void
 
@@ -68,6 +69,7 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthBody {
         let heat: Double
         let y: Float
         let result: String?, detail: String?
+        let hasCollabGauge: Bool
     }
 
     var body: some SwiftalView {
@@ -76,6 +78,10 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthBody {
 
     private var machine: AnySwiftalView {
         let size = size, contrast = contrast, lowPower = lowPower, trains = panel.trains
+        let collab = collaboration
+        let collabCtx = CollaborationDrawContext(
+            contrast: contrast, lowPower: lowPower, reduceMotion: panel.theme.options.reduceMotion, still: collab.isStatic
+        )
         let rows = AgentTarget.allCases.enumerated().map { index, target in row(target, y: Self.firstRow + Float(index) * Self.pitch) }
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             chassis([Self.rearWheel(size.width - 36, 48, 30, F.verdigris), Self.rearWheel(size.width - 36, 112, 28, F.brass, forward: false)])
@@ -93,11 +99,16 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthBody {
                     out.plinthPlate(row.name, Rect2D(x: 120, y: row.y - 11.5, width: min(80, size.width - 108 - 124), height: 10.5),
                                     metal: row.clutch.turns ? F.verdigrisBright : [.open, .absent].contains(row.clutch.coupling) ? F.brass : F.amberWarm,
                                     contrast: contrast, lowPower: lowPower)
-                    let lineWidth = size.width - 121 - 74
+                    let lineWidth = size.width - 121 - (row.hasCollabGauge ? 94 : 74)
                     let twoLines = row.result != nil || CoreTextMeasurer.shared.measure(row.line, font: F.labelFont(6.5)).width > lineWidth
                     out.plinthLines(row.line, Rect2D(x: 121, y: row.y + (twoLines ? 0 : 1.5), width: lineWidth, height: twoLines ? 15 : 10), row.ink)
                     if row.sessions > 0, size.width > 320 {
                         Self.drawSessionRack(&out, sessions: row.sessions, heat: row.heat, at: Point2D(x: 199.5, y: row.y - 11), contrast: contrast)
+                    }
+                    if row.hasCollabGauge {
+                        let gaugeBox = Rect2D(x: size.width - 92, y: row.y + 2.0, width: 17.0, height: 6.0)
+                        collab.status.drawRow(&out, gaugeBox, row.target, collabCtx)
+                        collab.motion?.drawRowImpulse(&out, gaugeBox, row.target, collabCtx)
                     }
                 }
             }
@@ -117,11 +128,20 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthBody {
         case .blocked, .covered: F.rustBright
         case .open, .absent: F.parchment
         }
+        if let targetCollab = state.collaboration {
+            if targetCollab.health == .degradedFault { ink = F.rustBright }
+            else if [.checking, .unverified, .stale].contains(targetCollab.health) || targetCollab.hasDrift,
+                    clutch.coupling == .engaged { ink = F.amber }
+        }
         if state.message != nil { ink = state.messageIsError ? F.rustBright : F.verdigrisBright }
-        let status = state.operation ?? state.status
+        let collabBadge = state.collaboration?.badgeText()
+        let enrichedStatus = [state.status, collabBadge].compactMap { $0 }.joined(separator: " · ")
+        let status = state.operation ?? enrichedStatus
+        let liveSessions = max(state.share?.sessions ?? 0, state.collaboration?.peerCount ?? 0)
+        let hasCollab = state.collaboration.map { $0.peerCount > 0 || $0.hasDrift || $0.fault != nil } ?? false
         return Row(target: target, id: PanelFocus.row(target).id, name: target.displayName, line: state.message ?? status, spoken: status, help: state.help, ink: ink,
-                   clutch: clutch, sessions: state.share?.sessions ?? 0, heat: HistoryPlinthLoad.heat(state.share?.cpu, .cpu), y: y,
-                   result: state.message, detail: state.messageDetail)
+                   clutch: clutch, sessions: liveSessions, heat: HistoryPlinthLoad.heat(state.share?.cpu, .cpu), y: y,
+                   result: state.message, detail: state.messageDetail, hasCollabGauge: hasCollab)
     }
 
     private func words(_ row: Row) -> AnySwiftalView {
@@ -356,7 +376,11 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthBody {
 
     /// The calls of the agents on a recessed brass teleprinter paper-tape aperture with left and right guide rollers.
     private var tape: AnySwiftalView {
-        let size = size, contrast = contrast, screen = panel.data.screen, calls = Array(panel.data.visibleCalls), others = screen.otherClients
+        let size = size, contrast = contrast, lowPower = lowPower, screen = panel.data.screen, calls = Array(panel.data.visibleCalls)
+        let collab = collaboration, unknowns = collab.summary.unknownClients
+        let collabCtx = CollaborationDrawContext(
+            contrast: contrast, lowPower: lowPower, reduceMotion: panel.theme.options.reduceMotion, still: collab.isStatic
+        )
         let rightRollerSpace: Float = 15
         let paperRoom = size.width - 18 - 17 - rightRollerSpace - (calls.count > 2 ? 30 : 0), lines = calls.map { call in
             call.date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: L10n.locale)) + "  " + call.agent + " · " + PanelView.toolLabel(call)
@@ -365,8 +389,12 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthBody {
         let least = F.labelFont(6.5), slots = lines.allSatisfy { CoreTextMeasurer.shared.measure($0, font: least).width <= (paperRoom - 6) / 2 - 5 } ? 2 : 1, pages = max(1, (calls.count + slots - 1) / slots), start = (page % pages) * slots
         let shown = Array(lines.dropFirst(start).prefix(slots))
         let empty = L10n.text("plinth.noCalls"), error = screen.recordingError.map { L10n.text("calls.error", $0) }
-        let clients = others.prefix(4).map { "◆ " + $0.name + " · " + L10n.text("client.sessions", $0.count) } + (others.count > 4 ? [L10n.text("client.more", others.count - 4)] : [])
-        let note = error ?? clients.joined(separator: "   "), strip = Rect2D(x: 9, y: Self.tapeTop, width: size.width - 18, height: 15)
+        let clients = unknowns.prefix(4).map { "◆ " + $0.name + " · " + $0.detailLabel() }
+            + (unknowns.count > 4 ? [L10n.text("client.more", unknowns.count - 4)] : [])
+        let detailNotes = collab.summary.detailBadges()
+        let staticLast = collab.isStatic ? collab.status.lastExchange?.shortLabel() : nil
+        let summaryParts = clients + detailNotes + (staticLast.map { [$0] } ?? [])
+        let note = error ?? summaryParts.joined(separator: "   "), strip = Rect2D(x: 9, y: Self.tapeTop, width: size.width - 18, height: 15)
         let pageReserve: Float = pages > 1 ? 30 : 0
         let paper = Rect2D(x: strip.x + 15, y: strip.y + 2.0, width: strip.width - 16 - rightRollerSpace - pageReserve, height: strip.height - 4.0)
         let half = (paper.width - 6) / Float(slots)
@@ -404,12 +432,19 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthBody {
                         out.circle(.disk(center, 0.9), fill: F.brassBright)
                     }
                 }
+                // Brass teleprinter stamp pip on live MCP exchange over 600 ms GPU decay.
+                if let motion = collab.motion, motion.batch.railCue != nil {
+                    let stampBox = Rect2D(x: paper.maxX - 16, y: paper.y + 2.2, width: 13, height: paper.height - 4.4)
+                    motion.drawChamberImpulse(&out, stampBox, collabCtx)
+                }
                 if shown.isEmpty { out.plinthText(empty, Rect2D(x: paper.x + 4, y: paper.y, width: paper.width - 8, height: paper.height), size: 7, F.rivetShadow) }
                 for (index, text) in shown.enumerated() {
                     out.plinthText(text, Rect2D(x: paper.x + 4 + half * Float(index), y: paper.y, width: half - 5, height: paper.height), size: 7, F.rivetShadow)
                 }
                 if !note.isEmpty {
-                    out.plinthLines(note, Rect2D(x: 12, y: strip.maxY + 1, width: size.width - 24, height: 15), error == nil ? F.parchment : F.amber)
+                    let noteInk = error != nil || !collab.summary.registryAvailable ? F.amber
+                        : collab.summary.overallHealth == .degradedFault ? F.rustBright : F.parchment
+                    out.plinthLines(note, Rect2D(x: 12, y: strip.maxY + 1, width: size.width - 24, height: 15), noteInk)
                 }
             }
             if shown.isEmpty { spoken("call.none", empty, paper) }

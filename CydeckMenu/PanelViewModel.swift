@@ -143,6 +143,7 @@ struct PanelAgentPresentation {
     let messageDetail: String?
     let messageIsError: Bool
     let share: (sessions: Int, cpu: Double)?
+    let collaboration: CollaborationTargetSummary?
 }
 
 extension PanelData {
@@ -161,7 +162,8 @@ extension PanelData {
         return PanelAgentPresentation(state: row.state, status: status, help: help,
                                       busy: row.busy || row.state == nil, operation: row.operation,
                                       message: row.message, messageDetail: row.messageDetail,
-                                      messageIsError: row.messageIsError, share: liveShare(target))
+                                      messageIsError: row.messageIsError, share: liveShare(target),
+                                      collaboration: collaboration.targetSummaries[target])
     }
 
     /// Live CPU share of an agent's sessions in the process tree (`tree.total(pids)`). Nil while it has none.

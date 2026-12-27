@@ -9,6 +9,14 @@ struct CPUPoint: Equatable, Sendable {
 }
 
 struct ScreenSnapshot {
+    struct AgentLayoutEntry: Equatable, Hashable, Sendable {
+        let name: String
+        let client: String?
+        let agentName: String?
+        let pid: Int32
+        let startToken: String?
+    }
+
     var revision: UInt64 = 0
     var sample: Snapshot?
     var hardware = MacHardware.current()
@@ -21,6 +29,7 @@ struct ScreenSnapshot {
     var externalDevices: ExternalDeviceReport?
     var terminations: [AppModel.TerminationResult] = []
     var agents: [ActivityStore.Presence] = []
+    var collaboration = CollaborationSnapshot(bootID: "")
     var recentCalls: [ActivityStore.Call] = []
     var recordingError: String?
     var quietEvent: TimeInterval?
@@ -34,6 +43,10 @@ struct ScreenSnapshot {
     var debugZoneLabelsEnabled = false
     var iceShield = ICEShieldLevel.standard
     var launchAtLogin = LaunchAtLoginState()
+
+    var agentLayoutEntries: [AgentLayoutEntry] {
+        agents.map { AgentLayoutEntry(name: $0.name, client: $0.client, agentName: $0.agentName, pid: $0.pid, startToken: $0.startToken) }
+    }
 
     func sessionCount(_ target: AgentTarget) -> Int {
         agents.filter { AppModel.target(of: $0) == target }.count
@@ -261,12 +274,17 @@ final class AppModel {
     nonisolated static let historyBacklogLimit = 30
 
     private let lanes: SamplingLanes
+    private let homeDirectory: URL
     private let history: HistoryStore
     private let activity: ActivityStore
     /// History and agent activity files.
     private let store = TaskLane(priority: .utility)
     private let loginItem = TaskLane(priority: .userInitiated)
     private let activityPoll = ActivityPoll()
+    private let peerProbe: @Sendable () -> ProcessProbe
+    private let siblingCLIBuildID: String?
+    private var menuInstance: MenuInstance?
+    private var menuInstanceRole: String?
     private let processGate: ProcessGeneration
     private var lastOrphanRead: TimeInterval = -.infinity
     private let activityLease: ActivityLease
@@ -411,11 +429,16 @@ final class AppModel {
     init(directory: URL = CydeckPaths.home, registration: RegistrationOperations? = nil,
          processGate: ProcessGeneration = ProcessGeneration(), termination: OrphanTermination.System? = nil,
          launchAtLogin: LaunchAtLoginOperations = .live, defaults: UserDefaults = .standard,
-         lanes: SamplingLanes? = nil, activityLease: ActivityLease = .live, ticks: Bool = true) {
+         lanes: SamplingLanes? = nil, activityLease: ActivityLease = .live, ticks: Bool = true,
+         peerProbe: @escaping @Sendable () -> ProcessProbe = { .live },
+         siblingCLIBuildID: String? = HealthSources.siblingCLIBuildID(bundle: .main)) {
         self.defaults = defaults
         self.ticks = ticks
         self.activityLease = activityLease
         self.lanes = lanes ?? .live(gate: processGate)
+        self.homeDirectory = directory
+        self.peerProbe = peerProbe
+        self.siblingCLIBuildID = siblingCLIBuildID
         screen.menuBarOptions = .load(from: defaults)
         screen.overlayOptions = .load(from: defaults)
         screen.panelAppearance = .stored(in: defaults)
@@ -430,6 +453,12 @@ final class AppModel {
         activity = ActivityStore(directory: directory)
         self.processGate = processGate
         if let registration { self.registration = registration }
+        let initialRole = "history"
+        menuInstanceRole = initialRole
+        if let current = MenuInstance.current(collectorRole: initialRole, bundle: .main) {
+            menuInstance = current
+            current.write(home: directory)
+        }
         refreshLaunchAtLogin()
         Task { @concurrent [weak self, store, history] in
             let recent = await store.run {
@@ -453,10 +482,33 @@ final class AppModel {
         scheduleTimer()
     }
 
+    /// Removes this launch's `MenuInstance` file cleanly on quit. Never called periodically.
+    func shutdown() {
+        timer?.invalidate()
+        timer = nil
+        primeFollowUp?.cancel()
+        primeFollowUp = nil
+        if let instance = menuInstance {
+            menuInstance = nil
+            instance.remove(home: homeDirectory)
+        }
+    }
+
+    private func updateMenuInstanceCollectorRole(_ role: String?) {
+        guard role != menuInstanceRole else { return }
+        menuInstanceRole = role
+        guard var current = menuInstance else { return }
+        current.collectorRole = role.map { String($0.prefix(32)) }
+        menuInstance = current
+        let dir = homeDirectory
+        store.add { _ = current.write(home: dir) }
+    }
+
     deinit {
         timer?.invalidate()
         primeFollowUp?.cancel()
         if let activityToken { activityLease.release(activityToken) }
+        menuInstance?.remove(home: homeDirectory)
     }
 
     private func point(_ value: Double) -> CPUPoint {
@@ -585,24 +637,80 @@ final class AppModel {
         }
     }
 
-    /// Agent presence and recent calls. Skips the tick while the previous read is still running.
+    private nonisolated static func registrationHintState(_ state: RegistrationState?) -> RegistrationHint.State {
+        switch state {
+        case .installed?: .registered
+        case .pathUpdateNeeded?: .needsUpdate
+        case .nameConflict?: .conflict
+        case .notInstalled?, .agentNotFound?: .notRegistered
+        case .checkFailed?, nil: .unknown
+        }
+    }
+
+    private struct SessionIdentity: Hashable {
+        let key: String
+        let pid: Int32
+        let startToken: String?
+    }
+
+    private nonisolated static func sessionIdentities(_ list: [ActivityStore.Presence]) -> Set<SessionIdentity> {
+        Set(list.map { SessionIdentity(key: $0.peerID ?? $0.name, pid: $0.pid, startToken: $0.startToken) })
+    }
+
+    /// Agent presence, collaboration reduction, and recent calls on the existing single-flight 2 s refresh.
     private func refreshActivity() {
         guard !activityInFlight else { return }
         activityInFlight = true
-        Task { @concurrent [weak self, store, activity, activityPoll] in
-            let (agents, calls) = await store.run { () -> ([ActivityStore.Presence]?, [ActivityStore.Call]) in
-                guard activityPoll.due(token: activity.changeToken(), recheck: Self.agentRecheckInterval) else { return (nil, []) }
-                return (activity.connectedAgents(), activity.recentCalls(limit: Self.visibleCallLimit).reversed())
+        let hints = AgentTarget.allCases.map { target in
+            RegistrationHint(target: target.rawValue, state: Self.registrationHintState(screen.registrations[target]?.state))
+        }
+        Task { @concurrent [weak self, store, activity, activityPoll, peerProbe, siblingCLIBuildID] in
+            let update = await store.run { () -> (agents: [ActivityStore.Presence]?, calls: [ActivityStore.Call]?, collaboration: CollaborationSnapshot)? in
+                let probe = peerProbe()
+                let uptimeNS = Proc.nowNs()
+                let due = activityPoll.due(token: activity.changeToken(), recheck: Self.agentRecheckInterval)
+                if due {
+                    var scan = activity.scanPeers(prune: true, probe: probe)
+                    if var loaded = scan {
+                        for index in loaded.records.indices {
+                            loaded.records[index].target = AppModel.target(of: loaded.records[index].presence)?.rawValue
+                        }
+                        scan = loaded
+                    }
+                    let snapshot = activityPoll.reduce(bootID: probe.bootID, uptimeNS: uptimeNS, scan: scan,
+                                                       registrations: hints, siblingCLIBuildID: siblingCLIBuildID,
+                                                       revalidate: probe.check)
+                    let calls = activity.recentCalls(limit: Self.visibleCallLimit).reversed()
+                    return (scan?.records.map(\.presence), Array(calls), snapshot)
+                }
+                guard let rechecked = activityPoll.recheckIfNeeded(probe: probe, uptimeNS: uptimeNS,
+                                                                   registrations: hints,
+                                                                   siblingCLIBuildID: siblingCLIBuildID) else {
+                    return nil
+                }
+                return (rechecked.agents, nil, rechecked.collaboration)
             }
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 activityInFlight = false
-                guard let agents, screen.agents != agents || screen.recentCalls != calls else { return }
-                let changed = screen.agents != agents
-                screen.agents = agents
-                if changed { sessionsChanged?() }
-                if calls.contains(where: { !self.screen.recentCalls.contains($0) }) { screen.quietEvent = PanelTrace.now }
-                screen.recentCalls = calls
+                guard let update else { return }
+                var changed = false
+                if let agents = update.agents, screen.agents != agents {
+                    let identitiesChanged = Self.sessionIdentities(screen.agents) != Self.sessionIdentities(agents)
+                    screen.agents = agents
+                    if identitiesChanged { sessionsChanged?() }
+                    changed = true
+                }
+                if let calls = update.calls, screen.recentCalls != calls {
+                    if calls.contains(where: { !self.screen.recentCalls.contains($0) }) { screen.quietEvent = PanelTrace.now }
+                    screen.recentCalls = calls
+                    changed = true
+                }
+                if screen.collaboration != update.collaboration {
+                    screen.collaboration = update.collaboration
+                    changed = true
+                }
+                guard changed else { return }
                 publishScreen()
                 statusUpdates.send()
             }
@@ -685,6 +793,7 @@ final class AppModel {
                 historyWriting = false
                 if screen.recordingError != message {
                     screen.recordingError = message
+                    updateMenuInstanceCollectorRole(message == nil ? "history" : "degraded")
                     publishScreen()
                 }
                 writeHistory()
@@ -959,10 +1068,14 @@ final class AppModel {
 
 }
 
-/// Remembers the last activity change token; used only by jobs on the store lane.
+/// Remembers the last activity change token, cached scan, and `CollaborationReducer`; used only on `AppModel.store`.
 private final class ActivityPoll: @unchecked Sendable {
     private var token: String?
     private var lastRead = Date.distantPast
+    private var lastScan: ActivityStore.Scan?
+    private var lastHints: [RegistrationHint] = []
+    private var lastSnapshot: CollaborationSnapshot?
+    private var reducer = CollaborationReducer()
 
     func due(token new: String, recheck: TimeInterval) -> Bool {
         let now = Date()
@@ -970,5 +1083,48 @@ private final class ActivityPoll: @unchecked Sendable {
         token = new
         lastRead = now
         return true
+    }
+
+    func reduce(bootID: String, uptimeNS: UInt64, scan: ActivityStore.Scan?, registrations: [RegistrationHint],
+                siblingCLIBuildID: String?, revalidate: @escaping (ProcessKey) -> ProcessCheck) -> CollaborationSnapshot {
+        lastScan = scan
+        lastHints = registrations
+        let input = CollaborationReducer.Input(bootID: bootID, uptimeNS: uptimeNS, scan: scan,
+                                               registrations: registrations, siblingCLIBuildID: siblingCLIBuildID)
+        let snapshot = reducer.reduce(input, revalidate: revalidate)
+        lastSnapshot = snapshot
+        return snapshot
+    }
+
+    /// Rechecks cached live process identities on ticks where the directory token did not change so a crashed peer
+    /// detaches on the next 2 s tick without waiting for the 30 s forced recheck.
+    func recheckIfNeeded(probe: ProcessProbe, uptimeNS: UInt64, registrations: [RegistrationHint],
+                         siblingCLIBuildID: String?) -> (agents: [ActivityStore.Presence]?, collaboration: CollaborationSnapshot)? {
+        let hasCachedRecords = !(lastScan?.records.isEmpty ?? true)
+        let hasRetainedOrLeaving = !(lastSnapshot?.peers.isEmpty ?? true)
+        let hintsChanged = registrations != lastHints
+        guard hasCachedRecords || hasRetainedOrLeaving || hintsChanged else { return nil }
+        var updatedScan = lastScan
+        if var scan = updatedScan {
+            var alive: [CollaborationReducer.Record] = []
+            var ended = scan.endedPeerIDs
+            for var record in scan.records {
+                let proof = record.presence.proof(probe)
+                if proof == .dead {
+                    ended.insert(CollaborationReducer.peerID(of: record))
+                    continue
+                }
+                record.proof = proof
+                record.parent = record.presence.parent(probe)
+                alive.append(record)
+            }
+            scan.records = alive
+            scan.endedPeerIDs = ended
+            updatedScan = scan
+        }
+        let next = reduce(bootID: probe.bootID, uptimeNS: uptimeNS, scan: updatedScan,
+                          registrations: registrations, siblingCLIBuildID: siblingCLIBuildID,
+                          revalidate: probe.check)
+        return (updatedScan?.records.map(\.presence), next)
     }
 }

@@ -71,7 +71,7 @@ class CydeckDeckPanel: NSPanel {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard expansion > 0.5, flags == .command, let key = event.charactersIgnoringModifiers?.lowercased() else {
+        guard expansion > 0.5, flags == .command, let key = event.commandKey else {
             return super.performKeyEquivalent(with: event)
         }
         switch key {
@@ -85,6 +85,12 @@ class CydeckDeckPanel: NSPanel {
             return super.performKeyEquivalent(with: event)
         }
     }
+}
+
+extension NSEvent {
+    /// The key of a Command shortcut. `charactersIgnoringModifiers` gives the letter of the input source instead, such
+    /// as `ᇂ` for ⌘1 with the three-set Korean one.
+    var commandKey: String? { characters?.lowercased() }
 }
 
 /// Compact HUD pointer gesture: a press that travels less than `dragThreshold` is a click (expand), anything

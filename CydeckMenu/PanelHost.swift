@@ -2341,14 +2341,14 @@ final class PanelHost {
             return true
         }
         if (flags == .command || flags == [.command, .shift]),
-           event.charactersIgnoringModifiers?.lowercased() == "d" {
+           event.commandKey == "d" {
             let next = !viewModel.debugZoneLabelsEnabled
             viewModel.send(.debugZoneLabels(next))
             playSound(.toggle)
             render()
             return true
         }
-        guard flags == .command, let key = event.charactersIgnoringModifiers else { return false }
+        guard flags == .command, let key = event.commandKey else { return false }
         switch key {
         case ",": openSettings()
         case "1": selectStratum(.system)

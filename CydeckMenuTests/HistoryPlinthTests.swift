@@ -563,9 +563,10 @@ struct HistoryPlinthTests {
     @Test func everyWayLeadsToItsScreen() async throws {
         let live = try await Live()
         defer { live.close() }
+        // The three-set Korean input source gives a letter for the key without its modifiers.
         func press(_ key: String) throws -> Bool {
             live.panel.handleShortcut(try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil,
-                                                                    characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0)))
+                                                                    characters: key, charactersIgnoringModifiers: "ᇂ", isARepeat: false, keyCode: 0)))
         }
         live.panel.selectStratum(.processes)
         #expect(live.panel.activeHistoryPlinth?.screen == .trace && live.panel.stratum == .system)

@@ -20,7 +20,7 @@ struct DeusExBoardTests {
 
     private func key(_ characters: String, keyCode: UInt16 = 0, _ flags: NSEvent.ModifierFlags = .command) throws -> NSEvent {
         try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
-                                      context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                                      context: nil, characters: characters, charactersIgnoringModifiers: "ᅵ", // a Korean input source
                                       isARepeat: false, keyCode: keyCode))
     }
 
@@ -180,7 +180,7 @@ struct DeusExBoardTests {
         panel.attachExposedContent()
         #expect(!model.debugZoneLabelsEnabled)
         #expect(panel.handleShortcut(try key("d")) && model.debugZoneLabelsEnabled)
-        #expect(panel.handleShortcut(try key("d")) && !model.debugZoneLabelsEnabled)
+        #expect(panel.handleShortcut(try key("D", [.command, .shift])) && !model.debugZoneLabelsEnabled)
         // `HistoryPlinthTests` follows 1 to 4 to the DEM screens. There is no chain to walk back.
         #expect(!panel.handleShortcut(try key("[")))
         #expect(!panel.handleShortcut(try key("\t", keyCode: 48, .control)))

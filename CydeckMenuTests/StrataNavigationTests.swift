@@ -88,9 +88,10 @@ import os
         try #require(element.accessibilityPerformPress(), sourceLocation: sourceLocation)
     }
 
+    /// The three-set Korean input source gives a letter of its own for a key without its modifiers.
     private static func key(_ characters: String, keyCode: UInt16 = 0, _ flags: NSEvent.ModifierFlags) throws -> NSEvent {
         try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
-                                      context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                                      context: nil, characters: characters, charactersIgnoringModifiers: "ᇂ",
                                       isARepeat: false, keyCode: keyCode))
     }
 

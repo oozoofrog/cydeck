@@ -518,7 +518,7 @@ struct PanelLifecycleTests {
 
         let cmdW = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
                                                  timestamp: 0, windowNumber: window.windowNumber, context: nil,
-                                                 characters: "w", charactersIgnoringModifiers: "w",
+                                                 characters: "w", charactersIgnoringModifiers: "ᆯ", // a Korean input source
                                                  isARepeat: false, keyCode: 13))
         #expect(window.performKeyEquivalent(with: cmdW))
         #expect(spy.closeRequests == 3)

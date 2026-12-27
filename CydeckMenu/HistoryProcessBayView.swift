@@ -15,6 +15,7 @@ struct HistoryProcessBayView: SwiftalView {
     let pressure: Double?
     let options: DisplayOptions
     let focusedID: String?
+    let language: L10n.Language
     let onClose: @Sendable () -> Void
 
     private var geometry: HistoryProcessBayGeometry {
@@ -32,10 +33,10 @@ struct HistoryProcessBayView: SwiftalView {
         let still = options.still
         let load = zoneLoad
         let markerID = HistoryProcessBayDrive.markerID(zone: bay.zone, phase: bay.phase)
-        let titleText = HistoryProcessBayMechanisms.zoneTitle(bay.zone, hasBattery: readings.hasBattery)
-            + " · " + HistoryProcessBayMechanisms.mechanismSubtitle(bay.zone, hasBattery: readings.hasBattery)
-
-        return ZStack(alignment: .topLeading) {
+        return L10n.withLocale(language.rawValue) {
+            let titleText = HistoryProcessBayMechanisms.zoneTitle(bay.zone, hasBattery: readings.hasBattery)
+                + " · " + HistoryProcessBayMechanisms.mechanismSubtitle(bay.zone, hasBattery: readings.hasBattery)
+            return ZStack(alignment: .topLeading) {
             // Stage 1: Tile bottom-rim brass inspection hatch (flips outward +84°).
             bayLayer(.hatch, g, still: still) { out in
                 HistoryProcessBayMechanisms.drawTileHatch(&out, geometry: g, contrast: contrast)
@@ -85,6 +86,7 @@ struct HistoryProcessBayView: SwiftalView {
                 }
             }
         }.frame(width: size.width, height: size.height)
+        }
     }
 
     private func rowAssembly(_ index: Int, g: HistoryProcessBayGeometry, still: Bool, contrast: Bool) -> AnySwiftalView {
@@ -134,10 +136,10 @@ struct HistoryProcessBayView: SwiftalView {
     }
 
     private func stageCanvas(_ draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) -> some SwiftalView {
-        let size = stageSize
+        let size = stageSize, language = language
         return Canvas(size: size) { f, out in
             var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
-            draw(&local)
+            L10n.withLocale(language.rawValue) { draw(&local) }
             out.emitTranslated(local, dx: f.x, dy: f.y)
         }.frame(width: size.width, height: size.height)
     }

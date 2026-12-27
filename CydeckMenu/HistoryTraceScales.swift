@@ -237,8 +237,11 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthBody {
 
     /// Title of an origin, in its short form where the whole one has no room.
     private static func origin(_ item: TreeItem, _ room: Float) -> String {
-        let parts = item.title.components(separatedBy: " · "), texts = [item.title, item.id == "agents" ? PanelStratum.agents.title : parts[0], parts[parts.count - 1]]
-        return texts.first { CoreTextMeasurer.shared.measure($0, font: F.displayFont(6)).width <= room - 4.2 } ?? texts[2]
+        let parts = item.title.components(separatedBy: " · ")
+        let short = item.id == "agents" ? PanelStratum.agents.title : parts[0]
+        let fallback = item.id == "agents" ? short : parts[parts.count - 1]
+        let texts = [item.title, short, fallback]
+        return texts.first { CoreTextMeasurer.shared.measure($0, font: F.displayFont(6)).width <= room - 4.2 } ?? fallback
     }
 
     private func target(_ hook: Hook, _ tree: ProcessTree) -> AnySwiftalView {
@@ -514,7 +517,8 @@ extension PrimitiveEmitter {
     mutating func plinthLines(_ text: String, _ box: Rect2D, _ ink: ColorRGBA) {
         func width(_ text: String, _ size: Float) -> Float { CoreTextMeasurer.shared.measure(text, font: HistoryFoundry.labelFont(size)).width }
         guard width(text, 6.5) > box.width else { return plinthText(text, box, size: 7, ink) }
-        // The last space that has room ends the first line. Chinese and Japanese have none, so any character may end it.
+        // The last space that has room ends the first line when it doesn't strand a short prefix before long CJK text;
+        // otherwise break at the last character that fits.
         func split(_ size: Float) -> (first: String, rest: String) {
             var end = text.startIndex, space: String.Index?
             for index in text.indices {
@@ -522,7 +526,15 @@ extension PrimitiveEmitter {
                 if width(String(text[...index]), size) > box.width { break }
                 end = text.index(after: index)
             }
-            let first = String(text[..<(space ?? end)])
+            var breakAt = end
+            if let s = space {
+                let firstBySpace = String(text[..<s])
+                let restBySpace = text.dropFirst(firstBySpace.count).trimmingCharacters(in: .whitespaces)
+                if width(restBySpace, size) <= box.width || width(firstBySpace, size) >= box.width * 0.55 {
+                    breakAt = s
+                }
+            }
+            let first = String(text[..<breakAt])
             return (first, text.dropFirst(first.count).trimmingCharacters(in: .whitespaces))
         }
         var lines = split(6.5)

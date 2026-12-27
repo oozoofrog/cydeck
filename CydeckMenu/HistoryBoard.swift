@@ -195,6 +195,7 @@ struct HistoryBoardView: SwiftalView {
     let assembly: HistoryAssembly?
     let zoneProcesses: ZoneProcessSnapshot
     let focusedID: String?
+    let language: L10n.Language
     let onToggleZone: @Sendable (MetricID) -> Void
     let onCloseBay: @Sendable () -> Void
 
@@ -219,6 +220,7 @@ struct HistoryBoardView: SwiftalView {
         assembly = state.assembly
         zoneProcesses = state.data.screen.zoneProcesses
         focusedID = state.focusedID
+        language = state.language
         onToggleZone = actions.onToggleHistoryZone
         onCloseBay = actions.onCloseHistoryBay
     }
@@ -237,14 +239,16 @@ struct HistoryBoardView: SwiftalView {
         var camera = PanelSpatial.nestedCamera(stage, distance: PanelSpatial.distance(panelHeight: Float(S.panelHeight)))
         // Parallel edges keep near and far labels the same size.
         camera.orthographic = true
-        return Viewport3D(id: HistoryBoard.viewportID, camera: camera, depthBuffer: .automatic) {
-            Surface3D(id: PanelSpatial.coreLayer, transform: .identity) {
-                ZStack(alignment: .topLeading) {
-                    if let assembly { pieces(assembly, stage) } else { layers(.whole(board)) }
-                }.frame(width: stage.width, height: stage.height)
+        return L10n.withLocale(language.rawValue) {
+            Viewport3D(id: HistoryBoard.viewportID, camera: camera, depthBuffer: .automatic) {
+                Surface3D(id: PanelSpatial.coreLayer, transform: .identity) {
+                    ZStack(alignment: .topLeading) {
+                        if let assembly { pieces(assembly, stage) } else { layers(.whole(board)) }
+                    }.frame(width: stage.width, height: stage.height)
+                }
             }
+            .frame(width: stage.width, height: stage.height)
         }
-        .frame(width: stage.width, height: stage.height)
     }
 
     /// The same board in the sections that a theme change moves.
@@ -327,7 +331,7 @@ struct HistoryBoardView: SwiftalView {
             if s.bay, let bay {
                 HistoryProcessBayView(bay: bay, board: board, readings: readings,
                                       snapshot: zoneProcesses, pressure: tiles.pressure,
-                                      options: options, focusedID: focusedID, onClose: onCloseBay)
+                                      options: options, focusedID: focusedID, language: language, onClose: onCloseBay)
             }
             if s.dials {
                 let b1 = board.instruments ?? CGRect(x: CGFloat(clock.center.x - clock.radius), y: CGFloat(clock.center.y - clock.radius),

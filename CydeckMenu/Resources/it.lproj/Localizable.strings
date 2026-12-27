@@ -178,7 +178,7 @@
 "orphan.hint" = "Termina i processi nel pannello di avviso qui sotto.";
 "orphan.lastSeen" = "Ora di fine sconosciuta · Visto l’ultima volta %@ fa";
 "orphan.loading" = "Verifica della cronologia dei processi…";
-"orphan.more" = "Altri %@";
+"orphan.more" = "Altri processi: %@";
 "orphan.none" = "Nessun processo orfano";
 "orphan.record" = "Continua a registrare a pannello chiuso";
 "orphan.title" = "Processi orfani";
@@ -435,3 +435,14 @@
 "plinth.noCalls" = "Ancora nessuna chiamata";
 "plinth.next" = "Mostra gli elementi successivi";
 "plinth.gone" = "Il processo tracciato è terminato";
+"calls.processTree" = "Albero dei processi";
+"calls.simulatorUsage" = "Uso simulatori";
+"calls.developerStorage" = "Archiviazione sviluppatore";
+"calls.orphanProcesses" = "Processi orfani";
+"calls.agentSessions" = "Sessioni agenti";
+"process.orphan" = "Orfani";
+"process.sortShort" = "Ord.";
+"origin.route" = "Percorso";
+"origin.uptime" = "Attivo";
+"origin.source" = "Origine";
+"alerts.thresholdShort" = "Soglia · %@";

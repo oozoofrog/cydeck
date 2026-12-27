@@ -35,7 +35,7 @@ enum ProcessTab: String, CaseIterable, Codable {
         switch self {
         case .scan: return L10n.text("process.scan")
         case .trace: return L10n.text("process.trace")
-        case .orphan: return "ORPHAN"
+        case .orphan: return L10n.text("process.orphan")
         }
     }
 }

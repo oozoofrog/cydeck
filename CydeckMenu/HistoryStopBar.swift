@@ -116,12 +116,12 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthBody {
 
     private func setter(_ stop: HistoryStopBar) -> AnySwiftalView {
         let metric = stop.metric, range = ThresholdStepper.range(metric), number = ThresholdStepper.readout(stop.threshold), y: Float = 147
-        let label = L10n.text("alerts.threshold", metric.label), tag = L10n.text("alerts.threshold", metric.tag), value = number + " " + metric.thresholdUnit
+        let label = L10n.text("alerts.threshold", metric.label), tag = L10n.text("alerts.threshold", metric.tag), shortTag = L10n.text("alerts.thresholdShort", metric.tag), value = number + " " + metric.thresholdUnit
         let help = L10n.text("alerts.step", ThresholdStepper.readout(ThresholdStepper.step(metric)), metric.thresholdUnit)
         let contrast = contrast, focused = panel.focusedID == "process.threshold", controller = controller, toggle = L10n.text("alerts.toggle"), short = L10n.text("menu.alerts"), size = size
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             picture { out in
-                out.plinthText(PrimitiveEmitter.plinthFit([tag, metric.tag], 75), Rect2D(x: 11, y: y, width: 75, height: 14), size: 7.5, F.parchment)
+                out.plinthText(PrimitiveEmitter.plinthFit([tag, shortTag, metric.tag], 75), Rect2D(x: 11, y: y, width: 75, height: 14), size: 7.5, F.parchment)
                 let room = size.width - 180 - 47
                 out.plinthText(PrimitiveEmitter.plinthFit([toggle, short], room), Rect2D(x: 180, y: y, width: room, height: 14), size: 7.5, F.parchment, alignment: .trailing)
             }
@@ -146,7 +146,7 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthBody {
         let size = size, contrast = contrast, plate = Rect2D(x: 7, y: 165, width: size.width - 14, height: 24), first = lines.first
         let message = process.alertMessage.map { L10n.text($0) }
         let text = message ?? (!stop.armed ? L10n.text("alerts.off", stop.metric.label) : stop.over == 0 ? L10n.text("plinth.noneOver") : "")
-        let source = first?.origin ?? "", more = stop.over > 1 ? L10n.text("client.more", stop.over - 1) : ""
+        let source = first?.origin ?? "", more = stop.over > 1 ? L10n.text("orphan.more", stop.over - 1) : ""
         let ringing = message == nil && stop.isRinging
         let settings = PrimitiveEmitter.plinthFit([L10n.text("alerts.settings"), L10n.text("settings.title")], 106)
         let settingsWidth = min(120, CoreTextMeasurer.shared.measure(settings, font: F.labelFont(8, weight: .bold)).width + 12)

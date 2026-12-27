@@ -31,13 +31,26 @@ struct LocalizationTests {
         #expect(!text.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) }, "Unexpected Hangul in \(text)")
     }
 
+    private static let formatToken = #/%(?:%|(?:\d+\$)?(?:@|(?:\.\d+)?[lduf]+))/#
+
     static func formats(_ value: String) -> [String] {
-        value.matches(of: #/%(?:%|@|(?:\d+\$)?(?:\.\d+)?[lduf]+)/#).map { String($0.output) }
+        value.matches(of: Self.formatToken).map { String($0.output) }
+    }
+
+    @Test func formatsDetectsPositionalObjectSpecifiersAndMissingIndices() {
+        let en = "High in %1$@ of readings over the last %2$@ · Now: %3$@ · Swap: %4$@"
+        let reordered = "최근 %2$@ 동안 %1$@ 높음 · 현재: %3$@ · 스왑 %4$@"
+        let missing = "최근 %2$@ 동안 %1$@ 높음 · 스왑 %4$@"
+        let duplicated = "최근 %2$@ 동안 %1$@ 높음 · 현재: %2$@ · 스왑 %4$@"
+        #expect(Self.formats(en) == ["%1$@", "%2$@", "%3$@", "%4$@"])
+        #expect(Self.formats(en).sorted() == Self.formats(reordered).sorted())
+        #expect(Self.formats(en).sorted() != Self.formats(missing).sorted())
+        #expect(Self.formats(en).sorted() != Self.formats(duplicated).sorted())
     }
 
     @Test func bundledTranslationsMatch() throws {
         let en = try table("en")
-        #expect(en.count == 429)
+        #expect(en.count == 440)
         #expect(en["update.requiresSystem"] == "Cydeck %@ needs macOS %@")
         #expect(en["update.cubeHint"] != nil)
         en.values.forEach(expectEnglish)
@@ -139,7 +152,9 @@ struct LocalizationTests {
         let initial = L10n.language
         L10n.withLocale("ko-KR") {
             #expect(ProcessTab.scan.title == "SCAN 상위")
+            #expect(ProcessTab.orphan.title == "남은 프로세스")
             #expect(L10n.withLocale("nl-NL") { ProcessTab.scan.title } == "SCAN TOP")
+            #expect(L10n.withLocale("nl-NL") { ProcessTab.orphan.title } == "ORPHAN")
             #expect(L10n.withLocale("ja-JP") { L10n.language } == .ja)
             #expect(ProcessTab.scan.title == "SCAN 상위")
         }
@@ -249,7 +264,7 @@ extension LocalizationTests {
     private func localizedFragments(_ language: L10n.Language) throws -> [String] {
         let separators = CharacterSet.whitespaces.union(.punctuationCharacters).union(.symbols)
         return try table(language.rawValue).filter { !$0.key.hasPrefix("fixture.") }.values.flatMap { value in
-            value.split(separator: #/%(?:%|@|(?:\d+\$)?(?:\.\d+)?[lduf]+)/#).map {
+            value.split(separator: Self.formatToken).map {
                 $0.trimmingCharacters(in: separators)
             }
         }.filter { $0.count >= 2 }

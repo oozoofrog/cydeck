@@ -89,6 +89,11 @@ enum PanelView {
         case "get_environment": return L10n.text("calls.environment")
         case "get_external_devices": return L10n.text("calls.externalDevices")
         case "get_alerts": return L10n.text("calls.alerts")
+        case "get_process_tree": return L10n.text("calls.processTree")
+        case "get_simulator_usage": return L10n.text("calls.simulatorUsage")
+        case "get_developer_storage": return L10n.text("calls.developerStorage")
+        case "get_orphan_processes": return L10n.text("calls.orphanProcesses")
+        case "get_agent_sessions": return L10n.text("calls.agentSessions")
         default: return call.tool
         }
     }

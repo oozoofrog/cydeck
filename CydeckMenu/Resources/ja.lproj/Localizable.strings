@@ -435,3 +435,14 @@
 "plinth.noCalls" = "呼び出しはまだありません";
 "plinth.next" = "次の項目を表示";
 "plinth.gone" = "追跡したプロセスはすでに終了しています";
+"calls.processTree" = "プロセスツリー";
+"calls.simulatorUsage" = "シミュレータ使用状況";
+"calls.developerStorage" = "開発者ストレージ";
+"calls.orphanProcesses" = "孤立プロセス";
+"calls.agentSessions" = "エージェントセッション";
+"process.orphan" = "孤立";
+"process.sortShort" = "並べ替え";
+"origin.route" = "経路";
+"origin.uptime" = "稼働";
+"origin.source" = "起点";
+"alerts.thresholdShort" = "しきい値 · %@";

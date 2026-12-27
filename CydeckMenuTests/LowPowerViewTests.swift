@@ -528,6 +528,57 @@ struct LowPowerViewTests {
         #expect(focusedScene.primitives.count >= unfocusedCount + 9)
     }
 
+    @Test func lowPowerPanelCapturesLocalizedCallsAndEmptyProcessStateAcrossLocales() throws {
+        try L10n.withLocale("en") {
+            let now = Date(timeIntervalSince1970: 650_000_000)
+            var snapshot = try screen(richProcesses: false)
+            snapshot.topProcesses = []
+            snapshot.tree = nil
+            snapshot.recentCalls = [
+                .init(date: now, agent: "claude-code", tool: "get_process_tree"),
+                .init(date: now.addingTimeInterval(-1), agent: "codex", tool: "get_simulator_usage"),
+                .init(date: now.addingTimeInterval(-2), agent: "codex", tool: "get_developer_storage"),
+                .init(date: now.addingTimeInterval(-3), agent: "claude-code", tool: "get_orphan_processes"),
+                .init(date: now.addingTimeInterval(-4), agent: "antigravity", tool: "get_agent_sessions"),
+            ]
+            let expectedKorean = ["프로세스 계보", "시뮬레이터 사용량", "개발자 저장 공간", "남은 프로세스 조회", "에이전트 세션"]
+            let forbiddenEnglish = ["Process tree", "Simulator usage", "Developer storage", "Orphaned processes", "Agent sessions"]
+            let streams = SwiftalPanelChartStreams(snapshot)
+            let theme = Theme(options: lowPowerOptions())
+
+            for width: CGFloat in [320, 380] {
+                let size = CGSize(width: width, height: S.panelHeight)
+                let vp = Size2D(width: Float(width), height: Float(S.panelHeight))
+
+                let agentsState = SwiftalPanelState(data: PanelData(snapshot), theme: theme, size: size, stratum: .agents, language: .ko)
+                let agentsTexts = SwiftalEngine(root: SwiftalMainPanelView(state: agentsState, streams: streams), viewport: vp)
+                    .buildSceneSync().textRuns.map(\.text)
+                for label in expectedKorean {
+                    #expect(agentsTexts.contains { $0.contains(label) }, "missing \(label) at \(Int(width))pt: \(agentsTexts)")
+                }
+                for label in forbiddenEnglish {
+                    #expect(!agentsTexts.contains { $0.contains(label) }, "leaked English \(label) at \(Int(width))pt: \(agentsTexts)")
+                }
+
+                for stratum in [PanelStratum.system, .processes] {
+                    let state = SwiftalPanelState(data: PanelData(snapshot), theme: theme, size: size, stratum: stratum, language: .ko)
+                    let texts = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: streams), viewport: vp)
+                        .buildSceneSync().textRuns.map(\.text)
+                    #expect(texts.contains("프로세스 계보를 읽는 중…"), "\(stratum) \(Int(width))pt: \(texts)")
+                    #expect(!texts.contains("Reading process tree…"), "\(stratum) \(Int(width))pt: \(texts)")
+                }
+
+                let ready = UpdateNotice(phase: .ready, release: offer, verifiedAt: 2, signalAt: 1)
+                let readyState = SwiftalPanelState(data: PanelData(snapshot), theme: theme, size: size,
+                                                   softwareUpdate: ready, language: .ko)
+                let readyTexts = SwiftalEngine(root: SwiftalMainPanelView(state: readyState, streams: streams), viewport: vp)
+                    .buildSceneSync().textRuns.map(\.text)
+                #expect(readyTexts.contains { $0.contains("설치 준비 완료") }, "missing Korean ready title at \(Int(width))pt: \(readyTexts)")
+                #expect(!readyTexts.contains { $0.contains("Ready to install") }, "leaked English ready title at \(Int(width))pt: \(readyTexts)")
+            }
+        }
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CYDECK_LOW_POWER_SHOTS"] != nil))
     func renderLowPowerVerificationShots() throws {
         let outDir = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["CYDECK_LOW_POWER_SHOTS"]))

@@ -194,8 +194,34 @@ struct HistoryPlinthTests {
         #expect(Set(Self.identifiers(Self.scene(try Self.state(.alerts), process))).isSuperset(of: controls + ["process.alerts.state"]))
         process.alerts = true
         #expect(Self.identifiers(Self.scene(try Self.state(.alerts), process)).contains("alerts.trace"), "a ringing bell leads to its process")
+        let koScene = Self.scene(try Self.state(.alerts, language: .ko), process)
+        let koState = try Self.node("process.alerts.state", koScene)
+        #expect(koState.label?.contains("외 1개") == true && koState.label?.contains("클라이언트") == false, "\(koState.label ?? "-")")
+        let now = Date(timeIntervalSince1970: 650_000_000)
+        for extra in [1, 2, 3] {
+            var manyOver = try PanelFixtures.processScreen()
+            manyOver.tree = ProcessTree(
+                fixture: (0..<(extra + 1)).map {
+                    ProcessTree.FixtureProcess(pid: Int32(9000 + $0), ppid: 1, name: "worker\($0)", started: now, cpuPercent: Double(150 - $0 * 5))
+                },
+                sessions: [], at: now
+            )
+            let itScene = Self.scene(try Self.state(.alerts, snapshot: manyOver, language: .it), process)
+            let itState = try Self.node("process.alerts.state", itScene)
+            #expect(itState.label?.contains("Altri processi: \(extra)") == true, "\(extra): \(itState.label ?? "-")")
+            #expect(itState.label?.contains("Altri \(extra)") == false, "\(extra): \(itState.label ?? "-")")
+        }
         (process.alertMessage, process.offerSettings) = ("alerts.allow", true)
         #expect(Set(Self.identifiers(Self.scene(try Self.state(.alerts), process))).isSuperset(of: ["process.settings", "process.alerts.message"]))
+    }
+
+    @Test func plinthLinesWrapsCJKWithEmbeddedLatinWithoutTruncating() {
+        let ja = L10n.withLocale("ja") { L10n.text("alerts.allow") }
+        var emitter = PrimitiveEmitter(bounds: Rect2D(width: 240, height: 24))
+        emitter.plinthLines(ja, Rect2D(x: 0, y: 0, width: 170, height: 18), HistoryFoundry.amber)
+        #expect(emitter.textRuns.count == 2)
+        #expect(emitter.textRuns.allSatisfy { !$0.text.hasSuffix("…") }, "\(emitter.textRuns.map(\.text))")
+        #expect(emitter.textRuns.map(\.text).joined() == ja)
     }
 
     // MARK: - Hanging scales

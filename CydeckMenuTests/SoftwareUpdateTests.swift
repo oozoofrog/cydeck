@@ -96,6 +96,7 @@ struct SoftwareUpdateTests {
     }
 
     @Test func lookupUsesGitHubDualFeedOnlyAndReportsPrimaryErrors() async throws {
+        #expect(UpdateRelease.feed.absoluteString == "https://github.com/oozoofrog/cydeck/releases/latest/download/cydeck-update.json")
         #expect(UpdateRelease.feed.scheme == "https")
         #expect(UpdateRelease.feed.host == "github.com")
         #expect(UpdateRelease.feed.lastPathComponent == "cydeck-update.json")
@@ -197,6 +198,101 @@ struct SoftwareUpdateTests {
             URL(string: "https://other.example/v1/releases"),
         ] {
             #expect(!UpdateRelease.isTrustedFeedResponse(untrusted))
+        }
+    }
+
+    private final class StubFeedProtocol: URLProtocol {
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func stopLoading() {}
+
+        override func startLoading() {
+            guard let client else { return }
+            let tag = request.value(forHTTPHeaderField: "User-Agent") ?? ""
+            let url = request.url ?? UpdateRelease.feed
+            func redirect(to target: String) {
+                let next = URL(string: target)!
+                var nextRequest = URLRequest(url: next)
+                nextRequest.setValue(tag, forHTTPHeaderField: "User-Agent")
+                let response = HTTPURLResponse(url: url, statusCode: 302, httpVersion: "HTTP/1.1",
+                                               headerFields: ["Location": next.absoluteString])!
+                client.urlProtocol(self, wasRedirectedTo: nextRequest, redirectResponse: response)
+            }
+            func send(_ data: Data, status: Int = 200) {
+                let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
+                                               headerFields: ["Content-Type": "application/json"])!
+                client.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                if !data.isEmpty { client.urlProtocol(self, didLoad: data) }
+                client.urlProtocolDidFinishLoading(self)
+            }
+            switch tag {
+            case "Cydeck/direct-github":
+                send(Data("{\"ok\":true}".utf8))
+            case "Cydeck/redirect-github-assets":
+                if url == UpdateRelease.feed {
+                    redirect(to: "https://release-assets.githubusercontent.com/github-production-release-asset/123")
+                } else {
+                    send(Data("{\"redirected\":true}".utf8))
+                }
+            case "Cydeck/redirect-untrusted":
+                if url == UpdateRelease.feed {
+                    redirect(to: "https://other.example/cydeck-update.json")
+                } else {
+                    send(Data("{}".utf8))
+                }
+            case "Cydeck/redirect-http":
+                if url == UpdateRelease.feed {
+                    redirect(to: "http://github.com/oozoofrog/cydeck/releases/latest/download/cydeck-update.json")
+                } else {
+                    send(Data("{}".utf8))
+                }
+            case "Cydeck/http-429":
+                send(Data(), status: 429)
+            case "Cydeck/bytes-4096":
+                send(Data(repeating: 0x20, count: 4096))
+            case "Cydeck/bytes-4097":
+                send(Data(repeating: 0x20, count: 4097))
+            default:
+                client.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+            }
+        }
+    }
+
+    @Test func metadataEnforcesSourceRedirectHostAndStreamByteLimit() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubFeedProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+
+        let offSource = URL(string: "https://other.example/cydeck-update.json")!
+        await #expect(throws: URLError(.badServerResponse)) {
+            _ = try await UpdateRelease.metadata(at: offSource, current: "direct-github", session: session)
+        }
+
+        let direct = try await UpdateRelease.metadata(at: UpdateRelease.feed, current: "direct-github", session: session)
+        #expect(String(decoding: direct, as: UTF8.self) == "{\"ok\":true}")
+
+        let redirected = try await UpdateRelease.metadata(at: UpdateRelease.feed, current: "redirect-github-assets", session: session)
+        #expect(String(decoding: redirected, as: UTF8.self) == "{\"redirected\":true}")
+
+        for rejected in ["redirect-untrusted", "redirect-http"] {
+            await #expect(throws: URLError(.badServerResponse)) {
+                _ = try await UpdateRelease.metadata(at: UpdateRelease.feed, current: rejected, session: session)
+            }
+        }
+
+        do {
+            _ = try await UpdateRelease.metadata(at: UpdateRelease.feed, current: "http-429", session: session)
+            Issue.record("Expected HTTP 429 lookup failure")
+        } catch let failure as UpdateRelease.LookupFailure {
+            #expect(failure.detail == "HTTP 429")
+        }
+
+        let exact = try await UpdateRelease.metadata(at: UpdateRelease.feed, current: "bytes-4096", session: session)
+        #expect(exact.count == 4096)
+
+        await #expect(throws: UpdateFailure.invalid) {
+            _ = try await UpdateRelease.metadata(at: UpdateRelease.feed, current: "bytes-4097", session: session)
         }
     }
 

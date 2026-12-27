@@ -155,12 +155,12 @@ struct UpdateRelease: Equatable, Sendable, Codable {
         return host == "github.com" || host == "release-assets.githubusercontent.com"
     }
 
-    static func metadata(at source: URL = feed, current: String) async throws -> Data {
+    static func metadata(at source: URL = feed, current: String, session: URLSession = .shared) async throws -> Data {
         guard source == feed else { throw URLError(.badServerResponse) }
         var request = URLRequest(url: source, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.setValue("Cydeck/\(current)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (stream, response) = try await URLSession.shared.bytes(for: request)
+        let (stream, response) = try await session.bytes(for: request)
         defer { stream.task.cancel() }
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         guard http.statusCode == 200 else { throw LookupFailure(detail: "HTTP \(http.statusCode)") }

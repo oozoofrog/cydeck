@@ -177,6 +177,7 @@ final class SoftwareUpdate {
     private var attemptID: UUID?
     private var preparation: Task<Void, Never>?
     private var automaticPreparation = false
+    private var pendingRefresh = false
     private var stopping = false
     private var polling: Task<Void, Never>?
     private var lastLookup: Double?
@@ -204,7 +205,10 @@ final class SoftwareUpdate {
         get { !defaults.bool(forKey: "update.disableChecks") }
         set {
             defaults.set(!newValue, forKey: "update.disableChecks")
-            if !newValue && automaticPreparation { preparation?.cancel() }
+            if !newValue {
+                pendingRefresh = false
+                if automaticPreparation { preparation?.cancel() }
+            }
         }
     }
 
@@ -277,8 +281,25 @@ final class SoftwareUpdate {
     }
 
     func checkIfDue() async {
+        guard automaticChecks, !stopping, !replacing else { return }
         guard lastLookup.map({ now() - $0 < 60 }) != true else { return }
+        if let running = preparation, !running.isCancelled {
+            pendingRefresh = true
+            await running.value
+            return
+        }
         await check()
+    }
+
+    private func drainPendingRefresh() async {
+        while pendingRefresh {
+            pendingRefresh = false
+            guard automaticChecks, !stopping, !replacing, !Task.isCancelled,
+                  notice?.transit == nil, notice?.phase != .failed(.recovery),
+                  lastLookup.map({ now() - $0 < 60 }) != true else { return }
+            automaticPreparation = true
+            await prepareLatest(previous: offer)
+        }
     }
 
     private static func acknowledge(_ token: UUID) {
@@ -442,6 +463,7 @@ final class SoftwareUpdate {
                 if error is URLError { show(.unavailable) }
                 else { show(.failed(error as? UpdateFailure ?? .install)) }
             }
+            await drainPendingRefresh()
         }
         preparation = task
         return task
@@ -476,6 +498,7 @@ final class SoftwareUpdate {
         let task = Task {
             defer { preparation = nil }
             await prepareLatest(previous: previous)
+            await drainPendingRefresh()
         }
         preparation = task
         return task
@@ -651,6 +674,7 @@ final class SoftwareUpdate {
         guard presented.phase == .ready else { return beginCheck(manual: true) }
         guard presented.canInstall, assemblyRemaining == 0,
               let prepared, prepared.release == presented.release else { return nil }
+        pendingRefresh = false
         preparation?.cancel() // A background metadata refresh may still be in flight.
         self.prepared = nil
         handoff = nil
@@ -706,19 +730,25 @@ final class SoftwareUpdate {
 
     /// `finish` also ends before the app quits. The reply needs a main-actor job: see `terminateFromRunLoop()`.
     func shouldTerminate(_ sender: NSApplication, finish: @escaping @MainActor () async -> Void) -> NSApplication.TerminateReply {
+        shouldTerminate(finish: finish) { sender.reply(toApplicationShouldTerminate: $0) }
+    }
+
+    func shouldTerminate(finish: @escaping @MainActor () async -> Void,
+                         reply: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply {
         guard !replacing else { return .terminateCancel }
-        let staged = prepared != nil || preparation != nil
-        if staged { stopping = true }
+        stopping = true
+        pendingRefresh = false
         Task {
-            if staged { await shutdown() }
+            await shutdown()
             await finish()
-            sender.reply(toApplicationShouldTerminate: true)
+            reply(true)
         }
         return .terminateLater
     }
 
     func shutdown() async {
         stopping = true
+        pendingRefresh = false
         updateSound?.setNotice(nil)
         polling?.cancel()
         expiry?.cancel()

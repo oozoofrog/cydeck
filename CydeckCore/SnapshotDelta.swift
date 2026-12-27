@@ -60,15 +60,62 @@ final class SnapshotDelta {
                 out["deltaReset"] = "expired"
             } else { out["deltaReset"] = TrackDelta.isCursor(since) ? "other_target" : "unknown_cursor" }
         }
-        while try !fits(out), var rows = out["topProcesses"] as? [Object], !rows.isEmpty {
-            rows.removeLast()
-            out["topProcesses"] = rows
-            out["topProcessesOmitted"] = (out["topProcessesOmitted"] as? Int ?? 0) + 1
-            next["topProcesses"] = rows
+        if out["topProcesses"] is [Object] { out["topProcessesOmitted"] = 0 }
+        if try !fits(out) {
+            try Self.compact(&out, fits: fits)
+            // A later delta may collapse only the values this client actually received.
+            for section in current.keys where !unchanged.contains(section) {
+                next[section] = out[section]
+            }
         }
         bases.append(Base(cursor: cursor, issued: now, fields: next))
         if bases.count > 8 { bases.removeFirst() }
         return out
+    }
+
+    private static func compact(_ out: inout Object, fits: (Object) throws -> Bool) throws {
+        // The entire line includes an escaped second copy of the snapshot. Give up optional
+        // hardware detail before dropping a CPU leader or any part of its process identity.
+        for (section, key) in [("network", "interfaces"), ("sensors", "fans")] {
+            guard var values = out[section] as? Object, let list = values[key] as? [Any], list.count > 8 else { continue }
+            let kept = Array(list.prefix(4))
+            values[key] = kept
+            values[key + "Omitted"] = list.count - kept.count
+            out[section] = values
+            if try fits(out) { return }
+        }
+        let details = [
+            ("gpu", ["name", "memoryAllocatedBytes", "rendererPercent", "tilerPercent"]),
+            ("cpu", ["pCoreCount", "eCoreCount"]),
+            ("disk", ["availableForImportantUsageBytes"]),
+            ("disk", ["readBytesPerSecond", "writeBytesPerSecond"]),
+            ("sensors", ["cpuWatts", "gpuWatts", "aneWatts", "dramWatts"])
+        ]
+        for (section, keys) in details {
+            guard var values = out[section] as? Object, keys.contains(where: { values[$0] != nil }) else { continue }
+            for key in keys { values.removeValue(forKey: key) }
+            out[section] = values
+            if try fits(out) { return }
+        }
+        guard var rows = out["topProcesses"] as? [Object] else { return }
+        for i in rows.indices {
+            guard let name = rows[i]["name"] as? String, name.utf8.count > 12 else { continue }
+            var remaining = 12 - "…".utf8.count
+            let prefix = name.prefix { character in
+                remaining -= character.utf8.count
+                return remaining >= 0
+            }
+            rows[i]["name"] = String(prefix) + "…"
+        }
+        out["topProcesses"] = rows
+        if try fits(out) { return }
+        let count = rows.count
+        while !rows.isEmpty {
+            rows.removeLast()
+            out["topProcesses"] = rows
+            out["topProcessesOmitted"] = count - rows.count
+            if try fits(out) { return }
+        }
     }
 
     private static func close(section: String, old: Any?, new: Any?) -> Bool {

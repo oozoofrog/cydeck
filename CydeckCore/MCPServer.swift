@@ -726,15 +726,16 @@ public final class MCPServer: @unchecked Sendable {
         }
         let raw = try snapshot.structuredData(using: Self.encoder)
         let fields = try JSONSerialization.jsonObject(with: raw) as! [String: Any]
-        func body(_ object: [String: Any]) throws -> [String: Any] {
-            let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
+        func body(_ object: [String: Any]) -> [String: Any] {
+            var data = Data()
+            JSONWriter.write(object, into: &data)
             let unchanged = object["unchanged"] as? [String]
             let summary = unchanged.map { "Unchanged: " + $0.joined(separator: ", ") } ?? snapshot.summary
             return toolResult(text: summary, data: data)
         }
         let projected = try snapshotDelta.response(fields, since: since,
-                                                    now: ProcessInfo.processInfo.systemUptime) { try fits(body($0), id: id) }
-        return result(id: id, try body(projected))
+                                                    now: ProcessInfo.processInfo.systemUptime) { fits(body($0), id: id) }
+        return result(id: id, body(projected))
     }
 
     func topResponse(_ top: [ProcessUsage], sort: ProcessSort, id: Any) throws -> [String: Any] {

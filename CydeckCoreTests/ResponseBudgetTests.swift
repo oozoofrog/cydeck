@@ -238,29 +238,31 @@ private func sessionReport(_ count: Int, caller: Int, title: (Int) -> String, pa
     }
 }
 
+private func checkBudget(_ rpc: [String: Any], strict: Bool = false) throws -> [String: Any] {
+    typealias Object = [String: Any]
+    let line = MCPServer.line(rpc, toolCall: true)
+    #expect(line.count <= (strict ? 4096 : 9216))
+    let message = try #require(JSONSerialization.jsonObject(with: line) as? Object)
+    let result = try #require(message["result"] as? Object)
+    #expect(result["isError"] as? Bool == false)
+    let body = try #require(result["structuredContent"] as? Object)
+    let text = try #require((result["content"] as? [Object])?.first?["text"] as? String)
+    let parts = try #require(text.range(of: "\n\n", options: .backwards))
+    #expect(text[..<parts.lowerBound].utf8.count <= 512)
+    let data = Data(text[parts.upperBound...].utf8)
+    #expect(data.count <= 4096)
+    #expect(try (JSONSerialization.jsonObject(with: data) as? NSDictionary) == body as NSDictionary)
+    #expect(MCPServer.line(rpc, toolCall: true) == line)
+    return body
+}
+
 @Test func worstCaseToolPayloadsRetainTheirFactsAndRankOrder() async throws {
     typealias Object = [String: Any]
     let h = MCPHarness()
     defer { h.close() }
     let server = h.server
-    func check(_ rpc: Object, strict: Bool = false) throws -> Object {
-        let line = MCPServer.line(rpc, toolCall: true)
-        #expect(line.count <= (strict ? 4096 : 9216))
-        let message = try #require(JSONSerialization.jsonObject(with: line) as? Object)
-        let result = try #require(message["result"] as? Object)
-        #expect(result["isError"] as? Bool == false)
-        let body = try #require(result["structuredContent"] as? Object)
-        let text = try #require((result["content"] as? [Object])?.first?["text"] as? String)
-        let parts = try #require(text.range(of: "\n\n", options: .backwards))
-        #expect(text[..<parts.lowerBound].utf8.count <= 512)
-        let data = Data(text[parts.upperBound...].utf8)
-        #expect(data.count <= 4096)
-        #expect(try (JSONSerialization.jsonObject(with: data) as? NSDictionary) == body as NSDictionary)
-        #expect(MCPServer.line(rpc, toolCall: true) == line)
-        return body
-    }
     func simple<T: Encodable>(_ summary: String, _ value: T) throws -> Object {
-        try check(["jsonrpc": "2.0", "id": 1, "result": server.leanResult(summary, value)])
+        try checkBudget(["jsonrpc": "2.0", "id": 1, "result": server.leanResult(summary, value)])
     }
     let rows: [ProcessUsage] = (1...50).map { (i: Int) -> ProcessUsage in
         let bytes: UInt64 = 10_000_000_000 - UInt64(i)
@@ -282,12 +284,12 @@ private func sessionReport(_ count: Int, caller: Int, title: (Int) -> String, pa
     sample.sensors = .init(fans: [.init(rpm: 1348, minRPM: 1000, maxRPM: 4900)], cpuTempCelsius: 94.3, gpuTempCelsius: 76.5, ssdTempCelsius: 58.8,
                            systemWatts: 59.21, activeExternalPorts: 26)
     sample.topProcesses = Array(rows.prefix(5))
-    let full = try check(server.snapshotResponse(sample, since: nil, id: 1))
-    #expect(full["topProcessesOmitted"] == nil && (full["topProcesses"] as? [Object])?.count == 5)
+    let full = try checkBudget(server.snapshotResponse(sample, since: nil, id: 1))
+    #expect(full["topProcessesOmitted"] as? Int == 0 && (full["topProcesses"] as? [Object])?.count == 5)
     for sort in ProcessSort.allCases {
         for n in [10, 50] {
-            let out = try check(server.topResponse(Array(rows.prefix(n)), sort: sort, id: 1))
-            let repeated = try check(server.topResponse(Array(rows.prefix(n)), sort: sort, id: 1))
+            let out = try checkBudget(server.topResponse(Array(rows.prefix(n)), sort: sort, id: 1))
+            let repeated = try checkBudget(server.topResponse(Array(rows.prefix(n)), sort: sort, id: 1))
             #expect((out as NSDictionary).isEqual(to: repeated))
             let shown = try #require(out["processes"] as? [Object])
             #expect(shown.compactMap { $0["pid"] as? Int32 } == rows.prefix(shown.count).map(\.pid))
@@ -312,9 +314,123 @@ private func sessionReport(_ count: Int, caller: Int, title: (Int) -> String, pa
     let found = FindResult(observedAt: Date(), scope: "current_user", selector: "path",
                            processes: rows.prefix(15).map { .init(pid: $0.pid, startToken: $0.startToken, name: $0.name,
                                                              ppid: 1, footprintBytes: $0.memoryBytes, path: path) }, matched: 15, truncated: false)
-    let matches = try check(server.findResponse(found, id: 1), strict: true)
+    let matches = try checkBudget(server.findResponse(found, id: 1), strict: true)
     #expect((matches["processes"] as? [Object] ?? []).count + (matches["processesOmitted"] as? Int ?? 0) == 15)
-    let repeated = try check(server.findResponse(found, id: 1), strict: true)
+    let repeated = try checkBudget(server.findResponse(found, id: 1), strict: true)
     #expect((matches as NSDictionary).isEqual(to: repeated))
     #expect(matches["matched"] as? Int == 15)
+}
+
+struct SystemStatsBudgetTests {
+    typealias Object = [String: Any]
+
+    private func snapshot() -> Snapshot {
+        let leaders = (0..<5).map { i -> ProcessUsage in
+            ProcessUsage(startToken: String(1_798_069_821_750_000 + i), ppid: 12345, pid: Int32(54321 + i),
+                         name: "Worker \(i) — Background Compilation Service", cpuPercent: 80.7 - Double(i),
+                         memoryBytes: 2_345_678_912)
+        }
+        return Snapshot(
+            timestamp: Date(timeIntervalSince1970: 1_798_000_000), sampleIntervalSeconds: 0.508,
+            cpu: .init(usagePercent: 40.9, userPercent: 31.7, systemPercent: 9.2, logicalCores: 12,
+                       loadAverage1m: 7.32, loadAverage5m: 6.17, loadAverage15m: 5.93,
+                       pCorePercent: 50.2, eCorePercent: 22.3, pCoreCount: 8, eCoreCount: 4),
+            gpu: .init(usagePercent: 28, rendererPercent: 19, tilerPercent: 12, memoryInUseBytes: 1_700_511_744,
+                       memoryAllocatedBytes: 4_206_034_944, name: "Apple M4 Pro"),
+            memory: .init(totalBytes: 25_769_803_776, usedBytes: 18_032_885_760, appBytes: 8_088_076_288,
+                          wiredBytes: 5_451_595_776, compressedBytes: 4_493_213_696, cachedBytes: 6_126_534_656,
+                          swapUsedBytes: 11_705_843_712, pressure: "normal"),
+            disk: .init(mountPath: "/", totalBytes: 494_384_795_648, availableBytes: 150_577_549_312,
+                        availableForImportantUsageBytes: 160_577_549_312, readBytesPerSecond: 1_482_752, writeBytesPerSecond: 873_416),
+            network: .init(receivedBytesPerSecond: 546_780, sentBytesPerSecond: 195_687, receivedTotalBytes: 120_096_974_848,
+                           sentTotalBytes: 31_843_419_648, interfaces: ["en0", "en1", "en11"]),
+            uptimeSeconds: 412_683, thermalState: "nominal", topProcesses: leaders,
+            sensors: .init(fans: [.init(rpm: 1348, minRPM: 1000, maxRPM: 4900)], cpuTempCelsius: 80.7,
+                           gpuTempCelsius: 65.8, ssdTempCelsius: 40.9, systemWatts: 42.21, activeExternalPorts: 26))
+    }
+
+    private func response(_ sample: Snapshot, server: MCPServer, since: String? = nil) throws -> Object {
+        let rpc = try server.snapshotResponse(sample, since: since, id: 1)
+        let body = try checkBudget(rpc, strict: true)
+        let line = MCPServer.line(rpc, toolCall: true)
+        let result = try #require(rpc["result"] as? Object)
+        let data = try #require((result["structuredContent"] as? RawJSON)?.data)
+        #expect(data.count <= 4096)
+        #expect(line.range(of: data) != nil)
+        if let rows = body["topProcesses"] as? [Object] {
+            print("get_system_stats structured=\(data.count) line=\(line.count) leaders=\(rows.count) omitted=\(body["topProcessesOmitted"] as? Int ?? 0)")
+        }
+        return body
+    }
+
+    @Test func fullSnapshotKeepsAllCPULeaders() throws {
+        let harness = MCPHarness()
+        defer { harness.close() }
+        let sample = snapshot()
+        let body = try response(sample, server: harness.server)
+        let rows = try #require(body["topProcesses"] as? [Object])
+        #expect(rows.count == 5)
+        #expect(body["topProcessesOmitted"] as? Int == 0)
+        #expect(rows.compactMap { $0["pid"] as? Int32 } == sample.topProcesses?.map(\.pid))
+        #expect(rows.compactMap { $0["startToken"] as? String } == sample.topProcesses?.compactMap(\.startToken))
+        #expect(rows.allSatisfy { $0["ppid"] as? Int == 12345 && $0["memoryBytes"] as? UInt64 == 2_345_678_912 })
+        #expect(rows.first?["cpuPercent"] as? Double == 80.7)
+        #expect((body["cpu"] as? Object)?["usagePercent"] as? Double == 40.9)
+        let sensors = try #require(body["sensors"] as? Object)
+        #expect(sensors["activeExternalPorts"] as? Int == 26)
+        #expect((sensors["fans"] as? [Object])?.first?["rpm"] as? Int == 1348)
+        #expect((body["gpu"] as? Object)?["usagePercent"] as? Int == 28)
+        #expect((body["gpu"] as? Object)?["name"] == nil)
+        let cursor = try #require(body["cursor"] as? String)
+        let delta = try response(sample, server: harness.server, since: cursor)
+        #expect((delta["unchanged"] as? [String])?.contains("topProcesses") == true)
+        #expect((delta["gpu"] as? Object)?["name"] as? String == sample.gpu?.name)
+    }
+
+    @Test(arguments: 0...5) func availableLeadersWithAdditionalHardware(count: Int) throws {
+        let harness = MCPHarness()
+        defer { harness.close() }
+        var sample = snapshot()
+        sample.topProcesses = sample.topProcesses?.prefix(count).map { row in
+            var row = row
+            row.name = "긴프로세스이름을가진백그라운드컴파일서비스-\(row.pid)"
+            return row
+        }
+        sample.sensors?.cpuWatts = 13.1042
+        sample.sensors?.gpuWatts = 4.1203
+        sample.sensors?.dramWatts = 2.1071
+        sample.sensors?.aneWatts = 0.0123
+        sample.battery = .init(percent: 72, isCharging: false, powerSource: "Battery Power", minutesRemaining: 234)
+        let body = try response(sample, server: harness.server)
+        let rows = try #require(body["topProcesses"] as? [Object])
+        #expect(rows.count == count)
+        #expect(rows.allSatisfy { ($0["name"] as? String)?.hasPrefix("긴프로") == true })
+        #expect(body["topProcessesOmitted"] as? Int == 0)
+    }
+
+    @Test func verboseDeviceListsAreCountedBeforeDroppingLeaders() throws {
+        let harness = MCPHarness()
+        defer { harness.close() }
+        var sample = snapshot()
+        sample.network.interfaces = (0..<500).map { "utun\($0)" }
+        let body = try response(sample, server: harness.server)
+        let network = try #require(body["network"] as? Object)
+        let names = try #require(network["interfaces"] as? [String])
+        let omitted = try #require(network["interfacesOmitted"] as? Int)
+        #expect(names.count + omitted == sample.network.interfaces.count)
+        #expect(names == Array(sample.network.interfaces.prefix(names.count)))
+        #expect((body["topProcesses"] as? [Object])?.count == 5)
+        #expect(body["topProcessesOmitted"] as? Int == 0)
+    }
+
+    @Test func oversizedProcessIdentitiesCountOnlyMissingSuffix() throws {
+        let harness = MCPHarness()
+        defer { harness.close() }
+        var sample = snapshot()
+        sample.topProcesses?[3].startToken = String(repeating: "9", count: 5000)
+        let body = try response(sample, server: harness.server)
+        let rows = try #require(body["topProcesses"] as? [Object])
+        #expect(rows.compactMap { $0["pid"] as? Int32 } == [54321, 54322, 54323])
+        #expect(body["topProcessesOmitted"] as? Int == 2)
+    }
 }

@@ -242,7 +242,6 @@ struct SettingsPaneView: View {
     @ViewBuilder private var effects: some View {
         Section {
             toggle("settings.sound", settings.soundEnabled, .sound)
-            toggle("settings.crt", settings.crtEffectEnabled, .crt)
             choices("settings.ice", ICEShieldLevel.allCases, settings.iceShield, title: \.title,
                     note: L10n.text("settings.iceHelp")) { .shield($0) }
         }

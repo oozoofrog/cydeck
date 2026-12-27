@@ -480,4 +480,97 @@ struct CRTTransitionTests {
             }
         }
     }
+
+    @Test func panelAppearanceAllowsCRTOnlyOnCydeck() {
+        #expect(PanelAppearance.cydeck.allowsCRT)
+        #expect(!PanelAppearance.dem.allowsCRT)
+    }
+
+    @MainActor @Test func cydeckInPanelCRTTogglePersistsAndIsAbsentInDEMAndLowPower() async throws {
+        let fixture = try ThemeHostFixture(.cydeck)
+        defer { fixture.tearDown() }
+        let panel = PanelHost(id: "crt-toggle", model: fixture.model, theme: Theme(options: .init(reduceMotion: true)), confirm: { _, _ in })
+        panel.open(on: nil)
+        panel.crt.snapOpen()
+        panel.attachExposedContent()
+        defer { panel.close() }
+        let host = try #require(panel.swiftalHostView)
+        try await waitUntil { panel.appliedData != nil }
+        await host.engine.waitUntilIdle()
+
+        func crtNode() throws -> AccessibilityNode {
+            let scene = try #require(host.engine.latestScene)
+            return try #require(scene.accessibilityNodes.first { $0.identifier == SwiftalMainPanelView.crtControlID })
+        }
+
+        // Initially ON on CYDECK.
+        let initial = try crtNode()
+        #expect(initial.role == .checkBox)
+        #expect(initial.label == L10n.text("settings.crt"))
+        #expect(initial.isSelected && initial.value == "ON")
+        #expect(panel.screenEffect.enabled)
+
+        // Pressing the AX control toggles CRT OFF immediately and persists it.
+        let children = try #require(host.metalView.accessibilityChildren() as? [NSAccessibilityElement])
+        let axToggle = try #require(children.first { $0.accessibilityIdentifier() == SwiftalMainPanelView.crtControlID })
+        try #require(axToggle.accessibilityPerformPress())
+        try await waitUntil { !fixture.model.crtEffectEnabled && !panel.screenEffect.enabled }
+        await host.engine.waitUntilIdle()
+        let off = try crtNode()
+        #expect(!off.isSelected && off.value == "OFF")
+
+        // Pressing again toggles CRT back ON.
+        let children2 = try #require(host.metalView.accessibilityChildren() as? [NSAccessibilityElement])
+        let axToggle2 = try #require(children2.first { $0.accessibilityIdentifier() == SwiftalMainPanelView.crtControlID })
+        try #require(axToggle2.accessibilityPerformPress())
+        try await waitUntil { fixture.model.crtEffectEnabled && panel.screenEffect.enabled }
+        await host.engine.waitUntilIdle()
+        let onAgain = try crtNode()
+        #expect(onAgain.isSelected && onAgain.value == "ON")
+
+        // Low Power Mode hides the in-panel CRT toggle and ignores toggleCRT().
+        panel.lowPower = true
+        await host.engine.waitUntilIdle()
+        let lowScene = try #require(host.engine.latestScene)
+        #expect(!lowScene.accessibilityNodes.contains { $0.identifier == SwiftalMainPanelView.crtControlID })
+        #expect(!panel.screenEffect.enabled)
+        panel.toggleCRT()
+        #expect(fixture.model.crtEffectEnabled)
+        panel.lowPower = false
+        await host.engine.waitUntilIdle()
+        #expect(panel.screenEffect.enabled)
+
+        // DEM never exposes the in-panel CRT toggle and ignores toggleCRT().
+        fixture.model.setPanelAppearance(.dem)
+        await host.engine.waitUntilIdle()
+        let demScene = try #require(host.engine.latestScene)
+        #expect(!demScene.accessibilityNodes.contains { $0.identifier == SwiftalMainPanelView.crtControlID })
+        #expect(!panel.screenEffect.enabled)
+        panel.toggleCRT()
+        #expect(fixture.model.crtEffectEnabled)
+    }
+
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["CYDECK_CRT_PREVIEW_DIR"] != nil))
+    func renderCRTPanelPreviews() throws {
+        let dir = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["CYDECK_CRT_PREVIEW_DIR"]), isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for lang in [L10n.Language.en, .ko] {
+            try L10n.withLocale(lang.rawValue) {
+                for width: CGFloat in [320, 380] {
+                    for crtOn in [true, false] {
+                        var screen = try PanelFixtures.processScreen()
+                        screen.crtEffectEnabled = crtOn
+                        let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: S.panelHeight),
+                                                      stratum: .system, pinnedPhase: 0, standalone: true, language: lang)
+                        let effect: CRTScreenEffect = crtOn ? .screen(glitch: 0, time: 0, options: .init()) : .off
+                        let image = try PanelFixtures.renderPanel(state, effect: effect, scale: 2)
+                        let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+                        let name = "cydeck_\(lang.rawValue)_\(Int(width))_crt_\(crtOn ? "on" : "off").png"
+                        try png.write(to: dir.appendingPathComponent(name), options: .atomic)
+                        print(dir.appendingPathComponent(name).path)
+                    }
+                }
+            }
+        }
+    }
 }

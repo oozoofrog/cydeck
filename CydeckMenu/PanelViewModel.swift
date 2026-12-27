@@ -11,6 +11,7 @@ import Foundation
     var metric: MetricID { selection.metric }
     var anatomyMode: AnatomyMode { selection.anatomyMode }
     var selectedImplant: ImplantSlotID { selection.selectedImplant }
+    var crtEffectEnabled: Bool { model.screen.crtEffectEnabled }
     var debugZoneLabelsEnabled: Bool { model.screen.debugZoneLabelsEnabled }
     private(set) var appliedData: PanelData?
     /// Causal drill-down breadcrumb (`L1`–`L4` push, `⌘[` pops).
@@ -48,6 +49,7 @@ import Foundation
         case perform(AppModel.Action, AgentTarget)
         case refreshRegistrations
         case overlay(OverlayHUDOptions)
+        case crtEffect(Bool)
         case debugZoneLabels(Bool)
         case inspectedZone(MetricID?)
         /// A DEM screen that needs the process scan is open.
@@ -63,6 +65,7 @@ import Foundation
         case let .perform(action, target): model.perform(action, target)
         case .refreshRegistrations: model.refreshRegistrations()
         case let .overlay(options): model.setOverlayOptions(options)
+        case let .crtEffect(enabled): model.setCRTEffectEnabled(enabled)
         case let .debugZoneLabels(enabled): model.setDebugZoneLabelsEnabled(enabled)
         case let .inspectedZone(zone): model.setInspectedZone(zone)
         case let .processScreen(open): model.setProcessScreen(open)

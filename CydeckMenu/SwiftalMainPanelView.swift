@@ -281,6 +281,8 @@ struct SwiftalPanelActions: Sendable {
     var onQuit: @Sendable () -> Void = {}
     var onProcessChange: @Sendable (SwiftalProcessPanelState) -> Void = { _ in }
     var onTerminateOrphan: @Sendable (OrphanReport.Row) -> Void = { _ in }
+    /// Toggles the CYDECK CRT shader (`panel.crt`).
+    var onToggleCRT: @Sendable () -> Void = {}
     /// `⚙` / `⌘,`: opens the settings window.
     var onOpenSettings: @Sendable () -> Void = {}
     /// Z-depth rail (`⌘1`–`⌘3`). The `Z0 SYS` segment also selects the most severe faulted slot (`L4`).
@@ -329,6 +331,8 @@ struct SwiftalMainPanelView: SwiftalView {
     let processes: SwiftalProcessController
     private let bootTime: Signal<Double>?
     private static let wordmark = "CYDECK"
+    static let crtControlID = "panel.crt"
+    static let crtFont = FontSpec(family: "Orbitron-Bold", size: 8.5, tracking: 0.4)
 
     init(state: SwiftalPanelState, actions: SwiftalPanelActions = .init(), streams: SwiftalPanelChartStreams,
          numericStreams: CydeckNumericStreams? = nil,
@@ -671,11 +675,13 @@ struct SwiftalMainPanelView: SwiftalView {
 
     // MARK: Z-depth rail
 
-    /// Rail geometry for a content width: optional back button, four stratum segments and the `⚙` button.
+    /// Rail geometry for a content width: optional back button, three stratum segments, CRT toggle and the `⚙` button.
     struct RailLayout: Equatable {
         static let gap: Float = 4
+        static let controlGap: Float = 3
         static let backWidth: Float = 24
-        static let settingsWidth: Float = 30
+        static let crtWidth: Float = 42
+        static let settingsWidth: Float = 26
         // With four tabs, a badge replaces the visual depth prefix. VoiceOver keeps both.
         static func tagRect(_ rect: Rect2D, trailing: Float) -> Rect2D {
             let leading: Float = trailing == 0 && rect.width >= 74 ? 20 : 3
@@ -684,6 +690,7 @@ struct SwiftalMainPanelView: SwiftalView {
 
         let back: Rect2D?
         let segments: [Rect2D]
+        let crt: Rect2D
         let settings: Rect2D
 
         init(width: Float, back hasBack: Bool) {
@@ -696,7 +703,8 @@ struct SwiftalMainPanelView: SwiftalView {
                 back = nil
             }
             settings = Rect2D(x: width - Self.settingsWidth, y: 0, width: Self.settingsWidth, height: h)
-            let rail = settings.x - Self.gap - x
+            crt = Rect2D(x: settings.x - Self.controlGap - Self.crtWidth, y: 0, width: Self.crtWidth, height: h)
+            let rail = crt.x - Self.gap - x
             let count = PanelStratum.allCases.count
             let segment = (rail - Float(count - 1) * 3) / Float(count)
             segments = PanelStratum.allCases.map { _ in
@@ -840,6 +848,25 @@ struct SwiftalMainPanelView: SwiftalView {
                                     borderWidth: focused == "panel.back" ? 2 : boundary)
                     out.fitted("‹", back, FontSpec(size: 14, weight: .bold), Ink.yellow.rgba, alignment: .center)
                 }
+                let crtOn = state.data.screen.crtEffectEnabled
+                let crtRect = local(layout.crt)
+                let crtFocused = focused == Self.crtControlID
+                let dotRect = Rect2D(x: crtRect.x + 5, y: crtRect.midY - 2.5, width: 5, height: 5)
+                let crtLabelRect = Rect2D(x: crtRect.x + 12, y: crtRect.y + 4, width: max(12, crtRect.width - 15), height: 14)
+                if crtOn {
+                    out.chamferRect(crtRect, cut: 4, fill: Ink.cyan.rgba,
+                                    border: crtFocused ? Ink.focus.rgba : (contrast ? Ink.text.rgba : Ink.cyan.rgba),
+                                    borderWidth: crtFocused ? 2 : boundary,
+                                    glow: state.theme.options.gutterEffects ? 3 : 0)
+                    out.circle(dotRect, fill: Ink.ground.rgba)
+                    out.fitted("CRT", crtLabelRect, Self.crtFont, Ink.ground.rgba, alignment: .center)
+                } else {
+                    out.chamferRect(crtRect, cut: 4, fill: Ink.ground.rgba,
+                                    border: crtFocused ? Ink.focus.rgba : (contrast ? Ink.text.rgba : Ink.muted.rgba.opacity(0.55)),
+                                    borderWidth: crtFocused ? 2 : boundary)
+                    out.circle(dotRect, fill: detail, ringWidth: 1.2)
+                    out.fitted("CRT", crtLabelRect, Self.crtFont, detail, alignment: .center)
+                }
                 let gear = local(layout.settings)
                 out.chamferRect(gear, cut: 4, fill: Ink.ground.rgba,
                                 border: focused == PanelFocus.menuBarToggle.id ? Ink.focus.rgba : Ink.yellow.rgba,
@@ -856,22 +883,29 @@ struct SwiftalMainPanelView: SwiftalView {
                            help: L10n.text("rail.help"), role: .radioButton,
                            selected: stratum == state.stratum) { actions.onSelectStratum(stratum) }
             }
+            railTarget(id: Self.crtControlID, rect: layout.crt, label: L10n.text("settings.crt"),
+                       value: state.data.screen.crtEffectEnabled ? "ON" : "OFF",
+                       help: L10n.text("menu.themeOnly", PanelAppearance.cydeck.title),
+                       role: .checkBox, selected: state.data.screen.crtEffectEnabled,
+                       ink: (state.data.screen.crtEffectEnabled ? Ink.cyan : Ink.muted).rgba,
+                       action: actions.onToggleCRT)
             railTarget(id: PanelFocus.menuBarToggle.id, rect: layout.settings, label: L10n.text("settings.title"),
                        help: "⌘,", role: .button, selected: false, action: actions.onOpenSettings)
         }
         .frame(width: width, height: Float(S.railHeight), alignment: .topLeading))
     }
 
-    private func railTarget(id: String, rect: Rect2D, label: String, help: String, role: AccessibilityRole,
-                            selected: Bool, action: @escaping @Sendable () -> Void) -> AnySwiftalView {
-        AnySwiftalView(Canvas { _, _ in }
+    private func railTarget(id: String, rect: Rect2D, label: String, value: String? = nil, help: String,
+                            role: AccessibilityRole, selected: Bool, ink: ColorRGBA? = nil,
+                            action: @escaping @Sendable () -> Void) -> AnySwiftalView {
+        let focusInk = ink ?? (id == PanelFocus.menuBarToggle.id || id == "panel.back" ? Ink.yellow : Ink.cyan).rgba
+        return AnySwiftalView(Canvas { _, _ in }
             .frame(width: rect.width, height: rect.height)
             .onTap(action)
             .focusable(id: id, action: action)
             .cursor(.pointingHand)
-            .accessibility(identifier: id, label: label, help: help, role: role, isSelected: selected)
-            .proximityFocus(id: id, ink: (id == PanelFocus.menuBarToggle.id || id == "panel.back" ? Ink.yellow : Ink.cyan).rgba,
-                            cut: 4, options: state.theme.options)
+            .accessibility(identifier: id, label: label, value: value, help: help, role: role, isSelected: selected)
+            .proximityFocus(id: id, ink: focusInk, cut: 4, options: state.theme.options)
             .padding(EdgeInsets(leading: rect.x)))
     }
 

@@ -11,7 +11,7 @@ import os
 @MainActor
 @Suite(.serialized) struct StrataNavigationTests {
     /// Fixed chrome that every stratum shares (header, Z-depth rail, footer). Warnings add no banner.
-    private static let chrome = ["stratum.", "panel.settings", "panel.back", "panel.pin", "panel.close", "panel.header",
+    private static let chrome = ["stratum.", "panel.crt", "panel.settings", "panel.back", "panel.pin", "panel.close", "panel.header",
                                  "panel.githubStar", "panel.quit"]
 
     private func directory() throws -> URL {
@@ -123,8 +123,8 @@ import os
                 if ring.first == id { break }
                 ring.append(id)
             }
-            #expect(ring.count > PanelStratum.allCases.count + 1, "\(body) ring \(ring)")
-            #expect(Array(ring.prefix(PanelStratum.allCases.count + 1)) == PanelStratum.allCases.map(\.focusID) + [PanelFocus.menuBarToggle.id])
+            #expect(ring.count > PanelStratum.allCases.count + 2, "\(body) ring \(ring)")
+            #expect(Array(ring.prefix(PanelStratum.allCases.count + 2)) == PanelStratum.allCases.map(\.focusID) + [SwiftalMainPanelView.crtControlID, PanelFocus.menuBarToggle.id])
             for id in ring { #expect(isOwn(id), "\(body) focuses \(id)") }
             #expect(ring.contains { id in body.focusPrefixes.contains { id.hasPrefix($0) } }, "\(body) has no own control")
 

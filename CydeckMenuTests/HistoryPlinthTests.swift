@@ -116,6 +116,65 @@ struct HistoryPlinthTests {
         #expect(keys.count == 3 && keys.allSatisfy { $0.label?.hasSuffix(words) == true }, "\(keys.map(\.label))")
     }
 
+    @Test(arguments: [L10n.Language.ko, .en, .ja, .de])
+    func plinthKeysUseDiegeticEnglishEngravingsAndLocalizedAccessibility(_ language: L10n.Language) throws {
+        let calm = try PanelFixtures.screen()
+        let scene = Self.scene(try Self.state(nil, snapshot: calm, language: language))
+        let railY = HistoryPlinth.boardTop + HistoryPlinth.railTop
+        let keyRuns = scene.textRuns.filter { $0.frame.y >= railY }
+        let shownTexts = Set(keyRuns.map(\.text))
+        #expect(shownTexts == Set(HistoryPlinthScreen.allCases.map(\.engraving)))
+        #expect(shownTexts == ["PROC", "AGENT", "ALERT"])
+        for run in keyRuns {
+            #expect(run.font.design == .serif && run.font.weight == .bold, "\(run.text) must match engraved serif nameplate face")
+        }
+        try L10n.withLocale(language.rawValue) {
+            for screen in HistoryPlinthScreen.allCases {
+                let keyNode = try Self.node("history.key." + screen.rawValue, scene)
+                #expect(keyNode.label?.hasPrefix(screen.title) == true, "\(language) \(screen): \(keyNode.label ?? "-")")
+                #expect(keyNode.help == L10n.text("plinth.keyHelp"))
+            }
+        }
+    }
+
+    @Test func plinthKeyEngravingsMeetContrastOnRestingAndDepressedFaces() {
+        func light(_ color: ColorRGBA) -> Double {
+            func linear(_ c: Float) -> Double { c <= 0.04045 ? Double(c) / 12.92 : pow((Double(c) + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+        }
+        let restGrounds = [HistoryPlinthKey.restTopColor, HistoryPlinthKey.restBottomColor]
+        for ground in restGrounds {
+            let ratio = (light(HistoryFoundry.parchment) + 0.05) / (light(ground) + 0.05)
+            #expect(ratio >= 4.5, "resting key contrast \(ratio)")
+        }
+        let pressedInk = HistoryFoundry.mix(HistoryFoundry.ivory, HistoryFoundry.amber, 0.24)
+        for ground in [HistoryPlinthKey.pressedTopColor, HistoryPlinthKey.pressedBottomColor] {
+            let ratio = (light(pressedInk) + 0.05) / (light(ground) + 0.05)
+            #expect(ratio >= 4.5, "pressed key contrast \(ratio)")
+        }
+    }
+
+    @Test func plinthKeyStatesAndIncreaseContrastFocusAreDistinct() {
+        let size = Size2D(width: HistoryPlinth.keyWidth, height: HistoryPlinth.keyHeight)
+        func emit(down: Bool = false, contrast: Bool = false, focused: Bool = false, signal: HistoryPlinthKey.Signal = .idle) -> PrimitiveEmitter {
+            var out = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
+            HistoryPlinthKey.draw(&out, engraving: "PROC", size: size, down: down, contrast: contrast, focused: focused, signal: signal)
+            return out
+        }
+        let rest = emit(), open = emit(down: true), warn = emit(signal: .warning(HistoryFoundry.rustBright))
+        let active = emit(signal: .active(HistoryFoundry.verdigrisBright))
+        let icUnfocused = emit(contrast: true, focused: false), icFocused = emit(contrast: true, focused: true)
+        #expect(rest.primitives != open.primitives)
+        #expect(rest.primitives != warn.primitives)
+        #expect(rest.primitives != active.primitives)
+        #expect(icUnfocused.primitives != icFocused.primitives)
+        #expect(icFocused.primitives.contains { $0.borderColor == HistoryFoundry.verdigrisBright && $0.borderWidth >= 1.5 })
+        #expect(!icUnfocused.primitives.contains { $0.borderColor == HistoryFoundry.verdigrisBright })
+        for sample in [rest, open, warn, active, icUnfocused, icFocused] {
+            #expect(!sample.primitives.contains { $0.glowRadius > 0 }, "Low Power safe: no shader glow")
+        }
+    }
+
     // MARK: - Words
 
     @Test(arguments: L10n.Language.allCases)
@@ -800,5 +859,43 @@ struct HistoryPlinthTests {
             try render(try Self.state(view.screen, snapshot: view.snapshot, language: .de, width: 320), view.process, to: "de320-\(view.name)")
         }
         try render(try Self.state(nil, language: .ko), .init(), to: "closed")
+    }
+
+    @Test func renderPlinthPreviewSnapshots() throws {
+        guard let output = ProcessInfo.processInfo.environment["CYDECK_PLINTH_PREVIEW"], !output.isEmpty else { return }
+        let directory = URL(fileURLWithPath: output)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        func render(_ state: SwiftalPanelState, _ process: SwiftalProcessPanelState, to name: String) throws {
+            let streams = SwiftalPanelChartStreams(state.data.screen)
+            let image = try SwiftalSnapshot.render(root: SwiftalMainPanelView(state: state, streams: streams, processes: SwiftalProcessController(process)),
+                                                   viewport: Size2D(width: Float(state.size.width), height: Float(state.size.height)), scale: 2,
+                                                   clearColor: Ink.ground.rgba, streams: [streams.cpu, streams.gpu], animationClock: 0.4).image
+            try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(to: directory.appendingPathComponent(name + ".png"))
+        }
+        // 1. Resting, Korean locale (calm board, no alerts/faults -> clean unlit resting keys).
+        var calm = try PanelFixtures.screen()
+        calm.agents = []
+        calm.registrations = Dictionary(uniqueKeysWithValues: AgentTarget.allCases.map { ($0, .init(state: .installed)) })
+        try render(try Self.state(nil, snapshot: calm, language: .ko), .init(), to: "dem_plinth_after_rest_ko")
+
+        // 2. PROC key depressed / unfolded screen open, Korean locale.
+        let full = try PanelFixtures.processScreen()
+        try render(try Self.state(.trace, snapshot: full, language: .ko), Self.heaviest(full.tree), to: "dem_plinth_after_open_proc_ko")
+
+        // 3. Active agent (emerald) + ringing alert (crimson) jewel indicators, Korean locale.
+        var alerting = full
+        alerting.orphans = OrphanReport(observedAt: Date(), coverageSince: nil, coverageGaps: 0, processes: [])
+        alerting.registrations = Dictionary(uniqueKeysWithValues: AgentTarget.allCases.map { ($0, .init(state: .installed)) })
+        var armed = Self.heaviest(alerting.tree)
+        armed.alerts = true
+        try render(try Self.state(nil, snapshot: alerting, language: .ko), armed, to: "dem_plinth_after_alerts_ko")
+
+        // 4. 320 pt narrow check, English locale.
+        try render(try Self.state(nil, snapshot: calm, language: .en, width: 320), .init(), to: "dem_plinth_after_320_en")
+
+        // 5. Increase Contrast + keyboard focus check.
+        var icState = try Self.state(nil, snapshot: alerting, options: .init(reduceMotion: true, increaseContrast: true), language: .ko)
+        icState.focusedID = "history.key.agents"
+        try render(icState, armed, to: "dem_plinth_after_ic_focus_ko")
     }
 }

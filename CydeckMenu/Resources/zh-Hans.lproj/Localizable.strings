@@ -435,3 +435,14 @@
 "plinth.noCalls" = "尚无调用";
 "plinth.next" = "显示后续项目";
 "plinth.gone" = "所追踪的进程已结束";
+"calls.processTree" = "进程树";
+"calls.simulatorUsage" = "模拟器用量";
+"calls.developerStorage" = "开发者存储空间";
+"calls.orphanProcesses" = "孤儿进程";
+"calls.agentSessions" = "智能体会话";
+"process.orphan" = "孤儿进程";
+"process.sortShort" = "排序";
+"origin.route" = "路径";
+"origin.uptime" = "运行";
+"origin.source" = "来源";
+"alerts.thresholdShort" = "阈值 · %@";

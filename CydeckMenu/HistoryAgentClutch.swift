@@ -92,7 +92,9 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthBody {
                     Self.drawLock(&out, row, contrast: contrast)
                     out.plinthPlate(row.name, Rect2D(x: 120, y: row.y - 11.5, width: min(84, size.width - 108 - 124), height: 10.5),
                                     metal: row.clutch.turns ? F.verdigrisBright : [.open, .absent].contains(row.clutch.coupling) ? F.brass : F.brassBright, contrast: contrast)
-                    out.plinthLines(row.line, Rect2D(x: 121, y: row.y + (row.result == nil ? 1.5 : 0), width: size.width - 121 - 74, height: row.result == nil ? 10 : 15), row.ink)
+                    let lineWidth = size.width - 121 - 74
+                    let twoLines = row.result != nil || CoreTextMeasurer.shared.measure(row.line, font: F.labelFont(6.5)).width > lineWidth
+                    out.plinthLines(row.line, Rect2D(x: 121, y: row.y + (twoLines ? 0 : 1.5), width: lineWidth, height: twoLines ? 15 : 10), row.ink)
                     if row.sessions > 0, size.width > 320 { Self.drawPins(&out, row.sessions, at: Point2D(x: 202, y: row.y - 11), contrast: contrast) }
                 }
             }

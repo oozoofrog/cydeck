@@ -185,12 +185,15 @@ struct SwiftalProcessModuleView: SwiftalView {
 
     // Keep compound view values bounded on Swiftal’s background layout stack.
     private func pinnedBar(_ value: SwiftalProcessPanelState) -> AnySwiftalView {
-        AnySwiftalView(VStack(alignment: .leading, spacing: Float(S.rowGap)) {
+        let sortLabel = L10n.text("process.sortShort")
+        return AnySwiftalView(VStack(alignment: .leading, spacing: Float(S.rowGap)) {
             HStack(spacing: 4) {
-                line(narrow ? "// PROCESSES" : "// PROCESSES  " + L10n.text("section.processes"),
-                     panel.contentWidth - 165, .cyan, bold: true)
+                line("// " + L10n.text("section.processes"),
+                     panel.contentWidth - 171, .cyan, bold: true)
                     .accessibility(identifier: "process.heading", label: L10n.text("section.processes"), role: .header)
-                line("SORT", 32, detail)
+                Canvas { f, out in
+                    out.fitted(sortLabel, f, FontSpec(size: 11, weight: .regular), detail.rgba, alignment: .trailing)
+                }.frame(width: 38, height: 18)
                 OriginMetric.allCases.map { metric in
                     chip("process.sort." + metric.rawValue, metric.tag, 39, selected: metric == value.metric,
                          label: L10n.text("process.sort") + ", " + metric.label,
@@ -415,12 +418,15 @@ struct SwiftalProcessModuleView: SwiftalView {
         let range = ThresholdStepper.range(metric)
         let label = L10n.text("alerts.threshold", metric.label)
         let help = L10n.text("alerts.step", ThresholdStepper.readout(ThresholdStepper.step(metric)), metric.thresholdUnit)
+        let alertLabel = L10n.text("menu.alerts")
         return AnySwiftalView(HStack(spacing: 4) {
-            line("ALERT", 44, detail, bold: true)
+            Canvas { f, out in
+                out.fitted(alertLabel, f, FontSpec(size: 11, weight: .bold), detail.rgba, alignment: .leading)
+            }.frame(width: 54, height: 24)
             chip("process.decrease", "◂", 26, label: "− " + label, role: .button,
                  enabled: value.threshold > range.lowerBound) { controller.adjust(-1) }
             Text(number + " " + metric.thresholdUnit).font(FontSpec(size: 14, weight: .bold))
-                .foregroundColor(Ink.amber.rgba).frame(width: width - 108, height: 24)
+                .foregroundColor(Ink.amber.rgba).frame(width: width - 118, height: 24)
                 .background(Ink.ground.rgba)
                 .chamfer(4, border: Ink.amber.rgba, borderWidth: boundary)
                 .focusable(id: "process.threshold", onAdjust: { controller.adjust($0) })
@@ -439,7 +445,7 @@ struct SwiftalProcessModuleView: SwiftalView {
         let filters = projection.filters
         let scale = L10n.text("tree.scale", value.metric.label)
         return AnySwiftalView(VStack(alignment: .leading, spacing: 1) {
-            line("FILTER", width, detail, bold: true)
+            line(L10n.text("tree.filter"), width, detail, bold: true)
             stride(from: 0, to: filters.count, by: 2).map { start in
                 HStack(spacing: 4) {
                     (start..<min(start + 2, filters.count)).map { index in
@@ -542,11 +548,11 @@ struct SwiftalProcessModuleView: SwiftalView {
         let ink = ProcessHeat.ink(fault, calm: .cyan)
         return AnySwiftalView(VStack(alignment: .leading, spacing: 3) {
             line(heading, width - 16, ink, bold: true)
-            Text("ROUTE  " + route, lineLimit: 3, truncationMode: .middle)
+            Text(L10n.text("origin.route") + "  " + route, lineLimit: 3, truncationMode: .middle)
                 .font(.caption)
                 .foregroundColor(Ink.cyan.rgba).frame(width: width - 16, alignment: .leading)
-            line("UP  " + origin.uptime, width - 16, detail)
-            line("ORIGIN  " + origin.origin, width - 16, detail)
+            line(L10n.text("origin.uptime") + "  " + origin.uptime, width - 16, detail)
+            line(L10n.text("origin.source") + "  " + origin.origin, width - 16, detail)
             if let target = origin.agentTarget, let jumpToAgent { agentChip(target, jump: jumpToAgent) }
             OriginMetric.allCases.map { metric in
                 inspectorMetric(node, metric, scale, fault)
@@ -561,7 +567,7 @@ struct SwiftalProcessModuleView: SwiftalView {
     private func agentChip(_ target: AgentTarget, jump: @escaping @Sendable (AgentTarget) -> Void) -> AnySwiftalView {
         let id = "process.originAgent"
         let focused = panel.focusedID == id
-        let title = "▸ AGENT · " + target.displayName
+        let title = "▸ " + L10n.text("agent.name") + " · " + target.displayName
         let ink = Ink.green.rgba, hintInk = detail.rgba
         return AnySwiftalView(Canvas { f, out in
             out.chamferRect(f, cut: 4, fill: Ink.surface.rgba, border: focused ? Ink.focus.rgba : ink,
@@ -639,7 +645,7 @@ struct SwiftalProcessModuleView: SwiftalView {
                                in: f, color: Ink.danger.rgba)
                 }.frame(width: width, height: Float(S.hazardHeight))
             }
-            line(danger ? "▲ // ORPHANS   \(report.matched)" : "✓ // ORPHANS", width, color, bold: true)
+            line(danger ? "▲ // " + L10n.text("process.orphan") + "  \(report.matched)" : "✓ // " + L10n.text("process.orphan"), width, color, bold: true)
             message(L10n.text(danger ? "orphan.title" : "orphan.none"), .text, id: "orphan.title")
             report.processes.map { row in
                 VStack(spacing: 4) {

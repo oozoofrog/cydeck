@@ -435,3 +435,14 @@
 "plinth.noCalls" = "尚無呼叫";
 "plinth.next" = "顯示後續項目";
 "plinth.gone" = "所追蹤的處理程序已結束";
+"calls.processTree" = "處理程序樹";
+"calls.simulatorUsage" = "模擬器用量";
+"calls.developerStorage" = "開發者儲存空間";
+"calls.orphanProcesses" = "孤立處理程序";
+"calls.agentSessions" = "代理程式工作階段";
+"process.orphan" = "孤立";
+"process.sortShort" = "排序";
+"origin.route" = "路徑";
+"origin.uptime" = "執行";
+"origin.source" = "來源";
+"alerts.thresholdShort" = "臨界值 · %@";

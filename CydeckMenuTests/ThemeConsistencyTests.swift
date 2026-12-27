@@ -105,7 +105,7 @@ import Testing
         let scene = SwiftalEngine(root: module, viewport: .init(width: 320, height: 1600)).buildSceneSync()
         let chip = try node("process.originAgent", in: scene).frame
         let plate = try #require(scene.primitives.first { $0.kind == .chamferRect && $0.frame == chip })
-        let title = try #require(scene.textRuns.first { $0.text.hasPrefix("▸ AGENT") })
+        let title = try #require(scene.textRuns.first { $0.text.hasPrefix("▸ Agent") })
         #expect(plate.fill == Ink.surface.rgba && plate.borderColor == Ink.green.rgba)
         #expect(title.color == Ink.green.rgba)
         #expect(scene.textRuns.contains { $0.font.family == "Orbitron-Bold" })

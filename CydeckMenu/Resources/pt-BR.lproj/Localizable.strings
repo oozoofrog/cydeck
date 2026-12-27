@@ -435,3 +435,14 @@
 "plinth.noCalls" = "Nenhuma chamada ainda";
 "plinth.next" = "Mostrar os próximos itens";
 "plinth.gone" = "O processo rastreado já terminou";
+"calls.processTree" = "Árvore de processos";
+"calls.simulatorUsage" = "Uso de simuladores";
+"calls.developerStorage" = "Armazenamento de desenvolvimento";
+"calls.orphanProcesses" = "Processos órfãos";
+"calls.agentSessions" = "Sessões de agentes";
+"process.orphan" = "Órfãos";
+"process.sortShort" = "Ord.";
+"origin.route" = "Rota";
+"origin.uptime" = "Ativo";
+"origin.source" = "Origem";
+"alerts.thresholdShort" = "Limite · %@";

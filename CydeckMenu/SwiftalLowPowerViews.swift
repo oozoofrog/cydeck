@@ -721,7 +721,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
 
             // Top 3 Processes
             VStack(alignment: .leading, spacing: 3) {
-                sectionHeader(L10n.text("stratum.processes") + " TOP 3")
+                sectionHeader(L10n.text("stratum.processes") + " · " + L10n.text("glance.title"))
                 if topRows.isEmpty {
                     Canvas { f, out in
                         palette.plate(&out, f)

@@ -613,10 +613,13 @@ import os
                 let data = PanelData(screen)
                 #expect(sys.label?.contains(L10n.text("rail.strain", data.strain.score)) == true, "\(label)")
                 #expect(data.warnings.allSatisfy { sys.label?.contains($0.text) == true }, "\(label)")
-                // Jump hints (`PROC ⌘2`, `AGT ⌘3`, `‹ SYS`, `▸ PROC`) and `▸ TRACE · 148%` chips are never truncated.
-                let tags = PanelStratum.allCases.map(\.tag) + ["TRACE"]
-                let hints = scene.textRuns.filter { run in tags.contains { run.text.hasPrefix($0) || run.text.dropFirst(2).hasPrefix($0) } }
-                if body == .agents { #expect(hints.contains { $0.text.hasPrefix("▸ TRACE · ") }, "\(label)") }
+                // Jump hints (`PROC ⌘2`, `AGT ⌘3`, `‹ SYS`, `▸ PROC`) and `▸ Trace · 148%` chips are never truncated.
+                let tracePrefix = "▸ " + L10n.text("plinth.trace") + " · "
+                let tags = PanelStratum.allCases.map(\.tag)
+                let hints = scene.textRuns.filter { run in
+                    run.text.hasPrefix(tracePrefix) || tags.contains { run.text.hasPrefix($0) || run.text.dropFirst(2).hasPrefix($0) }
+                }
+                if body == .agents { #expect(hints.contains { $0.text.hasPrefix(tracePrefix) }, "\(label)") }
                 for run in hints {
                     #expect(!run.text.hasSuffix("…"), "\(label) \(run.text)")
                     let measured = CoreTextMeasurer.shared.measure(run.text, font: run.font)

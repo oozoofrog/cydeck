@@ -37,7 +37,7 @@ struct LocalizationTests {
 
     @Test func bundledTranslationsMatch() throws {
         let en = try table("en")
-        #expect(en.count == 429)
+        #expect(en.count == 440)
         #expect(en["update.requiresSystem"] == "Cydeck %@ needs macOS %@")
         #expect(en["update.cubeHint"] != nil)
         en.values.forEach(expectEnglish)
@@ -139,7 +139,9 @@ struct LocalizationTests {
         let initial = L10n.language
         L10n.withLocale("ko-KR") {
             #expect(ProcessTab.scan.title == "SCAN 상위")
+            #expect(ProcessTab.orphan.title == "남은 프로세스")
             #expect(L10n.withLocale("nl-NL") { ProcessTab.scan.title } == "SCAN TOP")
+            #expect(L10n.withLocale("nl-NL") { ProcessTab.orphan.title } == "ORPHAN")
             #expect(L10n.withLocale("ja-JP") { L10n.language } == .ja)
             #expect(ProcessTab.scan.title == "SCAN 상위")
         }

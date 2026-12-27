@@ -250,6 +250,13 @@ import Testing
     ("wait_for", "memory_pressure_normal", "메모리 압박 해소 대기"),
     ("wait_for", nil, "대기"),
     ("get_environment", nil, "환경 정보"),
+    ("get_external_devices", nil, "외장 기기 조회"),
+    ("get_alerts", nil, "자원 확인 목록"),
+    ("get_process_tree", nil, "프로세스 계보"),
+    ("get_simulator_usage", nil, "시뮬레이터 사용량"),
+    ("get_developer_storage", nil, "개발자 저장 공간"),
+    ("get_orphan_processes", nil, "남은 프로세스 조회"),
+    ("get_agent_sessions", nil, "에이전트 세션"),
     ("unknown", nil, "unknown"),
 ] as [(String, String?, String)])
 func toolLabelsMatchBaseline(input: (tool: String, detail: String?, label: String)) {

@@ -435,3 +435,14 @@
 "plinth.noCalls" = "Noch keine Aufrufe";
 "plinth.next" = "Nächste Einträge zeigen";
 "plinth.gone" = "Der verfolgte Prozess ist beendet";
+"calls.processTree" = "Prozessbaum";
+"calls.simulatorUsage" = "Simulator-Auslastung";
+"calls.developerStorage" = "Entwicklerspeicher";
+"calls.orphanProcesses" = "Verwaiste Prozesse";
+"calls.agentSessions" = "Agent-Sitzungen";
+"process.orphan" = "Verwaist";
+"process.sortShort" = "Sort.";
+"origin.route" = "Pfad";
+"origin.uptime" = "Laufzeit";
+"origin.source" = "Ursprung";
+"alerts.thresholdShort" = "Schwelle · %@";

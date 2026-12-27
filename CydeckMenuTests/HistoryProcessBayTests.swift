@@ -241,6 +241,15 @@ struct HistoryProcessBayTests {
         }
     }
 
+    @Test func processBayCanvasRespectsPanelLanguageOutsideCallerLocale() throws {
+        try L10n.withLocale("en") {
+            let s = try bayState(zone: .cpu, formFactor: .macBookPro, language: .ko, width: 360)
+            let texts = Set(scene(s).textRuns.map(\.text))
+            #expect(texts.contains("수납") && texts.contains("연동 중") && texts.contains("상위 5 프로세스"), "\(texts)")
+            #expect(!texts.contains("STOW") && !texts.contains("COUPLED") && !texts.contains("TOP 5 PROCESSES"), "\(texts)")
+        }
+    }
+
     // MARK: - 4. Live PanelHost & DeckHost Integration (Resize, Escape, On-Demand Scanning)
 
     @Test func touchingB2TileGrowsWindowDownwardTriggersScanAndEscapeFoldsItBack() async throws {

@@ -120,9 +120,13 @@ extension SwiftalMainPanelView {
         String(format: cpu >= 100 ? "%.0f%%" : "%.1f%%", cpu)
     }
 
+    static func agentTraceTitle(_ cpu: Double) -> String {
+        "▸ " + L10n.text("plinth.trace") + " · " + agentTraceValue(cpu)
+    }
+
     /// Sized from the measured label, so the value is never truncated.
     static func agentTraceWidth(_ cpu: Double) -> Float {
-        let measured = CoreTextMeasurer.shared.measure("▸ TRACE · " + agentTraceValue(cpu), font: agentTraceFont).width
+        let measured = CoreTextMeasurer.shared.measure(agentTraceTitle(cpu), font: agentTraceFont).width
         return (measured + 16).rounded(.up)
     }
 
@@ -130,10 +134,11 @@ extension SwiftalMainPanelView {
         let id = "agent.trace." + target.rawValue
         let focused = state.focusedID == id
         let value = Self.agentTraceValue(share.cpu)
+        let title = Self.agentTraceTitle(share.cpu)
         return Canvas { f, out in
             out.chamferRect(f, cut: 4, fill: Ink.ground.rgba, border: focused ? Ink.focus.rgba : Ink.cyan.rgba,
                             borderWidth: focused ? 2 : Float(state.theme.boundary))
-            out.fitted("▸ TRACE · " + value, Rect2D(x: f.x + 3, y: f.y + 5, width: f.width - 6, height: 16),
+            out.fitted(title, Rect2D(x: f.x + 3, y: f.y + 5, width: f.width - 6, height: 16),
                        Self.agentTraceFont, Ink.cyan.rgba, alignment: .center)
         }
         .frame(width: Self.agentTraceWidth(share.cpu), height: 26)

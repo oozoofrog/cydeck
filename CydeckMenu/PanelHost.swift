@@ -286,10 +286,12 @@ final class PanelHost {
     /// Exposed-only collaboration cue tracker. Nil at zero exposure (zero streams/allocations while closed).
     private var collaborationTracker: CollaborationCueTracker?
     private var collaborationCues = CollaborationCueBatch.empty
-    /// True only while at least one GPU collaboration motion transition has been played and not yet cleared.
-    private var collaborationLayersActive = false
+    /// Union of every `collab.*` GPU layer ID played since the last clear so priority upgrades (e.g. inbound -> fault)
+    /// are all cancelled together on boot change, theme change, or static transition.
+    private(set) var activeCollaborationLayerIDs: Set<String> = []
     /// Diagnostic counters/records for deterministic regression verification (zero overhead in production).
     private(set) var lastPlayedCollaborationTransitions: [SpatialTransition] = []
+    private(set) var lastClearedCollaborationLayerIDs: Set<String> = []
     private(set) var collaborationLayerClearCount = 0
     private(set) var rootReplacementCount = 0
     private let viewModel: PanelViewModel
@@ -894,7 +896,8 @@ final class PanelHost {
                     pendingCollaborationTransitions = CollaborationMotionSlot.transitions(
                         for: result.batch,
                         appearance: next.screen.panelAppearance,
-                        demChamberOpen: historyPlinth?.screen == .agents
+                        demChamberOpen: historyPlinth?.screen == .agents,
+                        hasSample: next.screen.sample != nil
                     )
                 }
             }
@@ -906,9 +909,9 @@ final class PanelHost {
         if !pendingCollaborationTransitions.isEmpty, let host = swiftalHostView {
             for transition in pendingCollaborationTransitions {
                 host.playSpatialTransition(transition)
+                activeCollaborationLayerIDs.insert(transition.id)
             }
             lastPlayedCollaborationTransitions = pendingCollaborationTransitions
-            collaborationLayersActive = true
         }
         hangHeaviest()
         // Both callbacks may retire the surface or start a new presentation.
@@ -980,19 +983,17 @@ final class PanelHost {
         return state
     }
 
-    /// Clears host-owned collaboration GPU opacity layers once when active, avoiding redundant wakeups on static ticks.
+    /// Clears every GPU collaboration layer ID played since the last clear once, avoiding redundant wakeups on static ticks.
     private func clearCollaborationMotionLayers() {
-        guard collaborationLayersActive else { return }
-        collaborationLayersActive = false
+        guard !activeCollaborationLayerIDs.isEmpty else { return }
+        let toClear = activeCollaborationLayerIDs
+        activeCollaborationLayerIDs.removeAll()
         guard let host = swiftalHostView else { return }
         let hidden = Transform3D(opacity: 0, interactive: false)
-        let activeIDs = Set(lastPlayedCollaborationTransitions.map(\.id))
-        let targetIDs = activeIDs.isEmpty
-            ? CollaborationMotionSlot.mountedLayerIDs(appearance: appearance, demChamberOpen: historyPlinth?.screen == .agents)
-            : Array(activeIDs)
-        for id in targetIDs {
+        for id in toClear.sorted() {
             host.setSpatialTransform(hidden, forLayer: id)
         }
+        lastClearedCollaborationLayerIDs = toClear
         collaborationLayerClearCount += 1
     }
 
@@ -2585,7 +2586,8 @@ final class PanelHost {
         resultEpochs.removeAll()
         collaborationTracker = nil
         collaborationCues = .empty
-        collaborationLayersActive = false
+        activeCollaborationLayerIDs.removeAll()
+        lastClearedCollaborationLayerIDs.removeAll()
         lastPlayedCollaborationTransitions = []
         rootReplacementCount = 0
         hideSharedElements = false

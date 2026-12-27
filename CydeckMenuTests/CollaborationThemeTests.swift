@@ -402,7 +402,10 @@ struct CollaborationThemeTests {
         #expect(host.rootReplacementCount == beforeRoots, "fresh animated MCP cue must cause 0 root replacements")
         #expect(view.engine.layoutPassCount == beforePasses, "fresh animated MCP cue must cause 0 layout passes")
         #expect(host.screenEffect == beforeCRT, "fresh collaboration cue must never trigger global CRT effect")
-        #expect(!host.lastPlayedCollaborationTransitions.isEmpty, "fresh impulse must play GPU spatial transitions")
+        #expect(Set(host.lastPlayedCollaborationTransitions.map(\.id)) == [
+            CollaborationMotionSlot.rail.layerID(.inbound),
+            CollaborationMotionSlot.rail.layerID(.outbound)
+        ], "exact mounted CYDECK mutualHealthCheck ID set")
         for transition in host.lastPlayedCollaborationTransitions {
             #expect(mountedIDs.contains(transition.id), "transition '\(transition.id)' must exist in mounted CYDECK spatialLayers")
             #expect(transition.from.opacity == 1 && transition.to.opacity == 0)
@@ -415,11 +418,29 @@ struct CollaborationThemeTests {
         #expect(host.rootReplacementCount == beforeRoots)
         #expect(view.engine.layoutPassCount == beforePasses, "repeated MCP snapshot must cause 0 layout passes")
 
-        // 3) Expired (> 4 s) unseen impulse: 0 root replacements, 0 layout passes.
-        var expiredScreen = freshScreen
+        // 3) Priority upgrade (fault) emits exact fault ID and accumulates union with earlier inbound/outbound IDs.
+        var faultScreen = freshScreen
+        faultScreen.collaboration = makeSnapshot(
+            peers: [p2],
+            impulses: [CollaborationImpulse(peerID: peerID, sequence: 4, uptimeNS: Proc.nowNs() - 100_000_000,
+                                            exchange: .degradedFault(.outputFailed), count: 1)]
+        )
+        source.send(faultScreen)
+        await view.engine.waitUntilIdle()
+        #expect(host.rootReplacementCount == beforeRoots)
+        #expect(view.engine.layoutPassCount == beforePasses)
+        #expect(Set(host.lastPlayedCollaborationTransitions.map(\.id)) == [CollaborationMotionSlot.rail.layerID(.fault)])
+        #expect(host.activeCollaborationLayerIDs == [
+            CollaborationMotionSlot.rail.layerID(.inbound),
+            CollaborationMotionSlot.rail.layerID(.outbound),
+            CollaborationMotionSlot.rail.layerID(.fault)
+        ])
+
+        // 4) Expired (> 4 s) unseen impulse: 0 root replacements, 0 layout passes.
+        var expiredScreen = faultScreen
         expiredScreen.collaboration = makeSnapshot(
             peers: [p2],
-            impulses: [CollaborationImpulse(peerID: peerID, sequence: 4, uptimeNS: freshNow > 10_000_000_000 ? freshNow - 10_000_000_000 : 1,
+            impulses: [CollaborationImpulse(peerID: peerID, sequence: 5, uptimeNS: freshNow > 10_000_000_000 ? freshNow - 10_000_000_000 : 1,
                                             exchange: .inboundRequest(.tool), count: 1)]
         )
         source.send(expiredScreen)
@@ -428,13 +449,38 @@ struct CollaborationThemeTests {
         #expect(view.engine.layoutPassCount == beforePasses, "expired MCP impulse must cause 0 layout passes")
         #expect(host.screenEffect == beforeCRT, "collaboration traffic must never trigger global CRT effect")
 
-        // 4) Entering static/Low Power clears active motion layers ONCE; steady static ticks issue 0 redundant clears.
+        // 5) Boot reset clears the FULL union of played IDs (inbound + outbound + fault) once.
+        let clearsBeforeBoot = host.collaborationLayerClearCount
+        var rebootScreen = expiredScreen
+        rebootScreen.collaboration = makeSnapshot(bootID: "boot-phase2-next", peers: [p2])
+        source.send(rebootScreen)
+        await view.engine.waitUntilIdle()
+        #expect(host.collaborationLayerClearCount == clearsBeforeBoot + 1)
+        #expect(host.lastClearedCollaborationLayerIDs == [
+            CollaborationMotionSlot.rail.layerID(.inbound),
+            CollaborationMotionSlot.rail.layerID(.outbound),
+            CollaborationMotionSlot.rail.layerID(.fault)
+        ], "boot reset must clear the union of all played IDs since last clear")
+        #expect(host.activeCollaborationLayerIDs.isEmpty)
+
+        // 6) Play one fresh cue on the new boot, then enter static/Low Power: clears ONCE; steady static ticks issue 0 redundant clears.
+        var postBootCue = rebootScreen
+        postBootCue.collaboration = makeSnapshot(
+            bootID: "boot-phase2-next",
+            peers: [p2],
+            impulses: [CollaborationImpulse(peerID: peerID, sequence: 1, uptimeNS: Proc.nowNs() - 100_000_000,
+                                            exchange: .inboundRequest(.tool), count: 1)]
+        )
+        source.send(postBootCue)
+        await view.engine.waitUntilIdle()
         let clearsBeforeStatic = host.collaborationLayerClearCount
         host.lowPower = true
         #expect(host.collaborationLayerClearCount == clearsBeforeStatic + 1)
-        for i in 5..<10 {
-            var staticTick = expiredScreen
+        #expect(host.lastClearedCollaborationLayerIDs == [CollaborationMotionSlot.rail.layerID(.inbound)])
+        for i in 2..<7 {
+            var staticTick = postBootCue
             staticTick.collaboration = makeSnapshot(
+                bootID: "boot-phase2-next",
                 peers: [p2],
                 impulses: [CollaborationImpulse(peerID: peerID, sequence: UInt64(i), uptimeNS: Proc.nowNs() - 100_000_000,
                                                 exchange: .inboundRequest(.tool), count: 1)]
@@ -1138,17 +1184,23 @@ struct CollaborationThemeTests {
             observe: { pid in .running(start: UInt64(pid - 55_000 + 1000), uid: geteuid()) },
             path: { _ in "/Applications/Cydeck.app/Contents/MacOS/cydeck" }
         )
+        // Current verified peers are NEVER discarded by the unread cap (all 140 returned on complete scan);
+        // a subsequent failed/nil scan caps unread retention strictly at 128!
         let capPoll = ActivityPoll()
         let bigScan = try #require(capStore.scanPeers(prune: false, probe: allLiveProbe))
+        #expect(bigScan.complete)
         let capResult = capPoll.reduce(bootID: bootID, uptimeNS: t0, scan: bigScan, registrations: [], siblingCLIBuildID: nil, probe: allLiveProbe)
-        #expect(capResult.agents.count <= ActivityPoll.maxRetainedConnected)
+        #expect(capResult.agents.count == 140, "complete scan must return all 140 verified peers without truncating current rows")
+
+        let unreadAfterNil = capPoll.reduce(bootID: bootID, uptimeNS: t0 + 2_000_000_000, scan: nil, registrations: [], siblingCLIBuildID: nil, probe: allLiveProbe)
+        #expect(unreadAfterNil.agents.count == ActivityPoll.maxRetainedConnected, "failed/nil scan must cap unread retention at 128")
     }
 
     @Test func r2M4WorstCaseCydeckAgtStaysWithin51InlineEntriesAndDemLiveParityHolds() async throws {
-        // 1) Worst-case regular CYDECK AGT: Back + 5 path-update rows (10 actions) + 5 rows + 6 rail + 2 footer + collab = 51 <= 51!
+        // 1) Real populated CYDECK AGT WITH process tree intact (2 Trace chips!) + Back + 5 path-update rows (10 actions) + collab <= 51!
         var maxScreen = try PanelFixtures.processScreen()
         maxScreen.panelAppearance = .cydeck
-        maxScreen.tree = nil // isolate the exact 5 path-update rows + Back counterexample from audit
+        #expect(maxScreen.tree != nil, "process tree must remain intact so real Trace chips are included")
         maxScreen.agents = []
         maxScreen.registrations = Dictionary(uniqueKeysWithValues: AgentTarget.allCases.map {
             ($0, .init(state: .pathUpdateNeeded(registered: "/old/cydeck")))
@@ -1159,23 +1211,55 @@ struct CollaborationThemeTests {
                                          stratum: .agents, canGoBack: true, pinnedPhase: nil, language: .en)
         let maxScene = SwiftalEngine(root: SwiftalMainPanelView(state: maxState, streams: .init(maxScreen)),
                                      viewport: .init(width: 380, height: Float(S.panelHeight))).buildSceneSync()
+        let traceChipLayers = maxScene.spatialLayers.filter { $0.id.hasPrefix("focus.agent.trace.") }
+        #expect(traceChipLayers.count == 2, "real fixture process tree must mount both Claude Code and Codex Trace chips")
         let totalInlineEntries = maxScene.viewports3D.count + maxScene.spatialLayers.count
-        #expect(totalInlineEntries <= 51, "worst-case CYDECK AGT spatial entries (\(totalInlineEntries)) must fit in 51-entry (4096 B) inline table")
+        // 2 (viewport + grid) + 3 (collab rail) + 2*(6 rail + 2 footer + 10 actions + 2 Trace chips) = 45 <= 51!
+        #expect(totalInlineEntries <= 51, "populated worst-case CYDECK AGT with intact tree (\(totalInlineEntries)) must fit in 51-entry (4096 B) inline table")
 
-        // 2) Live DEM PanelHost 1:1 mounted layer parity (closed rail AND open AGENT chamber) + 0 root rebuilds / 0 layout passes.
+        // 2) Live DEM PanelHost 1:1 mounted layer parity (sample-less loading, closed rail, AND open multi-target AGENT chamber).
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cydeck-r2-dem-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
 
         var demScreen = try PanelFixtures.processScreen()
         demScreen.panelAppearance = .dem
-        let peerID = UUID()
-        let claude = makePeer(id: peerID, clientName: "claude-code", target: .claudeCode, phase: .connected, evidence: .healthy)
+        let claudeID = UUID(), codexID = UUID()
+        let claude = makePeer(id: claudeID, clientName: "claude-code", target: .claudeCode, phase: .connected, evidence: .healthy)
+        let codex = makePeer(id: codexID, clientName: "codex", target: .codex, phase: .connected, evidence: .healthy)
         demScreen.collaboration = makeSnapshot(
-            peers: [claude], activePeerCount: 1,
-            impulses: [CollaborationImpulse(peerID: peerID, sequence: 1, uptimeNS: 1_000_000_000, exchange: .handshake)]
+            peers: [claude, codex], activePeerCount: 2,
+            impulses: [CollaborationImpulse(peerID: claudeID, sequence: 1, uptimeNS: 1_000_000_000, exchange: .handshake)]
         )
 
+        // 2A) Sample-less DEM loading host (`sample == nil` omits HistoryKeyRail): fresh impulse emits ZERO transitions!
+        var loadingDem = demScreen
+        loadingDem.sample = nil
+        let (loadingDefaults, cleanLoadingDefaults) = try isolatedDefaults()
+        defer { cleanLoadingDefaults() }
+        let loadingModel = AppModel(directory: dir, defaults: loadingDefaults, ticks: false)
+        defer { loadingModel.shutdown() }
+        loadingModel.setPanelAppearance(.dem)
+        let loadingHost = PanelHost(id: "r3-dem-loading", model: loadingModel, theme: Theme(), confirm: { _, _ in })
+        let loadingSource = CurrentValueSubject<ScreenSnapshot, Never>(loadingDem)
+        loadingHost.open(on: nil)
+        loadingHost.crt.snapOpen()
+        loadingHost.attachExposedContent(from: loadingSource.eraseToAnyPublisher())
+        defer { loadingHost.close() }
+        let loadingView = try #require(loadingHost.swiftalHostView)
+        await loadingView.engine.waitUntilIdle()
+        var loadingFresh = loadingDem
+        loadingFresh.collaboration = makeSnapshot(
+            peers: [claude], activePeerCount: 1,
+            impulses: [CollaborationImpulse(peerID: claudeID, sequence: 2, uptimeNS: Proc.nowNs() - 100_000_000, exchange: .inboundRequest(.tool))]
+        )
+        loadingSource.send(loadingFresh)
+        await loadingView.engine.waitUntilIdle()
+        #expect(loadingHost.lastPlayedCollaborationTransitions.isEmpty, "sample-less DEM host must emit 0 unmounted collab.rail transitions")
+        #expect(loadingHost.activeCollaborationLayerIDs.isEmpty)
+        loadingHost.close()
+
+        // 2B) Sampled DEM host: closed rail (exact 1 ID) + open AGENT chamber multi-target (exact 6 IDs: fault rail/chamber/tape/codex + mutual claudeCode).
         let (defaults, cleanDefaults) = try isolatedDefaults()
         defer { cleanDefaults() }
         let model = AppModel(directory: dir, defaults: defaults, ticks: false)
@@ -1191,27 +1275,28 @@ struct CollaborationThemeTests {
         await view.engine.waitUntilIdle()
         #expect(host.appearance == .dem)
 
-        // Closed DEM rail: only collab.rail.* emitted and mounted (ordinary inbound traffic first).
+        // Closed DEM rail: exact 1 ID (`collab.rail.in`).
         let closedMounted = Set(view.engine.buildSceneSync().spatialLayers.map(\.id))
         await view.engine.waitUntilIdle()
         let beforeClosedPasses = view.engine.layoutPassCount
         let beforeClosedRoots = host.rootReplacementCount
         var demFresh1 = demScreen
         demFresh1.collaboration = makeSnapshot(
-            peers: [claude], activePeerCount: 1,
-            impulses: [CollaborationImpulse(peerID: peerID, sequence: 2, uptimeNS: Proc.nowNs() - 150_000_000, exchange: .inboundRequest(.tool))]
+            peers: [claude, codex], activePeerCount: 2,
+            impulses: [CollaborationImpulse(peerID: claudeID, sequence: 2, uptimeNS: Proc.nowNs() - 150_000_000, exchange: .inboundRequest(.tool))]
         )
         source.send(demFresh1)
         await view.engine.waitUntilIdle()
         #expect(host.rootReplacementCount == beforeClosedRoots)
         #expect(view.engine.layoutPassCount == beforeClosedPasses)
-        #expect(!host.lastPlayedCollaborationTransitions.isEmpty)
+        #expect(Set(host.lastPlayedCollaborationTransitions.map(\.id)) == [CollaborationMotionSlot.rail.layerID(.inbound)])
         for tr in host.lastPlayedCollaborationTransitions {
             #expect(closedMounted.contains(tr.id), "closed DEM transition '\(tr.id)' must exist in mounted spatialLayers")
             #expect(tr.timeline.duration == 0.6 && tr.from.opacity == 1 && tr.to.opacity == 0)
         }
 
-        // Open DEM AGENT chamber: higher-priority mutualHealthCheck upgrades window -> rail + chamber + tape + row.claude-code all mounted.
+        // Open DEM AGENT chamber with multi-target cues (claudeCode mutualHealthCheck + codex degradedFault):
+        // fault outranks mutualHealthCheck on rail/chamber/tape, while both target rows get their own exact channel IDs.
         host.openPlinth(.agents)
         await view.engine.waitUntilIdle()
         let openMounted = Set(view.engine.buildSceneSync().spatialLayers.map(\.id))
@@ -1220,15 +1305,25 @@ struct CollaborationThemeTests {
         let beforeOpenRoots = host.rootReplacementCount
         var demFresh2 = demFresh1
         demFresh2.collaboration = makeSnapshot(
-            peers: [claude], activePeerCount: 1,
-            impulses: [CollaborationImpulse(peerID: peerID, sequence: 3, uptimeNS: Proc.nowNs() - 100_000_000, exchange: .mutualHealthCheck)]
+            peers: [claude, codex], activePeerCount: 2,
+            impulses: [
+                CollaborationImpulse(peerID: claudeID, sequence: 3, uptimeNS: Proc.nowNs() - 100_000_000, exchange: .mutualHealthCheck),
+                CollaborationImpulse(peerID: codexID, sequence: 1, uptimeNS: Proc.nowNs() - 90_000_000, exchange: .degradedFault(.outputFailed))
+            ]
         )
         source.send(demFresh2)
         await view.engine.waitUntilIdle()
         #expect(host.rootReplacementCount == beforeOpenRoots)
         #expect(view.engine.layoutPassCount == beforeOpenPasses)
-        #expect(host.lastPlayedCollaborationTransitions.contains { $0.id == CollaborationMotionSlot.row(.claudeCode).layerID(.inbound) })
-        #expect(host.lastPlayedCollaborationTransitions.contains { $0.id == CollaborationMotionSlot.row(.claudeCode).layerID(.outbound) })
+        let expectedOpenIDs: Set<String> = [
+            CollaborationMotionSlot.rail.layerID(.fault),
+            CollaborationMotionSlot.chamber.layerID(.fault),
+            CollaborationMotionSlot.tape.layerID(.fault),
+            CollaborationMotionSlot.row(.codex).layerID(.fault),
+            CollaborationMotionSlot.row(.claudeCode).layerID(.inbound),
+            CollaborationMotionSlot.row(.claudeCode).layerID(.outbound),
+        ]
+        #expect(Set(host.lastPlayedCollaborationTransitions.map(\.id)) == expectedOpenIDs)
         for tr in host.lastPlayedCollaborationTransitions {
             #expect(openMounted.contains(tr.id), "open DEM transition '\(tr.id)' must exist in mounted spatialLayers")
             #expect(tr.timeline.duration == 0.6 && tr.from.opacity == 1 && tr.to.opacity == 0)

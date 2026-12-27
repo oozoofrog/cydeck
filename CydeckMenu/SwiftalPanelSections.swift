@@ -159,7 +159,8 @@ extension SwiftalMainPanelView {
             }
         }.padding(horizontal: 8, vertical: 6)
             .background(Ink.surface.rgba)
-            .chamfer(7, border: (row.message == nil ? Ink.muted : result).rgba, borderWidth: Float(state.theme.boundary))
+            .chamfer(7, border: (state.focusedID == id ? Ink.focus : row.message == nil ? Ink.muted : result).rgba,
+                     borderWidth: state.focusedID == id ? 2 : Float(state.theme.boundary))
             .overlay {
                 ZStack(alignment: .topLeading) {
                     if state.animated, let epoch = state.resultEpochs[target] {
@@ -171,7 +172,7 @@ extension SwiftalMainPanelView {
                     }
                     // Render deterministic snapshot-pinned row cues directly on Canvas (0 extra Surface3D layers so
                     // scrollable Z2 AGT stays strictly inside the 4 KiB inline spatial table budget, 0 meshBufferBytes).
-                    // Live animated cues drive the host-owned `.rail` and `.chamber` Surface3D layers with 0 layout passes.
+                    // Live animated cues drive the host-owned `.rail` Surface3D layers with 0 layout passes.
                     if let motion = collaboration.motion,
                        CollaborationMotionChannel.allCases.contains(where: { motion.pinnedOpacity(slot: .row(target), channel: $0) > 0 }) {
                         Canvas { f, out in
@@ -182,7 +183,6 @@ extension SwiftalMainPanelView {
                     }
                 }
             }
-            .proximityFocus(id: id, ink: (row.message == nil ? Ink.cyan : result).rgba, cut: 7, options: state.theme.options)
     }
 
     /// `L3`: `▸ TRACE · 48.2%` — opens `Z1/TRACE` filtered to the agent's busiest session.

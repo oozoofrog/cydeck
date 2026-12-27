@@ -1150,28 +1150,15 @@ final class ActivityPoll: @unchecked Sendable {
                 }
             }
             if scan.coverage.complete {
+                // Keep every verified/legacy peer read in the complete scan (never discard current proven peers).
                 connectedByID = connectedByID.filter { seenProven.contains($0.key) }
             } else {
-                // Incomplete scan: keep unread peers while live probe confirms them, evict dead immediately,
-                // and expire denied/unverified peers after `proofExpiryNS` (10 s).
+                // Incomplete scan: keep all current read peers; revalidate unread entries with 10 s denial expiry & 128 cap.
                 reconcileUnread(excluding: seenProven, uptimeNS: uptimeNS, probe: probe)
             }
         } else {
-            // Failed/nil scan: evict dead immediately and expire denied/unverified peers after `proofExpiryNS` (10 s).
+            // Failed/nil scan: revalidate unread entries with immediate death eviction, 10 s denial expiry, & 128 cap.
             reconcileUnread(excluding: [], uptimeNS: uptimeNS, probe: probe)
-        }
-
-        if connectedByID.count > Self.maxRetainedConnected {
-            let keptKeys = Set(connectedByID.sorted { lhs, rhs in
-                if lhs.value.lastProvenNS != rhs.value.lastProvenNS {
-                    return lhs.value.lastProvenNS > rhs.value.lastProvenNS
-                }
-                if lhs.value.presence.connectedAt != rhs.value.presence.connectedAt {
-                    return lhs.value.presence.connectedAt > rhs.value.presence.connectedAt
-                }
-                return lhs.key.uuidString < rhs.key.uuidString
-            }.prefix(Self.maxRetainedConnected).map(\.key))
-            connectedByID = connectedByID.filter { keptKeys.contains($0.key) }
         }
 
         return connectedByID.values.map(\.presence).sorted {
@@ -1179,17 +1166,39 @@ final class ActivityPoll: @unchecked Sendable {
         }
     }
 
+    /// Revalidates only unread cached peers: refreshes verified/legacy proofs, evicts proven deaths immediately,
+    /// expires denied/unverified entries after `proofExpiryNS` (10 s), and caps unread retention at `maxRetainedConnected` (128)
+    /// without ever discarding currently read verified peers.
     private func reconcileUnread(excluding seenProven: Set<UUID>, uptimeNS: UInt64, probe: ProcessProbe) {
+        var unreadIDs: [UUID] = []
         for (id, cached) in connectedByID where !seenProven.contains(id) {
             switch cached.presence.proof(probe) {
             case .verified, .legacy:
                 connectedByID[id]?.lastProvenNS = uptimeNS
+                unreadIDs.append(id)
             case .dead:
                 connectedByID.removeValue(forKey: id)
             case .unverified:
                 if uptimeNS < cached.lastProvenNS || uptimeNS - cached.lastProvenNS > Self.proofExpiryNS {
                     connectedByID.removeValue(forKey: id)
+                } else {
+                    unreadIDs.append(id)
                 }
+            }
+        }
+        if unreadIDs.count > Self.maxRetainedConnected {
+            let keptUnread = Set(unreadIDs.sorted { a, b in
+                let lhs = connectedByID[a]!, rhs = connectedByID[b]!
+                if lhs.lastProvenNS != rhs.lastProvenNS {
+                    return lhs.lastProvenNS > rhs.lastProvenNS
+                }
+                if lhs.presence.connectedAt != rhs.presence.connectedAt {
+                    return lhs.presence.connectedAt > rhs.presence.connectedAt
+                }
+                return a.uuidString < b.uuidString
+            }.prefix(Self.maxRetainedConnected))
+            for id in unreadIDs where !keptUnread.contains(id) {
+                connectedByID.removeValue(forKey: id)
             }
         }
     }

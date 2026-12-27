@@ -211,8 +211,13 @@ func run() async throws {
         }
 
     case "mcp":
+        // Who this launch is (peer id, boot, Start Token, build, executable, CYDECK_MANAGED), read before anything else.
+        let launch = LaunchIdentity.capture()
+        // A client that no longer reads stdout ends the session as a closed stdin does. The process then ends too,
+        // because stdin can stay open.
         let server = MCPServer(history: HistoryStore(), activity: ActivityStore(), tracks: TrackManager(),
-                               name: args.options["name"] ?? ProcessInfo.processInfo.environment["CYDECK_AGENT_NAME"])
+                               name: args.options["name"] ?? ProcessInfo.processInfo.environment["CYDECK_AGENT_NAME"],
+                               launch: launch, outputFailed: { exit(0) })
         // A client that kills the server (instead of closing stdin) still gets tracks saved and the
         // presence record removed.
         let signals = KernelEvents.signals([SIGTERM, SIGINT, SIGHUP]) { _ in

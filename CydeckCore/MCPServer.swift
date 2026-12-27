@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Model Context Protocol server over stdio (newline-delimited JSON-RPC 2.0, no batches).
 ///
@@ -24,7 +25,7 @@ public final class MCPServer: @unchecked Sendable {
     /// Returned by the stdin reader for a line over `maxLineBytes`.
     static let oversizedLine = "\u{0}cydeck-oversized-line"
 
-    // From `sampler` to `connectedAt`: used only by jobs on `work`.
+    // From `sampler` to `waitDeadlines`: used only by jobs on `work`.
     private let history: HistoryStore
     private let activity: ActivityStore
     private let tracks: TrackManager
@@ -36,24 +37,48 @@ public final class MCPServer: @unchecked Sendable {
     private var agentName: String
     private var agentIdentity: (pid: Int32, token: String, name: String?)?
     private var clientName: String?
-    private let connectedAt = Date()
-    private var lastSeen = Date()
+    /// The first `initialize` was answered. A second one is refused.
+    private var initialized = false
     private var waitDeadlines: [Int: Date] = [:]
 
+    // Used only by the task that reads stdin (`dispatch`): the ticket of the handshake that stands, 0 when none
+    // does. `session` gives out the tickets and keeps what belongs to each.
+    private var sessionGen: UInt64 = 0
+
     private let work = TaskLane(priority: .userInitiated)
-    private let requests = Requests()
+    private let ending: Ending
+    private let requests: Requests
     private let output: Output
+    private let health: HealthSources
+    private let outputFailed: (@Sendable () -> Void)?
+    /// Runs on the reader after a request was admitted, where a request once waited to be queued (tests).
+    private let admitted: (@Sendable (String) async -> Void)?
+    /// This launch's presence record.
+    let session: PeerSession
+
+    /// Set once when the session starts to end: by the write to stdout that fails, in the step that notes the
+    /// failure, and at the start of `shutdown`. From then on nothing is admitted and the reader stops. An atomic,
+    /// because the failure is noted inside the output actor and admission must close before anything else runs.
+    private final class Ending: Sendable {
+        private let flag = Atomic<Bool>(false)
+        var begun: Bool { flag.load(ordering: .acquiring) }
+        func begin() { flag.store(true, ordering: .releasing) }
+    }
 
     /// The requests that have not been answered yet.
     private actor Requests {
         struct Ticket: Sendable { let key: String; let number: Int }
-        enum Admission { case admitted(Ticket), duplicate, full, waitsFull }
+        enum Admission { case admitted(Ticket), duplicate, full, waitsFull, closed }
 
         private struct Entry {
             let number: Int
             let isWait: Bool
+            /// The handshake ticket of an `initialize` that got one, else 0.
+            let initTicket: UInt64
             /// Suppresses the response.
             var cancelled = false
+            /// The job of an `initialize` has started: a cancellation no longer changes anything.
+            var firm = false
             /// Ends a wait, or the subprocess a call runs (get_environment's toolchain probe).
             var stop: (@Sendable () -> Void)?
         }
@@ -64,24 +89,65 @@ public final class MCPServer: @unchecked Sendable {
         private var waitJobs: [Int: Bool] = [:]
 
         func shouldRecord(_ ticket: Ticket) -> Bool { waitJobs[ticket.number] == true }
+        /// Waits whose last job the lane has not consumed yet.
+        var openWaits: Int { waitJobs.count }
         func retired(_ ticket: Ticket) { waitJobs[ticket.number] = nil }
 
         private var next = 0
         private var closing: Task<Void, Never>?
+        /// The handshake ticket whose `notifications/initialized` job is queued, 0 when none is.
+        private var readyReserved: UInt64 = 0
+        private let ending: Ending
 
-        func admit(_ key: String, isWait: Bool) -> Admission {
+        init(_ ending: Ending) { self.ending = ending }
+
+        /// The session is ending: nothing new starts.
+        private var refusing: Bool { closing != nil || ending.begun }
+
+        /// One `notifications/initialized` job at a time for the handshake with this ticket: a flood of them cannot
+        /// grow the lane. `enqueue` runs here, in the step that reserves. The reservation belongs to the ticket: the
+        /// job of a handshake that was cancelled holds none, so the next handshake reserves its own.
+        func reserveReady(_ ticket: UInt64, _ enqueue: @Sendable () -> Void) -> Bool {
+            guard ticket != 0, readyReserved != ticket, !refusing else { return false }
+            readyReserved = ticket
+            enqueue()
+            return true
+        }
+
+        /// The job that `reserveReady(ticket)` queued has run. A job of an older ticket frees nothing.
+        func releaseReady(_ ticket: UInt64) { if readyReserved == ticket { readyReserved = 0 } }
+
+        /// Admits a request and queues its work in one step. `enqueue` adds the jobs of the request to the work lane
+        /// and returns the body of a wait, which starts here too. The end of the session closes admission on this
+        /// actor before it drains the lane, so every admitted request is on the lane ahead of that drain: no ticket
+        /// exists without its job, and no job is queued after the drain.
+        func admit(_ key: String, isWait: Bool, initTicket: UInt64 = 0,
+                   enqueue: @Sendable (Ticket) -> (@Sendable () async -> Void)?) -> Admission {
+            guard !refusing else { return .closed }
             guard pending[key] == nil else { return .duplicate }
             guard (isWait ? waitJobs.count : queuedCalls) < MCPServer.maxQueuedCalls else { return .full }
             if isWait && pending.values.filter(\.isWait).count >= MCPServer.maxPendingWaits { return .waitsFull }
             next += 1
-            pending[key] = Entry(number: next, isWait: isWait)
+            pending[key] = Entry(number: next, isWait: isWait, initTicket: initTicket)
             if isWait { waitJobs[next] = true } else { queuedCalls += 1 }
-            return .admitted(Ticket(key: key, number: next))
+            let ticket = Ticket(key: key, number: next)
+            if let body = enqueue(ticket) { _ = start(ticket, body) }
+            return .admitted(ticket)
         }
 
         private func isPending(_ ticket: Ticket) -> Bool { pending[ticket.key]?.number == ticket.number }
 
         func isCancelled(_ ticket: Ticket) -> Bool { !isPending(ticket) || pending[ticket.key]!.cancelled }
+
+        /// The job of an `initialize` starts. False when the request was cancelled before: then its handshake never
+        /// happened. True: from here on a cancellation of it changes nothing, so a handshake that ran is always
+        /// answered and the peer never holds a session it got no answer for. (MCP lets no client cancel
+        /// `initialize`, and a receiver may ignore a cancellation of a request that can no longer be cancelled.)
+        func commit(_ ticket: Ticket) -> Bool {
+            guard isPending(ticket), !pending[ticket.key]!.cancelled else { return false }
+            pending[ticket.key]!.firm = true
+            return true
+        }
 
         /// Ends the request. False when its response must not be sent.
         func finish(_ ticket: Ticket) -> Bool {
@@ -95,7 +161,7 @@ public final class MCPServer: @unchecked Sendable {
         func start<T: Sendable>(_ ticket: Ticket, _ body: @escaping @Sendable () async -> T) -> Task<T, Never> {
             // Keep the first instruction isolated here until registration or cancellation completes.
             let task = Task { await registered(body) }
-            if closing != nil || isCancelled(ticket) { task.cancel() } else { pending[ticket.key]!.stop = { task.cancel() } }
+            if refusing || isCancelled(ticket) { task.cancel() } else { pending[ticket.key]!.stop = { task.cancel() } }
             return task
         }
 
@@ -103,11 +169,16 @@ public final class MCPServer: @unchecked Sendable {
             await body()
         }
 
-        /// `notifications/cancelled`: the request's response is suppressed; a pending wait stops at once.
-        func cancel(_ key: String) {
-            guard let entry = pending[key] else { return }
+        /// `notifications/cancelled`: the request's response is suppressed; a pending wait stops at once. Returns the
+        /// handshake ticket of an `initialize` that this call cancelled before its job started, and frees the
+        /// `notifications/initialized` reservation of that ticket in the same step. Nil for everything else.
+        func cancel(_ key: String) -> UInt64? {
+            guard let entry = pending[key], !entry.firm else { return nil }
             if entry.isWait { waitJobs[entry.number] = false; pending[key] = nil } else { pending[key]!.cancelled = true }
             entry.stop?()
+            guard entry.initTicket != 0, !entry.cancelled else { return nil }
+            if readyReserved == entry.initTicket { readyReserved = 0 }
+            return entry.initTicket
         }
 
         /// Drops the waits that are actually waiting; a wait rejected for bad arguments is answered like any queued
@@ -128,47 +199,96 @@ public final class MCPServer: @unchecked Sendable {
         }
     }
 
-    /// Writes messages one at a time, in order.
+    /// Writes messages one at a time, in order. The first write that fails is the last: the other end is gone, so the
+    /// messages still queued are dropped and `failed` runs once.
     private actor Output {
-        private let write: @Sendable (Data) async -> Void
+        private let write: @Sendable (Data) async -> Bool
         private let lane = TaskLane(priority: .userInitiated)
         private var pendingBytes = 0
         private var reader: CheckedContinuation<Void, Never>?
+        private(set) var hasFailed = false
+        private var failed: (@Sendable () -> Void)?
+        /// Runs between the end of a write and the note of it (tests).
+        private let stamped: (@Sendable () async -> Void)?
 
-        init(_ write: @escaping @Sendable (Data) async -> Void) { self.write = write }
+        init(_ write: @escaping @Sendable (Data) async -> Bool, stamped: (@Sendable () async -> Void)? = nil) {
+            self.write = write
+            self.stamped = stamped
+        }
 
-        func send(_ data: Data) {
+        func onFailure(_ body: @escaping @Sendable () -> Void) { failed = body }
+
+        /// `written` runs after the message went out, and not when it did not. It gets the moment the write ended,
+        /// as `Proc.nowNs()` and as a date, taken right here: the call itself can get its turn much later.
+        func send(_ data: Data, written: (@Sendable (_ completedUptimeNS: UInt64, _ at: Date) async -> Void)? = nil) {
+            guard !hasFailed else { return }
             pendingBytes += data.count
-            lane.add { [write] in
-                await write(data)
-                await self.wrote(data.count)
+            lane.add { [write, stamped] in
+                let ok = await self.hasFailed ? false : await write(data)
+                let completed = Proc.nowNs(), at = Date()
+                await self.finished(data.count, ok: ok)
+                guard ok, let written else { return }
+                await stamped?()
+                await written(completed, at)
             }
         }
 
-        private func wrote(_ count: Int) {
+        private func finished(_ count: Int, ok: Bool) {
             pendingBytes -= count
-            guard pendingBytes <= MCPServer.maxPendingOutputBytes else { return }
+            if !ok, !hasFailed {
+                hasFailed = true
+                // Not awaited here: the handler ends the session, and the end waits for this lane.
+                failed?()
+                failed = nil
+            }
+            guard hasFailed || pendingBytes <= MCPServer.maxPendingOutputBytes else { return }
             reader?.resume()
             reader = nil
         }
 
         /// Backpressure: the reader waits while the client is not reading what was already written.
         func room() async {
-            if pendingBytes > MCPServer.maxPendingOutputBytes { await withCheckedContinuation { reader = $0 } }
+            if !hasFailed, pendingBytes > MCPServer.maxPendingOutputBytes { await withCheckedContinuation { reader = $0 } }
         }
 
         func flush() async { await lane.run {} }
     }
 
-    /// `write` receives one complete message (with its trailing newline) at a time, in order.
-    public init(history: HistoryStore, activity: ActivityStore, tracks: TrackManager, name: String?,
-                write: @escaping @Sendable (Data) async -> Void = { await Descriptor.write($0, to: STDOUT_FILENO) }) {
+    /// `write` receives one complete message (with its trailing newline) at a time, in order, and returns false when the
+    /// other end is gone. That ends the session as a closed stdin does; `outputFailed` runs after that end. `launch` is
+    /// what this process captured when it started, and `health` is where `get_health` reads.
+    public convenience init(history: HistoryStore, activity: ActivityStore, tracks: TrackManager, name: String?,
+                            launch: LaunchIdentity = .capture(), health: HealthSources = HealthSources(),
+                            outputFailed: (@Sendable () -> Void)? = nil,
+                            write: @escaping @Sendable (Data) async -> Bool = { await Descriptor.write($0, to: STDOUT_FILENO) }) {
+        self.init(history: history, activity: activity, tracks: tracks, name: name, health: health, outputFailed: outputFailed,
+                  session: PeerSession(store: activity, launch: launch), admitted: nil, write: write)
+    }
+
+    /// `session`, `admitted` and `stamped` are for tests: a presence record with its own writer, a stop after admission,
+    /// and a stop between the write of an answer and the note of it.
+    init(history: HistoryStore, activity: ActivityStore, tracks: TrackManager, name: String?, health: HealthSources,
+         outputFailed: (@Sendable () -> Void)?, session: PeerSession, admitted: (@Sendable (String) async -> Void)?,
+         stamped: (@Sendable () async -> Void)? = nil, write: @escaping @Sendable (Data) async -> Bool) {
         self.history = history
         self.activity = activity
         self.tracks = tracks
         self.fixedName = name.map { Self.cleanName($0) }
         self.agentName = self.fixedName ?? "agent"
-        output = Output(write)
+        self.health = health
+        self.outputFailed = outputFailed
+        self.admitted = admitted
+        self.session = session
+        let ending = Ending()
+        self.ending = ending
+        requests = Requests(ending)
+        output = Output(write, stamped: stamped)
+    }
+
+    /// A `write` that cannot fail.
+    public convenience init(history: HistoryStore, activity: ActivityStore, tracks: TrackManager, name: String?,
+                            write: @escaping @Sendable (Data) async -> Void) {
+        self.init(history: history, activity: activity, tracks: tracks, name: name, write: { await write($0); return true })
     }
 
     /// Where this server's tracks save their summaries.
@@ -178,9 +298,16 @@ public final class MCPServer: @unchecked Sendable {
     public func run(readLine: (() async -> String?)? = nil) async {
         let reader = StdinLineReader(maxLine: Self.maxLineBytes)
         let next = readLine ?? { await reader.next() }
-        while true {
+        // Runs inside the output actor, in the step that notes the failure: admission is closed before the fault is
+        // written or anything else happens. The end itself runs in a task of its own, never on the output lane.
+        await output.onFailure { [weak self, ending] in
+            ending.begin()
+            Task { await self?.endAfterOutputFailure() }
+        }
+        while !ending.begun {
             await output.room()
-            guard let line = await next() else { break }
+            // A failed output ends the wait for room: then no further line is read.
+            guard !ending.begun, let line = await next(), !ending.begun else { break }
             if line == Self.oversizedLine {
                 await send(errorResponse(id: NSNull(), code: -32600, message: "Invalid Request: message longer than \(Self.maxLineBytes) bytes"))
                 continue
@@ -203,21 +330,32 @@ public final class MCPServer: @unchecked Sendable {
         await shutdown()
     }
 
-    /// Ends the session: drops pending waits without answering, lets queued calls finish, saves and
-    /// stops tracks (reaping their captures), removes the presence record. Safe to call more than once
+    /// Ends the session: admits nothing more, drops pending waits without answering, lets queued calls finish, saves
+    /// and stops tracks (reaping their captures), removes this launch's presence record. Safe to call more than once
     /// and from a signal handler; every call returns when the session has ended.
+    /// Waits that still have a job to run on the work lane, their cleanup included (tests).
+    var openWaits: Int { get async { await requests.openWaits } }
+
     public func shutdown() async {
+        ending.begin()
         await requests.close { [self] in
             await requests.stopForShutdown()
             await work.run {}
             await tracks.stopAll(reason: "session_ended")
             await tracks.durations.drain()
-            await work.run { [self] in
-                waitDeadlines.removeAll()
-                activity.removePresence(name: agentName, pid: pid)
-            }
+            await work.run { [self] in waitDeadlines.removeAll() }
+            // From here on no job writes the record: the cleanup of a wait that ends later finds the session closed.
+            await session.close()
             await output.flush()
         }
+    }
+
+    /// The client no longer reads stdout. Admission closed when the failure was noted, so the write of the fault holds
+    /// up no new work. Runs outside the output lane, which the end of the session waits for.
+    private func endAfterOutputFailure() async {
+        await session.fault(.outputFailed)
+        await shutdown()
+        outputFailed?()
     }
 
     // MARK: Dispatch
@@ -239,7 +377,18 @@ public final class MCPServer: @unchecked Sendable {
         return "s:\(id as! String)"
     }
 
+    /// What an accepted request is, for the presence record. Nil for `initialize` and for methods this server lacks.
+    static func exchangeKind(method: String, params: [String: Any]) -> ExchangeKind? {
+        switch method {
+        case "ping": .ping
+        case "tools/list", "resources/list", "prompts/list": .discovery
+        case "tools/call": params["name"] as? String == "get_health" ? .health : .tool
+        default: nil
+        }
+    }
+
     private func dispatch(_ request: [String: Any]) async {
+        let arrived = Date()
         let rawID = request["id"]
         let echoID: Any = rawID.flatMap { Self.validID($0) ? $0 : nil } ?? NSNull()
         func invalid(_ why: String) async { await send(errorResponse(id: echoID, code: -32600, message: "Invalid Request: \(why)")) }
@@ -264,7 +413,25 @@ public final class MCPServer: @unchecked Sendable {
 
         guard let id = rawID else {
             // Notification: never answered. A cancellation names a request by a valid id of the same type.
-            if method == "notifications/cancelled", let key = Self.requestKey(params["requestId"]) { await requests.cancel(key) }
+            if method == "notifications/cancelled", let key = Self.requestKey(params["requestId"]),
+               let retired = await requests.cancel(key) {
+                // An `initialize` that had not started was cancelled: its handshake never happened. What was kept
+                // for it goes now, not when its job gets its turn, so an `initialize` that follows at once starts
+                // clean. The job that is still queued finds its request cancelled and does nothing.
+                await session.retire(retired)
+                if sessionGen == retired { sessionGen = 0 }
+            }
+            // Before any `initialize` it means nothing. After one it runs behind that job, also when both lines came
+            // together, and only one such job is queued at a time for one handshake.
+            if method == "notifications/initialized", sessionGen != 0, await session.noteReady(sessionGen) {
+                let generation = sessionGen
+                _ = await requests.reserveReady(generation) { [self] in
+                    work.add { [self] in
+                        await session.ready(at: arrived, generation: generation)
+                        await requests.releaseReady(generation)
+                    }
+                }
+            }
             return
         }
         guard let key = Self.requestKey(id) else {
@@ -272,36 +439,68 @@ public final class MCPServer: @unchecked Sendable {
         }
 
         if method == "ping" {
-            await send(result(id: id, [:]))
+            // Answered here, before the queues: one actor call notes it, and no file is read or written on this path.
+            // Before `initialize` has run, the session keeps the note for the record to come.
+            await session.observe(.inboundRequest(.ping), at: arrived, generation: sessionGen)
+            await send(result(id: id, [:]), kind: .ping, generation: sessionGen)
             return
         }
         // Every request counts against the limits before its arguments are looked at.
         let isWait = method == "tools/call" && params["name"] as? String == "wait_for"
-        let ticket: Requests.Ticket
-        switch await requests.admit(key, isWait: isWait) {
-        case .admitted(let admitted): ticket = admitted
-        case .duplicate:
-            return await send(errorResponse(id: id, code: -32600, message: "Invalid Request: id \(id) is already in use by a pending request"))
-        case .waitsFull:
-            return await send(errorResponse(id: id, code: -32000,
-                message: "too many pending wait_for calls (\(Self.maxPendingWaits)); cancel one or wait for it to finish"))
-        case .full:
-            return await send(errorResponse(id: id, code: -32000,
-                message: "too many requests in progress (\(Self.maxQueuedCalls)); retry later"))
+        let isInitialize = method == "initialize"
+        let kind = Self.exchangeKind(method: method, params: params)
+        // The handshake gets its ticket before the admission: the job can run as soon as it is admitted. While a
+        // handshake stands there is no ticket (0): a second `initialize` is refused when it gets its turn.
+        let initTicket: UInt64 = isInitialize ? await session.admitInitialize() : 0
+        let generation = isInitialize ? initTicket : sessionGen
+        let admission = await requests.admit(key, isWait: isWait, initTicket: initTicket) { [self] ticket in
+            if isWait { return enqueueWait(id: id, ticket: ticket, params: params, arrived: arrived, generation: generation) }
+            work.add { [self] in
+                // A handshake that was cancelled before this point never happened, and the reader retired it when
+                // the cancellation came. One that starts here runs and is answered, whatever comes later.
+                let cancelled = initTicket != 0 ? !(await requests.commit(ticket)) : await requests.isCancelled(ticket)
+                let response: [String: Any]? = cancelled ? nil
+                    : await handle(method: method, id: id, params: params, ticket: ticket, arrived: arrived, generation: generation)
+                if await requests.finish(ticket), let response {
+                    await send(response, toolCall: method == "tools/call", kind: kind, generation: generation)
+                }
+            }
+            return nil
         }
-
-        if isWait { return await startWait(id: id, ticket: ticket, params: params) }
-        work.add { [self] in
-            let cancelled = await requests.isCancelled(ticket)
-            let response: [String: Any]? = cancelled ? nil : await handle(method: method, id: id, params: params, ticket: ticket)
-            if await requests.finish(ticket), let response { await send(response, toolCall: method == "tools/call") }
+        guard case .admitted = admission else {
+            await session.retire(initTicket)
+            switch admission {
+            case .admitted, .closed: return
+            case .duplicate:
+                return await send(errorResponse(id: id, code: -32600, message: "Invalid Request: id \(id) is already in use by a pending request"))
+            case .waitsFull:
+                return await send(errorResponse(id: id, code: -32000,
+                    message: "too many pending wait_for calls (\(Self.maxPendingWaits)); cancel one or wait for it to finish"))
+            case .full:
+                return await send(errorResponse(id: id, code: -32000,
+                    message: "too many requests in progress (\(Self.maxQueuedCalls)); retry later"))
+            }
         }
+        await admitted?(method)
+        if isInitialize { if initTicket != 0 { sessionGen = initTicket } }
+        else { await session.observe(kind.map { .inboundRequest($0) }, at: arrived, generation: generation) }
     }
 
-    private func handle(method: String, id: Any, params: [String: Any], ticket: Requests.Ticket) async -> [String: Any] {
+    private func handle(method: String, id: Any, params: [String: Any], ticket: Requests.Ticket, arrived: Date, generation: UInt64) async -> [String: Any] {
+        // The lane keeps the order of the lines: a request that runs here before the client confirmed the handshake
+        // came before that confirmation, or without one.
+        if method != "initialize" { await session.servedWithoutReady() }
         switch method {
         case "initialize":
-            return result(id: id, initialize(params))
+            guard !initialized else {
+                return errorResponse(id: id, code: -32600, message: "Invalid Request: initialize was already answered in this session")
+            }
+            // It came while another `initialize` stood, and that one was cancelled before it ran: this one took no
+            // part in a handshake, and nothing of the other one is left that it could take over.
+            guard generation != 0 else {
+                return errorResponse(id: id, code: -32600, message: "Invalid Request: another initialize was pending when this one arrived; send initialize again")
+            }
+            return result(id: id, await initialize(params, at: arrived, generation: generation))
         case "tools/list":
             return result(id: id, ["tools": Self.tools])
         case "tools/call":
@@ -314,7 +513,7 @@ public final class MCPServer: @unchecked Sendable {
             if let a = params["arguments"], !(a is [String: Any]) {
                 return errorResponse(id: id, code: -32602, message: "Invalid params: arguments must be an object")
             }
-            return await callTool(name: name, args: params["arguments"] as? [String: Any] ?? [:], id: id, ticket: ticket)
+            return await callTool(name: name, args: params["arguments"] as? [String: Any] ?? [:], id: id, ticket: ticket, arrived: arrived)
         case "resources/list":
             return result(id: id, ["resources": []])
         case "prompts/list":
@@ -342,16 +541,31 @@ public final class MCPServer: @unchecked Sendable {
         return (pid, String(token), name)
     }
 
-    private func initialize(_ params: [String: Any]) -> [String: Any] {
+    private func initialize(_ params: [String: Any], at arrived: Date, generation: UInt64) async -> [String: Any] {
         let requested = params["protocolVersion"] as? String ?? ""
         let version = Self.supportedVersions.contains(requested) ? requested : Self.supportedVersions[2]
-        if let info = params["clientInfo"] as? [String: Any], let name = info["name"] as? String {
-            let cleaned = Self.cleanName(name)
-            clientName = cleaned.isEmpty ? nil : cleaned
+        var clientVersion: String?
+        if let info = params["clientInfo"] as? [String: Any] {
+            if let name = info["name"] as? String {
+                let cleaned = Self.cleanName(name)
+                clientName = cleaned.isEmpty ? nil : cleaned
+            }
+            if let text = info["version"] as? String {
+                let cleaned = String(Self.cleanName(text).prefix(32))
+                clientVersion = cleaned.isEmpty ? nil : cleaned
+            }
         }
+        // `roots` counts when it is an object, an empty one too. Other capabilities are not looked at.
+        let roots = (params["capabilities"] as? [String: Any])?["roots"] as? [String: Any]
+        let listChanged = (roots?["listChanged"] as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue } ?? false
         agentIdentity = Self.parentIdentity()
         agentName = activity.uniqueAgentName(fixedName ?? clientName ?? "agent", pid: pid)
-        touchPresence()
+        initialized = true
+        await session.begin(.init(name: agentName, client: clientName, clientVersion: clientVersion,
+                                  requestedProtocol: String(Self.cleanName(requested).prefix(32)), protocolVersion: version,
+                                  supportsRoots: roots != nil, rootsListChanged: listChanged, parent: agentIdentity,
+                                  pathMatch: HealthCheck.pathMatch(session.launch, app: health.installedApp), at: arrived),
+                            generation: generation)
         return [
             "protocolVersion": version,
             "capabilities": ["tools": ["listChanged": false]],
@@ -363,7 +577,7 @@ public final class MCPServer: @unchecked Sendable {
 
     static let instructions = """
     Current user's processes only.
-    Slow Mac, job readiness: diagnose_system
+    Slow Mac: diagnose_system
     Live readings: get_system_stats
     Rank CPU/mem: get_top_processes
     Find by PID, port: find_processes
@@ -371,27 +585,16 @@ public final class MCPServer: @unchecked Sendable {
     Wait: wait_for
     Toolchain: get_environment
     History: get_stats_history
-    Sessions, owners: get_agent_sessions
+    Sessions: get_agent_sessions
     Process tree: get_process_tree
     Simulators: get_simulator_usage
     Disk use: get_developer_storage
     Orphans: get_orphan_processes
-    External devices: get_external_devices
+    Devices: get_external_devices
     Leftovers: get_alerts
+    Health on demand: get_health
     History needs the menu app. A wait lasts at most 55 seconds. Keep a startToken to guard against PID reuse. Structured content fits 4096 bytes. Omission counts mark trimmed lists.
     """
-
-    private func touchPresence(at date: Date = Date()) {
-        lastSeen = max(lastSeen, date)
-        var presence = ActivityStore.Presence(name: agentName, pid: pid, client: clientName,
-                                              connectedAt: connectedAt, lastSeen: lastSeen,
-                                              startToken: Proc.usage(pid).map { String($0.start) })
-        presence.waitUntil = waitDeadlines.values.max() ?? Date(timeIntervalSince1970: 0)
-        presence.agentPid = agentIdentity?.pid
-        presence.agentStartToken = agentIdentity?.token
-        presence.agentName = agentIdentity?.name
-        activity.updatePresence(presence)
-    }
 
     // MARK: Tools
 
@@ -580,14 +783,31 @@ public final class MCPServer: @unchecked Sendable {
             "inputSchema": ["type": "object", "properties": [String: Any]()],
             "annotations": ["readOnlyHint": true, "openWorldHint": false]
         ],
+        [
+            "name": "get_health", "title": "Health",
+            "description": "Read the state of this MCP link, the running and installed Cydeck versions, the menu app, history freshness and resource review counts. Recorded state only: no sample is taken.",
+            "inputSchema": ["type": "object", "properties": [String: Any](), "additionalProperties": false],
+            "annotations": ["readOnlyHint": true, "openWorldHint": false]
+        ],
     ]
 
     static let toolNames = Set(tools.compactMap { $0["name"] as? String })
 
-    private func callTool(name: String, args: [String: Any], id: Any, ticket: Requests.Ticket) async -> [String: Any] {
-        touchPresence()
+    private func callTool(name: String, args: [String: Any], id: Any, ticket: Requests.Ticket, arrived: Date) async -> [String: Any] {
+        // The time the request came, not the time it got its turn: a call never looks newer than the peer's last message.
+        await session.toolCall(at: arrived)
         do {
             switch name {
+            case "get_health":
+                guard args.isEmpty else { throw ToolError("get_health takes no arguments") }
+                // Not written to `activity.jsonl`, unlike every other tool: the log is appended under `flock`, and a
+                // health check must answer while a lock is stuck. This path takes no lock and changes no file.
+                let link = await session.link
+                let report = HealthCheck.collect(
+                    link: .init(phase: link.phase, protocol: link.protocolVersion, managed: link.managed, registry: link.registry.rawValue),
+                    launch: session.launch, home: activity.directory, history: history.directory, sources: health)
+                await session.matched(path: IdentityMatch(report.server.pathMatch), build: IdentityMatch(report.server.buildMatch))
+                return try healthResponse(report, id: id)
             case "get_process_tree":
                 guard Set(args.keys).isSubset(of: ["sort", "format", "limit"]),
                       args.values.allSatisfy({ !($0 is NSNull) }),
@@ -639,7 +859,8 @@ public final class MCPServer: @unchecked Sendable {
                 let (origin, metric, filter) = try Args.originOptions(args, attribute: attribute)
                 record(name)
                 return try sessionsResponse(await AgentSessions.collect(store: activity, caller: agentName, calls: calls, attribute: attribute, limit: limit,
-                                                                        origin: origin, sort: metric, filter: filter), id: id)
+                                                                        origin: origin, sort: metric, filter: filter,
+                                                                        callerPeer: session.launch.peerID.uuidString), id: id)
 
             case "get_system_stats":
                 record(name)
@@ -790,6 +1011,15 @@ public final class MCPServer: @unchecked Sendable {
         throw ToolError("Resource reviews exceed response budget")
     }
 
+    func healthResponse(_ health: HealthReport, id: Any) throws -> [String: Any] {
+        var report = health
+        repeat {
+            let body = try toolResult(text: report.summaryLine, json: report)
+            if fits(body, id: id) { return result(id: id, body) }
+        } while report.trim()
+        throw ToolError("Health exceeds response budget")
+    }
+
     func externalDevicesResponse(_ devices: ExternalDeviceReport, id: Any) throws -> [String: Any] {
         var report = devices
         let summary = "External devices: \(report.linkedCount)/\(report.slots.count) implant slots linked (\(report.totalDeviceCount) devices)."
@@ -887,15 +1117,20 @@ public final class MCPServer: @unchecked Sendable {
 
     // MARK: wait_for
 
-    private func startWait(id: Any, ticket: Requests.Ticket, params: [String: Any]) async {
-        let arrived = Date()
+    /// Queues the jobs of one admitted `wait_for` and returns the body of the wait itself, nil when the arguments are
+    /// wrong. It runs inside the admission, so it only adds to the lane and waits for nothing.
+    private func enqueueWait(id: Any, ticket: Requests.Ticket, params: [String: Any], arrived: Date,
+                             generation: UInt64) -> (@Sendable () async -> Void)? {
         // A cancelled wait gets no response.
         @Sendable func finish(_ response: [String: Any]) async {
-            if await requests.finish(ticket) { await send(response, toolCall: true) }
+            if await requests.finish(ticket) { await send(response, toolCall: true, kind: .tool, generation: generation) }
         }
         if let a = params["arguments"], !(a is [String: Any]) {
-            await requests.retired(ticket)
-            return await finish(errorResponse(id: id, code: -32602, message: "Invalid params: arguments must be an object"))
+            work.add { [self] in
+                await finish(errorResponse(id: id, code: -32602, message: "Invalid params: arguments must be an object"))
+                await requests.retired(ticket)
+            }
+            return nil
         }
         let args = params["arguments"] as? [String: Any] ?? [:]
         let condition: WaitCondition
@@ -906,25 +1141,26 @@ public final class MCPServer: @unchecked Sendable {
         } catch {
             let message = "\(error)"
             work.add { [self] in
+                await session.servedWithoutReady()
                 await finish(result(id: id, errorToolResult(message)))
                 await requests.retired(ticket)
             }
-            return
+            return nil
         }
         work.add { [self] in
             guard await requests.shouldRecord(ticket) else { return }
             // Presence files truncate dates to whole seconds. Round up to keep the rank
             // until the wait ends and its cleanup removes the deadline.
             waitDeadlines[ticket.number] = arrived.addingTimeInterval(timeout + 1)
-            touchPresence(at: arrived)
+            await session.waits(until: waitDeadlines.values.max(), seenAt: arrived)
             var note = ""
             if case .cpuIdle(.selector(let selector), _) = condition { note = Self.argsNote(selector) }
             record("wait_for", condition.name + note)
         }
-        _ = await requests.start(ticket) { [self] in
+        return { [self] in
             defer {
                 work.add { [self] in
-                    if waitDeadlines.removeValue(forKey: ticket.number) != nil { touchPresence(at: lastSeen) }
+                    if waitDeadlines.removeValue(forKey: ticket.number) != nil { await session.waits(until: waitDeadlines.values.max(), seenAt: nil) }
                     await requests.retired(ticket)
                 }
             }
@@ -946,7 +1182,7 @@ public final class MCPServer: @unchecked Sendable {
     static func argsNote(_ selector: ProcessSelector) -> String { selector.argsContain != nil ? " with args filter" : "" }
 
     private func record(_ tool: String, _ detail: String? = nil) {
-        activity.record(.init(agent: agentName, tool: tool, detail: detail))
+        activity.record(.init(agent: agentName, tool: tool, detail: detail, peer: initialized ? session.launch.peerID.uuidString : nil))
     }
 
     private struct ProcessList: Encodable {
@@ -999,9 +1235,19 @@ public final class MCPServer: @unchecked Sendable {
     }
 
     /// Queues one message. Error messages, and every `tools/call` response, are cut to fit
-    /// `maxResponseBytes` as a whole line.
-    private func send(_ object: [String: Any], toolCall: Bool = false) async {
-        await output.send(Self.line(object, toolCall: toolCall))
+    /// `maxResponseBytes` as a whole line. `kind`: the answer to an accepted request, noted in the presence record
+    /// once it was written.
+    private func send(_ object: [String: Any], toolCall: Bool = false, kind: ExchangeKind? = nil, generation: UInt64 = 0) async {
+        guard let kind else { return await output.send(Self.line(object, toolCall: toolCall)) }
+        // A health answer that went out completes the check from both sides.
+        let answered = kind == .health && (object["result"] as? [String: Any])?["isError"] as? Bool == false
+        let exchange: Exchange = answered ? .mutualHealthCheck : .outboundTelemetry(kind)
+        // Noted only when the write worked, and for the handshake that stood when the request came: an answer that
+        // waited in the output while a later handshake began says nothing about that one. The note carries the moment
+        // the write ended, which the session compares with the moment the client confirmed the handshake.
+        await output.send(Self.line(object, toolCall: toolCall)) { [session] completed, at in
+            await session.observe(exchange, at: at, generation: generation, completed: completed)
+        }
     }
 
     static func encodeLine(_ object: Any) -> Data {

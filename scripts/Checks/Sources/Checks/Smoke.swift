@@ -141,6 +141,7 @@ private func checkInitialSession(_ h: Harness) async throws {
             "get_system_stats", "get_top_processes", "get_stats_history", "diagnose_system", "find_processes",
             "track_processes", "wait_for", "get_environment", "get_process_tree", "get_simulator_usage",
             "get_developer_storage", "get_agent_sessions", "get_orphan_processes", "get_external_devices", "get_alerts",
+            "get_health",
         ], "Unexpected tool list: \(names)")
         let stats = try r.content(3)
         let cpu = try stats.object("cpu")

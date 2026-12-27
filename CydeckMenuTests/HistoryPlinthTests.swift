@@ -390,6 +390,29 @@ struct HistoryPlinthTests {
         }
     }
 
+    @Test func bayPassThroughCollarClearsAgentKeyAndRailBounds() {
+        let railSize = Size2D(width: HistoryPlinth.railWidth, height: HistoryPlinth.railHeight)
+        let agentKey = Rect2D(x: HistoryPlinth.railEndCap + HistoryPlinth.keyWidth + HistoryPlinth.keySpacing,
+                              y: HistoryPlinth.keyTopInset,
+                              width: HistoryPlinth.keyWidth,
+                              height: HistoryPlinth.keyHeight)
+        for contrast in [false, true] {
+            var out = PrimitiveEmitter(bounds: Rect2D(width: railSize.width, height: railSize.height))
+            HistoryKeyRail.drawBayPassThroughCollar(&out, size: railSize, contrast: contrast)
+            #expect(!out.primitives.isEmpty)
+            for p in out.primitives {
+                // Note: `Canvas.line` already expands `p.frame` by `width * 0.5 + glow`.
+                let minY = p.frame.y
+                let maxY = p.frame.maxY
+                #expect(minY >= 0 && maxY <= railSize.height,
+                        "P2-M2: collar primitive y=[\(minY), \(maxY)] overflows rail [0, \(railSize.height)] (contrast=\(contrast))")
+                let overlapsY = maxY > agentKey.y && minY < agentKey.maxY
+                #expect(!overlapsY,
+                        "P2-M2: collar primitive y=[\(minY), \(maxY)] overlaps AGENT key [\(agentKey.y), \(agentKey.maxY)] (contrast=\(contrast))")
+            }
+        }
+    }
+
     @Test func agentOffsetWarningCamClearsInnerTroughBorder() throws {
         let base = try PanelFixtures.processScreen()
         let scene = Self.scene(try Self.state(.agents, snapshot: base, language: .ko, width: 380), Self.heaviest(base.tree))

@@ -228,12 +228,112 @@ struct HistoryProcessBayTests {
     @Test func ssdCrossbarEngagesReadReedsIndependentlyWhenWriteExceedsRead() {
         let writeHeavy = HistoryProcessBayMechanisms.ssdEngagedReeds(readLevel: 0.82, writeLevel: 0.91)
         #expect(writeHeavy.read == 8 && writeHeavy.write == 9, "top read reeds must engage independently even when write > read")
+        let readHeavy = HistoryProcessBayMechanisms.ssdEngagedReeds(readLevel: 0.91, writeLevel: 0.82)
+        #expect(readHeavy.read == 9 && readHeavy.write == 8)
         let readOnly = HistoryProcessBayMechanisms.ssdEngagedReeds(readLevel: 0.65, writeLevel: 0)
         #expect(readOnly.read == 7 && readOnly.write == 0)
         let writeOnly = HistoryProcessBayMechanisms.ssdEngagedReeds(readLevel: 0, writeLevel: 0.55)
         #expect(writeOnly.read == 0 && writeOnly.write == 6)
+        let zeroes = HistoryProcessBayMechanisms.ssdEngagedReeds(readLevel: 0, writeLevel: 0)
+        #expect(zeroes.read == 0 && zeroes.write == 0)
+        let ones = HistoryProcessBayMechanisms.ssdEngagedReeds(readLevel: 1, writeLevel: 1)
+        #expect(ones.read == 10 && ones.write == 10)
+        let nonFinite = HistoryProcessBayMechanisms.ssdEngagedReeds(readLevel: .nan, writeLevel: 1.25)
+        #expect(nonFinite.read == 0 && nonFinite.write == 10)
+        let infinities = HistoryProcessBayMechanisms.ssdEngagedReeds(readLevel: .infinity, writeLevel: -.infinity)
+        #expect(infinities.read == 0 && infinities.write == 0)
         let idle = HistoryProcessBayMechanisms.ssdEngagedReeds(readLevel: 0.9, writeLevel: 0.9, active: false)
         #expect(idle.read == 0 && idle.write == 0)
+    }
+
+    @Test(arguments: [1, 3, 5])
+    func netSocketFallbackRendersFivePlugboardsAndZeroPneumaticInstruments(rowCount: Int) throws {
+        var screen = try PanelFixtures.screen(formFactor: .macBookPro)
+        screen.panelAppearance = .dem
+        let socketRows = (0..<rowCount).map { i in
+            ZoneProcessRow(pid: Int32(4600 + i), name: "daemon\(i)", fraction: max(0.15, 1.0 - Double(i) * 0.2),
+                           primaryValue: Double(100 - i * 15), isSocketFallback: true)
+        }
+        screen.zoneProcesses = ZoneProcessSnapshot(observedAt: Date(), rows: [.network: socketRows], isPrimed: true)
+        var state = SwiftalPanelState(data: PanelData(screen), theme: Theme(options: .init()),
+                                      size: CGSize(width: 360, height: HistoryProcessBayGeometry.expandedPanelHeight),
+                                      pinnedPhase: 0, language: .ko)
+        state.historyBay = HistoryBayState(zone: .network, phase: .open, generation: 1)
+        let built = scene(state)
+        // Zero pneumatic arrows (`↓` / `↑`) anywhere in the bay (`y >= bayTop + 16`).
+        let bayArrows = built.textRuns.filter { $0.frame.y >= HistoryProcessBayGeometry.bayTop && ($0.text == "↓" || $0.text == "↑") }
+        #expect(bayArrows.isEmpty, "P2-M1: socket fallback must not emit pneumatic direction arrows for nil rows (rowCount=\(rowCount))")
+        // All 5 rows render 10-jack plugboards (`50` dark outer jack circles with diameter 6.2).
+        let jackBezels = built.primitives.filter {
+            $0.kind == .circle && abs($0.frame.width - 6.2) < 0.15 && $0.frame.y >= HistoryProcessBayGeometry.bayTop + 30
+        }
+        #expect(jackBezels.count == 50, "P2-M1: expected 50 socket jack bezels across all 5 rows, got \(jackBezels.count)")
+    }
+
+    @Test func b2RecessInstrumentsRespectHoodRimAndMotionClearances() {
+        let rect = Rect2D(x: 0, y: 0, width: 100, height: 31)
+        let bay = Rect2D(x: 3.5, y: 3.0, width: 93.0, height: 25.0)
+        func emit(_ zone: MetricID, row: ZoneProcessRow?, hasBattery: Bool = true, still: Bool = false) -> PrimitiveEmitter {
+            var out = PrimitiveEmitter(bounds: rect)
+            HistoryProcessBayMechanisms.drawRowCenter(&out, rect: rect, zone: zone, rank: 0, row: row,
+                                                      hasBattery: hasBattery, memoryPressure: 0.6,
+                                                      still: still, contrast: false, lowPower: false)
+            return out
+        }
+
+        // P2-M3 (GPU): at fraction == 0.5 (straight up), pointer outline & top tick stay strictly >= bay.y + 1.80 (clearing 1.36 hood).
+        // Note: `Canvas.line` already expands `frame` by `width * 0.5`.
+        let gpuOut = emit(.gpu, row: ZoneProcessRow(pid: 1, name: "gpu", fraction: 0.5, primaryValue: 50))
+        let gpuLines = gpuOut.primitives.filter { $0.kind == .lineSegment && $0.frame.x >= bay.x && $0.frame.maxX <= bay.maxX }
+        #expect(!gpuLines.isEmpty)
+        for line in gpuLines {
+            #expect(line.frame.y >= bay.y + 1.80, "P2-M3 GPU: line top \(line.frame.y - bay.y) enters projected 1.36 hood")
+        }
+
+        // P2-M3 (CPU): full-scale spark stays inside recess; mini-gear clears inner rim.
+        let cpuOut = emit(.cpu, row: ZoneProcessRow(pid: 2, name: "cpu", fraction: 1.0, primaryValue: 200))
+        let cpuFlows = cpuOut.primitives.filter { $0.isFlowPoint }
+        #expect(cpuFlows.count == 1)
+        if let spark = cpuFlows.first {
+            let anchorX = spark.motion.pivot.x, radius = spark.borderWidth / 2
+            let travelX = spark.borderColor.r, trail = spark.cornerRadius
+            let rightReach = anchorX + 0.5 * travelX + radius
+            let leftReach = anchorX - (0.5 + trail) * travelX - radius
+            #expect(rightReach <= bay.maxX - 1.0, "P2-M3 CPU: spark right reach \(rightReach - bay.x) escapes recess")
+            #expect(leftReach >= bay.x + 10.0, "P2-M3 CPU: spark left reach \(leftReach - bay.x) crosses bearing")
+        }
+
+        // P2-M3 (PWR): at fraction == 1.0, right flyball clears Watt scale ticks by >= 0.8 pt.
+        let pwrOut = emit(.battery, row: ZoneProcessRow(pid: 3, name: "pwr", fraction: 1.0, primaryValue: 15), hasBattery: false)
+        let flyballs = pwrOut.primitives.filter { $0.kind == .circle && abs($0.frame.width - 4.6) < 0.15 }
+        let rightBallMaxX = flyballs.map(\.frame.maxX).max() ?? 0
+        #expect(rightBallMaxX > 0 && rightBallMaxX <= bay.maxX - 7.0, "P2-M3 PWR: right flyball \(rightBallMaxX - bay.x) crowds Watt ticks")
+
+        // P2-M3 (SSD): flowPoints clear left R/W stamps (`bay.x + 10.0`) and right solenoid coils (`bay.maxX - 8.4`).
+        let ssdOut = emit(.disk, row: ZoneProcessRow(pid: 4, name: "ssd", fraction: 0.9, secondaryFraction: 0.9, primaryValue: 100))
+        let ssdFlows = ssdOut.primitives.filter { $0.isFlowPoint }
+        #expect(ssdFlows.count == 2)
+        for fp in ssdFlows {
+            let cx = fp.motion.pivot.x, r = fp.borderWidth / 2, tr = fp.borderColor.r, tail = fp.cornerRadius
+            let lo = min(cx - (0.5 + tail) * tr, cx + 0.5 * tr, cx - 0.5 * tr, cx + (0.5 + tail) * tr) - r
+            let hi = max(cx - (0.5 + tail) * tr, cx + 0.5 * tr, cx - 0.5 * tr, cx + (0.5 + tail) * tr) + r
+            #expect(lo >= bay.x + 10.5 && hi <= bay.maxX - 8.8, "P2-M3 SSD: flow [\(lo - bay.x), \(hi - bay.x)] enters stamp/coil")
+        }
+
+        // P2-M3 (NET): equal RX/TX pips do not overlap vertically; still mode emits staggered static capsules.
+        let netLive = emit(.network, row: ZoneProcessRow(pid: 5, name: "net", fraction: 0.8, secondaryFraction: 0.8, primaryValue: 1000))
+        let pips = netLive.primitives.filter {
+            $0.kind == .roundedRect && abs($0.frame.width - 2.4) < 0.1 && abs($0.frame.height - 2.2) < 0.1
+        }.sorted { $0.frame.y < $1.frame.y }
+        #expect(pips.count == 2, "expected 2 split RX/TX ruler pips")
+        if pips.count == 2 {
+            // Account for 0.35 dark outline expansion on each pip.
+            #expect((pips[1].frame.y - 0.35) - (pips[0].frame.maxY + 0.35) >= 1.0, "P2-M3 NET: RX/TX pips overlap when rx == tx")
+        }
+        let netStill = emit(.network, row: ZoneProcessRow(pid: 5, name: "net", fraction: 0.8, secondaryFraction: 0.8, primaryValue: 1000), still: true)
+        #expect(!netStill.primitives.contains { $0.isFlowPoint })
+        let staticCapsules = netStill.primitives.filter { $0.kind == .circle && abs($0.frame.width - 3.8) < 0.15 }
+        #expect(Set(staticCapsules.map { Int($0.frame.midX.rounded()) }).count >= 3, "P2-M3 NET: still capsules must stagger horizontally")
     }
 
     @Test func lowPowerAndIncreaseContrastEmitZeroShadowsOrGlowAcrossAllSevenBays() throws {

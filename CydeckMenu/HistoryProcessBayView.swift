@@ -33,6 +33,7 @@ struct HistoryProcessBayView: SwiftalView {
         let lowPower = options.lowPower
         let still = options.still
         let load = zoneLoad
+        let useSocketFallback = bay.zone == .network && rows.contains(where: \.isSocketFallback)
         let markerID = HistoryProcessBayDrive.markerID(zone: bay.zone, phase: bay.phase)
         return L10n.withLocale(language.rawValue) {
             let titleText = HistoryProcessBayMechanisms.zoneTitle(bay.zone, hasBattery: readings.hasBattery)
@@ -52,7 +53,8 @@ struct HistoryProcessBayView: SwiftalView {
                     ZStack(alignment: .topLeading) {
                         // Rows 4 -> 0 emitted bottom-to-top so upper cassettes naturally stand over lower tiers while stacked.
                         ForEach((0..<HistoryProcessBayGeometry.rowCount).reversed(), id: \.self) { index in
-                            rowAssembly(index, g: g, still: still, contrast: contrast, lowPower: lowPower)
+                            rowAssembly(index, g: g, still: still, contrast: contrast, lowPower: lowPower,
+                                        socketsFallback: useSocketFallback)
                         }
                         // Master Header Bridge (Left & Right wings behind Center Core in ZStack so they tuck invisibly when folded!).
                         bayLayer(.headerLeft, g, still: still) { out in
@@ -90,7 +92,8 @@ struct HistoryProcessBayView: SwiftalView {
         }
     }
 
-    private func rowAssembly(_ index: Int, g: HistoryProcessBayGeometry, still: Bool, contrast: Bool, lowPower: Bool) -> AnySwiftalView {
+    private func rowAssembly(_ index: Int, g: HistoryProcessBayGeometry, still: Bool, contrast: Bool, lowPower: Bool,
+                             socketsFallback: Bool) -> AnySwiftalView {
         let row = index < rows.count ? rows[index] : nil
         let size = stageSize
         let zone = bay.zone
@@ -123,7 +126,7 @@ struct HistoryProcessBayView: SwiftalView {
                     HistoryProcessBayMechanisms.drawRowCenter(&out, rect: g.rowCenterRect(index), zone: zone,
                                                               rank: index, row: row, hasBattery: hasBattery,
                                                               memoryPressure: pressure, still: still, contrast: contrast,
-                                                              lowPower: lowPower)
+                                                              lowPower: lowPower, socketsFallback: socketsFallback)
                 }
                 // Stage 4: Top-hinged front brass inspection shutter (`0°` closed -> `+86°` open hood).
                 bayLayer(.shutter(index), g, still: still) { out in

@@ -266,21 +266,21 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthBody {
         out.roundedRect(bar.expanded(0.6), fill: F.rivetShadow, cornerRadius: 1.2)
         out.roundedRect(bar, fill: metal, cornerRadius: 1, gradient: contrast ? nil : F.lit(metal, 0.3, 0.28))
         for line in lines {
-            // Hinge sits at `line.y - 5.6` (`24.4` on Row 0) so tripped pawl & flag stay strictly inside `y >= 22.6` and `x <= S + 6.15`.
-            let hinge = Point2D(x: x, y: line.y - 5.6), tip = line.over ? Point2D(x: x + 4.4, y: line.y - 5.6) : Point2D(x: x, y: line.y + 3.2)
-            out.line(from: hinge, to: tip, color: F.rivetShadow, width: 3.8, glow: 0)
-            out.line(from: hinge, to: tip, color: line.over ? F.rustBright : metal, width: 2.3, glow: 0)
+            // Hinge sits at `line.y - 5.6` (`24.4` on Row 0) so tripped pawl & flag clear the right inner trough stroke (`W - 67.85`) cleanly.
+            let hinge = Point2D(x: x, y: line.y - 5.6), tip = line.over ? Point2D(x: x + 3.9, y: line.y - 5.6) : Point2D(x: x, y: line.y + 3.2)
+            out.line(from: hinge, to: tip, color: F.rivetShadow, width: 3.6, glow: 0)
+            out.line(from: hinge, to: tip, color: line.over ? F.rustBright : metal, width: 2.2, glow: 0)
             if line.over {
-                // Compact tripped crimson semaphore catch-flag strictly within trough bounds even at max stop travel.
-                let flag = Rect2D(x: x + 2.4, y: line.y - 7.0, width: 3.4, height: 2.8)
+                // Compact tripped crimson semaphore catch-flag strictly within inner trough stroke (`x <= S + 5.55`).
+                let flag = Rect2D(x: x + 2.1, y: line.y - 7.0, width: 3.1, height: 2.8)
                 out.chamferRect(flag.expanded(0.35), cut: 0.6, fill: F.rivetShadow)
                 out.chamferRect(flag, cut: 0.5, fill: F.rustBright)
             }
             F.jewel(&out, at: hinge, radius: 1.05)
         }
-        // Unarmed safety lock-clamp across the stop-bar carriage (outline half-width 4.55 -> stays strictly inside x >= 81 at min travel).
+        // Unarmed safety lock-clamp across the stop-bar carriage (outline half-width 3.95 -> clears left inner stroke `81.85` at min travel).
         if !armed {
-            let clamp = Rect2D(x: x - 4.1, y: scaleTop + 44, width: 8.2, height: 4.8)
+            let clamp = Rect2D(x: x - 3.5, y: scaleTop + 44, width: 7.0, height: 4.8)
             out.chamferRect(clamp.expanded(0.45), cut: 0.9, fill: F.rivetShadow)
             out.chamferRect(clamp, cut: 0.8, fill: contrast ? F.ivory : F.castIron,
                             border: contrast ? F.rivetShadow : F.brass, borderWidth: 0.7)

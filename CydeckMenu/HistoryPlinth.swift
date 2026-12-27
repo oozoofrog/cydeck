@@ -638,15 +638,6 @@ struct HistoryKeyRail: SwiftalView {
                                 ) { onSelect(screen) }
                             }
                         }.padding(EdgeInsets(top: HistoryPlinth.keyTopInset, leading: HistoryPlinth.railEndCap))
-                        // When a B2 tile process bay is open, mount a central bronze shaft pass-through bearing collar
-                        // directly over the sole-plate center bridge so the descending drive shaft couples visibly cleanly.
-                        if activeBay != nil {
-                            Canvas(size: size) { f, out in
-                                var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
-                                Self.drawBayPassThroughCollar(&local, size: size, contrast: contrast)
-                                out.emitTranslated(local, dx: f.x, dy: f.y)
-                            }.frame(width: size.width, height: size.height)
-                        }
                     }.frame(width: size.width, height: size.height)
                 }
             }.frame(width: size.width, height: size.height)
@@ -731,12 +722,9 @@ struct HistoryKeyRail: SwiftalView {
             out.roundedRect(tab, fill: contrast ? F.ivory : F.amberWarm, cornerRadius: 0.4)
         }
 
-        // Subtle lower bearing flange when a B2 tile bay is coupled through the sole bridge.
+        // Mount the coaxial bronze shaft pass-through collar BEHIND the keys and strictly outside AGENT's `[7.25, 20.75]` band.
         if bayActive {
-            let cx = size.width / 2
-            let port = Rect2D(x: cx - 9, y: housing.maxY - 0.85, width: 18, height: 1.15)
-            out.roundedRect(port.expanded(0.25), fill: F.rivetShadow, cornerRadius: 0.6)
-            out.roundedRect(port, fill: contrast ? F.ivory : F.brassBright, cornerRadius: 0.4)
+            drawBayPassThroughCollar(&out, size: size, contrast: contrast)
         }
 
         // End-cap blued steel screws echoing the sole bridge hardware above.
@@ -768,37 +756,38 @@ struct HistoryKeyRail: SwiftalView {
         }
     }
 
-    /// Central bronze shaft pass-through bearing collar drawn on the sole-plate skirt when a B2 tile bay is active,
-    /// visually receiving the vertical power-transfer shaft & twin telescoping rails without clipping behind AGENT.
-    private static func drawBayPassThroughCollar(_ out: inout PrimitiveEmitter, size: Size2D, contrast: Bool) {
+    /// Central bronze shaft pass-through bearing collar drawn inside the sole-plate housing BEHIND the keys
+    /// when a B2 tile bay is active. Every primitive and cap stays strictly inside `y in [0.05, 6.80]` (upper collar)
+    /// or `y in [20.95, 22.45]` (lower exit collar) — zero overlap with AGENT `[78, 146] x [7.25, 20.75]` and zero overflow past `22.5`.
+    static func drawBayPassThroughCollar(_ out: inout PrimitiveEmitter, size: Size2D, contrast: Bool) {
         let cx = size.width / 2
-        // Upper and lower bronze guide bushings flanking the center sole-plate lip (`y = 0..7.2` and `20.2..22.5`).
-        let upperBushing = Rect2D(x: cx - 10.5, y: 0.5, width: 21.0, height: 5.8)
+        // Upper bronze guide bushing above the sole-plate key well (`y in [0.05, 6.45]`).
+        let upperBushing = Rect2D(x: cx - 10.5, y: 0.5, width: 21.0, height: 5.5)
         out.chamferRect(upperBushing.expanded(0.45), cut: 1.2, fill: F.rivetShadow)
         out.chamferRect(upperBushing, cut: 1.0, fill: contrast ? F.rivetShadow : F.castIron,
                         border: contrast ? F.ivory : F.brass, borderWidth: 0.75,
                         gradient: contrast ? nil : F.lit(F.castIron, 0.3, 0.45))
-        // Twin guide-rail sleeves & central bronze shaft journal inside the upper collar.
+        // Twin guide-rail sleeves (`width 2.0`, cap `r = 1.0`) & central bronze shaft journal (`width 3.4`, cap `r = 1.7`)
+        // shortened by their end-cap radii so full stroke bounds stay strictly within `[0.10, 6.80]`.
         for dx: Float in [-5.5, 5.5] {
-            out.line(from: Point2D(x: cx + dx, y: 0.2), to: Point2D(x: cx + dx, y: 6.4),
+            out.line(from: Point2D(x: cx + dx, y: 1.1), to: Point2D(x: cx + dx, y: 5.8),
                      color: contrast ? F.ivory : F.brassDark, width: 2.0, glow: 0)
         }
-        out.line(from: Point2D(x: cx, y: 0.2), to: Point2D(x: cx, y: 6.4), color: F.rivetShadow, width: 3.4, glow: 0)
-        out.line(from: Point2D(x: cx, y: 0.2), to: Point2D(x: cx, y: 6.4), color: contrast ? F.ivory : F.brassBright, width: 1.8, glow: 0)
+        out.line(from: Point2D(x: cx, y: 1.8), to: Point2D(x: cx, y: 5.1), color: F.rivetShadow, width: 3.4, glow: 0)
+        out.line(from: Point2D(x: cx, y: 1.8), to: Point2D(x: cx, y: 5.1), color: contrast ? F.ivory : F.brassBright, width: 1.8, glow: 0)
         if !contrast {
             for rx: Float in [cx - 8.2, cx + 8.2] {
                 F.rivet(&out, at: Point2D(x: rx, y: upperBushing.midY), radius: 0.85, cap: F.copper)
             }
         }
-        // Lower exit bushing along the bottom rim of the sole plate leading directly into the bay header.
-        let lowerBushing = Rect2D(x: cx - 9.0, y: size.height - 2.3, width: 18.0, height: 2.2)
-        out.roundedRect(lowerBushing.expanded(0.3), fill: F.rivetShadow, cornerRadius: 0.7)
-        out.roundedRect(lowerBushing, fill: contrast ? F.ivory : F.brass, cornerRadius: 0.5,
+        // Lower exit bushing strictly inside the `1.75 pt` bottom rim (`y in [20.95, 22.45]`, zero overlap with AGENT `20.75` or rail bottom `22.5`).
+        let lowerBushing = Rect2D(x: cx - 9.0, y: 21.20, width: 18.0, height: 1.00)
+        out.roundedRect(lowerBushing.expanded(0.25), fill: F.rivetShadow, cornerRadius: 0.5)
+        out.roundedRect(lowerBushing, fill: contrast ? F.ivory : F.brass, cornerRadius: 0.35,
                         gradient: contrast ? nil : F.lit(F.brass, 0.35, 0.45))
-        out.line(from: Point2D(x: cx, y: lowerBushing.y), to: Point2D(x: cx, y: size.height),
-                 color: F.rivetShadow, width: 2.4, glow: 0)
-        out.line(from: Point2D(x: cx, y: lowerBushing.y), to: Point2D(x: cx, y: size.height),
-                 color: contrast ? F.rivetShadow : F.amber, width: 1.2, glow: 0)
+        // Rectangular brass journal tongue (`[21.00, 22.40]`, no round-cap overflow!).
+        out.roundedRect(Rect2D(x: cx - 1.2, y: 21.00, width: 2.4, height: 1.40), fill: F.rivetShadow, cornerRadius: 0.3)
+        out.roundedRect(Rect2D(x: cx - 0.65, y: 21.15, width: 1.3, height: 1.15), fill: contrast ? F.rivetShadow : F.amber, cornerRadius: 0.2)
     }
 
     private static func drawLug(_ out: inout PrimitiveEmitter, x: Float, topY: Float, bottomY: Float, width: Float, rivetY: Float, contrast: Bool) {
@@ -965,7 +954,7 @@ struct HistoryPlinthView: SwiftalView, HistoryPlinthDrawing {
                     let gc = Point2D(x: 15.0, y: y + 13.5)
                     out.circle(.disk(gc, 4.4), fill: F.rivetShadow)
                     out.circle(.disk(gc, 3.6), fill: contrast ? F.ivory : F.brass, ringWidth: 1.1)
-                    out.line(from: Point2D(x: 15.0, y: gc.y + 2.6), to: Point2D(x: 15.0, y: y + HistoryPlinth.headHeight + HistoryPlinth.seam),
+                    out.line(from: Point2D(x: 15.0, y: gc.y + 2.6), to: Point2D(x: 15.0, y: y + HistoryPlinth.headHeight + HistoryPlinth.seam + 1.8),
                              color: contrast ? F.ivory : F.brassBright, width: 2.4, glow: 0)
                     if !contrast { F.jewel(&out, at: gc, radius: 1.1) }
 

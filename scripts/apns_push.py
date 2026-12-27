@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -25,6 +26,23 @@ PAGE_SIZE = 10
 LIMIT = 100_000
 
 
+def hourly_limit(name, default):
+    try:
+        value = int(os.getenv(name, str(default)))
+        if value >= 1:
+            return value
+    except ValueError:
+        pass
+    logging.warning("Invalid %s. Using %d.", name, default)
+    return default
+
+
+class AdmissionLimits:
+    def __init__(self):
+        self.per_client = hourly_limit("CYDECK_APNS_MAX_NEW_PER_IP_PER_HOUR", 10)
+        self.total = hourly_limit("CYDECK_APNS_MAX_NEW_PER_HOUR", 2000)
+
+
 def database():
     path = Path(os.getenv("CYDECK_APNS_DB", Path(__file__).with_name("devices.sqlite3")))
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -33,14 +51,23 @@ def database():
     finally:
         os.close(fd)
     db = sqlite3.connect(path, timeout=1)
-    db.execute("""CREATE TABLE IF NOT EXISTS devices(
-        token TEXT PRIMARY KEY, environment TEXT NOT NULL, app TEXT NOT NULL,
-        os TEXT NOT NULL, revision INTEGER NOT NULL, notified TEXT)""")
-    db.execute("CREATE TABLE IF NOT EXISTS admissions (created REAL NOT NULL)")
+    # Serialize upgrades with the standalone sender and retain pre-upgrade receipts.
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TABLE IF NOT EXISTS devices(
+            token TEXT PRIMARY KEY, environment TEXT NOT NULL, app TEXT NOT NULL,
+            os TEXT NOT NULL, revision INTEGER NOT NULL, notified TEXT,
+            proven INTEGER NOT NULL DEFAULT 0)""")
+        if "proven" not in {row[1] for row in db.execute("PRAGMA table_info(devices)")}:
+            db.execute("ALTER TABLE devices ADD COLUMN proven INTEGER NOT NULL DEFAULT 0")
+            db.execute("UPDATE devices SET proven=1 WHERE notified IS NOT NULL")
+        db.execute("CREATE TABLE IF NOT EXISTS admissions (created REAL NOT NULL, client BLOB)")
+        if "client" not in {row[1] for row in db.execute("PRAGMA table_info(admissions)")}:
+            db.execute("ALTER TABLE admissions ADD COLUMN client BLOB")
     return db
 
 
-def update(db, fields, remove):
+def update(db, fields, remove, client, limits):
     if not isinstance(fields, dict) or not all(isinstance(v, str) for v in fields.values()):
         raise ValueError()
     token = fields.get("token", "")
@@ -67,12 +94,18 @@ def update(db, fields, remove):
             # Count new inserts even after unregister, pruning or a server restart.
             now = time.time()
             db.execute("DELETE FROM admissions WHERE created <= ?", (now - 3600,))
-            budget = int(os.getenv("CYDECK_APNS_MAX_NEW_PER_HOUR", "2000"))
-            if db.execute("SELECT count(*) FROM admissions").fetchone()[0] >= budget:
+            # Keep the quota ledger separate from device records and omit raw addresses.
+            bucket = hashlib.sha256(client.encode("ascii")).digest()
+            used = db.execute("SELECT count(*) FROM admissions WHERE client=?", (bucket,)).fetchone()[0]
+            if used >= limits.per_client:
                 return 429
-            db.execute("INSERT INTO admissions VALUES (?)", (now,))
-        db.execute("INSERT OR REPLACE INTO devices VALUES(?,?,?,?,?,NULL)",
-                   (token, env, app, os_version, time.time_ns()))
+            if db.execute("SELECT count(*) FROM admissions").fetchone()[0] >= limits.total:
+                return 429
+            db.execute("INSERT INTO admissions(created,client) VALUES (?,?)", (now, bucket))
+        db.execute("""INSERT INTO devices(token,environment,app,os,revision) VALUES(?,?,?,?,?)
+            ON CONFLICT(token) DO UPDATE SET environment=excluded.environment,
+                app=excluded.app, os=excluded.os, revision=excluded.revision""",
+            (token, env, app, os_version, time.time_ns()))
     return 200
 
 
@@ -215,10 +248,24 @@ class Sender:
             if status == 410 or (status == 400 and reason in ("BadDeviceToken", "DeviceTokenNotForTopic")):
                 self.db.execute("DELETE FROM devices WHERE token=? AND revision=?", row)
             elif status == 200:
-                self.db.execute("UPDATE devices SET notified=? WHERE token=? AND revision=?", (release, *row))
+                self.db.execute("UPDATE devices SET notified=?, proven=1 WHERE token=? AND revision=?", (release, *row))
             else:
                 return False
         return True
+
+    def pages(self, release):
+        # Finish proven installs before any unproven batch can trip the breaker.
+        for proven in (1, 0):
+            cursor = ""
+            while True:
+                # No open cursor or transaction across network I/O.
+                rows = self.db.execute("""SELECT token,environment,app,os,revision FROM devices
+                    WHERE proven=? AND token>? AND notified IS NOT ? ORDER BY token LIMIT ?""",
+                    (proven, cursor, release, PAGE_SIZE)).fetchall()
+                if not rows:
+                    break
+                cursor = rows[-1][0]
+                yield proven, rows
 
     async def dispatch(self, release, minimum, dry_run=False):
         target = version("v" + release)
@@ -229,14 +276,7 @@ class Sender:
         payload = compact({"aps": {"content-available": 1}, "cydeck": hint})
         count = failures = completed = bad_tokens = 0
         outcomes = Counter()
-        cursor = ""
-        while True:
-            # No open cursor or transaction across network I/O.
-            rows = self.db.execute("""SELECT token,environment,app,os,revision FROM devices
-                WHERE token>? AND notified IS NOT ? ORDER BY token LIMIT ?""", (cursor, release, PAGE_SIZE)).fetchall()
-            if not rows:
-                break
-            cursor = rows[-1][0]
+        for proven, rows in self.pages(release):
             groups = {}
             for token, env, app, os_version, revision in rows:
                 if env != "production" and not (env == "sandbox" and os.getenv("CYDECK_APNS_ALLOW_SANDBOX") == "1"):
@@ -257,8 +297,9 @@ class Sender:
                     for row, (status, reason) in zip(batch, replies):
                         category = reason if reason in REASONS else ("Other" if reason else "None")
                         outcomes[status, category] += 1
-                        completed += status > 0
-                        bad_tokens += status == 400 and reason == "BadDeviceToken"
+                        if not proven and status > 0:
+                            completed += 1
+                            bad_tokens += status == 400 and reason == "BadDeviceToken"
                         if attempt == 0 and (status == 429 or 500 <= status < 600):
                             retry.append(row)
                             continue
@@ -268,8 +309,8 @@ class Sender:
                         except sqlite3.Error:
                             outcomes[0, "DatabaseError"] += 1
                             failures += 1
-                    if completed >= 20 and bad_tokens * 2 >= completed:
-                        logging.warning("APNs stopped: BadDeviceToken=%d completed=%d outcomes=%s",
+                    if not proven and completed >= 20 and bad_tokens * 2 >= completed:
+                        logging.warning("APNs stopped unproven phase: BadDeviceToken=%d completed=%d outcomes=%s",
                                         bad_tokens, completed, dict(outcomes))
                         return failures + len(retry) + 1
                     if not retry:

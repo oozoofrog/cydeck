@@ -61,6 +61,29 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
     def count(self):
         return self.db.execute("SELECT count(*) FROM devices").fetchone()[0]
 
+    async def test_migration_preserves_receipts_and_global_admissions(self):
+        legacy = self.path.with_name("legacy.db")
+        db = sqlite3.connect(legacy)
+        with db:
+            db.execute("""CREATE TABLE devices(token TEXT PRIMARY KEY, environment TEXT NOT NULL,
+                app TEXT NOT NULL, os TEXT NOT NULL, revision INTEGER NOT NULL, notified TEXT)""")
+            db.executemany("INSERT INTO devices VALUES (?, 'production', '1.21.1', '26', 1, ?)",
+                           [(TOKEN, "1.22.0"), ("cd"*32, None)])
+            db.execute("CREATE TABLE admissions(created REAL NOT NULL)")
+            db.execute("INSERT INTO admissions VALUES (?)", (time.time(),))
+        db.close()
+        with patch.dict(os.environ, CYDECK_APNS_DB=str(legacy), CYDECK_APNS_MAX_NEW_PER_HOUR="1"):
+            for _ in range(2):
+                db = apns.database()
+                try:
+                    rows = db.execute("SELECT token,notified,proven FROM devices ORDER BY token").fetchall()
+                    self.assertEqual(rows, [(TOKEN, "1.22.0", 1), ("cd"*32, None, 0)])
+                    limits = apns.AdmissionLimits()
+                    self.assertEqual(apns.update(db, BODY, False, "192.0.2.1", limits), 200)
+                    self.assertEqual(apns.update(db, dict(BODY, token="ef"*32), False, "192.0.2.1", limits), 429)
+                finally:
+                    db.close()
+
     async def test_registration_privacy_persistence_and_removal(self):
         self.assertEqual(await self.post(), 200)
         self.assertEqual(await self.post(), 200)
@@ -152,6 +175,7 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.post(extra="CF-Connecting-IP: 2001:db8:0:1::1\r\n"), 200)
         self.assertEqual(await self.post(extra="CF-Connecting-IP: fe80::1%en0\r\n"), 400)
         with patch.dict(os.environ, CYDECK_APNS_MAX_NEW_PER_HOUR="2"):
+            self.server.limits = apns.AdmissionLimits()
             second = dict(BODY, token="cd"*32)
             self.assertEqual(await self.post(second), 200)
             self.assertEqual(await self.post(dict(second, appVersion="1.22.0")), 200)
@@ -159,12 +183,57 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.post(extra="CF-Connecting-IP: 192.0.2.5\r\n"), 429)
             other = apns.database()
             try:
-                self.assertEqual(apns.update(other, BODY, False), 429)
+                self.assertEqual(apns.update(other, BODY, False, "192.0.2.5", self.server.limits), 429)
                 with other:
                     other.execute("UPDATE admissions SET created=created-3601")
             finally:
                 other.close()
             self.assertEqual(await self.post(), 200)
+
+    async def test_two_clients_cannot_use_global_budget_and_updates_are_free(self):
+        async def register(ip, number, app="1.21.1"):
+            return await self.post(dict(BODY, token=f"{number:064x}", appVersion=app),
+                                   extra=f"CF-Connecting-IP: {ip}\r\n")
+
+        self.assertEqual(self.server.limits.total, 2000)
+        for i in range(10):
+            self.assertEqual(await register("192.0.2.1", i), 200)
+            self.assertEqual(await register(f"2001:db8::{i+1}", i+10), 200)
+        self.server.window -= 61
+        self.assertEqual(await register("::ffff:192.0.2.1", 20), 429)
+        self.assertEqual(await register("2001:db8::ffff", 21), 429)
+        self.assertEqual(await register("192.0.2.1", 0, "1.21.2"), 200)
+        self.assertEqual(await register("2001:db8::aaaa", 10, "1.21.2"), 200)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM admissions").fetchone()[0], 20)
+        self.assertEqual(await register("::ffff:192.0.2.2", 20), 200)
+        self.assertEqual(await register("2001:db8:0:1::1", 21), 200)
+
+    async def test_custom_client_budget_survives_removal_and_restart_then_expires(self):
+        with patch.dict(os.environ, CYDECK_APNS_MAX_NEW_PER_IP_PER_HOUR="1"):
+            self.server.limits = apns.AdmissionLimits()
+            self.assertEqual(await self.post(), 200)
+            self.assertEqual(await self.post({"token": TOKEN}, "unregister"), 200)
+            other = apns.database()
+            try:
+                self.assertEqual(apns.update(other, BODY, False, "127.0.0.1", apns.AdmissionLimits()), 429)
+                with other:
+                    other.execute("UPDATE admissions SET created=created-3601")
+            finally:
+                other.close()
+            self.assertEqual(await self.post(), 200)
+
+    async def test_invalid_hourly_config_warns_at_startup_and_uses_defaults(self):
+        for value in ("invalid", "0", "-1"):
+            with patch.dict(os.environ, CYDECK_APNS_MAX_NEW_PER_HOUR=value,
+                            CYDECK_APNS_MAX_NEW_PER_IP_PER_HOUR=value):
+                with self.assertLogs(level="WARNING") as logs:
+                    limits = server.Releases(self.db).limits
+                self.assertEqual((limits.per_client, limits.total), (10, 2000))
+                self.assertEqual(len(logs.output), 2)
+                self.assertIn("CYDECK_APNS_MAX_NEW_PER_IP_PER_HOUR", logs.output[0])
+                self.assertIn("CYDECK_APNS_MAX_NEW_PER_HOUR", logs.output[1])
+                self.server.limits = limits
+                self.assertEqual(await self.post(dict(BODY, token=f"{self.count():064x}")), 200)
 
     async def test_strict_json_and_token_bytes(self):
         duplicate = b'{"token":"bad",' + apns.compact(BODY)[1:]
@@ -175,9 +244,10 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.post({"token": "a"*199}, "unregister"), 400)
         self.assertEqual(self.count(), 0)
 
-    def populate(self, count):
+    def populate(self, count, start=0):
         for i in range(count):
-            self.assertEqual(apns.update(self.db, dict(BODY, token=f"{i:064x}"), False), 200)
+            fields = dict(BODY, token=f"{start+i:064x}")
+            self.assertEqual(apns.update(self.db, fields, False, f"192.0.2.{i+1}", self.server.limits), 200)
 
     def sender(self, send, pause=asyncio.sleep):
         provider = Mock()
@@ -209,18 +279,44 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("(503, 'ServiceUnavailable'): 1", output)
         self.assertNotIn(TOKEN, output)
 
-    async def test_bad_token_breaker_at_half_of_twenty(self):
+    async def test_proven_first_despite_low_sorting_bad_tokens_and_reregistration(self):
+        start = 1 << 255
+        proven = list(range(start, start + 2*apns.PAGE_SIZE + 3))
+        self.populate(len(proven), start)
+        async def accept(urls, *_):
+            return [(200, None)] * len(urls)
+        self.assertEqual(await self.sender(accept).dispatch("1.22.0", "26"), 0)
+        token = f"{start:064x}"
+        self.assertEqual(await self.post(dict(BODY, token=token, appVersion="1.22.0", osVersion="27.0")), 200)
+        row = self.db.execute("SELECT app,os,proven,notified FROM devices WHERE token=?", (token,)).fetchone()
+        self.assertEqual(row, ("1.22.0", "27.0", 1, "1.22.0"))
         self.populate(31)
         seen = []
         async def send(urls, headers, payload):
-            seen.extend(urls)
-            return [(400, "BadDeviceToken") if i % 2 else (200, None) for i in range(len(urls))]
+            ids = [int(url.rsplit("/", 1)[1], 16) for url in urls]
+            seen.extend(ids)
+            return [(400, "BadDeviceToken") if i < 10 else (200, None) for i in ids]
         with self.assertLogs(level="WARNING") as logs:
-            self.assertGreater(await self.sender(send).dispatch("1.22.0", "26"), 0)
-        self.assertEqual(len(seen), 20)
+            self.assertGreater(await self.sender(send).dispatch("1.23.0", "26"), 0)
+        self.assertEqual(seen, proven + list(range(20)))
+        delivered = self.db.execute("SELECT count(*) FROM devices WHERE proven=1 AND notified='1.23.0'").fetchone()
+        self.assertEqual(delivered[0], len(proven)+10)
         self.assertIn("BadDeviceToken=10 completed=20", logs.output[0])
         self.assertNotIn("0"*64, logs.output[0])
         self.assertEqual(self.db.execute("SELECT count(*) FROM devices WHERE notified IS NULL").fetchone()[0], 11)
+
+    async def test_bad_replies_in_proven_phase_do_not_trip_or_prime_breaker(self):
+        self.populate(21)
+        with self.db:
+            self.db.execute("UPDATE devices SET proven=1")
+        self.populate(1, 21)
+        seen = []
+        async def send(urls, *_):
+            ids = [int(url.rsplit("/", 1)[1], 16) for url in urls]
+            seen.extend(ids)
+            return [(400, "BadDeviceToken") if i < 20 else (200, None) for i in ids]
+        self.assertEqual(await self.sender(send).dispatch("1.22.0", "26"), 0)
+        self.assertEqual(seen, list(range(22)))
 
     async def test_breaker_waits_for_sample_and_ignores_unrelated_errors(self):
         self.populate(21)
@@ -232,6 +328,18 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.sender(send).dispatch("1.22.0", "26"), 0)
         self.assertEqual(len(seen), 21)
         self.assertEqual(self.count(), 0)
+
+    async def test_breaker_counts_only_http_replies(self):
+        self.populate(31)
+        batches = []
+        async def send(urls, *_):
+            batches.append(len(urls))
+            reply = [(400, "BadDeviceToken"), (0, "CurlError"), (200, None)][len(batches)-1]
+            return [reply] * len(urls)
+        with self.assertLogs(level="WARNING") as logs:
+            self.assertGreater(await self.sender(send).dispatch("1.22.0", "26"), 0)
+        self.assertEqual(batches, [10, 10, 10])
+        self.assertIn("BadDeviceToken=10 completed=20", logs.output[0])
 
     async def test_failed_pages_and_sqlite_error_do_not_abort_later_rows(self):
         self.populate(3*apns.PAGE_SIZE+2)
@@ -259,7 +367,7 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_opt_out_during_retry_skips_stale_row(self):
         self.populate(1)
         async def pause(_):
-            apns.update(self.db, {"token": "0"*64}, True)
+            apns.update(self.db, {"token": "0"*64}, True, "127.0.0.1", self.server.limits)
         calls = []
         async def send(urls, headers, payload):
             calls.append(len(urls))
@@ -326,16 +434,15 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
                                   (503, "MalformedResponse"), (200, None)])
         self.assertEqual(apns.response(b"", 200, 28), (0, "CurlError"))
 
-    async def test_late_invalid_response_keeps_new_registration(self):
-        self.assertEqual(await self.post(), 200)
-        async def send(*_):
-            self.assertEqual(await self.post(dict(BODY, osVersion="27.0")), 200)
-            return [(410, "Unregistered")]
-        provider = Mock()
-        provider.jwt.return_value = "fake"
-        sender = apns.Sender(self.db, provider, send)
-        self.assertEqual(await sender.dispatch("1.22.0", "26.0"), 0)
-        self.assertEqual(self.db.execute("SELECT os FROM devices").fetchone(), ("27.0",))
+    async def test_late_replies_cannot_delete_or_prove_new_registration(self):
+        for reply in [(410, "Unregistered"), (200, None)]:
+            self.assertEqual(await self.post(), 200)
+            async def send(*_):
+                self.assertEqual(await self.post(dict(BODY, osVersion="27.0")), 200)
+                return [reply]
+            self.assertEqual(await self.sender(send).dispatch("1.22.0", "26.0"), 0)
+            row = self.db.execute("SELECT os,proven,notified FROM devices").fetchone()
+            self.assertEqual(row, ("27.0", 0, None))
 
     async def test_no_key_dry_run_and_legacy_service(self):
         self.assertEqual(await self.post(), 200)

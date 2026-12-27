@@ -22,9 +22,21 @@ MAX_SSE_CLIENTS = 512
 MAX_HTTP_CLIENTS = 64
 
 
+def client_key(address):
+    if "%" in address:
+        raise ValueError("Scoped address")
+    ip = ipaddress.ip_address(address)
+    if ip.version == 4:
+        return str(ip)
+    if ip.ipv4_mapped is not None:
+        return str(ip.ipv4_mapped)
+    return str(ipaddress.IPv6Network((ip, 64), strict=False))
+
+
 class Releases:
     def __init__(self, db=None):
         self.db = db
+        self.limits = apns_push.AdmissionLimits()
         self.announce = asyncio.Event()
         self.clients = {}
         self.window = time.monotonic()
@@ -76,12 +88,8 @@ class Releases:
                 return 400
             headers[key] = value.strip(b" \t")
         forwarded = headers.get(b"cf-connecting-ip")
-        if forwarded is not None and b"%" in forwarded:
-            return 400
-        client = ipaddress.ip_address(forwarded.decode("ascii") if forwarded is not None
-                                      else writer.get_extra_info("peername")[0])
-        if client.version == 6:
-            client = ipaddress.IPv6Network((client, 64), strict=False)
+        client = client_key(forwarded.decode("ascii") if forwarded is not None
+                            else writer.get_extra_info("peername")[0])
         if time.monotonic() - self.window >= 60:
             self.clients.clear()
             self.window = time.monotonic()
@@ -110,7 +118,7 @@ class Releases:
         fields = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
         if self.db is None:
             return 503
-        return apns_push.update(self.db, fields, remove)
+        return apns_push.update(self.db, fields, remove, client, self.limits)
 
     async def monitor(self):
         while True:

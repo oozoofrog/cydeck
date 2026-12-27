@@ -116,17 +116,19 @@ struct HistoryPlinthTests {
         #expect(keys.count == 3 && keys.allSatisfy { $0.label?.hasSuffix(words) == true }, "\(keys.map(\.label))")
     }
 
-    @Test(arguments: [L10n.Language.ko, .en, .ja, .de])
-    func plinthKeysUseDiegeticEnglishEngravingsAndLocalizedAccessibility(_ language: L10n.Language) throws {
+    @Test(arguments: [L10n.Language.ko, .en, .ja, .de], [CGFloat(320), 360, 380])
+    func plinthKeysUseDiegeticEnglishEngravingsAndLocalizedAccessibility(_ language: L10n.Language, width: CGFloat) throws {
         let calm = try PanelFixtures.screen()
-        let scene = Self.scene(try Self.state(nil, snapshot: calm, language: language))
+        let scene = Self.scene(try Self.state(nil, snapshot: calm, language: language, width: width))
         let railY = HistoryPlinth.boardTop + HistoryPlinth.railTop
-        let keyRuns = scene.textRuns.filter { $0.frame.y >= railY }
-        let shownTexts = Set(keyRuns.map(\.text))
-        #expect(shownTexts == Set(HistoryPlinthScreen.allCases.map(\.engraving)))
-        #expect(shownTexts == ["PROC", "AGENT", "ALERT"])
-        for run in keyRuns {
+        let foregroundRuns = scene.textRuns
+            .filter { $0.frame.y >= railY && $0.color != HistoryFoundry.rivetShadow.opacity(0.92) }
+            .sorted { $0.frame.x < $1.frame.x }
+        #expect(foregroundRuns.map(\.text) == ["PROC", "AGENT", "ALERT"])
+        for run in foregroundRuns {
             #expect(run.font.design == .serif && run.font.weight == .bold, "\(run.text) must match engraved serif nameplate face")
+            let measured = CoreTextMeasurer.shared.measure(run.text, font: run.font).width
+            #expect(measured <= run.frame.width + 0.5, "\(run.text) fits inside key box at \(width)")
         }
         try L10n.withLocale(language.rawValue) {
             for screen in HistoryPlinthScreen.allCases {
@@ -142,16 +144,21 @@ struct HistoryPlinthTests {
             func linear(_ c: Float) -> Double { c <= 0.04045 ? Double(c) / 12.92 : pow((Double(c) + 0.055) / 1.055, 2.4) }
             return 0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
         }
-        let restGrounds = [HistoryPlinthKey.restTopColor, HistoryPlinthKey.restBottomColor]
-        for ground in restGrounds {
-            let ratio = (light(HistoryFoundry.parchment) + 0.05) / (light(ground) + 0.05)
-            #expect(ratio >= 4.5, "resting key contrast \(ratio)")
+        func ratio(_ a: ColorRGBA, _ b: ColorRGBA) -> Double {
+            let la = light(a), lb = light(b)
+            return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
         }
-        let pressedInk = HistoryFoundry.mix(HistoryFoundry.ivory, HistoryFoundry.amber, 0.24)
+        for ground in [HistoryPlinthKey.restTopColor, HistoryPlinthKey.restBottomColor] {
+            let r = ratio(HistoryFoundry.parchment, ground)
+            #expect(r >= 7.5, "resting key contrast \(r)")
+        }
         for ground in [HistoryPlinthKey.pressedTopColor, HistoryPlinthKey.pressedBottomColor] {
-            let ratio = (light(pressedInk) + 0.05) / (light(ground) + 0.05)
-            #expect(ratio >= 4.5, "pressed key contrast \(ratio)")
+            let r = ratio(HistoryPlinthKey.pressedInk, ground)
+            #expect(r >= 7.5, "pressed key contrast \(r)")
         }
+        // Verify shared HistoryKey copper dark gradient endpoint preserves >= 4.5:1 against rivetShadow ink.
+        let copperDark = HistoryFoundry.lit(HistoryFoundry.copper, 0.34, 0.06).endColor
+        #expect(ratio(copperDark, HistoryFoundry.rivetShadow) >= 4.5)
     }
 
     @Test func plinthKeyStatesAndIncreaseContrastFocusAreDistinct() {
@@ -169,10 +176,84 @@ struct HistoryPlinthTests {
         #expect(rest.primitives != active.primitives)
         #expect(icUnfocused.primitives != icFocused.primitives)
         #expect(icFocused.primitives.contains { $0.borderColor == HistoryFoundry.verdigrisBright && $0.borderWidth >= 1.5 })
+        #expect(icFocused.primitives.contains { $0.borderColor == HistoryFoundry.amber && $0.borderWidth >= 0.8 })
         #expect(!icUnfocused.primitives.contains { $0.borderColor == HistoryFoundry.verdigrisBright })
         for sample in [rest, open, warn, active, icUnfocused, icFocused] {
             #expect(!sample.primitives.contains { $0.glowRadius > 0 }, "Low Power safe: no shader glow")
         }
+    }
+
+    /// M1 regression: real AGENT `.idle`, `.active`, and `.warning` states must remain visually distinct across every
+    /// combination of selection (`open`), `increaseContrast`, and keyboard `focused`, and warnings must always carry a
+    /// persistent non-color diamond badge plus localized warning accessibility suffix.
+    @Test(arguments: [L10n.Language.en, .ko])
+    func agentKeyWarningDiffersFromIdleAndActiveAcrossAllStates(_ language: L10n.Language) throws {
+        let base = try PanelFixtures.processScreen()
+        var idleSnap = base
+        idleSnap.agents = []
+        idleSnap.registrations = Dictionary(uniqueKeysWithValues: AgentTarget.allCases.map { ($0, .init(state: .installed)) })
+
+        var activeSnap = idleSnap
+        activeSnap.agents = base.agents
+        try #require(!activeSnap.agents.isEmpty)
+
+        var warnSnap = idleSnap
+        warnSnap.registrations[.codex] = .init(state: .pathUpdateNeeded(registered: "/old/cydeck"))
+
+        let process = SwiftalProcessPanelState()
+        #expect(HistoryPlinthScreen.agents.jewelSignal(PanelData(idleSnap), process) == .idle)
+        #expect(HistoryPlinthScreen.agents.jewelSignal(PanelData(activeSnap), process) == .active(HistoryFoundry.verdigrisBright))
+        #expect(HistoryPlinthScreen.agents.jewelSignal(PanelData(warnSnap), process) == .warning(HistoryFoundry.amber))
+
+        let warnWord = L10n.withLocale(language.rawValue) { L10n.text("fault.warn") }
+        let agentTitle = L10n.withLocale(language.rawValue) { HistoryPlinthScreen.agents.title }
+
+        func agentPrimitives(snapshot: ScreenSnapshot, selected: Bool, contrast: Bool, focused: Bool) throws -> (primitives: [RenderPrimitive], node: AccessibilityNode) {
+            var panelState = try Self.state(selected ? .agents : nil, snapshot: snapshot,
+                                            options: .init(reduceMotion: true, increaseContrast: contrast), language: language)
+            if focused { panelState.focusedID = "history.key.agents" }
+            let scene = Self.scene(panelState, process)
+            let node = try Self.node("history.key.agents", scene)
+            let inside = scene.primitives.filter { p in
+                p.frame.midX >= node.frame.x - 1 && p.frame.midX <= node.frame.maxX + 1
+                    && p.frame.midY >= node.frame.y - 1 && p.frame.midY <= node.frame.maxY + 1
+            }
+            return (inside, node)
+        }
+
+        for selected in [false, true] {
+            for contrast in [false, true] {
+                for focused in [false, true] {
+                    let idle = try agentPrimitives(snapshot: idleSnap, selected: selected, contrast: contrast, focused: focused)
+                    let active = try agentPrimitives(snapshot: activeSnap, selected: selected, contrast: contrast, focused: focused)
+                    let warn = try agentPrimitives(snapshot: warnSnap, selected: selected, contrast: contrast, focused: focused)
+
+                    let ctx = "lang=\(language) selected=\(selected) contrast=\(contrast) focused=\(focused)"
+                    #expect(warn.primitives != idle.primitives, "warning collided with idle (\(ctx))")
+                    #expect(warn.primitives != active.primitives, "warning collided with active (\(ctx))")
+                    #expect(idle.primitives != active.primitives, "idle collided with active (\(ctx))")
+
+                    // Persistent non-color diamond warning badge (square chamferRect with warning color fill) on warning only.
+                    let hasDiamond: ([RenderPrimitive]) -> Bool = { list in
+                        list.contains { $0.kind == .chamferRect && abs($0.frame.width - 4.2) < 0.2 && abs($0.frame.height - 4.2) < 0.2 && $0.fill == HistoryFoundry.amber }
+                    }
+                    #expect(hasDiamond(warn.primitives), "missing diamond warning badge (\(ctx))")
+                    #expect(!hasDiamond(idle.primitives), "unexpected warning badge on idle (\(ctx))")
+                    #expect(!hasDiamond(active.primitives), "unexpected warning badge on active (\(ctx))")
+
+                    // Localized accessibility label + warning suffix preserved in all states.
+                    #expect(warn.node.label == agentTitle + ", " + warnWord, "\(ctx)")
+                    #expect(idle.node.label == agentTitle, "\(ctx)")
+                    #expect(active.node.label == agentTitle, "\(ctx)")
+                    #expect(!warn.primitives.contains { $0.kind != .shadow && $0.glowRadius > 0 }, "no key shader glow (\(ctx))")
+                }
+            }
+        }
+        // Low Power Mode must emit zero shadow/glow shader primitives across the rail.
+        let lowPowerScene = Self.scene(try Self.state(.agents, snapshot: warnSnap, options: .init(lowPower: true), language: language), process)
+        let railY = HistoryPlinth.boardTop + HistoryPlinth.railTop
+        let railPrimitives = lowPowerScene.primitives.filter { $0.frame.y >= railY - 1 && $0.frame.maxY <= HistoryPlinth.top + 1 }
+        #expect(!railPrimitives.contains { $0.glowRadius > 0 || $0.kind == .shadow })
     }
 
     // MARK: - Words
@@ -897,5 +978,16 @@ struct HistoryPlinthTests {
         var icState = try Self.state(nil, snapshot: alerting, options: .init(reduceMotion: true, increaseContrast: true), language: .ko)
         icState.focusedID = "history.key.agents"
         try render(icState, armed, to: "dem_plinth_after_ic_focus_ko")
+
+        // 6. M1 Repair Pass 1 visual proof: open AGENT with registration warning (no active agents) under Increase Contrast & standard.
+        var agentWarn = full
+        agentWarn.agents = []
+        agentWarn.orphans = OrphanReport(observedAt: Date(), coverageSince: nil, coverageGaps: 0, processes: [])
+        agentWarn.registrations = Dictionary(uniqueKeysWithValues: AgentTarget.allCases.map { ($0, .init(state: .installed)) })
+        agentWarn.registrations[.codex] = .init(state: .pathUpdateNeeded(registered: "/old/cydeck"))
+        try render(try Self.state(.agents, snapshot: agentWarn, options: .init(reduceMotion: true, increaseContrast: true), language: .ko),
+                   .init(), to: "dem_plinth_after_open_agent_warn_ic_ko")
+        try render(try Self.state(.agents, snapshot: agentWarn, language: .ko),
+                   .init(), to: "dem_plinth_after_open_agent_warn_ko")
     }
 }

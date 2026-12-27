@@ -222,15 +222,10 @@ struct HistoryKey: SwiftalView {
             out.chamferRect(face, cut: 1.6, fill: down ? F.ivory : F.rivetShadow)
         } else {
             let color = enabled ? metal : F.mix(F.castIron, F.brass, 0.18)
-            out.chamferRect(face, cut: 1.6, fill: color, gradient: down ? F.lit(color, 0.0, 0.28) : F.lit(color, 0.24, 0.14))
-            if down {
-                out.line(from: Point2D(x: face.x + 2, y: face.y + 0.5), to: Point2D(x: face.maxX - 2, y: face.y + 0.5),
-                         color: F.rivetShadow.opacity(0.65), width: 0.7, glow: 0)
-            } else {
+            out.chamferRect(face, cut: 1.6, fill: color, gradient: down ? F.lit(color, 0.02, 0.22) : F.lit(color, 0.34, 0.06))
+            if !down {
                 out.line(from: Point2D(x: face.x + 2, y: face.y + 0.4), to: Point2D(x: face.maxX - 2, y: face.y + 0.4),
-                         color: F.mix(color, F.ivory, 0.52), width: 0.55, glow: 0)
-                out.line(from: Point2D(x: face.x + 2, y: face.maxY - 0.4), to: Point2D(x: face.maxX - 2, y: face.maxY - 0.4),
-                         color: F.rivetShadow.opacity(0.45), width: 0.55, glow: 0)
+                         color: F.mix(color, F.ivory, 0.6), width: 0.5, glow: 0)
             }
         }
         let ink = contrast ? (down ? F.rivetShadow : F.ivory) : enabled ? F.rivetShadow : F.parchment
@@ -314,13 +309,16 @@ struct HistoryPlinthKey: SwiftalView {
         .accessibility(identifier: id, label: label, help: help, role: .button, isSelected: down, isEnabled: true)
     }
 
-    /// Deep patinated gunmetal-bronze resting key top and bottom shades (WCAG >= 7.5:1 against `F.parchment`).
-    static let restTopColor = F.mix(F.castIron, F.brass, 0.14)
+    /// Deep patinated gunmetal-bronze key cap endpoints:
+    /// resting top/bottom give 7.82:1–11.91:1 against `F.parchment`; depressed top/bottom give 14.21:1–7.57:1 against `pressedInk`.
+    static let restTopColor = F.mix(F.castIron, F.brass, 0.10)
     static let restBottomColor = F.sootCharcoal
     static let pressedTopColor = F.rivetShadow
-    static let pressedBottomColor = F.mix(F.castIron, F.brassDark, 0.48)
+    static let pressedBottomColor = F.mix(F.castIron, F.brassDark, 0.42)
+    static let pressedInk = F.mix(F.ivory, F.amber, 0.24)
 
     static func draw(_ out: inout PrimitiveEmitter, engraving: String, size: Size2D, down: Bool, contrast: Bool, focused: Bool, signal: Signal) {
+        let isWarning: Bool = if case .warning = signal { true } else { false }
         let well = Rect2D(x: 0.2, y: 0.2, width: size.width - 0.4, height: size.height - 0.4)
         // Recessed machined key well.
         out.chamferRect(well, cut: 1.8, fill: F.rivetShadow,
@@ -370,17 +368,21 @@ struct HistoryPlinthKey: SwiftalView {
                 // Warm lower coupling latch tongue visually tying depressed key to the unfolded plinth chamber below.
                 let tongue = Rect2D(x: cap.midX - 13, y: size.height - 1.1, width: 26, height: 1.1)
                 out.roundedRect(tongue, fill: F.amber.opacity(0.92), cornerRadius: 0.45)
-                // Small recessed brass detent pin on the right end of the depressed key.
-                out.circle(.disk(Point2D(x: cap.maxX - 3.6, y: cap.midY), 1.05), fill: F.rivetShadow)
-                out.circle(.disk(Point2D(x: cap.maxX - 3.6, y: cap.midY), 0.7), fill: F.amberWarm)
+                if !isWarning {
+                    // Small recessed brass detent pin on the right end of the depressed key.
+                    out.circle(.disk(Point2D(x: cap.maxX - 3.6, y: cap.midY), 1.05), fill: F.rivetShadow)
+                    out.circle(.disk(Point2D(x: cap.maxX - 3.6, y: cap.midY), 0.7), fill: F.amberWarm)
+                }
             } else {
                 // Crisp brushed-brass upper bevel highlight on resting raised key.
                 out.line(from: Point2D(x: cap.x + 1.8, y: cap.y + 0.45), to: Point2D(x: cap.maxX - 1.8, y: cap.y + 0.45),
                          color: F.mix(F.brass, F.ivory, 0.35).opacity(0.7), width: 0.55, glow: 0)
-                // Subtle vertical knurled brass accent on right end balancing the jewel socket on left.
-                for dx: Float in [-4.0, -2.5] {
-                    out.line(from: Point2D(x: cap.maxX + dx, y: cap.y + 2.7), to: Point2D(x: cap.maxX + dx, y: cap.maxY - 2.7),
-                             color: F.brassDark.opacity(0.68), width: 0.55, glow: 0)
+                if !isWarning {
+                    // Subtle vertical knurled brass accent on right end balancing the jewel socket on left.
+                    for dx: Float in [-4.0, -2.5] {
+                        out.line(from: Point2D(x: cap.maxX + dx, y: cap.y + 2.7), to: Point2D(x: cap.maxX + dx, y: cap.maxY - 2.7),
+                                 color: F.brassDark.opacity(0.68), width: 0.55, glow: 0)
+                    }
                 }
             }
         }
@@ -388,8 +390,14 @@ struct HistoryPlinthKey: SwiftalView {
         // Backlit glass jewel lamp in turned brass chaton bezel on the left side of the key cap.
         drawJewelLamp(&out, at: Point2D(x: cap.x + 7.6, y: cap.midY), down: down, contrast: contrast, signal: signal)
 
+        // Persistent non-color warning telltale (machined diamond badge with exclamation notch) rendered on every
+        // `.warning` key independent of open/closed state, keyboard focus, or Increase Contrast.
+        if case .warning(let warnColor) = signal {
+            drawWarningBadge(&out, at: Point2D(x: cap.maxX - 5.2, y: cap.midY), color: warnColor, down: down, contrast: contrast)
+        }
+
         // Engraved English hardware legend in the exact display serif family of NET / PWR / CPU / MEM.
-        let textBox = Rect2D(x: cap.x + 13.0, y: cap.y - 0.1, width: cap.width - 18.0, height: cap.height - 0.4)
+        let textBox = Rect2D(x: cap.x + 13.0, y: cap.y - 0.1, width: cap.width - 21.0, height: cap.height - 0.4)
         var font = F.displayFont(7.6, weight: .bold)
         while font.size > 6.0, CoreTextMeasurer.shared.measure(engraving, font: font).width > textBox.width {
             font.size -= 0.25
@@ -397,8 +405,8 @@ struct HistoryPlinthKey: SwiftalView {
         let ink: ColorRGBA = if contrast {
             down ? F.rivetShadow : F.ivory
         } else if down {
-            F.mix(F.ivory, F.amber, 0.24)
-        } else if case .warning = signal {
+            pressedInk
+        } else if isWarning {
             F.ivory
         } else {
             F.parchment
@@ -417,6 +425,21 @@ struct HistoryPlinthKey: SwiftalView {
                 out.chamferRect(ring.expanded(-1.2), cut: 1.2, fill: .clear, border: F.amber, borderWidth: 0.85)
             }
         }
+    }
+
+    /// Machined diamond warning telltale with recessed exclamation mark so warnings never depend solely on lens color.
+    private static func drawWarningBadge(_ out: inout PrimitiveEmitter, at p: Point2D, color: ColorRGBA, down: Bool, contrast: Bool) {
+        let outerSize: Float = 5.6, innerSize: Float = 4.2
+        let outer = Rect2D(x: p.x - outerSize / 2, y: p.y - outerSize / 2, width: outerSize, height: outerSize)
+        let inner = Rect2D(x: p.x - innerSize / 2, y: p.y - innerSize / 2, width: innerSize, height: innerSize)
+        let frameColor = contrast ? (down ? F.rivetShadow : F.ivory) : F.rivetShadow
+        out.chamferRect(outer, cut: outerSize / 2, fill: frameColor,
+                        border: contrast ? frameColor : F.brassBright.opacity(0.8), borderWidth: contrast ? 0.5 : 0.45)
+        out.chamferRect(inner, cut: innerSize / 2, fill: color)
+        // Exclamation stroke + lower dot in dark rivetShadow ink.
+        out.line(from: Point2D(x: p.x, y: p.y - 1.15), to: Point2D(x: p.x, y: p.y + 0.15),
+                 color: F.rivetShadow, width: 0.8, glow: 0)
+        out.circle(.disk(Point2D(x: p.x, y: p.y + 1.0), 0.45), fill: F.rivetShadow)
     }
 
     private static func drawJewelLamp(_ out: inout PrimitiveEmitter, at p: Point2D, down: Bool, contrast: Bool, signal: Signal) {
@@ -467,7 +490,8 @@ struct HistoryKeyRail: SwiftalView {
 
     var body: some SwiftalView {
         let size = Size2D(width: HistoryPlinth.railWidth, height: HistoryPlinth.railHeight), stands = panel.assembly?.stands ?? true
-        let contrast = panel.theme.options.increaseContrast, open = panel.historyPlinth.flatMap { $0.phase == .closing ? nil : $0.screen }
+        let contrast = panel.theme.options.increaseContrast, lowPower = panel.theme.options.lowPower
+        let open = panel.historyPlinth.flatMap { $0.phase == .closing ? nil : $0.screen }
         var camera = PanelSpatial.nestedCamera(size, distance: PanelSpatial.distance(panelHeight: Float(S.panelHeight)))
         camera.orthographic = true
         return L10n.withLocale(panel.language.rawValue) {
@@ -476,7 +500,7 @@ struct HistoryKeyRail: SwiftalView {
                     ZStack(alignment: .topLeading) {
                         Canvas(size: size) { f, out in
                             var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
-                            Self.drawHousing(&local, size: size, open: open, contrast: contrast)
+                            Self.drawHousing(&local, size: size, open: open, contrast: contrast, lowPower: lowPower)
                             out.emitTranslated(local, dx: f.x, dy: f.y)
                         }.frame(width: size.width, height: size.height)
                         HStack(spacing: HistoryPlinth.keySpacing) {
@@ -503,7 +527,7 @@ struct HistoryKeyRail: SwiftalView {
         }
     }
 
-    private static func drawHousing(_ out: inout PrimitiveEmitter, size: Size2D, open: HistoryPlinthScreen?, contrast: Bool) {
+    private static func drawHousing(_ out: inout PrimitiveEmitter, size: Size2D, open: HistoryPlinthScreen?, contrast: Bool, lowPower: Bool) {
         let housing = Rect2D(x: 0.5, y: 6.0, width: size.width - 1.0, height: 16.0)
         let outerLugs: [Float] = [22, size.width - 22]
         let mullionCenters: [Float] = [
@@ -527,15 +551,8 @@ struct HistoryKeyRail: SwiftalView {
             drawLug(&out, x: x, topY: 3.8, bottomY: housing.y + 1.4, width: 4.2, rivetY: 5.1, contrast: contrast)
         }
 
-        // Lower brass hinge knuckles aligned with the unfolded plinth straps (`±90 pt` from center).
-        for x in outerLugs {
-            let knuckle = Rect2D(x: x - 3.2, y: housing.maxY - 0.9, width: 6.4, height: open != nil ? 1.4 : 0.9)
-            out.roundedRect(knuckle.expanded(0.35), fill: F.rivetShadow, cornerRadius: 0.7)
-            out.roundedRect(knuckle, fill: contrast ? F.ivory : (open != nil ? F.brassBright : F.brassDark), cornerRadius: 0.5)
-        }
-
         // Heavy cast-iron & double-beveled oxidized-brass keybed housing matching NET / PWR modules above.
-        if !contrast {
+        if !contrast && !lowPower {
             F.cast(&out, housing, cornerRadius: 2.8, height: 2.0, 0.72)
         }
         out.chamferRect(housing.expanded(0.6), cut: 3.3, fill: F.rivetShadow)
@@ -550,6 +567,14 @@ struct HistoryKeyRail: SwiftalView {
         if !contrast {
             out.line(from: Point2D(x: housing.x + 3.2, y: housing.maxY - 0.45), to: Point2D(x: housing.maxX - 3.2, y: housing.maxY - 0.45),
                      color: F.brassDark.opacity(0.75), width: 0.55, glow: 0)
+        }
+
+        // Lower brass hinge knuckles emitted after the opaque housing backing so they remain visible along the lower rim,
+        // aligned with the unfolded plinth straps (`±90 pt` from center).
+        for x in outerLugs {
+            let knuckle = Rect2D(x: x - 3.2, y: housing.maxY - 0.85, width: 6.4, height: open != nil ? 1.35 : 0.95)
+            out.roundedRect(knuckle.expanded(0.35), fill: F.rivetShadow, cornerRadius: 0.7)
+            out.roundedRect(knuckle, fill: contrast ? F.ivory : (open != nil ? F.brassBright : F.brassDark), cornerRadius: 0.5)
         }
 
         // Illuminated lower coupling bridge under the currently open screen's depressed key.

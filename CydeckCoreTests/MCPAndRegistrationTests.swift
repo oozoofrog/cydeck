@@ -24,12 +24,22 @@ final class MCPHarness: Sendable {
     private let input: AsyncStream<String>.Continuation
     private let finished = Inbox<Bool>()
 
-    init(home: URL = tempDir(), durations: DurationStore? = nil) {
+    /// `health`: where `get_health` reads. The default names an app that does not exist, so no test reads the installed
+    /// one. `accept`: false for a message means that the client no longer reads; `outputFailed` runs after that end.
+    init(home: URL = tempDir(), durations: DurationStore? = nil, name: String? = "test-agent", launch: LaunchIdentity = .capture(),
+         health: HealthSources? = nil, outputFailed: (@Sendable () -> Void)? = nil,
+         accept: @escaping @Sendable (Data) -> Bool = { _ in true }) {
         let (lines, input) = AsyncStream<String>.makeStream()
         self.input = input
+        let sources = health ?? HealthSources(installedApp: home.appendingPathComponent("no-such/Cydeck.app", isDirectory: true))
         server = MCPServer(history: HistoryStore(directory: home), activity: ActivityStore(directory: home),
-                           tracks: TrackManager(home: home, durations: durations), name: "test-agent",
-                           write: { [received] in await received.add($0) })
+                           tracks: TrackManager(home: home, durations: durations), name: name, launch: launch, health: sources,
+                           outputFailed: outputFailed,
+                           write: { [received] in
+                               guard accept($0) else { return false }
+                               await received.add($0)
+                               return true
+                           })
         Task { [server, finished] in
             var next = lines.makeAsyncIterator()
             await server.run(readLine: { await next.next() })
@@ -81,6 +91,15 @@ final class MCPHarness: Sendable {
               "params": ["protocolVersion": "2025-06-18", "clientInfo": ["name": client]]])
         _ = await response(0)
     }
+
+    /// The client confirms the handshake. Returns when the record says so.
+    func ready() async {
+        send(["jsonrpc": "2.0", "method": "notifications/initialized"])
+        await eventually(10) { await server.session.link.phase == .connected }
+    }
+
+    /// This session's record as the next write would hold it.
+    var record: ActivityStore.Presence? { get async { await server.session.current } }
 }
 
 private func structured(_ r: [String: Any]?) -> [String: Any]? {
@@ -184,7 +203,7 @@ private func structured(_ r: [String: Any]?) -> [String: Any]? {
         h.send(["jsonrpc": "2.0", "id": 1, "method": "tools/list"])
         let tools = try #require((await h.response(1)?["result"] as? [String: Any])?["tools"] as? [[String: Any]])
         #expect(tools.map { $0["name"] as? String } == ["get_system_stats", "get_top_processes", "get_stats_history", "diagnose_system",
-                                                      "find_processes", "track_processes", "wait_for", "get_environment", "get_process_tree", "get_simulator_usage", "get_developer_storage", "get_agent_sessions", "get_orphan_processes", "get_external_devices", "get_alerts"])
+                                                      "find_processes", "track_processes", "wait_for", "get_environment", "get_process_tree", "get_simulator_usage", "get_developer_storage", "get_agent_sessions", "get_orphan_processes", "get_external_devices", "get_alerts", "get_health"])
         h.call(2, "find_processes", ["name": "*", "match": "glob", "limit": 15])
         let found = try #require(await h.response(2))
         #expect((structured(found)?["processes"] as? [Any])?.count == 15)

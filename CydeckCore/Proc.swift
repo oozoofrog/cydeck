@@ -128,6 +128,45 @@ public enum Proc {
         pid > 0 && (kill(pid, 0) == 0 || errno == EPERM)
     }
 
+    /// What the kernel says about a pid now. Only `gone` and `zombie` prove that a recorded process ended. A read that
+    /// was refused proves nothing, in either direction.
+    public enum Observation: Sendable, Equatable {
+        /// A process that runs. `start` is nil when its Start Token could not be read.
+        case running(start: UInt64?, uid: UInt32)
+        /// Ended and not reaped yet. `kill(pid, 0)` still succeeds for it.
+        case zombie
+        /// No process has this pid.
+        case gone
+        /// The kernel refused the read, or it failed for another reason than a missing process.
+        case denied
+    }
+
+    public static func observe(_ pid: Int32) -> Observation {
+        guard pid > 0 else { return .gone }
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        errno = 0
+        // A nonzero argument makes the kernel report a zombie too.
+        // The kernel found no readable process: a signal check tells a zombie from a free pid.
+        func unreadable() -> Observation {
+            if kill(pid, 0) == 0 { return .zombie }
+            return errno == ESRCH ? .gone : .denied
+        }
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 1, &info, size) == size else {
+            return errno == ESRCH ? unreadable() : .denied
+        }
+        if info.pbi_status == UInt32(SZOMB) { return .zombie }
+        var usage = rusage_info_v4()
+        errno = 0
+        let ok = withUnsafeMutablePointer(to: &usage) { ptr in
+            ptr.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) == 0 }
+        }
+        if ok { return .running(start: usage.ri_proc_start_abstime, uid: info.pbi_uid) }
+        // It ended between the two reads.
+        if errno == ESRCH { return unreadable() }
+        return .running(start: nil, uid: info.pbi_uid)
+    }
+
     /// Direct children of `pid`. Costs a walk of the kernel process list (~0.1 ms), so callers rate-limit it.
     public static func children(of pid: Int32) -> [Int32] {
         var buffer = [pid_t](repeating: 0, count: 256)

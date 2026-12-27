@@ -11,6 +11,13 @@ public struct AgentSessions: Encodable {
         public var agentPid: Int32?
         public var agentStartToken: String?
         public var agentName: String?
+        /// The session's peer id, absent for a record of an older build. It finds the caller among sessions with one
+        /// name, and it is not a coding key: the answer stays as it was.
+        var peerID: String?
+
+        private enum CodingKeys: CodingKey {
+            case name, serverStartToken, serverPid, client, connectedAt, lastSeen, agentPid, agentStartToken, agentName
+        }
     }
 
     public struct Busy: Encodable, Sendable {
@@ -42,6 +49,8 @@ public struct AgentSessions: Encodable {
     public var diskUnavailable: String?
     /// Names of the sessions with a `wait_for` call that can still run. It only ranks sessions, so it is not a coding key.
     var waiting: Set<String> = []
+    /// The peer id of the calling session, when it has a record. Not a coding key.
+    var callerPeer: String?
     private enum CodingKeys: CodingKey {
         case observedAt, caller, sessions, recentCalls, busy, truncated, recentCallsOmitted, busyOmitted, sessionsOmitted, omittedRows, diskUnavailable
     }
@@ -49,19 +58,20 @@ public struct AgentSessions: Encodable {
 
     public static func collect(store: ActivityStore, caller: String? = nil, calls: Int = 5,
                                attribute: Bool = true, limit: Int = 10, origin: Bool = false,
-                               sort: OriginMetric = .cpu, filter: OriginFilter = .init()) async -> AgentSessions {
+                               sort: OriginMetric = .cpu, filter: OriginFilter = .init(), callerPeer: String? = nil) async -> AgentSessions {
         let sampler = SystemSampler()
         let snapshot = attribute ? await sampler.measure(interval: 1, includeProcesses: true) : nil
         let presences = store.connectedAgents()
         let sessions = presences.map { p in
             Session(name: p.name, serverStartToken: origin && p.startToken.flatMap(UInt64.init).map { Proc.isAlive(.init(pid: p.pid, start: $0)) } == true ? p.startToken : nil, serverPid: p.pid, client: p.client, connectedAt: p.connectedAt,
-                    lastSeen: p.lastSeen, agentPid: p.agentPid, agentStartToken: p.agentStartToken, agentName: p.agentName)
+                    lastSeen: p.lastSeen, agentPid: p.agentPid, agentStartToken: p.agentStartToken, agentName: p.agentName, peerID: p.peerID)
         }
         let log = store.recentCalls(limit: ActivityStore.logCapacity)
         let recent = log.reversed()
             .sorted { $0.date > $1.date }.prefix(calls)
             .map { ActivityStore.Call(date: $0.date, agent: $0.agent, tool: $0.tool) }
         var report = AgentSessions(observedAt: Date(), caller: caller, sessions: sessions, recentCalls: recent)
+        report.callerPeer = callerPeer.flatMap { id in sessions.contains { $0.peerID == id } ? id : nil }
         // Only legacy sessions lack an explicit wait lifetime.
         let legacy = Set(log.filter { $0.tool == "wait_for" && report.observedAt.timeIntervalSince($0.date) < 56 }.map(\.agent))
         report.waiting = Set(presences.filter { presence in
@@ -99,7 +109,9 @@ public struct AgentSessions: Encodable {
         var owners: [Int32: Int] = [:]
         for (rank, row) in (busy ?? []).enumerated() { if let agent = row.agentPid, owners[agent] == nil { owners[agent] = rank } }
         func rank(_ s: Session) -> Int {
-            s.name == caller ? -1 : s.agentPid.flatMap { owners[$0] } ?? (waiting.contains(s.name) ? .max - 1 : .max)
+            // By id where the caller has one: two sessions can share a name.
+            let isCaller = callerPeer.map { s.peerID == $0 } ?? (s.name == caller)
+            return isCaller ? -1 : s.agentPid.flatMap { owners[$0] } ?? (waiting.contains(s.name) ? .max - 1 : .max)
         }
         return sessions.enumerated().sorted { a, b in
             let (x, y) = (rank(a.element), rank(b.element))

@@ -214,7 +214,6 @@ final class CydeckNumericStreams: Sendable {
               old.focusedID == next.focusedID,
               old.gitHubStarState == next.gitHubStarState,
               old.stratum == .system, next.stratum == .system,
-              !old.showSettingsSheet, !next.showSettingsSheet,
               old.size == next.size,
               old.language == next.language,
               old.standalone == next.standalone,

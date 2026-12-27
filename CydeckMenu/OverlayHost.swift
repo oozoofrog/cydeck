@@ -157,6 +157,14 @@ final class DeckHost: NSObject, NSWindowDelegate {
     private var link: CADisplayLink?
     private var observers = Set<AnyCancellable>()
     private var outsideClickMonitor: AnyCancellable?
+    /// Where the opening panel lands. `nil` keeps the screen it opens on.
+    private var destination: PanelStratum?
+    /// False while the settings window makes a choice. See `withoutKey`.
+    private var takesKey = true
+    /// An open request that arrived while the deck folded. It runs when the fold ends.
+    private var reopen: (() -> Void)?
+    /// The deck was opened from the menu, so the pointer is not on it yet. It folds only after the pointer came and left.
+    private var awaitsPointer = false
     private var hoverMonitor: AnyCancellable?
     private var hoverExpandTask: Task<Void, Never>?
     private var autoCollapseTask: Task<Void, Never>?
@@ -510,20 +518,62 @@ final class DeckHost: NSObject, NSWindowDelegate {
     }
 
     /// Open the full panel (menu item, app reopen): expands the HUD in place, or opens under the status item.
-    func open(statusItemFrame buttonFrame: CGRect?, screen: NSScreen?) {
+    /// A panel that unfolds from the HUD always lands on `Z0`, so it goes to `next` after that.
+    func open(_ next: PanelStratum? = nil, statusItemFrame buttonFrame: CGRect?, screen: NSScreen?) {
         guard !suspended, !updateOwnsInput || mode == .hidden else { return }
         switch mode {
         case .expanded, .expanding:
-            window.orderFrontRegardless()
+            orderFront()
         case .compact, .hidden:
-            if enabled { expand(menuBarFallback: buttonFrame, screen: screen) }
-            else { openFromMenuBar(under: buttonFrame ?? .zero, screen: screen) }
+            if enabled {
+                expand(menuBarFallback: buttonFrame, screen: screen)
+            } else {
+                openFromMenuBar(under: buttonFrame ?? .zero, screen: screen)
+            }
         case .collapsing:
-            break
+            reopen = again { $0.open(next, statusItemFrame: buttonFrame, screen: screen) }
+            return
+        }
+        awaitsPointer = true
+        cancelAutoCollapse()
+        if let next { destination = next }
+        if mode == .expanded { showDestination() }
+    }
+
+    /// A choice in the settings window can open the deck. The settings window keeps the keyboard.
+    func withoutKey(_ work: () -> Void) {
+        let saved = takesKey
+        takesKey = false
+        defer { takesKey = saved }
+        work()
+    }
+
+    /// The same request later, with the keyboard rule of now.
+    private func again(_ request: @escaping (DeckHost) -> Void) -> () -> Void {
+        { [weak self, takesKey] in
+            guard let self else { return }
+            if takesKey { request(self) } else { self.withoutKey { request(self) } }
         }
     }
 
-    /// × / `Esc` (CFG closed) / `⌘W`: collapse to the compact HUD, or hide when the HUD is off.
+    private func orderFront() {
+        if takesKey { window.makeKeyAndOrderFront(nil) } else { window.orderFrontRegardless() }
+    }
+
+    private func showDestination() {
+        guard let next = destination else { return }
+        destination = nil
+        panel.selectStratum(next)
+    }
+
+    /// Runs the request that arrived during the fold.
+    private func runReopen() {
+        guard let request = reopen else { return }
+        reopen = nil
+        request()
+    }
+
+    /// × / `Esc` / `⌘W`: collapse to the compact HUD, or hide when the HUD is off.
     func dismiss() {
         guard !suspended, !updateOwnsInput else { return }
         if enabled { collapse(manual: true) } else { hide() }
@@ -572,6 +622,10 @@ final class DeckHost: NSObject, NSWindowDelegate {
             }
         case .expanding, .expanded, .collapsing:
             model.setOverlayVisible(false)
+            if mode == .collapsing, enabled, lockChanged, options.surfaceLock == .panel {
+                reopen = again { $0.expand() }
+            }
+            followHUD()
             if mode == .expanded {
                 if options.surfaceLock == .panel {
                     cancelAutoCollapse()
@@ -633,6 +687,28 @@ final class DeckHost: NSObject, NSWindowDelegate {
         return OverlayPlacement.frame(size: size, corner: options.corner,
                                       offset: CGPoint(x: options.offsetX, y: options.offsetY),
                                       visibleFrame: screen.visibleFrame)
+    }
+
+    /// The places that the open panel can take, at the size of the taller theme: first where it is or opens from the HUD,
+    /// then under the status item, where a theme without a HUD opens.
+    var openAreas: [CGRect] {
+        func size(on screen: NSScreen) -> CGSize { S.fit(CGSize(width: S.panelWidth, height: S.panelHeight), on: screen) }
+        let button = statusItemFrame() ?? .zero
+        var areas: [CGRect] = []
+        if mode != .hidden, let screen = window.screen {
+            let size = size(on: screen), visible = screen.visibleFrame
+            areas.append(mode == .compact
+                ? OverlayPanelPlacement.morphFrame(for: size, over: window.frame, corner: model.overlayOptions.corner,
+                                                   visibleFrame: visible)
+                : CGRect(x: window.frame.minX, y: max(visible.minY, window.frame.maxY - size.height),
+                         width: size.width, height: size.height))
+        }
+        if let screen = NSScreen.screens.first(where: { $0.frame.intersects(button) }) ?? NSScreen.main {
+            let size = size(on: screen)
+            areas.append(CGRect(origin: OverlayPanelPlacement.menuBarOrigin(for: size, under: button,
+                                                                            visibleFrame: screen.visibleFrame), size: size))
+        }
+        return areas
     }
 
     private func showCompact(launch: Bool) {
@@ -934,6 +1010,8 @@ final class DeckHost: NSObject, NSWindowDelegate {
     /// Compact → expanded in place: one frame change to `panelFrame`, then `expansion 0 → 1`.
     func expand(menuBarFallback buttonFrame: CGRect? = nil, screen fallbackScreen: NSScreen? = nil) {
         guard !suspended, !updateOwnsInput || mode == .hidden else { return }
+        destination = nil
+        awaitsPointer = false
         if mode == .hidden {
             guard enabled else {
                 openFromMenuBar(under: buttonFrame ?? .zero, screen: fallbackScreen)
@@ -962,7 +1040,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         origin = .hud
         mode = .expanding
         expandedFrame = panelFrame
-        // The standard deck lands on `Z0 SYS` at its top (CFG closed), so the flight meets live Z0 nodes 1:1.
+        // The standard deck lands on `Z0 SYS` at its top, so the flight meets live Z0 nodes 1:1.
         panel.prepareForHUDExpand()
         panel.open(on: screen, suppressCRTTransition: true)
         let rect = HUDElementGeometry.hudRectInPanel(hudFrame: restHudFrame, panelFrame: panelFrame)
@@ -1024,9 +1102,10 @@ final class DeckHost: NSObject, NSWindowDelegate {
         syncHostCornerRadius(for: panel.deck)
         CATransaction.commit()
         let gen = generation
+        let settle = again { $0.settleExpanded() }
         startFlight(from: 0, to: 1, duration: Motion.deckExpand, bloomScale: flightBloomScale, corner: corner) { [weak self] in
-            guard let self, self.generation == gen else { return }
-            self.settleExpanded()
+            guard self?.generation == gen else { return }
+            settle()
         }
     }
 
@@ -1045,13 +1124,15 @@ final class DeckHost: NSObject, NSWindowDelegate {
         configurePanelSurface(host)
         panel.syncWindowShadow()
         window.invalidateShadow()
-        window.makeKeyAndOrderFront(nil)
+        followHUD()
+        orderFront()
         if let host { window.makeFirstResponder(host.metalView) }
         reconcileHoverMonitor()
         handlePointerMoved(currentPointer())
+        showDestination()
     }
 
-    /// Expanded → compact: the `0.12 s` Z-return to `Z0` (from Z1/Z2/CFG), then `expansion 1 → 0`, then one frame
+    /// Expanded → compact: the `0.12 s` Z-return to `Z0` (from Z1/Z2), then `expansion 1 → 0`, then one frame
     /// change to the exact HUD frame. With the HUD off the deck hides instead.
     func collapse(manual: Bool = false) {
         guard !suspended, !updateOwnsInput else { return }
@@ -1071,6 +1152,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         }
         generation &+= 1
         let gen = generation
+        reopen = nil
         mode = .collapsing
         stopOutsideClickMonitor()
         reconcileHoverMonitor()
@@ -1108,6 +1190,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
             landCompact(target, next)
             return
         }
+        let departure = model.overlayOptions
         let rect = HUDElementGeometry.hudRectInPanel(hudFrame: target, panelFrame: deckFrame)
         let targets = panel.extractMorphTargets()
         CATransaction.begin()
@@ -1126,7 +1209,9 @@ final class DeckHost: NSObject, NSWindowDelegate {
         let gen = generation
         startFlight(from: 1, to: 0, duration: Motion.deckCollapse) { [weak self] in
             guard let self, self.generation == gen else { return }
-            self.landCompact(target, next)
+            // The person can choose another corner during the flight.
+            let moved = self.model.overlayOptions != departure
+            self.landCompact(moved ? self.compactFrame(for: size) ?? target : target, next)
         }
     }
 
@@ -1166,6 +1251,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         hudFocus.resetState()
         updateCompactEffect(next)
         reconcileHoverMonitor()
+        runReopen()
     }
 
     /// HUD off: open the full deck anchored under the status item (`expansion = 1`). An outside click closes CYDECK,
@@ -1191,7 +1277,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         panel.syncWindowShadow()
         panel.open(on: screen, suppressCRTTransition: receiving)
         if receiving { window.orderFrontRegardless() }
-        else { window.makeKeyAndOrderFront(nil) }
+        else { orderFront() }
         panel.reconcile()
         configurePanelSurface(panel.swiftalHostView)
         window.invalidateShadow()
@@ -1202,6 +1288,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
     func hide() {
         guard mode != .hidden else { return }
         generation &+= 1
+        reopen = nil
         stopFlight()
         stopOutsideClickMonitor()
         let gen = generation
@@ -1238,6 +1325,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         placement = nil
         model.setOverlayVisible(false)
         if updateOwnsInput { presentUpdate() }
+        runReopen()
     }
 
     // MARK: - Flight
@@ -1397,16 +1485,19 @@ final class DeckHost: NSObject, NSWindowDelegate {
         enabled = wantsHUD
         if !enabled && flight != nil { completeFlight() }
         guard mode == .expanded else { return }
-        if panel.appearance == .dem && origin == .hud {
-            // There is no HUD left to collapse into, so the panel closes like one opened from the menu bar.
-            origin = .menuBar
-            expandedFrame = nil
-            startOutsideClickMonitor()
-        }
+        followHUD()
         fitPanelWindow()
     }
 
-    /// DEM's board and its CFG sheet differ in height. The top-left corner stays, unless the sheet would
+    /// An open panel folds into the HUD while there is one. Without a HUD it closes like one from the menu bar.
+    private func followHUD() {
+        guard mode == .expanded, (origin == .hud) != enabled else { return }
+        origin = enabled ? .hud : .menuBar
+        expandedFrame = nil
+        if enabled { stopOutsideClickMonitor() } else { startOutsideClickMonitor() }
+    }
+
+    /// The panels of the two themes differ in height. The top-left corner stays, unless the panel would
     /// leave the display.
     private func fitPanelWindow() {
         guard mode == .expanded, let screen = window.screen ?? NSScreen.main else { return }
@@ -1526,12 +1617,14 @@ final class DeckHost: NSObject, NSWindowDelegate {
             }
         case .expanded:
             cancelHoverExpand()
-            guard origin == .hud, lock != .panel, !panel.isSettingsSheetOpen else {
+            guard origin == .hud, lock != .panel else {
                 cancelAutoCollapse()
                 return
             }
             let activeBounds = window.frame.insetBy(dx: -10, dy: -10)
-            if activeBounds.contains(screenPoint) || pointerButtons() != 0 {
+            let isInside = activeBounds.contains(screenPoint)
+            if isInside { awaitsPointer = false }
+            if isInside || awaitsPointer || pointerButtons() != 0 {
                 cancelAutoCollapse()
                 return
             }
@@ -1540,8 +1633,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
             autoCollapseTask = Task { @MainActor [weak self] in
                 do { try await Task.sleep(for: delay) } catch { return }
                 guard let self, self.mode == .expanded, self.enabled, self.origin == .hud,
-                      !self.suspended, !self.asleep, !self.inactive, !self.panel.isSettingsSheetOpen,
-                      !self.updateOwnsInput,
+                      !self.suspended, !self.asleep, !self.inactive, !self.updateOwnsInput,
                       self.model.overlayOptions.surfaceLock != .panel, self.pointerButtons() == 0,
                       self.window.isVisible,
                       !self.window.frame.insetBy(dx: -10, dy: -10).contains(self.currentPointer()) else {

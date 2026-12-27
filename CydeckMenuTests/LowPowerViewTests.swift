@@ -73,7 +73,7 @@ struct LowPowerViewTests {
         print("LOWPOWER_STATS hud: active=\(activeHUDScene.primitives.count)prims/\(activeHUD.viewport.width)x\(activeHUD.viewport.height) -> low=\(lowHUDScene.primitives.count)prims/\(lowHUD.viewport.width)x\(lowHUD.viewport.height)")
     }
 
-    @Test func lowPowerMainPanelSupportsAllThreeTabsSettingsAndUpdates() throws {
+    @Test func lowPowerMainPanelSupportsAllThreeTabsAndUpdates() throws {
         let snapshot = try screen(richProcesses: true)
         let streams = SwiftalPanelChartStreams(snapshot)
         let theme = Theme(options: lowPowerOptions())
@@ -92,15 +92,6 @@ struct LowPowerViewTests {
                     #expect(scene.accessibilityNodes.contains { $0.identifier == PanelFocus.menuBarToggle.id })
                     #expect(scene.accessibilityNodes.contains { $0.identifier == PanelFocus.quit.id })
                 }
-
-                // Settings sheet
-                let cfg = SwiftalPanelState(data: PanelData(snapshot), theme: theme, size: size, showSettingsSheet: true, language: lang)
-                let cfgScene = SwiftalEngine(root: SwiftalMainPanelView(state: cfg, streams: streams), viewport: vp).buildSceneSync()
-                assertPureFlat2D(cfgScene, label: "cfg \(lang) \(Int(width))pt")
-                #expect(cfgScene.accessibilityNodes.contains { $0.identifier == "cydeck.theme.cydeck" })
-                #expect(cfgScene.accessibilityNodes.contains { $0.identifier == "cydeck.theme.dem" })
-                #expect(cfgScene.accessibilityNodes.contains { $0.identifier == "cydeck.overlayHUD" })
-                #expect(cfgScene.accessibilityNodes.contains { $0.identifier == "lowPower.settings.done" })
 
                 // Updates: downloading -> inline status, ready -> static clickable install button
                 let downloading = UpdateNotice(phase: .downloading(45), release: offer, signalAt: 1)
@@ -271,16 +262,16 @@ struct LowPowerViewTests {
             ("hc", hcOpts, 2.5),
         ]
 
-        let cases: [(name: String, stratum: PanelStratum, settings: Bool, update: UpdateNotice?, focusID: String)] = [
-            ("iconButton", .system, false, nil, PanelFocus.menuBarToggle.id),
-            ("tabSegment", .system, false, nil, PanelStratum.system.focusID),
-            ("metricCard", .system, false, nil, PanelFocus.metric(.cpu).id),
-            ("processLine", .system, false, nil, "lowPower.process.\(firstPID)"),
-            ("starButton", .system, false, nil, PanelFocus.starGitHub.id),
-            ("quitButton", .system, false, nil, PanelFocus.quit.id),
-            ("agentCard", .agents, false, nil, PanelFocus.row(.claudeCode).id),
-            ("updateRetry", .system, false, retryNotice, "update.retry"),
-            ("selectedButton", .system, true, nil, "lowPower.settings.done"),
+        let cases: [(name: String, stratum: PanelStratum, update: UpdateNotice?, focusID: String)] = [
+            ("iconButton", .system, nil, PanelFocus.menuBarToggle.id),
+            ("tabSegment", .system, nil, PanelStratum.system.focusID),
+            ("metricCard", .system, nil, PanelFocus.metric(.cpu).id),
+            ("processLine", .system, nil, "lowPower.process.\(firstPID)"),
+            ("starButton", .system, nil, PanelFocus.starGitHub.id),
+            ("quitButton", .system, nil, PanelFocus.quit.id),
+            ("agentCard", .agents, nil, PanelFocus.row(.claudeCode).id),
+            ("updateRetry", .system, retryNotice, "update.retry"),
+            ("selectedButton", .system, UpdateNotice(phase: .ready, release: offer, signalAt: 1), "update.install"),
         ]
         #expect(!cases.isEmpty)
 
@@ -290,11 +281,11 @@ struct LowPowerViewTests {
             for item in cases {
                 let unfocused = SwiftalPanelState(
                     data: data, theme: theme, size: size, stratum: item.stratum,
-                    showSettingsSheet: item.settings, focusedID: nil, softwareUpdate: item.update, language: .en
+                    focusedID: nil, softwareUpdate: item.update, language: .en
                 )
                 let focused = SwiftalPanelState(
                     data: data, theme: theme, size: size, stratum: item.stratum,
-                    showSettingsSheet: item.settings, focusedID: item.focusID, softwareUpdate: item.update, language: .en
+                    focusedID: item.focusID, softwareUpdate: item.update, language: .en
                 )
                 let baseScene = SwiftalEngine(root: SwiftalMainPanelView(state: unfocused, streams: streams), viewport: vp).buildSceneSync()
                 let focusScene = SwiftalEngine(root: SwiftalMainPanelView(state: focused, streams: streams), viewport: vp).buildSceneSync()
@@ -307,11 +298,11 @@ struct LowPowerViewTests {
 
                 // Selected .cydeck button keeps a 1.2pt Ink.ground inset border even when unfocused.
                 if item.name == "selectedButton" {
-                    let doneNode = try #require(baseScene.accessibilityNodes.first { $0.identifier == "lowPower.settings.done" })
+                    let node = try #require(baseScene.accessibilityNodes.first { $0.identifier == item.focusID })
                     let hasInset = baseScene.primitives.contains { p in
                         p.kind == .chamferRect && p.borderColor == Ink.ground.rgba && abs(p.borderWidth - 1.2) < 0.01
-                            && p.frame.minX >= doneNode.frame.minX && p.frame.maxX <= doneNode.frame.maxX
-                            && p.frame.minY >= doneNode.frame.minY && p.frame.maxY <= doneNode.frame.maxY
+                            && p.frame.minX >= node.frame.minX && p.frame.maxX <= node.frame.maxX
+                            && p.frame.minY >= node.frame.minY && p.frame.maxY <= node.frame.maxY
                     }
                     #expect(hasInset, "selected .cydeck button must draw 1.2pt Ink.ground inset border")
                 }
@@ -336,15 +327,8 @@ struct LowPowerViewTests {
         }
     }
 
-    @Test func lowPowerSettingsAndFooterParityFit320And380InENAndKO() throws {
-        var snap = try screen(richProcesses: true)
-        snap.overlayOptions.isEnabled = true
-        snap.launchAtLogin = LaunchAtLoginState(
-            status: .requiresApproval,
-            message: L10n.text("login.approval"),
-            messageIsError: false,
-            offerSettings: true
-        )
+    @Test func lowPowerHeaderAndFooterFit320And380InENAndKO() throws {
+        let snap = try screen(richProcesses: true)
         let streams = SwiftalPanelChartStreams(snap)
         let theme = Theme(options: lowPowerOptions())
 
@@ -352,9 +336,7 @@ struct LowPowerViewTests {
             let size = CGSize(width: width, height: S.panelHeight)
             let vp = Size2D(width: Float(size.width), height: Float(size.height))
             for lang in [L10n.Language.ko, .en] {
-                var localizedSnap = snap
-                localizedSnap.launchAtLogin.message = L10n.withLocale(lang.rawValue) { L10n.text("login.approval") }
-                let data = PanelData(localizedSnap)
+                let data = PanelData(snap)
 
                 // System view with back button + standalone header + footer star states.
                 let expectedBackLabel = L10n.withLocale(lang.rawValue) { L10n.text("rail.back") }
@@ -398,49 +380,6 @@ struct LowPowerViewTests {
                     }
                 }
 
-                // Settings parity: OverlayStyle, SurfaceLock, adaptive OverlayCorner (4-col KO / 2-col EN), ICE, login message & settings.
-                let cfgState = SwiftalPanelState(
-                    data: data, theme: theme, size: size, showSettingsSheet: true, language: lang
-                )
-                let cfgScene = SwiftalEngine(root: SwiftalMainPanelView(state: cfgState, streams: streams), viewport: vp).buildSceneSync()
-                assertPureFlat2D(cfgScene, label: "cfg \(lang) \(Int(width))pt")
-
-                let ids = Set(cfgScene.accessibilityNodes.map(\.identifier))
-                for style in OverlayStyle.allCases {
-                    #expect(ids.contains("cydeck.overlayStyle." + style.rawValue))
-                }
-                for lock in DeckSurfaceLock.allCases {
-                    #expect(ids.contains("cydeck.surfaceLock." + lock.rawValue))
-                }
-                for level in ICEShieldLevel.allCases {
-                    #expect(ids.contains("cydeck.ice." + level.rawValue))
-                }
-                #expect(ids.contains("login.message"))
-                #expect(ids.contains("cydeck.loginSettings"))
-
-                let cornerNodes = OverlayCorner.allCases.compactMap { corner in
-                    cfgScene.accessibilityNodes.first { $0.identifier == "cydeck.overlayCorner." + corner.rawValue }
-                }
-                #expect(cornerNodes.count == OverlayCorner.allCases.count)
-                let distinctRows = Set(cornerNodes.map { Int($0.frame.minY.rounded()) })
-                if lang == .ko {
-                    #expect(distinctRows.count == 1, "KO \(Int(width))pt expected 4-col (1 row), got \(distinctRows)")
-                } else if width == 320 {
-                    #expect(distinctRows.count == 2, "EN 320pt expected 2-col (2 rows), got \(distinctRows)")
-                } else {
-                    #expect(distinctRows.count == 1 || distinctRows.count == 2,
-                            "EN \(Int(width))pt expected 1 or 2 rows, got \(distinctRows)")
-                }
-
-                // Zero horizontal clipping across every textRun in Settings.
-                #expect(!cfgScene.textRuns.isEmpty)
-                for run in cfgScene.textRuns {
-                    #expect(run.frame.minX >= -0.5 && run.frame.maxX <= Float(width) + 0.5,
-                            "cfg \(lang) \(Int(width))pt: run '\(run.text)' out of bounds \(run.frame)")
-                    let measured = CoreTextMeasurer.shared.measure(run.text, font: run.font).width
-                    #expect(measured <= run.frame.width + 2.0,
-                            "cfg \(lang) \(Int(width))pt: run '\(run.text)' clipped (\(measured) > \(run.frame.width))")
-                }
             }
         }
     }
@@ -590,41 +529,6 @@ struct LowPowerViewTests {
         #expect(focusedScene.primitives.count >= unfocusedCount + 9)
     }
 
-    @Test func increaseContrastDisabledSelectedButtonKeepsReadableContrast() throws {
-        var opts = lowPowerOptions()
-        opts.increaseContrast = true
-        var snap = try screen()
-        snap.launchAtLogin.status = .enabled
-        snap.launchAtLogin.busy = true
-        let state = SwiftalPanelState(data: PanelData(snap), theme: Theme(options: opts),
-                                      size: CGSize(width: 360, height: S.panelHeight),
-                                      showSettingsSheet: true, language: .en)
-        let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: SwiftalPanelChartStreams(snap)),
-                                  viewport: Size2D(width: 360, height: Float(S.panelHeight))).buildSceneSync()
-        assertPureFlat2D(scene, label: "increaseContrast disabled selected button")
-        let loginNode = try #require(scene.accessibilityNodes.first { $0.identifier == "cydeck.launchAtLogin" })
-        #expect(loginNode.isSelected && !loginNode.isEnabled)
-        let plate = try #require(scene.primitives.first {
-            $0.kind == .chamferRect && abs($0.frame.x - loginNode.frame.x) < 1 && abs($0.frame.y - loginNode.frame.y) < 1
-        })
-        let textRun = try #require(scene.textRuns.first {
-            $0.frame.minY >= loginNode.frame.minY && $0.frame.maxY <= loginNode.frame.maxY
-        })
-        #expect(plate.fill != Ink.cyan.rgba)
-        #expect(textRun.color != plate.fill)
-        func lum(_ c: ColorRGBA) -> Double {
-            func ch(_ v: Float) -> Double {
-                let d = Double(v)
-                return d <= 0.04045 ? d / 12.92 : pow((d + 0.055) / 1.055, 2.4)
-            }
-            return 0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b)
-        }
-        let l1 = max(lum(textRun.color), lum(plate.fill))
-        let l2 = min(lum(textRun.color), lum(plate.fill))
-        let ratio = (l1 + 0.05) / (l2 + 0.05)
-        #expect(ratio >= 4.5, "Expected contrast >= 4.5:1 on disabled selected button, got \(ratio)")
-    }
-
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CYDECK_LOW_POWER_SHOTS"] != nil))
     func renderLowPowerVerificationShots() throws {
         let outDir = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["CYDECK_LOW_POWER_SHOTS"]))
@@ -643,12 +547,11 @@ struct LowPowerViewTests {
         try L10n.withLocale("ko") {
             let snapshot = try screen(richProcesses: true)
             let streams = SwiftalPanelChartStreams(snapshot)
-            for (suffix, stratum, settings) in [("sys", PanelStratum.system, false),
-                                                 ("proc", .processes, false),
-                                                 ("agt", .agents, false),
-                                                 ("cfg", .system, true)] {
+            for (suffix, stratum) in [("sys", PanelStratum.system),
+                                                 ("proc", .processes),
+                                                 ("agt", .agents)] {
                 let state = SwiftalPanelState(data: PanelData(snapshot), theme: theme, size: size,
-                                              stratum: stratum, showSettingsSheet: settings, language: .ko)
+                                              stratum: stratum, language: .ko)
                 let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: streams),
                                           viewport: vp, scale: 2, clearColor: .clear).buildSceneSync()
                 try save(scene, name: "cydeck-panel-\(suffix).png")

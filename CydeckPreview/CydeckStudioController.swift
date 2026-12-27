@@ -320,10 +320,9 @@ import Swiftal
         let availableHeight = bounds.height - Self.topClearance - Self.bottomClearance
         let selection = sizes.selectedSegment
         let width = Self.panelWidths.indices.contains(selection) ? Self.panelWidths[selection] : S.panelWidth
-        let boardOnly = !hasHUD && panel?.isSettingsSheetOpen != true
         let height = min(S.panelHeight, max(300, availableHeight - Self.barHeight))
         let next = CGSize(width: min(width, max(320, bounds.width - 12)),
-                          height: boardOnly ? HistoryBoard.panelHeight : height)
+                          height: hasHUD ? height : HistoryBoard.panelHeight)
         if next != viewport {
             viewport = next
             scrubTargets = nil
@@ -551,7 +550,6 @@ import Swiftal
             setAppearance(.dem)
         }
         if let panel {
-            if panel.isSettingsSheetOpen != target.opensSettings { panel.toggleSettings() }
             if target == .panel { panel.selectStratum(.system, animated: false) }
             _ = panel.swiftalHostView?.engine.buildSceneSync()
         }
@@ -733,7 +731,6 @@ import Swiftal
         guard let panel, flight == nil, hasHUD || !value, compact != value || isScrubbingTransition else { return }
         isScrubbingTransition = false
         scrubTargets = nil
-        if panel.isSettingsSheetOpen { panel.toggleSettings() }
         if value { panel.selectStratum(.system, animated: false) }
         compact = value
         lastScrubExpansion = value ? 0 : 1
@@ -1080,8 +1077,7 @@ import Swiftal
     // MARK: - Guided Tour
 
     enum Step: CaseIterable {
-        case overview, pressure, settings, classic, implants, processList, trace, activity, hud,
-             backToSettings, restore, live
+        case overview, pressure, classic, implants, processList, trace, activity, hud, restore, live
     }
 
     @objc func toggleTour() {
@@ -1107,9 +1103,6 @@ import Swiftal
     func present(_ step: Step) {
         if flight != nil { finishFlight() }
         exitScrubIfNeeded()
-        func settings(_ open: Bool) {
-            if panel?.isSettingsSheetOpen != open { panel?.toggleSettings() }
-        }
         func label(_ ko: String, _ en: String) { caption.stringValue = text(ko, en) }
         switch step {
         case .overview:
@@ -1119,12 +1112,8 @@ import Swiftal
         case .pressure:
             use(.pressure)
             label("고부하 예시에서 로터와 코어의 변화를 살펴봅니다.", "Watch the rotors and cores under simulated load.")
-        case .settings:
-            settings(true)
-            label("설정에서 테마를 바꿀 수 있습니다.", "Change the theme in Settings.")
         case .classic:
             panel?.chooseAppearance(.cydeck)
-            settings(false)
             updateViewport()
             label("CYDECK 테마에서 같은 데이터를 봅니다.", "View the same data in the CYDECK theme.")
         case .implants:
@@ -1140,16 +1129,13 @@ import Swiftal
             panel?.selectStratum(.agents)
             label("에이전트 호출 내역입니다.", "Review agent calls.")
         case .hud:
-            settings(false)
             setCompact(true)
             label("접으면 HUD만 남습니다.", "Fold the panel down to the HUD.")
-        case .backToSettings:
-            setCompact(false, animated: false)
-            settings(true)
-            label("CYDECK 테마의 설정입니다.", "Explore Settings in the CYDECK theme.")
         case .restore:
+            setCompact(false, animated: false)
             panel?.chooseAppearance(.dem)
-            label("설정도 Deus Ex Machina 테마로 돌아옵니다.", "Settings now uses the Deus Ex Machina theme.")
+            updateViewport()
+            label("Deus Ex Machina 테마로 돌아옵니다.", "Back to the Deus Ex Machina theme.")
         case .live:
             use(.live)
             label("이제 현재 Mac의 데이터로 직접 살펴보세요.", "Explore live data from this Mac.")

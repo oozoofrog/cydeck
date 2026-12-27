@@ -9,7 +9,7 @@ struct HistoryBoard: Equatable, Sendable {
     static let viewportID = "history.isometric"
     static let size = Size2D(width: 258, height: 248)
     static let bladeCount = 9
-    /// Panel height while `CFG` is closed. The spare room holds the steam and the tilt (`maxTilt`).
+    /// Panel height. The spare room holds the steam and the tilt (`maxTilt`).
     static let panelHeight: CGFloat = 280
 
     let rotors: [CGRect]

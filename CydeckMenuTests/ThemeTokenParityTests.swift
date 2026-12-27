@@ -251,8 +251,6 @@ import Testing
 
         let sheetPairs: [(String, ColorRGBA)] = [
             ("ink", HistorySheet.ink),
-            ("detail", HistorySheet.detail),
-            ("rule", HistorySheet.rule),
             ("teal", HistorySheet.teal),
             ("cursor", HistorySheet.cursor),
         ]
@@ -355,7 +353,6 @@ import Testing
             ("processTabSeconds", Theme.Motion.processTab),
             ("traceRevealSeconds", Theme.Motion.traceReveal),
             ("orphanRevealSeconds", Theme.Motion.orphanReveal),
-            ("settingsRevealSeconds", Theme.Motion.settingsReveal),
             ("stratumSeconds", Theme.Motion.stratum),
             ("zReturnSeconds", Theme.Motion.zReturn),
             ("starFlashSeconds", Theme.Motion.starFlash),

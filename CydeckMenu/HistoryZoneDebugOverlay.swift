@@ -1,7 +1,7 @@
 import Foundation
 import Swiftal
 
-/// Pure 2D debug overlay that names each DEM zone: `B1` and `B2`, or `H1` and `CFG` while the settings sheet is open.
+/// Pure 2D debug overlay that names each DEM zone: `B1`, `B2` and an open `B3`.
 /// Holds no hit target, no focusable or accessibility node, no 3D layer and no timer.
 struct HistoryZoneDebugOverlay: SwiftalView {
     struct Zone: Equatable, Sendable {
@@ -18,13 +18,6 @@ struct HistoryZoneDebugOverlay: SwiftalView {
         let width = Float(state.size.width), height = Float(state.size.height)
         let ko = state.language == .ko
         let gold = RGB(hex: 0xF0C954).rgba, copper = RGB(hex: 0xE5944E).rgba
-        if state.showSettingsSheet {
-            let inset = Float(S.panelInset), head = SwiftalMainPanelView.settingsHeaderHeight
-            return [Zone(title: ko ? "H1 설정 헤더" : "H1 CFG Head",
-                         rect: Rect2D(x: inset, y: 0, width: state.contentWidth, height: head), color: gold, badgeY: 1),
-                    Zone(title: ko ? "CFG 설정 본문" : "CFG Body",
-                         rect: Rect2D(x: inset, y: head, width: state.contentWidth, height: height - head), color: copper, badgeY: head + 1)]
-        }
         let board = HistoryBoard(state.data.screen.sample)
         let stage = state.historyBay == nil ? HistoryBoard.size : HistoryProcessBayGeometry.expandedStageSize
         // The solids cover flat drawing. Keep the outline and its title clear of them.

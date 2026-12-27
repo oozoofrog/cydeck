@@ -45,7 +45,6 @@ import Testing
                 #expect(panel.isExposed)
                 #expect(host.bounds.width == CGFloat(width))
                 #expect(scene.accessibilityNodes.contains { $0.identifier == "history.b1" })
-                #expect(!scene.accessibilityNodes.contains { $0.identifier == "cydeck.theme.cydeck" })
             case .processList: #expect(panel.stratum == .processes)
             case .activity: #expect(panel.stratum == .agents)
             case .hud:
@@ -58,16 +57,13 @@ import Testing
             case .pressure:
                 #expect(studio.source.screen.sample?.memory.pressure == "critical")
                 #expect(studio.mode == .pressure)
-            case .settings, .backToSettings: #expect(panel.isSettingsSheetOpen)
             case .classic:
                 #expect(panel.appearance == .cydeck)
-                #expect(!panel.isSettingsSheetOpen)
             case .implants: #expect(panel.anatomyMode == .implants)
             case .trace: #expect(panel.processController.state.peek().tab == .trace)
             case .restore:
                 #expect(panel.appearance == .dem && !panel.deck.isCompact)
-                // The settings of the step before stay open, now in DEM.
-                #expect(panel.isSettingsSheetOpen && scene.accessibilityNodes.contains { $0.identifier == "history.settings" })
+                #expect(scene.accessibilityNodes.contains { $0.identifier == "history.b1" })
             case .live:
                 #expect(studio.mode == .live)
                 #expect(studio.source.screen.sample == nil)
@@ -98,13 +94,11 @@ import Testing
             let element = try #require(children.first { $0.accessibilityIdentifier() == id }, "missing \(id)")
             try #require(element.accessibilityPerformPress())
         }
+        try #require(panel.appearance == .dem)
         panel.chooseAppearance(.cydeck)
-        #expect(panel.appearance == .dem)
-        // The board has no controls of its own. ⌘, opens the sheet.
-        panel.toggleSettings()
-        try await press("cydeck.theme.cydeck")
-        for _ in 0..<40 where panel.appearance != .cydeck { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(panel.appearance == .cydeck)
+        try await press(PanelStratum.processes.focusID)
+        for _ in 0..<40 where panel.stratum != .processes { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(panel.appearance == .cydeck && panel.stratum == .processes)
         studio.use(.pressure)
         #expect(studio.panel?.appearance == .cydeck)
         #expect(UserDefaults.standard.string(forKey: "panelAppearance") == before)

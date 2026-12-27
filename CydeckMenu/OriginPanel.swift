@@ -63,6 +63,10 @@ struct OriginAlertRule: Equatable {
         }
     }
 
+    @MainActor static func openSettings() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.oozoofrog.cydeck")!)
+    }
+
     static func current(_ defaults: UserDefaults = .standard) -> Self? {
         guard defaults.bool(forKey: "originAlerts"),
               let metric = OriginMetric(rawValue: defaults.string(forKey: "originMetric") ?? "cpu") else { return nil }

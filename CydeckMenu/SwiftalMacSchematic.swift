@@ -47,7 +47,7 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
     var empEpoch: Double? = nil
     var strainTier: StrainTier = .nominal
     var strainScore: Int = 0
-    /// CFG ICE Shield: scales the overload VFX (`.seal` draws none); fault colors and readings never change.
+    /// ICE Shield: scales the overload VFX (`.seal` draws none); fault colors and readings never change.
     var ice: ICEShieldLevel = .standard
     /// Slot selection pulse `0...1`; below 1 a crisp energy dot travels along the selected leader.
     var selectionPulse: Float = 1

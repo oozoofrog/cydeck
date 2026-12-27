@@ -240,44 +240,4 @@ enum HistoryFoundry {
             }
         }
     }
-
-    /// Twelve-tooth bevel dial with one index dot.
-    static func dial(_ out: inout PrimitiveEmitter, center: Point2D, radius r: Float) {
-        for i in 0..<12 {
-            let t = Float(i) * .pi / 6
-            out.line(from: Point2D(x: center.x + cos(t) * r * 0.65, y: center.y + sin(t) * r * 0.65),
-                     to: Point2D(x: center.x + cos(t) * r, y: center.y + sin(t) * r),
-                     color: walnut, width: 0.26 * r, glow: 0)
-        }
-        func disk(_ k: Float) -> Rect2D { Rect2D(x: center.x - r * k, y: center.y - r * k, width: r * k * 2, height: r * k * 2) }
-        for (k, color) in [(Float(0.83), sootCharcoal), (0.706, brass), (0.564, ivory), (0.457, walnut), (0.32, rustRed)] {
-            out.circle(disk(k), fill: color)
-        }
-        out.circle(Rect2D(x: center.x + r * 0.58 - 0.9, y: center.y - 0.9, width: 1.8, height: 1.8), fill: sootCharcoal)
-    }
-
-    /// Fixed-width mechanical knife switch for binary settings toggles.
-    static func knifeSwitch(_ out: inout PrimitiveEmitter, center p: Point2D, engaged: Bool) {
-        // Cast-iron mounting base.
-        let base = Rect2D(x: p.x - 7, y: p.y - 9, width: 14, height: 18)
-        out.chamferRect(base, cut: 2, fill: castIron, border: brass.opacity(0.75), borderWidth: 0.9)
-        // Upper and lower copper contact jaws.
-        let topJaw = Point2D(x: p.x + 1, y: p.y - 5.5)
-        let botJaw = Point2D(x: p.x + 1, y: p.y + 5.5)
-        let pivot = Point2D(x: p.x - 2.5, y: p.y)
-        for jaw in [topJaw, botJaw] {
-            out.roundedRect(Rect2D(x: jaw.x - 2.2, y: jaw.y - 1.6, width: 4.4, height: 3.2), fill: copper)
-        }
-        // Brass blade angled to the active jaw.
-        let tip = engaged ? topJaw : botJaw
-        out.line(from: pivot, to: tip, color: rivetShadow, width: 3.6, glow: 0)
-        out.line(from: pivot, to: tip, color: brassBright, width: 2.2, glow: 0)
-        // Pivot rivet & walnut grip knob.
-        rivet(&out, at: pivot, radius: 2.1, cap: brass)
-        let knob = Point2D(x: tip.x + 2.0, y: tip.y + (engaged ? -1.4 : 1.4))
-        out.circle(Rect2D(x: knob.x - 2.8, y: knob.y - 2.8, width: 5.6, height: 5.6),
-                   fill: engaged ? ivory.opacity(0.85) : brass)
-        out.circle(Rect2D(x: knob.x - 2.1, y: knob.y - 2.1, width: 4.2, height: 4.2),
-                   fill: engaged ? amber : walnut)
-    }
 }

@@ -2,6 +2,7 @@
 
 Status: Accepted
 Supersedes: [ADR 0002](0002-rendering-technology.md), [ADR 0003](0003-animation-clock-and-pausing.md)
+Amended by: [ADR 0016](0016-settings-window.md) (the settings window is SwiftUI)
 
 ## Context
 

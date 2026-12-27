@@ -36,6 +36,7 @@
 - [ADR 0011 · Derive local duration baselines from observed process exits](../adr/0011-duration-baselines.md)
 - [ADR 0012 · Account for visible simulator process trees without an owner registry](../adr/0012-simulator-accounting.md)
 - [ADR 0015 · Resource alerts from one writer, on time, without actions](../adr/0015-resource-alerts.md)
+- [ADR 0016 · One standard macOS settings window for both themes](../adr/0016-settings-window.md)
 
 ## Document conventions
 

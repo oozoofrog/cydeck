@@ -95,22 +95,17 @@ private func temporaryDirectory() throws -> URL {
     host.attachExposedContent()
     defer { host.close() }
 
-    let view = try #require(host.swiftalHostView)
-    func activate(_ id: String) async {
-        await view.engine.waitUntilIdle()
-        view.setFocus(id: id)
-        #expect(view.focusedID == id)
-        #expect(view.engine.activateFocus())
-        await Task.yield()
-    }
-    host.toggleSettings()
-    try await waitUntil { view.engine.latestScene?.accessibilityNodes.contains { $0.identifier == "cydeck.launchAtLogin" } == true }
-    await activate("cydeck.launchAtLogin")
+    // The settings window follows the model without a panel update.
+    let settings = SettingsModel(commands: AppCommands(model: model, panel: host, open: { _ in }))
+    settings.opened()
+    defer { settings.closed() }
+    settings.send(.login)
     try await waitUntil { host.appliedData?.screen.launchAtLogin.status == .enabled && host.appliedData?.screen.launchAtLogin.busy == false }
+    try await waitUntil { settings.settings.login.isEnabled && !settings.settings.login.busy }
     #expect(await calls.value == [true])
 
     await shouldFail.set(true)
-    await activate("cydeck.launchAtLogin")
+    settings.send(.login)
     try await waitUntil { host.appliedData?.screen.launchAtLogin.messageIsError == true && host.appliedData?.screen.launchAtLogin.busy == false }
     #expect(host.appliedData?.screen.launchAtLogin.isEnabled == true)
     #expect(host.appliedData?.screen.launchAtLogin.offerSettings == true)
@@ -121,8 +116,8 @@ private func temporaryDirectory() throws -> URL {
     #expect(host.appliedData?.screen.launchAtLogin.offerSettings == true)
     #expect(host.appliedData?.screen.launchAtLogin.messageIsError == false)
 
-    await activate("cydeck.loginSettings")
-    try await waitUntil { settingsOpened == 1 }
+    try await waitUntil { settings.settings.login.offerSettings }
+    settings.send(.loginSettings)
     #expect(settingsOpened == 1)
 
     await current.set(.enabled)

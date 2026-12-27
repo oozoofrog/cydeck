@@ -369,6 +369,17 @@ struct ContinuityTests {
         #expect(panel.selectedMetric == .memory && panel.stratum == .agents)
     }
 
+    /// Channel 7 was the settings screen inside the panel. An older version can stop while it opens.
+    @Test func aMotionFileOfAnOlderVersionStillLoads() throws {
+        var timeline = PanelTransitionTimeline()
+        timeline.start(.stratum, from: 0, to: 1, at: 100)
+        let new = try #require(String(data: JSONEncoder().encode(timeline), encoding: .utf8))
+        let track = try #require(new.firstMatch(of: #/\[\d+,(\{.*\})\]/#)).1
+        let old = new.replacing("[\(PanelTransitionChannel.stratum.rawValue),", with: "[7,\(track),\(PanelTransitionChannel.stratum.rawValue),")
+        #expect(old != new)
+        #expect(try JSONDecoder().decode(PanelTransitionTimeline.self, from: Data(old.utf8)) == timeline)
+    }
+
     @Test func coldDeckResolvesFlightAndDoesNotReigniteACompletedCRT() throws {
         _ = NSApplication.shared
         let f = try Fixture()

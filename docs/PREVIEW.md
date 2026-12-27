@@ -22,7 +22,8 @@ From the repository root, run the preview tests with
 ```sh
 eyebuild lock "cydeck-preview" -- xcodebuild test \
   -project Cydeck.xcodeproj \
-  -scheme CydeckPreviewTests \
+  -scheme Cydeck \
+  -only-testing:CydeckPreviewTests \
   -destination 'platform=macOS' \
   -derivedDataPath /Volumes/InternalFast/build/cydeck/preview
 ```

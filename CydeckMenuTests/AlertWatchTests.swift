@@ -442,8 +442,8 @@ private func events(_ story: [[String: Any]]) -> [String] { story.compactMap { $
 @Test func menuShowsTheSwitchTheListAndNoFalseAllClear() throws {
     final class Target: NSObject { @objc func act(_ sender: Any?) {} }
     let target = Target(), now = t0 + 7200
-    func menu(_ list: AlertList) -> [NSMenuItem] {
-        AlertMenu.items(list, now: now, target: target, toggle: #selector(Target.act), show: #selector(Target.act), mute: #selector(Target.act))
+    func menu(_ list: AlertList, on: Bool = true) -> [NSMenuItem] {
+        AlertMenu.items(list, on: on, now: now, target: target, toggle: #selector(Target.act), show: #selector(Target.act), mute: #selector(Target.act))
     }
     var left = AlertItem(id: "left.40.1", kind: .leftProcesses, since: t0)
     left.openedAt = t0; left.count = 5; left.session = "antigravity-client-2"; left.memoryBytes = 149_000_000; left.name = "Google Chrome"
@@ -453,7 +453,11 @@ private func events(_ story: [[String: Any]]) -> [String] { story.compactMap { $
     pressure.openedAt = t0
     pressure.awakeSeconds = 7200
     L10n.withLocale("en") {
-        #expect(menu(AlertList()).map(\.title) == ["Resource Alerts"])
+        let off = menu(AlertList(source: .own), on: false)
+        #expect(off.map(\.title) == ["Resource Alerts"] && off[0].state == .off)
+        // The switch is on, but the first check is not over. That is no all-clear.
+        let starting = menu(AlertList())
+        #expect(starting.map(\.title) == ["Resource Alerts"] && starting[0].state == .on)
         #expect(menu(AlertList(source: .own)).map(\.title) == ["Resource Alerts", "Nothing to Review"])
         #expect(menu(AlertList(source: .own, allowed: false))[0].subtitle == "Notifications are off for Cydeck. This list still works.")
         let blind = menu(AlertList(source: .other(available: false)))

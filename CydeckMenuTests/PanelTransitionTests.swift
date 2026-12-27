@@ -61,7 +61,6 @@ struct PanelTransitionTests {
         let host = try #require(panel.swiftalHostView)
         source.send(critical)
         panel.selectStratum(.agents)
-        panel.toggleSettings()
         clock.now += 0.08
         panel.stepTransitions(at: clock.now)
         let before = panel.motionSnapshot()
@@ -76,8 +75,8 @@ struct PanelTransitionTests {
             #expect(panel.appliedData?.screen.panelAppearance == appearance && panel.swiftalHostView === host)
             #expect(saved.channels.isIdle && saved.values == .settled && !panel.isTransitionTaskRunning)
             #expect(saved.tier == nil && saved.boot == nil && saved.impact.lastFire == nil)
-            #expect(saved.results.isEmpty && saved.scroll.isEmpty && saved.settingsScroll == 0)
-            #expect(saved.rotors == before.rotors && saved.stratum == .agents && saved.settings)
+            #expect(saved.results.isEmpty && saved.scroll.isEmpty)
+            #expect(saved.rotors == before.rotors && saved.stratum == .agents)
             #expect(panel.softwareUpdate == update && panel.activeCRT == nil)
         }
         source.send(critical)
@@ -196,9 +195,7 @@ extension PanelLifecycleTests {
         try await waitUntil { panel.currentTransitions.traceReveal < 1 }
         #expect(panel.currentTransitions.traceRevealParent == "fixture.node")
 
-        // 9 · 10: settings drawer and star morph + neon sweep.
-        panel.toggleSettings()
-        #expect(panel.currentTransitions.settingsReveal == 0 && !panel.currentTransitions.settingsClosing)
+        // 10: star morph + neon sweep.
         panel.triggerGitHubStar()
         try await waitUntil { panel.gitHubStarState == .starred }
         t = panel.currentTransitions
@@ -209,7 +206,7 @@ extension PanelLifecycleTests {
         let mid = panel.currentTransitions
         #expect(panel.currentImplantBlend > 0 && panel.currentImplantBlend < 1)
         #expect(mid.sandevistan > 0 && mid.sandevistan <= CRTScreenEffect.sandevistanPeak)
-        #expect(mid.orphanReveal > 0 && mid.orphanReveal < 1 && mid.settingsReveal > 0 && mid.settingsReveal < 1)
+        #expect(mid.orphanReveal > 0 && mid.orphanReveal < 1)
 
         // Every target settles to its exact end state, and the shared task stops by itself.
         clock.now += 1
@@ -220,7 +217,7 @@ extension PanelLifecycleTests {
         #expect(settled.selectionPulse == 1 && settled.inspectorTransition == 1)
         #expect(settled.smoothedFractions.isEmpty && settled.smoothedStrain == nil)
         #expect(settled.processTabPosition == nil && settled.processTabReveal == 1 && settled.traceReveal == 1)
-        #expect(settled.orphanReveal == 1 && settled.settingsReveal == 1 && settled.starBlend == 1)
+        #expect(settled.orphanReveal == 1 && settled.starBlend == 1)
         #expect(settled.tierScramble == 1 && settled.sandevistan == 0)
         #expect(settled.empEpoch != nil && settled.starFlashEpoch != nil, "GPU one-shots expire on the GPU")
 
@@ -241,8 +238,7 @@ extension PanelLifecycleTests {
                 return (id, node.frame.y)
             }, uniquingKeysWith: { a, _ in a })
         }
-        // Back on the INTERNAL Z0 body (CFG closed) so the anatomy, inspector and SCAN are mounted.
-        panel.toggleSettings()
+        // Back on the INTERNAL Z0 body so the anatomy, inspector and SCAN are mounted.
         panel.setAnatomyMode(.internal, animated: false)
         clock.now += 1
         try await waitUntil { !panel.isTransitionTaskRunning }
@@ -278,7 +274,6 @@ extension PanelLifecycleTests {
         source.send(stressed)
         panel.setAnatomyMode(.implants)
         panel.selectImplant(.optics)
-        panel.toggleSettings()
         panel.processController.update { $0.tab = .orphan }
         try await Task.sleep(for: .milliseconds(30))
         #expect(panel.currentImplantBlend == 1)
@@ -298,7 +293,6 @@ extension PanelLifecycleTests {
         panel.crt.snapOpen()
         panel.attachExposedContent(from: source.eraseToAnyPublisher())
         panel.setAnatomyMode(.implants)
-        panel.toggleSettings()
         #expect(panel.isTransitionTaskRunning && panel.currentImplantBlend == 0)
         panel.close()
         #expect(!panel.isTransitionTaskRunning)

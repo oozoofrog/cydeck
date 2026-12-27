@@ -17,7 +17,7 @@ Cydeck (`Cydeck.app`, `CydeckMenu`, `cydeck`, `CydeckCore`) is a pure-Swift macO
 
 ## Non-Negotiable UI/Graphics Invariants
 
-1. **Pure Swiftal 0.25.0 Metal**: All Main Panel and Overlay HUD UI renders inside `SwiftalHostView` with `SwiftalMetalContext.shared()`. Do not reintroduce SwiftUI panels or offscreen widget image caches.
+1. **Pure Swiftal 0.25.0 Metal**: All Main Panel and Overlay HUD UI renders inside `SwiftalHostView` with `SwiftalMetalContext.shared()`. Do not reintroduce SwiftUI panels or offscreen widget image caches. The one exception is the standard settings window (`CydeckMenu/SettingsWindow.swift`, ADR 0016).
 2. **Zero-layout GPU motion**: Fan rotors, CRT effects, procedural loops, scrolling, and sparkline streams run on the GPU with `0` animation-induced layout passes and `0` main-thread animation timers.
 3. **No animation shedding at 100% CPU**: `HighLoadPolicy` throttles only process-table scans; never disable or degrade animations for CPU load. Respect visibility/occlusion, sleep, and `Reduce Motion`.
 4. **0-byte hidden-host GPU retention**: Closing or hiding any host must detach its `SwiftalHostView` and release recreatable Metal resources to `0 bytes`.
@@ -30,8 +30,9 @@ Cydeck (`Cydeck.app`, `CydeckMenu`, `cydeck`, `CydeckCore`) is a pure-Swift macO
 - Submit videos that need user review to the RemoteDebug review inbox with `remotedebug_review_request`. Reuse the same `source_bot` and `item_id` for revisions of the same video.
 - For each Paseo review, including every revision, run `python3 scripts/review-notify.py` and pass its JSON object as `notify` to `remotedebug_review_request`. The MCP server can lack the shell's session environment. Confirm Paseo push in `deliveryGuidance`. If a review has no push target, use its revision-specific `rd review-wait` and forward the decision once to the originating session with `paseo send --behavior queue --no-wait`. Never poll or resubmit just to register a listener.
 - Use Xcode MCP first (`Cydeck.xcodeproj`), or `eyebuild` with `/Volumes/InternalFast/build/cydeck/...` for CLI builds and tests.
+- The shared `Cydeck` scheme holds the three test targets (`CydeckCoreTests`, `CydeckMenuTests`, `CydeckPreviewTests`). They have no scheme of their own. `-only-testing` selects suites, so it leaves out tests outside a suite, such as those in `PanelTests.swift`. Run the whole scheme to include them.
 - Run graphics/UI regression suite:
-  `eyebuild lock "unit" -- xcodebuild test -project Cydeck.xcodeproj -scheme CydeckMenuTests -destination 'platform=macOS' -derivedDataPath /Volumes/InternalFast/build/cydeck/unit -parallel-testing-enabled NO -only-testing:CydeckMenuTests/CRTTransitionTests -only-testing:CydeckMenuTests/CyberStrainTests -only-testing:CydeckMenuTests/HighLoadResponsivenessTests -only-testing:CydeckMenuTests/LocalizationTests -only-testing:CydeckMenuTests/MacAnatomyAndCRTHostTests -only-testing:CydeckMenuTests/MenuBarPresentationTests -only-testing:CydeckMenuTests/OverlayHUDTests -only-testing:CydeckMenuTests/PanelLifecycleTests -only-testing:CydeckMenuTests/PanelTests -only-testing:CydeckMenuTests/ProcessModuleTests`
+  `eyebuild lock "unit" -- xcodebuild test -project Cydeck.xcodeproj -scheme Cydeck -destination 'platform=macOS' -derivedDataPath /Volumes/InternalFast/build/cydeck/unit -parallel-testing-enabled NO -only-testing:CydeckMenuTests/CRTTransitionTests -only-testing:CydeckMenuTests/CyberStrainTests -only-testing:CydeckMenuTests/HighLoadResponsivenessTests -only-testing:CydeckMenuTests/LocalizationTests -only-testing:CydeckMenuTests/MacAnatomyAndCRTHostTests -only-testing:CydeckMenuTests/MenuBarPresentationTests -only-testing:CydeckMenuTests/OverlayHUDTests -only-testing:CydeckMenuTests/PanelLifecycleTests -only-testing:CydeckMenuTests/PanelTests -only-testing:CydeckMenuTests/ProcessModuleTests`
 
 ## Release Trigger (`ship`)
 

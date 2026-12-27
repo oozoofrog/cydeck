@@ -196,36 +196,4 @@ extension CyberStrainTests {
         }
     }
 
-    @MainActor @Test(arguments: ["en", "ko"], [CGFloat(320), 380])
-    func iceShieldRowFitsTheCFGSheet(language: String, width: CGFloat) throws {
-        try L10n.withLocale(language) {
-            var screen = try PanelFixtures.screen()
-            screen.iceShield = .damp
-            let chosen = Signal<ICEShieldLevel?>(nil)
-            let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: 760),
-                                          showSettingsSheet: true, pinnedPhase: 0)
-            let engine = SwiftalEngine(root: SwiftalMainPanelView(state: state, actions: .init(setICEShield: { chosen.value = $0 }),
-                                                                  streams: .init(screen)),
-                                       viewport: Size2D(width: Float(width), height: 760))
-            let scene = engine.buildSceneSync()
-            let label = "\(language) \(Int(width))"
-            #expect(scene.accessibilityNodes.contains { $0.identifier == "settings.ice" && $0.label == L10n.text("settings.ice") })
-            for level in ICEShieldLevel.allCases {
-                let node = try #require(scene.accessibilityNodes.first { $0.identifier == "cydeck.ice." + level.rawValue }, "\(label)")
-                #expect(node.label == L10n.text("settings.ice") + ", " + level.title, "\(label)")
-                #expect(node.isSelected == (level == .damp), "\(label) \(level)")
-                #expect(node.frame.x >= 0 && node.frame.maxX <= Float(width), "\(label) \(level)")
-                let run = try #require(scene.textRuns.first { $0.text == level.title && $0.frame.x >= node.frame.x
-                    && $0.frame.maxX <= node.frame.maxX }, "\(label) \(level)")
-                #expect(CoreTextMeasurer.shared.measure(run.text, font: run.font).width <= run.frame.width + 0.5, "\(label) \(level)")
-            }
-            let heading = try #require(scene.textRuns.first { $0.text == L10n.text("settings.ice") })
-            #expect(CoreTextMeasurer.shared.measure(heading.text, font: heading.font).width <= heading.frame.width + 0.5)
-            let raw = try #require(scene.accessibilityNodes.first { $0.identifier == "cydeck.ice.raw" })
-            if raw.frame.maxY <= scene.scrollViewport.maxY {
-                #expect(engine.handleTap(at: Point2D(x: raw.frame.midX, y: raw.frame.midY)))
-                #expect(chosen.value == .raw, "\(label)")
-            }
-        }
-    }
 }

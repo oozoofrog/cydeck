@@ -11,7 +11,6 @@ import Foundation
     var metric: MetricID { selection.metric }
     var anatomyMode: AnatomyMode { selection.anatomyMode }
     var selectedImplant: ImplantSlotID { selection.selectedImplant }
-    var showSettingsSheet: Bool { selection.showSettingsSheet }
     var debugZoneLabelsEnabled: Bool { model.screen.debugZoneLabelsEnabled }
     private(set) var appliedData: PanelData?
     /// Causal drill-down breadcrumb (`L1`–`L4` push, `⌘[` pops).
@@ -32,7 +31,6 @@ import Foundation
 
     func restoreSelection(_ saved: PanelMotion) {
         selection.stratum = saved.stratum
-        selection.showSettingsSheet = saved.settings
         selection.metric = saved.metric
         selection.anatomyMode = saved.anatomy
         selection.selectedImplant = saved.implant
@@ -42,18 +40,11 @@ import Foundation
         case metric(MetricID)
         case anatomy(AnatomyMode)
         case implant(ImplantSlotID)
-        case settings(Bool)
         case refresh
         case perform(AppModel.Action, AgentTarget)
         case refreshRegistrations
-        case menuBar(MenuBarOptions)
         case overlay(OverlayHUDOptions)
-        case crt(Bool)
         case debugZoneLabels(Bool)
-        case shield(ICEShieldLevel)
-        case sound(Bool)
-        case loginSettings
-        case launchAtLogin(Bool)
         case inspectedZone(MetricID?)
     }
 
@@ -62,25 +53,18 @@ import Foundation
         case let .metric(next): selection.metric = next
         case let .anatomy(next): selection.anatomyMode = next
         case let .implant(next): selection.selectedImplant = next
-        case let .settings(open): selection.showSettingsSheet = open
         case .refresh: model.refresh()
         case let .perform(action, target): model.perform(action, target)
         case .refreshRegistrations: model.refreshRegistrations()
-        case let .menuBar(options): model.setMenuBarOptions(options)
         case let .overlay(options): model.setOverlayOptions(options)
-        case let .crt(enabled): model.setCRTEffectEnabled(enabled)
         case let .debugZoneLabels(enabled): model.setDebugZoneLabelsEnabled(enabled)
-        case let .shield(level): model.setICEShield(level)
-        case let .sound(enabled): model.setSoundEnabled(enabled)
-        case .loginSettings: model.openLoginItemsSettings()
-        case let .launchAtLogin(enabled): model.setLaunchAtLogin(enabled)
         case let .inspectedZone(zone): model.setInspectedZone(zone)
         }
     }
 
     /// A paused stream may not publish the updated appearance synchronously.
     func chooseAppearance(_ next: PanelAppearance) -> ScreenSnapshot? {
-        guard selection.showSettingsSheet, next != appearance else { return nil }
+        guard next != appearance else { return nil }
         model.setPanelAppearance(next)
         guard let screen = appliedData?.screen, screen.panelAppearance != next else { return nil }
         return screen
@@ -100,14 +84,12 @@ import Foundation
     func makeState(_ data: PanelData, theme: Theme, size: CGSize) -> SwiftalPanelState {
         SwiftalPanelState(data: data, theme: theme, size: size, selectedMetric: selection.metric,
                           anatomyMode: selection.anatomyMode, selectedImplant: selection.selectedImplant,
-                          stratum: selection.stratum, showSettingsSheet: selection.showSettingsSheet,
-                          canGoBack: !crumbs.isEmpty)
+                          stratum: selection.stratum, canGoBack: !crumbs.isEmpty)
     }
 
     func releaseData() { appliedData = nil }
 
     func prepareForHUDExpand() {
-        selection.showSettingsSheet = false
         clearCrumbs()
         selection.stratum = .system
     }
@@ -123,6 +105,11 @@ import Foundation
     }
 
     func popCrumb() -> PanelCrumb? { crumbs.popLast() }
+
+    /// The way back restores a view, not an older choice of the alert metric.
+    func keepOriginMetric(_ metric: OriginMetric) {
+        for index in crumbs.indices { crumbs[index].process.metric = metric }
+    }
 
     func sessionFilter(_ target: AgentTarget) -> String? {
         guard let tree = appliedData?.screen.tree,

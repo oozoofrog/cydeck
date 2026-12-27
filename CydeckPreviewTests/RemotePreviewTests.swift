@@ -1,4 +1,5 @@
 import AppKit
+import Network
 import SwiftalPreview
 import Testing
 @testable import CydeckMenu
@@ -23,6 +24,24 @@ struct RemotePreviewTests {
         }
         Issue.record("Timed out waiting for the remote preview", sourceLocation: sourceLocation)
         throw URLError(.timedOut)
+    }
+
+    /// Shows the preview in `viewer` until the session ends, and returns why it ended. Swiftal gives out its QUIC port
+    /// also when the TCP port with the same number is not open. A busy Mac can miss QUIC and be refused there, so the
+    /// try repeats.
+    private func watch(_ client: PreviewLiveSession, port: UInt16, key: String, in viewer: NSWindow, size: CGSize) async -> String {
+        while !Task.isCancelled {
+            do {
+                try await client.connect(host: "127.0.0.1", port: port, key: key) {
+                    viewer.contentViewController = $0
+                    viewer.setContentSize(size)
+                }
+                return "no error"
+            } catch NWError.posix(.ECONNREFUSED) {
+                try? await Task.sleep(for: .milliseconds(30))
+            } catch { return "\(error)" }
+        }
+        return "cancelled"
     }
 
     @Test func refusesSharedDirectory() async throws {
@@ -82,18 +101,17 @@ struct RemotePreviewTests {
         #expect(offer() == nil)
 
         let host = try #require(studio.panel?.swiftalHostView)
-        let client = PreviewLiveSession(transport: .tcpVideo)
+        let client = PreviewLiveSession()
         let viewer = NSWindow(contentRect: host.bounds, styleMask: .borderless, backing: .buffered, defer: false)
         viewer.isReleasedWhenClosed = false
         defer { viewer.close() }
+        var ended: String?
         let connection = Task {
-            try await client.connect(host: "127.0.0.1", port: invitation.port, key: invitation.key) {
-                viewer.contentViewController = $0
-                viewer.setContentSize(host.bounds.size)
-            }
+            ended = await watch(client, port: invitation.port, key: invitation.key, in: viewer, size: host.bounds.size)
         }
         defer { client.stop(); connection.cancel() }
-        try await wait { viewer.contentViewController?.view.layer?.contents != nil }
+        try await wait { ended != nil || viewer.contentViewController?.view.layer?.contents != nil }
+        #expect(ended == nil, "The connection ended before the first frame")
         let remote = try #require(viewer.contentViewController?.view)
         func tap(_ id: String) throws {
             let scene = host.engine.buildSceneSync()
@@ -155,7 +173,6 @@ struct RemotePreviewTests {
             #expect(studio.activeTarget == target)
             #expect(!studio.compact)
             let panel = try #require(studio.panel)
-            #expect(panel.isSettingsSheetOpen == target.opensSettings)
             if target != .panel { #expect(panel.appearance == .dem) }
         }
         studio.applyPreviewTarget(.panel)
@@ -205,7 +222,7 @@ struct RemotePreviewTests {
         try files.moveItem(at: boardOffer.url, to: boardReq)
         try await wait { files.fileExists(atPath: boardReply.path) }
         #expect(studio.activeTarget == .deusBoard)
-        #expect(studio.panel?.appearance == .dem && studio.panel?.isSettingsSheetOpen == false)
+        #expect(studio.panel?.appearance == .dem)
 
         struct Invitation: Decodable { let port: UInt16; let key: String }
         let boardInvite = try JSONDecoder().decode(Invitation.self, from: Data(contentsOf: boardReply))
@@ -213,33 +230,31 @@ struct RemotePreviewTests {
         try files.removeItem(at: boardReq)
 
         let host = try #require(studio.panel?.swiftalHostView)
-        let client1 = PreviewLiveSession(transport: .tcpVideo)
+        let client1 = PreviewLiveSession()
         let viewer = NSWindow(contentRect: host.bounds, styleMask: .borderless, backing: .buffered, defer: false)
         viewer.isReleasedWhenClosed = false
         defer { viewer.close() }
+        var ended: String?
         let conn1 = Task {
-            try await client1.connect(host: "127.0.0.1", port: boardInvite.port, key: boardInvite.key) {
-                viewer.contentViewController = $0
-                viewer.setContentSize(host.bounds.size)
-            }
+            ended = await watch(client1, port: boardInvite.port, key: boardInvite.key, in: viewer, size: host.bounds.size)
         }
         defer { client1.stop(); conn1.cancel() }
-        try await wait { viewer.contentViewController?.view.layer?.contents != nil }
+        try await wait { ended != nil || viewer.contentViewController?.view.layer?.contents != nil }
+        #expect(ended == nil, "The connection ended before the first frame")
 
-        // Switch directly to `deus-settings` while `deus-board` is connected.
-        let cfgOffer = try #require(offers().first { $0.targetId == DeusExPreviewTarget.deusSettings.targetID })
-        let cfgBase = cfgOffer.url.deletingPathExtension()
-        let cfgReq = cfgBase.appendingPathExtension("request")
-        let cfgReply = cfgBase.appendingPathExtension("reply")
-        try files.moveItem(at: cfgOffer.url, to: cfgReq)
-        try await wait { files.fileExists(atPath: cfgReply.path) }
-        #expect(studio.activeTarget == .deusSettings)
-        #expect(studio.panel?.appearance == .dem && studio.panel?.isSettingsSheetOpen == true)
+        // Switch directly to `panel` while `deus-board` is connected.
+        let panelOffer = try #require(offers().first { $0.targetId == DeusExPreviewTarget.panel.targetID })
+        let panelBase = panelOffer.url.deletingPathExtension()
+        let panelReq = panelBase.appendingPathExtension("request")
+        let panelReply = panelBase.appendingPathExtension("reply")
+        try files.moveItem(at: panelOffer.url, to: panelReq)
+        try await wait { files.fileExists(atPath: panelReply.path) }
+        #expect(studio.activeTarget == .panel)
         // Previous target (`deus-board`) re-publishes automatically.
         try await wait { offers().contains { $0.targetId == DeusExPreviewTarget.deusBoard.targetID } }
 
-        try? files.removeItem(at: cfgReply)
-        try? files.removeItem(at: cfgReq)
+        try? files.removeItem(at: panelReply)
+        try? files.removeItem(at: panelReq)
         client1.stop()
         _ = await conn1.result
 

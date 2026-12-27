@@ -36,20 +36,16 @@ struct PanelViewModelTests {
         return panel.makeState(data, theme: Theme(), size: CGSize(width: 380, height: 680))
     }
 
-    @Test func onlySettingsCanChangeTheThemeAndDiscardTheBreadcrumbs() throws {
+    @Test func aThemeChoiceDiscardsTheBreadcrumbs() throws {
         let source = try Source()
         let panel = PanelViewModel(model: source)
         panel.apply(source.screen)
         panel.pushCrumb(process: .init(), focusID: nil)
-        #expect(panel.chooseAppearance(.cydeck) == nil)
-        #expect(source.screen.panelAppearance == .dem)
-        panel.send(.settings(true))
-        panel.send(.sound(false))
-        #expect(!source.screen.soundEnabled)
+        #expect(panel.chooseAppearance(.dem) == nil)
         let snapshot = try #require(panel.chooseAppearance(.cydeck))
         panel.apply(snapshot)
-        let settings = try state(panel)
-        #expect(settings.showSettingsSheet && settings.data.screen.panelAppearance == .cydeck)
-        #expect(panel.crumbs.isEmpty && !settings.canGoBack)
+        let next = try state(panel)
+        #expect(source.screen.panelAppearance == .cydeck && next.data.screen.panelAppearance == .cydeck)
+        #expect(panel.crumbs.isEmpty && !next.canGoBack)
     }
 }

@@ -229,7 +229,7 @@ struct OverlayPresentation: Equatable {
     let sparkPhase: Double?
     /// True when macOS Low Power Mode is active (`estimatedSize()` shrinks to the single-row mini bar).
     let isLowPower: Bool
-    /// CFG ICE Shield (overload VFX gain only).
+    /// ICE Shield (overload VFX gain only).
     let ice: ICEShieldLevel
     var worstFault: ComponentFault { strain.faults.values.max() ?? .none }
     var showsAgentBadge: Bool { agentCount > 0 || agentActive }

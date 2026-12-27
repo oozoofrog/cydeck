@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         AlertWatch.live(lineage: lineage) { [weak self] list in
             self?.alertList = list
             self?.updateButton()
+            self?.settings.refresh()
         }
     }
     private var alertList = AlertList()
@@ -29,6 +30,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var eventMonitor: Any?
     /// One window, one host, one view: the compact HUD and the Main Panel are states of the same deck.
     private lazy var deck = DeckHost(model: model, theme: theme, panel: makeHost("deck", standalone: true))
+    private lazy var commands = AppCommands(
+        model: model, panel: deck.panel, open: { [weak self] in self?.openDeck($0) },
+        openSettings: { [weak self] in self?.openSettings() },
+        toggleResourceAlerts: { [weak self] in self?.toggleAlerts() },
+        toggleAutomaticUpdates: { [weak self] in self?.toggleUpdateChecks() },
+        checkForUpdates: { [weak self] in self?.checkForUpdates() })
+    private lazy var settings = SettingsModel(commands: commands, perform: { [deck, commands, updates] command in
+        guard !updates.updateOwnsInput else { return }
+        deck.withoutKey { commands.perform(command) }
+    }) { [weak self] in
+        guard let self else { return }
+        $0.resourceAlerts = UserDefaults.standard.bool(forKey: Alerts.enabledKey)
+        $0.notificationsAllowed = alertList.allowed
+        $0.automaticUpdates = updates.automaticChecks
+        $0.updating = updates.updateOwnsInput
+    }
+    private lazy var settingsWindow = SettingsWindow(settings)
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         if notification.request.content.categoryIdentifier.hasPrefix(AlertWatch.Center.categoryPrefix) { return [.banner, .list] }
@@ -76,12 +94,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 Task { @MainActor [weak self] in self?.updateButton() }
             }
         }
-        model.statusUpdates.sink { [weak self] in self?.updateButton() }.store(in: &observers)
+        model.statusUpdates.sink { [weak self] in
+            guard let self else { return }
+            updateButton()
+            statusMenu.map { StatusMenu.show(self.model.screen.launchAtLogin, in: $0.items) }
+        }.store(in: &observers)
         updateButton()
         deck.statusItemFrame = { [weak self] in self?.statusItemFrame }
         deck.onUpdateTakeover = { [weak self] in
             self?.statusMenu?.cancelTracking()
             self?.dialog?.cancel()
+            self?.settings.refresh()
         }
         deck.enableContinuity(.live())
         var restored = false
@@ -110,10 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             .sink { [weak self] _ in Task { @MainActor in await self?.updates.didWake() } }
             .store(in: &observers)
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
-            .sink { [weak self] _ in
-                guard let self, self.deck.panel.isExposed else { return }
-                self.model.refreshLaunchAtLogin()
-            }
+            .sink { [weak self] _ in self?.model.refreshLaunchAtLogin() }
             .store(in: &observers)
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) { [weak self] event in
             if let self, event.window === self.deck.window { self.deck.panel.interact() }
@@ -124,6 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     private func makeHost(_ id: String, standalone: Bool = false, bezelless: Bool = false) -> PanelHost {
         PanelHost(id: id, model: model, theme: theme, standalone: standalone, bezelless: bezelless,
+                  openSettings: { [weak self] in self?.openSettings() },
                   confirm: { [weak self] in self?.confirmReplace(from: $0, target: $1) },
                   terminate: { [weak self] in self?.confirmTermination(from: $0, row: $1) })
     }
@@ -157,10 +178,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     /// Menu "Open", app reopen and `CYDECK_OPEN_WINDOW`: the HUD expands in place, or (HUD off) the deck opens
     /// under the status item.
-    private func openDeck() {
+    private func openDeck(_ stratum: PanelStratum? = nil) {
         guard !updates.updateOwnsInput else { return }
         guard dialog == nil else { return }
-        deck.open(statusItemFrame: statusItemFrame, screen: statusItem.button?.window?.screen)
+        deck.open(stratum, statusItemFrame: statusItemFrame, screen: statusItem.button?.window?.screen)
+    }
+
+    private func openSettings() {
+        guard !updates.updateOwnsInput, dialog == nil else { return }
+        settingsWindow.show(beside: deck.openAreas)
     }
 
     private func updateButton() {
@@ -186,66 +212,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         guard dialog == nil, let button = statusItem.button else { return }
         let menu = NSMenu()
         menu.autoenablesItems = false
-        let options = model.menuBarOptions
-        func option(_ title: String, value: Any, selected: Bool) -> NSMenuItem {
-            let item = menu.addItem(withTitle: title, action: #selector(selectMenuOption(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = value
-            item.state = selected ? .on : .off
-            return item
+        for item in StatusMenu.items(.init(model: model, panel: deck.panel), target: self, action: #selector(performMenuCommand(_:))) {
+            menu.addItem(item)
         }
-        menu.addItem(withTitle: L10n.text("menu.items"), action: nil, keyEquivalent: "").isEnabled = false
-        for metric in MenuBarMetric.allCases {
-            _ = option(metric.tag, value: metric, selected: options.metrics.contains(metric))
-        }
-        menu.addItem(.separator())
-        let theme = deck.panel.appearance
-        let overlay = model.overlayOptions
-        if theme.allowsHUD {
-            let hud = menu.addItem(withTitle: L10n.text("settings.hud"), action: #selector(toggleOverlay), keyEquivalent: "")
-            hud.target = self
-            hud.state = overlay.isEnabled ? .on : .off
-        }
-        if theme.allowsHUD && overlay.isEnabled {
-            let styles = NSMenu()
-            for style in OverlayStyle.allCases {
-                let item = styles.addItem(withTitle: style.label, action: #selector(selectMenuOption(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = style
-                item.state = overlay.style == style ? .on : .off
-            }
-            menu.addItem(withTitle: L10n.text("settings.style"), action: nil, keyEquivalent: "").submenu = styles
-            let positions = NSMenu()
-            for corner in OverlayCorner.allCases {
-                let item = positions.addItem(withTitle: corner.fullLabel, action: #selector(selectMenuOption(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = corner
-                item.state = overlay.preset == corner ? .on : .off
-            }
-            menu.addItem(withTitle: L10n.text("settings.corner"), action: nil, keyEquivalent: "").submenu = positions
-        }
-        if theme.allowsHUD { menu.addItem(.separator()) }
-        let soundItem = menu.addItem(withTitle: L10n.text("settings.sound"), action: #selector(toggleSoundEffects), keyEquivalent: "")
-        soundItem.target = self
-        soundItem.state = model.soundEnabled ? .on : .off
-        let crtItem = menu.addItem(withTitle: L10n.text("settings.crt"), action: #selector(toggleCRTEffects), keyEquivalent: "")
-        crtItem.target = self
-        crtItem.state = model.crtEffectEnabled ? .on : .off
-        let zoneItem = menu.addItem(withTitle: L10n.text("settings.zoneLabels"), action: #selector(toggleDebugZoneLabels), keyEquivalent: "d")
-        zoneItem.target = self
-        zoneItem.state = model.debugZoneLabelsEnabled ? .on : .off
-        menu.addItem(.separator())
-        menu.addItem(withTitle: L10n.text("menu.open"), action: #selector(openDeckFromMenu), keyEquivalent: "").target = self
-        if theme == .dem {
-            menu.addItem(withTitle: L10n.text("settings.title"), action: #selector(openSettings), keyEquivalent: ",").target = self
-        }
-        for item in AlertMenu.items(alertList, now: Date(), target: self, toggle: #selector(toggleAlerts), show: #selector(showReviewItem(_:)),
+        model.refreshLaunchAtLogin()
+        for item in AlertMenu.items(alertList, on: UserDefaults.standard.bool(forKey: Alerts.enabledKey), now: Date(), target: self, toggle: #selector(toggleAlerts), show: #selector(showReviewItem(_:)),
                                     mute: #selector(muteReviewItem(_:))) { menu.addItem(item) }
+        menu.addItem(.separator())
+        let settings = menu.addItem(withTitle: L10n.text("settings.title") + "…", action: #selector(performMenuCommand(_:)), keyEquivalent: ",")
+        settings.target = self
+        settings.representedObject = AppCommand.settings
         let automatic = menu.addItem(withTitle: L10n.text("update.autoCheck"), action: #selector(toggleUpdateChecks), keyEquivalent: "")
         automatic.target = self
         automatic.state = updates.automaticChecks ? .on : .off
         // DEM draws no update of its own, so the status menu reports it and offers the install.
-        if !theme.usesAltUpdates, let notice = updates.notice {
+        if !deck.panel.appearance.usesAltUpdates, let notice = updates.notice {
             menu.addItem(Self.updateItem(notice, target: self, action: #selector(installUpdate(_:))))
         }
         menu.addItem(withTitle: L10n.text("update.check"), action: #selector(checkForUpdates), keyEquivalent: "").target = self
@@ -324,34 +305,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         Task { await updates.check(manual: true) }
     }
 
-    @objc private func selectMenuOption(_ sender: NSMenuItem) {
-        if let metric = sender.representedObject as? MenuBarMetric {
-            model.setMenuBarOptions(model.menuBarOptions.toggling(metric))
-        } else if let style = sender.representedObject as? OverlayStyle {
-            var next = model.overlayOptions
-            next.style = style
-            model.setOverlayOptions(next)
-        } else if let corner = sender.representedObject as? OverlayCorner {
-            model.setOverlayOptions(model.overlayOptions.pinned(to: corner))
-        }
-    }
-
-    @objc private func toggleOverlay() {
-        var next = model.overlayOptions
-        next.isEnabled.toggle()
-        model.setOverlayOptions(next)
-    }
-
-    @objc private func toggleCRTEffects() {
-        model.setCRTEffectEnabled(!model.crtEffectEnabled)
-    }
-
-    @objc private func toggleDebugZoneLabels() {
-        model.setDebugZoneLabelsEnabled(!model.debugZoneLabelsEnabled)
-    }
-
-    @objc private func toggleSoundEffects() {
-        model.setSoundEnabled(!model.soundEnabled)
+    @objc private func performMenuCommand(_ sender: NSMenuItem) {
+        (sender.representedObject as? AppCommand).map(commands.perform)
     }
 
     @objc private func openGitHubRepository() {
@@ -377,13 +332,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         guard !updates.updateOwnsInput else { return }
         guard dialog == nil else { return }
         deck.toggle(statusItemFrame: statusItemFrame, screen: statusItem.button?.window?.screen)
-    }
-
-    @objc private func openDeckFromMenu() { openDeck() }
-
-    @objc private func openSettings() {
-        if !deck.panel.isSettingsSheetOpen { deck.panel.toggleSettings() }
-        openDeck()
     }
 
     private func confirmReplace(from host: PanelHost, target: AgentTarget) {
@@ -506,8 +454,7 @@ private enum PanelBenchmark {
         _ = PanelFonts.shared
         var sample = try PanelFixtures.cyberpsychosisScreen()
         let streams = SwiftalPanelChartStreams(sample)
-        let state = SwiftalPanelState(data: PanelData(sample), size: CGSize(width: S.panelWidth, height: S.panelHeight),
-                                      showSettingsSheet: true)
+        let state = SwiftalPanelState(data: PanelData(sample), size: CGSize(width: S.panelWidth, height: S.panelHeight))
         let root = SwiftalMainPanelView(state: state, streams: streams)
         let host = try root.makeHost(context: SwiftalMetalContext.shared())
         host.engine.setViewport(host.engine.viewport, scale: 2)

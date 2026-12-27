@@ -364,12 +364,17 @@ enum AlertText {
 /// The items of the status menu: the switch, and the list while the switch is on.
 @MainActor
 enum AlertMenu {
-    static func items(_ list: AlertList, now: Date, target: AnyObject?, toggle: Selector, show: Selector, mute: Selector) -> [NSMenuItem] {
-        let on = list.source != .off
+    /// `on` is the saved switch. The list follows it only after the first check.
+    static func items(_ list: AlertList, on: Bool, now: Date, target: AnyObject?, toggle: Selector, show: Selector,
+                      mute: Selector) -> [NSMenuItem] {
         let main = NSMenuItem(title: L10n.text("review.switch"), action: toggle, keyEquivalent: "")
         main.target = target
         main.state = on ? .on : .off
         guard on else { return [main] }
+        guard list.source != .off else {
+            main.subtitle = L10n.text("review.checks")
+            return [main]
+        }
         main.subtitle = switch list.source {
         case .other(available: false): L10n.text("review.otherUnknown")
         case _ where !list.complete: L10n.text("review.incomplete")

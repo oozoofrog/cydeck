@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CydeckCore
 import Swiftal
 
@@ -52,6 +53,12 @@ final class SwiftalProcessController: @unchecked Sendable {
                 host.setFocus(id: focus)
             }
         }
+    }
+
+    /// Calls `change` on the main actor after every change, until the result is released.
+    func observe(_ change: @escaping @MainActor () -> Void) -> AnyCancellable {
+        let subscription = state.subscribe { _ in Task { @MainActor in change() } }
+        return AnyCancellable { subscription.cancel() }
     }
 
     func adjust(_ steps: Int) {
@@ -386,9 +393,7 @@ struct SwiftalProcessModuleView: SwiftalView {
             if let key = value.alertMessage { message(L10n.text(key), .amber, id: "process.alerts.message") }
             if value.offerSettings {
                 chip("process.settings", L10n.text("alerts.settings"), width, label: L10n.text("alerts.settings"), role: .button) {
-                    Task { @MainActor in
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.oozoofrog.cydeck")!)
-                    }
+                    Task { @MainActor in OriginAlertRule.openSettings() }
                 }
             }
             if let tree = screen.tree {

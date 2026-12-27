@@ -6,27 +6,13 @@ import os
 @_spi(Fixtures) @testable import CydeckCore
 @testable import CydeckMenu
 
-/// Causal Z-strata: `Z0 SYS`, `Z1 PROC` and `Z2 AGT` plus the `CFG` sheet. Only the active body is mounted; causal
+/// Causal Z-strata: `Z0 SYS`, `Z1 PROC` and `Z2 AGT`. Only the active body is mounted; causal
 /// jumps (`L1`–`L4`) push a breadcrumb that `⌘[` pops; the HUD morph always starts and ends on `Z0`.
 @MainActor
 @Suite(.serialized) struct StrataNavigationTests {
     /// Fixed chrome that every stratum shares (header, Z-depth rail, footer). Warnings add no banner.
     private static let chrome = ["stratum.", "panel.settings", "panel.back", "panel.pin", "panel.close", "panel.header",
                                  "panel.githubStar", "panel.quit"]
-
-    private enum Body: CaseIterable, CustomStringConvertible {
-        case system, processes, agents, settings
-        var stratum: PanelStratum {
-            switch self {
-            case .system, .settings: .system
-            case .processes: .processes
-            case .agents: .agents
-            }
-        }
-        var prefixes: [String] { self == .settings ? PanelStratum.settingsFocusPrefixes : stratum.focusPrefixes }
-        var region: String { self == .settings ? PanelStratum.settingsScrollRegion : stratum.scrollRegion }
-        var description: String { self == .settings ? "CFG" : stratum.tag }
-    }
 
     private func directory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -80,10 +66,10 @@ import os
         return screen
     }
 
-    private func state(_ screen: ScreenSnapshot, _ body: Body, width: CGFloat = S.panelWidth,
+    private func state(_ screen: ScreenSnapshot, _ body: PanelStratum, width: CGFloat = S.panelWidth,
                        height: CGFloat = S.panelHeight) -> SwiftalPanelState {
         var state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: height),
-                                      stratum: body.stratum, showSettingsSheet: body == .settings, pinnedPhase: 0)
+                                      stratum: body, pinnedPhase: 0)
         if body == .processes, let tree = screen.tree {
             state.processState.reveal(4821, token: tree.nodes[4821]?.startToken, in: tree)
         }
@@ -113,7 +99,7 @@ import os
     @Test func inactiveStrataAreNeitherFocusableNorAccessible() async throws {
         let context = try SwiftalMetalContext.shared()
         let screen = try Self.warningScreen()
-        for body in Body.allCases {
+        for body in PanelStratum.allCases {
             let state = state(screen, body)
             let root = SwiftalMainPanelView(state: state, streams: .init(screen))
             let host = try SwiftalHostView(root: root, context: context)
@@ -122,12 +108,12 @@ import os
             await host.engine.waitUntilIdle()
             let scene = try #require(host.engine.latestScene)
             // Exactly one body is mounted: its own scroll region, nothing else.
-            #expect(scene.scrollRegions.map(\.id) == [body.region], "\(body)")
-            let foreign = Body.allCases.filter { $0 != body && $0.prefixes != body.prefixes }.flatMap(\.prefixes)
+            #expect(scene.scrollRegions.map(\.id) == [body.scrollRegion], "\(body)")
+            let foreign = PanelStratum.allCases.filter { $0 != body }.flatMap(\.focusPrefixes)
             func isForeign(_ id: String) -> Bool {
-                foreign.contains { id.hasPrefix($0) } && !body.prefixes.contains { id.hasPrefix($0) }
+                foreign.contains { id.hasPrefix($0) } && !body.focusPrefixes.contains { id.hasPrefix($0) }
             }
-            func isOwn(_ id: String) -> Bool { (Self.chrome + body.prefixes).contains { id.hasPrefix($0) } }
+            func isOwn(_ id: String) -> Bool { (Self.chrome + body.focusPrefixes).contains { id.hasPrefix($0) } }
 
             // Tab order: the full ring holds only the chrome and the active body's controls.
             var ring: [String] = []
@@ -139,20 +125,19 @@ import os
             #expect(ring.count > PanelStratum.allCases.count + 1, "\(body) ring \(ring)")
             #expect(Array(ring.prefix(PanelStratum.allCases.count + 1)) == PanelStratum.allCases.map(\.focusID) + [PanelFocus.menuBarToggle.id])
             for id in ring { #expect(isOwn(id), "\(body) focuses \(id)") }
-            #expect(ring.contains { id in body.prefixes.contains { id.hasPrefix($0) } }, "\(body) has no own control")
+            #expect(ring.contains { id in body.focusPrefixes.contains { id.hasPrefix($0) } }, "\(body) has no own control")
 
-            // AX: no node of another stratum (or of the CFG sheet) is exposed.
+            // AX: no node of another stratum is exposed.
             let children = try #require(host.metalView.accessibilityChildren() as? [NSAccessibilityElement])
             let axIDs = children.compactMap { $0.accessibilityIdentifier() }
             for id in axIDs { #expect(!isForeign(id), "\(body) exposes \(id)") }
             for node in scene.accessibilityNodes {
                 for id in [node.identifier, node.focusID].compactMap({ $0 }) { #expect(!isForeign(id), "\(body) scene has \(id)") }
             }
-            // The rail announces the active stratum (radio), the gear tracks the sheet (checkbox).
+            // The rail announces the active stratum.
             for stratum in PanelStratum.allCases {
                 let node = try #require(scene.accessibilityNodes.first { $0.identifier == stratum.focusID })
-                // Under the CFG sheet no stratum is the active body; the gear carries the state.
-                #expect(node.isSelected == (body != .settings && stratum == body.stratum), "\(body) \(stratum)")
+                #expect(node.isSelected == (stratum == body), "\(body) \(stratum)")
                 #expect(node.label?.contains(stratum.title) == true)
             }
         }
@@ -174,7 +159,9 @@ import os
         let directory = try directory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let model = AppModel(directory: directory)
-        let panel = PanelHost(id: "strata", model: model, theme: Theme(options: .init(reduceMotion: true)), confirm: { _, _ in })
+        var settingsOpened = 0
+        let panel = PanelHost(id: "strata", model: model, theme: Theme(options: .init(reduceMotion: true)),
+                              openSettings: { settingsOpened += 1 }, confirm: { _, _ in })
         let source = CurrentValueSubject<ScreenSnapshot, Never>(processScreen)
         panel.open(on: nil)
         panel.crt.snapOpen()
@@ -257,7 +244,7 @@ import os
         panel.goBack()
         #expect(panel.stratum == .system)
 
-        // ⌃Tab / ⌃⇧Tab cycle; ⌘, opens CFG, ⌘[ or Esc closes it first, onto the same stratum.
+        // ⌃Tab / ⌃⇧Tab cycle; ⌘, opens the settings window and leaves the panel as it is.
         #expect(panel.handleShortcut(try Self.key("\t", keyCode: 48, .control)))
         #expect(panel.stratum == .processes)
         #expect(panel.handleShortcut(try Self.key("\t", keyCode: 48, [.control, .shift])))
@@ -267,12 +254,7 @@ import os
         #expect(panel.handleShortcut(try Self.key("3", .command)))
         #expect(panel.stratum == .agents)
         #expect(panel.handleShortcut(try Self.key(",", .command)))
-        #expect(panel.isSettingsSheetOpen && panel.stratum == .agents)
-        #expect(panel.handleShortcut(try Self.key("[", .command)))
-        #expect(!panel.isSettingsSheetOpen && panel.stratum == .agents)
-        #expect(panel.handleShortcut(try Self.key(",", .command)))
-        panel.handleEscape()
-        #expect(!panel.isSettingsSheetOpen && panel.stratum == .agents)
+        #expect(settingsOpened == 1 && panel.stratum == .agents)
         // Bare keys and plain Tab are never captured.
         #expect(!panel.handleShortcut(try Self.key("1", [])))
         #expect(!panel.handleShortcut(try Self.key("\t", keyCode: 48, [])))
@@ -280,7 +262,8 @@ import os
         #expect(panel.stratum == .agents)
     }
 
-    @Test func settingsSelectAndPersistDEMAndItsShortcutsReachOnlySettings() async throws {
+    /// The gear and `⌘,` ask the app for the settings window. DEM has no other shortcut to a screen.
+    @Test func aThemeIsKeptAndDEMTakesOnlyTheSettingsShortcut() async throws {
         let dir = try directory()
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -289,7 +272,9 @@ import os
             try? FileManager.default.removeItem(at: dir)
         }
         let model = AppModel(directory: dir, defaults: defaults)
-        let panel = PanelHost(id: "dem-theme", model: model, theme: Theme(options: .init(reduceMotion: true)), confirm: { _, _ in })
+        var settingsOpened = 0
+        let panel = PanelHost(id: "dem-theme", model: model, theme: Theme(options: .init(reduceMotion: true)),
+                              openSettings: { settingsOpened += 1 }, confirm: { _, _ in })
         let source = CurrentValueSubject<ScreenSnapshot, Never>(try PanelFixtures.screen())
         panel.open(on: nil)
         defer { panel.close() }
@@ -300,11 +285,10 @@ import os
         #expect(!rail.accessibilityNodes.contains { $0.identifier == "stratum.history" })
         #expect(!rail.textRuns.contains { $0.text.contains("DEM") || $0.text.contains("HIS") })
         try await press(host, "panel.settings")
-        try await waitUntil { panel.isSettingsSheetOpen }
-        try await press(host, "cydeck.theme.dem")
-        try await waitUntil { panel.stratum == .system && panel.appearance == .dem && panel.isSettingsSheetOpen }
-        try await press(host, "panel.settings")
-        try await waitUntil { !panel.isSettingsSheetOpen }
+        try await waitUntil { settingsOpened == 1 }
+        #expect(panel.appearance == .cydeck && panel.stratum == .system)
+        panel.chooseAppearance(.dem)
+        #expect(panel.stratum == .system && panel.appearance == .dem)
         #expect(!panel.handleShortcut(try Self.key("4", .command)))
         #expect(defaults.string(forKey: "panelAppearance") == "dem")
         #expect(AppModel(directory: dir, defaults: defaults).screen.panelAppearance == .dem)
@@ -313,11 +297,9 @@ import os
         #expect(panel.stratum == .system && panel.appearance == .dem)
         #expect(host.engine.buildSceneSync().accessibilityNodes.compactMap(\.identifier) == DeusExBoardTests.identifiers)
         #expect(panel.handleShortcut(try Self.key(",", .command)))
-        try await waitUntil { panel.isSettingsSheetOpen }
-        try await press(host, "cydeck.theme.cydeck")
-        try await waitUntil { panel.stratum == .system && panel.appearance == .cydeck && panel.isSettingsSheetOpen }
-        try await press(host, "panel.settings")
-        try await waitUntil { !panel.isSettingsSheetOpen }
+        #expect(settingsOpened == 2)
+        panel.chooseAppearance(.cydeck)
+        #expect(panel.stratum == .system && panel.appearance == .cydeck)
         #expect(defaults.string(forKey: "panelAppearance") == "cydeck")
         #expect(host.engine.buildSceneSync().accessibilityNodes.contains { $0.identifier == "panel.header" })
     }
@@ -351,28 +333,25 @@ import os
         defer { panel.close() }
         await host.engine.waitUntilIdle()
 
-        // Expand always lands on Z0 at its top with the CFG sheet closed, whatever was open before.
+        // Expand always lands on Z0 at its top, whatever was open before.
         for away in [PanelStratum.processes, .agents] {
             panel.selectStratum(away, animated: false)
-            panel.toggleSettings()
-            #expect(panel.isSettingsSheetOpen)
             panel.prepareForHUDExpand()
-            #expect(panel.stratum == .system && !panel.isSettingsSheetOpen && panel.breadcrumbs.isEmpty)
-            #expect(panel.currentTransitions.stratumReveal == 1 && panel.currentTransitions.settingsReveal == 1)
+            #expect(panel.stratum == .system && panel.breadcrumbs.isEmpty)
+            #expect(panel.currentTransitions.stratumReveal == 1)
             #expect(panel.extractMorphTargets() == restTargets, "\(away)")
             await host.engine.waitUntilIdle()
             #expect(host.engine.latestScene?.scrollRegions.map(\.id) == [PanelStratum.system.scrollRegion])
             #expect(panel.scrollOffset(for: .system) == 0)
         }
 
-        // Collapse from Z0: immediate. From Z1, Z2 or CFG: a 0.12 s Z-return first, then the morph.
+        // Collapse from Z0: immediate. From Z1 or Z2: a 0.12 s Z-return first, then the morph.
         var immediate = false
         panel.returnToSystemStratum { immediate = true }
         #expect(immediate)
-        for away in [Body.processes, .agents, .settings] {
-            panel.selectStratum(away.stratum, animated: false)
-            if away == .settings { panel.toggleSettings() }
-            try await waitUntil { panel.currentTransitions.settingsReveal == 1 && !panel.isTransitionTaskRunning }
+        for away in [PanelStratum.processes, .agents] {
+            panel.selectStratum(away, animated: false)
+            try await waitUntil { !panel.isTransitionTaskRunning }
             var landed: (stratum: PanelStratum, reveal: Float, regions: [String], targets: MorphTargets)?
             let start = ContinuousClock.now
             var calls = 0
@@ -382,7 +361,7 @@ import os
                           host.engine.latestScene?.scrollRegions.map(\.id) ?? [], panel.extractMorphTargets())
             }
             #expect(landed == nil, "\(away) snapped")
-            #expect(panel.stratum == .system && !panel.isSettingsSheetOpen)
+            #expect(panel.stratum == .system)
             #expect(panel.currentTransitions.stratumReveal < 1)
             try await waitUntil { landed != nil }
             let elapsed = ContinuousClock.now - start
@@ -423,7 +402,7 @@ import os
             let tree = try #require(screen.tree)
             let agent = try #require(tree.nodes[400])
             for height: CGFloat in [760, 696, 616, 576] {
-                var cases: [(String, SwiftalPanelState)] = Body.allCases.map { ("\($0)", state(screen, $0, width: width, height: height)) }
+                var cases: [(String, SwiftalPanelState)] = PanelStratum.allCases.map { ("\($0)", state(screen, $0, width: width, height: height)) }
                 var trace = state(screen, .processes, width: width, height: height)
                 trace.processState.tab = .trace
                 trace.processState.expanded = ["agents", agent.identity]
@@ -467,7 +446,7 @@ import os
                         let measured = CoreTextMeasurer.shared.measure(run.text, font: run.font)
                         #expect(measured.width <= run.frame.width + 1, "\(label) \(run.text)")
                     }
-                    if name == "\(Body.system)" && height == 760 && state.data.warnings.isEmpty {
+                    if name == "\(PanelStratum.system)" && height == 760 && state.data.warnings.isEmpty {
                         #expect(scene.scrollOverflow == 0, "\(label)")
                     }
                 }
@@ -545,7 +524,7 @@ import os
             return snapshot.activeRendererCount == 0 && snapshot.atlasBytes == 0
         }
         let baseline = context.resourceSnapshot()
-        let bodies = Body.allCases
+        let bodies = PanelStratum.allCases
         for cycle in 0..<100 {
             let body = bodies[cycle % bodies.count]
             // Exercise all three layouts independently of the last tab a previous test opened.
@@ -565,10 +544,9 @@ import os
                 panel.attachExposedContent(from: source.eraseToAnyPublisher())
                 let host = try #require(panel.swiftalHostView)
                 retired = host
-                panel.selectStratum(body.stratum, animated: false)
-                if body == .settings { panel.toggleSettings() }
+                panel.selectStratum(body, animated: false)
                 let scene = host.engine.buildSceneSync()
-                #expect(scene.scrollRegions.map(\.id) == [body.region], "\(body)")
+                #expect(scene.scrollRegions.map(\.id) == [body.scrollRegion], "\(body)")
                 _ = try host.metalView.renderer.renderOffscreen(scene: scene, screenEffect: .off)
                 let live = host.resourceSnapshot()
                 try #require(live.geometryBufferBytes > 0 && live.glyphBufferBytes > 0)
@@ -618,7 +596,7 @@ import os
         }
         try L10n.withLocale(language) {
             let screen = try Self.warningScreen()
-            for body in Body.allCases {
+            for body in PanelStratum.allCases {
                 let label = "\(language) \(Int(width)) \(body)"
                 let scene = scene(state(screen, body, width: width))
                 let viewport = scene.viewport
@@ -686,10 +664,6 @@ extension StrataNavigationTests {
             let offset = min(region.maxOffset.y, max(0, chip.frame.maxY + 12 - region.viewport.maxY))
             try write("03_z1_proc_trace.png", trace, offset: offset)
             try write("04_z2_agt_origin.png", state(calm, .agents))
-            var settings = calm
-            settings.menuBarOptions.metrics = MenuBarMetric.allCases
-            settings.overlayOptions.isEnabled = true
-            try write("05_cfg_sheet_en.png", state(settings, .settings))
         }
         try L10n.withLocale("ko") {
             try write("06_z0_sys_ko_320.png", state(try PanelFixtures.processScreen(), .system, width: 320))
@@ -722,7 +696,7 @@ enum SharedGPUBaseline {
 // MARK: 7. Diegetic load while the hardware cutaway is hidden (A1)
 
 extension StrataNavigationTests {
-    private func deckState(_ screen: ScreenSnapshot, _ body: Body, width: CGFloat,
+    private func deckState(_ screen: ScreenSnapshot, _ body: PanelStratum, width: CGFloat,
                            options: DisplayOptions = .init()) -> SwiftalPanelState {
         var s = state(screen, body, width: width)
         s.standalone = true
@@ -764,7 +738,6 @@ extension StrataNavigationTests {
             let score = "\(data.strain.score)"
             let z0 = scene(deckState(cyber, .system, width: width))
             let z1 = scene(deckState(cyber, .processes, width: width))
-            let cfg = scene(deckState(cyber, .settings, width: width))
             let crimson = SwiftalBezelFrame.criticalRim
             func sysRect(_ scene: RenderScene) throws -> Rect2D {
                 try #require(scene.accessibilityNodes.first { $0.identifier == PanelStratum.system.focusID }).frame
@@ -784,7 +757,7 @@ extension StrataNavigationTests {
             func gridInk(_ scene: RenderScene) -> ColorRGBA? {
                 scene.primitives.first { $0.effect?.kind == .grid }?.fill
             }
-            for (name, scene) in [("Z0", z0), ("Z1", z1), ("CFG", cfg)] {
+            for (name, scene) in [("Z0", z0), ("Z1", z1)] {
                 // `OVR <score>`: both runs inside the `Z0` segment, untruncated, measured to fit their frames.
                 let sys = try sysRect(scene)
                 for text in ["OVR", score] {
@@ -798,12 +771,11 @@ extension StrataNavigationTests {
                 #expect(cornerEmbers(scene) == 4 && rimArcs(scene) == 3, "\(label) \(name)")
             }
             // The heartbeat pulse and the hot grid appear only while the cutaway is hidden.
-            #expect(pulses(z0) == 0 && pulses(z1) == 1 && pulses(cfg) == 1, "\(label)")
+            #expect(pulses(z0) == 0 && pulses(z1) == 1, "\(label)")
             let cool = try #require(gridInk(z0)), hot = try #require(gridInk(z1))
             #expect(cool.r == Ink.cyan.rgba.r && cool.g == Ink.cyan.rgba.g && cool.b == Ink.cyan.rgba.b, "\(label)")
             let deep = DeckLoad.heatInk(1)
             #expect(hot.r == deep.r && hot.g == deep.g && hot.b == deep.b && hot.a > cool.a && hot.a < 0.1, "\(label)")
-            #expect(gridInk(cfg)?.r == deep.r, "\(label)")
 
             // 0 pt layout shift: every rail target and every Z1 row keeps its frame between calm and overload.
             var calm = cyber

@@ -23,7 +23,6 @@ enum PanelStratum: String, CaseIterable, Sendable, Codable {
     var focusID: String { "stratum." + rawValue }
     /// Scroll region of this stratum's local `ScrollView`; Swiftal keeps one offset per region.
     var scrollRegion: String { "stratum." + rawValue + ".scroll" }
-    static let settingsScrollRegion = "stratum.cfg.scroll"
 
     /// One level up the causal chain (`Z2 → Z1 → Z0`).
     var parent: PanelStratum? {
@@ -48,7 +47,6 @@ enum PanelStratum: String, CaseIterable, Sendable, Codable {
         case .agents: ["agent.", "client.", "call."]
         }
     }
-    static let settingsFocusPrefixes = ["cydeck."]
 }
 
 /// One step of the causal drill-down, restored by `⌘[`.
@@ -133,10 +131,7 @@ struct SwiftalPanelTransitions: Equatable, Sendable, Codable {
     var traceRevealParent: String?
     /// 8. ORPHAN danger card slide-in.
     var orphanReveal: Float = 1
-    /// 9. Settings drawer reveal. `settingsClosing` keeps the drawer drawn while it collapses.
-    var settingsReveal: Float = 1
-    var settingsClosing = false
-    /// 10. GitHub star ink morph from `starFromColor` plus a one-shot GPU neon sweep.
+    /// 9. GitHub star ink morph from `starFromColor` plus a one-shot GPU neon sweep.
     var starBlend: Float = 1
     var starFromColor: ColorRGBA?
     var starFlashEpoch: Double?
@@ -146,7 +141,7 @@ struct SwiftalPanelTransitions: Equatable, Sendable, Codable {
     var empEpoch: Double?
     /// Sandevistan hue trail `0...0.85` while a mode, tab or morph transition is moving.
     var sandevistan: Float = 0
-    /// 12. Causal Z-strata: the incoming stratum (or the returning one after CFG closes) rises from `z = -22`
+    /// 12. Causal Z-strata: the incoming stratum rises from `z = -22`
     /// as this goes `0 → 1`. `stratumFrom` is the rail pill's start index while it glides (`nil` = no glide).
     var stratumReveal: Float = 1
     var stratumFrom: Float?
@@ -184,8 +179,6 @@ struct SwiftalPanelState: Equatable, Sendable {
     /// Active B2 process bay unfolded below the DEM board (nil when stowed).
     var historyBay: HistoryBayState? = nil
     var stratum: PanelStratum = .system
-    /// `CFG` utility sheet (`⌘,`). While open it is the only mounted body, so Tab and VoiceOver stay inside it.
-    var showSettingsSheet = false
     /// A causal drill-down breadcrumb exists (`‹` / `⌘[` steps back).
     var canGoBack = false
     var processState = SwiftalProcessPanelState()
@@ -212,9 +205,9 @@ struct SwiftalPanelState: Equatable, Sendable {
     var contentWidth: Float { Float(size.width - 2 * S.panelInset) }
     /// Unbounded loops and fan rotation: only in the active Low-Load tier.
     var animated: Bool { theme.options.loops && pinnedPhase == nil }
-    /// The hardware cutaway is off screen (`Z1 PROC`, `Z2 AGT` or the `CFG` sheet): the load moves onto the
-    /// rail readout pulse and the `z = -36` grid heat. DEM has no strata, so only its `CFG` sheet hides `B1`.
-    var cutawayHidden: Bool { showSettingsSheet || (stratum != .system && !isHistoryScreen) }
+    /// The hardware cutaway is off screen (`Z1 PROC` or `Z2 AGT`): the load moves onto the rail readout pulse and
+    /// the `z = -36` grid heat. DEM has no strata, so `B1` always shows.
+    var cutawayHidden: Bool { stratum != .system && !isHistoryScreen }
     /// Multi-device cascade × ICE Shield × accessibility.
     var overloadVFX: OverloadVFX { OverloadVFX(data.strain, ice: data.screen.iceShield, options: theme.options) }
     /// Static `z = -36` grid heat `0...1`: only while the cutaway is hidden (on `Z0` the dies carry the heat).
@@ -244,14 +237,13 @@ struct SwiftalPanelState: Equatable, Sendable {
             && lhs.selectedImplant == rhs.selectedImplant && lhs.implantBlend == rhs.implantBlend
             && lhs.fanRotors == rhs.fanRotors && lhs.trains == rhs.trains && lhs.figures == rhs.figures && lhs.minute == rhs.minute
             && lhs.historyBay == rhs.historyBay && a.screen.zoneProcesses == b.screen.zoneProcesses
-            && lhs.stratum == rhs.stratum && lhs.showSettingsSheet == rhs.showSettingsSheet
-            && lhs.canGoBack == rhs.canGoBack && lhs.processState == rhs.processState
+            && lhs.stratum == rhs.stratum && lhs.canGoBack == rhs.canGoBack && lhs.processState == rhs.processState
             && lhs.focusedID == rhs.focusedID && lhs.bootEpoch == rhs.bootEpoch && lhs.pinnedPhase == rhs.pinnedPhase
             && lhs.standalone == rhs.standalone && lhs.bezelless == rhs.bezelless
             && lhs.softwareUpdate == rhs.softwareUpdate
             && lhs.hideSharedElements == rhs.hideSharedElements && lhs.gitHubStarState == rhs.gitHubStarState
             && lhs.transitions == rhs.transitions && lhs.language == rhs.language && a.screen.hardware == b.screen.hardware
-            && a.screen.launchAtLogin == b.screen.launchAtLogin && a.warnings == b.warnings
+            && a.warnings == b.warnings
             && a.screen.topProcesses == b.screen.topProcesses && a.screen.terminations == b.screen.terminations
             && a.screen.agents == b.screen.agents
             && a.screen.tree?.observedAt == b.screen.tree?.observedAt
@@ -276,23 +268,15 @@ struct SwiftalPanelActions: Sendable {
     var perform: @Sendable (AppModel.Action, AgentTarget) -> Void = { _, _ in }
     var confirm: @Sendable (AgentTarget) -> Void = { _ in }
     var refreshRegistrations: @Sendable () -> Void = {}
-    var setMenuBarOptions: @Sendable (MenuBarOptions) -> Void = { _ in }
     var setOverlayOptions: @Sendable (OverlayHUDOptions) -> Void = { _ in }
-    var setAppearance: @Sendable (PanelAppearance) -> Void = { _ in }
-    var setCRT: @Sendable (Bool) -> Void = { _ in }
-    var setDebugZoneLabels: @Sendable (Bool) -> Void = { _ in }
-    var setICEShield: @Sendable (ICEShieldLevel) -> Void = { _ in }
-    var setSound: @Sendable (Bool) -> Void = { _ in }
-    var openLoginItemsSettings: @Sendable () -> Void = {}
     var onUpdate: @Sendable (UpdateNotice) -> Void = { _ in }
     var onStarGitHub: @Sendable () -> Void = {}
     var onClose: (@Sendable () -> Void)? = nil
     var onQuit: @Sendable () -> Void = {}
     var onProcessChange: @Sendable (SwiftalProcessPanelState) -> Void = { _ in }
     var onTerminateOrphan: @Sendable (OrphanReport.Row) -> Void = { _ in }
-    /// `⚙` / `⌘,`: opens or closes the `CFG` utility sheet.
-    var onToggleSettings: @Sendable () -> Void = {}
-    var onSetLaunchAtLogin: @Sendable (Bool) -> Void = { _ in }
+    /// `⚙` / `⌘,`: opens the settings window.
+    var onOpenSettings: @Sendable () -> Void = {}
     /// Z-depth rail (`⌘1`–`⌘3`). The `Z0 SYS` segment also selects the most severe faulted slot (`L4`).
     var onSelectStratum: @Sendable (PanelStratum) -> Void = { _ in }
     /// `‹` / `⌘[`: one step back along the causal breadcrumb.
@@ -469,7 +453,7 @@ struct SwiftalMainPanelView: SwiftalView {
                 .padding(EdgeInsets(top: inset, bottom: gap))
                 .frame(width: width)
                 .zIndex(1)
-            body(of: state.showSettingsSheet ? nil : state.stratum)
+            body(of: state.stratum)
                 .background(Ink.ground.rgba.opacity(state.cutawayHidden && state.theme.options.gutterEffects ? 0.42 : 0))
             footer
                 .background(Ink.ground.rgba.opacity(state.theme.options.gutterEffects ? 0.4 : 0))
@@ -480,26 +464,23 @@ struct SwiftalMainPanelView: SwiftalView {
         .frame(width: width, height: Float(state.size.height)))
     }
 
-    /// Height between the header and footer bands: the room every stratum (and the CFG sheet) gets.
+    /// Height between the header and footer bands: the room every stratum gets.
     static func bodyHeight(panelHeight: Float) -> Float {
         let header = Float(S.panelInset + S.headerHeight + S.sectionGap)
         let footer = Float(S.sectionGap + S.buttonHeight + S.panelInset)
         return max(1, panelHeight - header - footer)
     }
 
-    /// The single mounted body: the active stratum, or the CFG sheet (`nil`). While it rises (`reveal < 1`) it
-    /// rides a `panel.stratum` plane from `z = -22`; settled it is flat (a `Surface3D` would not clip to the scroll
+    /// The single mounted body: the active stratum. While it rises (`reveal < 1`) it rides a `panel.stratum` plane from `z = -22`; settled it is flat (a `Surface3D` would not clip to the scroll
     /// viewport and costs a layer).
-    private func body(of stratum: PanelStratum?) -> AnySwiftalView {
-        let reveal = SwiftalSharedComponents.clamp01(stratum == nil ? state.transitions.settingsReveal
-                                                                       : state.transitions.stratumReveal)
+    private func body(of stratum: PanelStratum) -> AnySwiftalView {
+        let reveal = SwiftalSharedComponents.clamp01(state.transitions.stratumReveal)
         let height = Self.bodyHeight(panelHeight: Float(state.size.height))
         let body: AnySwiftalView
         switch stratum {
-        case .system?: body = systemStratum
-        case .processes?: body = processStratum
-        case .agents?: body = agentStratum
-        case nil: body = settingsSheet
+        case .system: body = systemStratum
+        case .processes: body = processStratum
+        case .agents: body = agentStratum
         }
         let framed = AnySwiftalView(body.frame(width: Float(state.size.width), height: height, alignment: .top))
         guard reveal < 1 else { return framed }
@@ -557,11 +538,6 @@ struct SwiftalMainPanelView: SwiftalView {
         })
     }
 
-    /// `CFG` utility sheet.
-    private var settingsSheet: AnySwiftalView {
-        AnySwiftalView(stratumScroll(PanelStratum.settingsScrollRegion) { settings })
-    }
-
     /// Oscilloscope grid, gutter shimmer and registration crosshairs (drawn on the `z = -36` stratum, and flat
     /// by the morph backdrop while it fades in). Outset so the edges stay covered under parallax.
     ///
@@ -609,7 +585,7 @@ struct SwiftalMainPanelView: SwiftalView {
         let model = hardware.modelName.uppercased()
         let chip = hardware.chipName.replacingOccurrences(of: "Apple ", with: "").uppercased()
         let badge = chip.isEmpty ? model : model + " · " + chip
-        let title = state.showSettingsSheet ? L10n.text("settings.title") : state.stratum.title
+        let title = state.stratum.title
         let elapsed = bootTime?.value ?? state.pinnedBoot ?? Motion.decode
         let wordmark = String(Self.wordmark.enumerated().map { MotionMath.decode($0.element, letter: $0.offset + 1, elapsed: elapsed) })
         let overlay = state.data.screen.overlayOptions
@@ -772,7 +748,6 @@ struct SwiftalMainPanelView: SwiftalView {
         let layout = RailLayout(width: width, back: state.canGoBack)
         let badges = RailBadges(state.data)
         let active = state.stratum.index
-        let sheet = state.showSettingsSheet
         let from = state.transitions.stratumFrom
         let reveal = SwiftalSharedComponents.clamp01(state.transitions.stratumReveal)
         let eased = reveal * reveal * reveal * (reveal * (reveal * 6 - 15) + 10)
@@ -781,7 +756,7 @@ struct SwiftalMainPanelView: SwiftalView {
         let boundary = Float(state.theme.boundary)
         let contrast = state.theme.options.increaseContrast
         let detail = (contrast ? Ink.text : Ink.muted).rgba
-        let pulse = badges.load >= .overload && (state.stratum != .system || sheet)
+        let pulse = badges.load >= .overload && state.stratum != .system
             && state.overloadVFX.gain > 0 && !state.theme.options.reduceMotion
         let pulseFX = state.effect(.pulse, period: 1.1)
         return AnySwiftalView(ZStack(alignment: .topLeading) {
@@ -800,16 +775,15 @@ struct SwiftalMainPanelView: SwiftalView {
                                         border: Ink.cyan.rgba.opacity(contrast ? 1 : 0.35), borderWidth: boundary)
                     }
                 }
-                // The active pill glides between segments while a stratum rises (yellow; cyan while CFG covers it).
+                // The active pill glides between segments while a stratum rises.
                 let lower = Int(pill.rounded(.down)), upper = min(segments.count - 1, lower + 1)
                 let pillRect = SwiftalSharedComponents.lerpRect(segments[max(0, lower)], segments[upper], pill - Float(lower))
-                out.chamferRect(pillRect, cut: 4, fill: (sheet ? Ink.cyan : Ink.yellow).rgba.opacity(sheet ? 0.28 : 1))
+                out.chamferRect(pillRect, cut: 4, fill: Ink.yellow.rgba)
                 for stratum in PanelStratum.allCases {
                     let rect = segments[stratum.index]
-                    let covered = !sheet && abs(pill - Float(stratum.index)) < 0.5
+                    let covered = abs(pill - Float(stratum.index)) < 0.5
                     let overloaded = stratum == .system && badges.load == .cyberpsychosis
-                    let ink = covered ? Ink.ground.rgba : stratum.index == active && sheet ? Ink.cyan.rgba
-                        : overloaded ? (contrast ? Ink.text.rgba : SwiftalBezelFrame.criticalRim) : Ink.text.rgba
+                    let ink = covered ? Ink.ground.rgba : overloaded ? (contrast ? Ink.text.rgba : SwiftalBezelFrame.criticalRim) : Ink.text.rgba
                     if stratum == .system && pulse {
                         // Overload while `Z0` is not on screen: a subtle crimson GPU heartbeat on the segment.
                         out.effect(pulseFX, in: rect, color: SwiftalBezelFrame.criticalRim.opacity(0.32), cornerRadius: 4)
@@ -858,11 +832,10 @@ struct SwiftalMainPanelView: SwiftalView {
                     out.fitted("‹", back, FontSpec(size: 14, weight: .bold), Ink.yellow.rgba, alignment: .center)
                 }
                 let gear = local(layout.settings)
-                out.chamferRect(gear, cut: 4, fill: sheet ? Ink.yellow.rgba : Ink.ground.rgba,
+                out.chamferRect(gear, cut: 4, fill: Ink.ground.rgba,
                                 border: focused == PanelFocus.menuBarToggle.id ? Ink.focus.rgba : Ink.yellow.rgba,
                                 borderWidth: focused == PanelFocus.menuBarToggle.id ? 2 : boundary)
-                out.fitted("⚙", gear, FontSpec(size: 13, weight: .bold), (sheet ? Ink.ground : Ink.yellow).rgba,
-                           alignment: .center)
+                out.fitted("⚙", gear, FontSpec(size: 13, weight: .bold), Ink.yellow.rgba, alignment: .center)
             }
             .frame(width: width, height: Float(S.railHeight))
             if let back = layout.back {
@@ -872,10 +845,10 @@ struct SwiftalMainPanelView: SwiftalView {
             PanelStratum.allCases.map { stratum in
                 railTarget(id: stratum.focusID, rect: layout.segments[stratum.index], label: badges.label(stratum),
                            help: L10n.text("rail.help"), role: .radioButton,
-                           selected: !sheet && stratum == state.stratum) { actions.onSelectStratum(stratum) }
+                           selected: stratum == state.stratum) { actions.onSelectStratum(stratum) }
             }
             railTarget(id: PanelFocus.menuBarToggle.id, rect: layout.settings, label: L10n.text("settings.title"),
-                       help: "⌘,", role: .checkBox, selected: sheet, action: actions.onToggleSettings)
+                       help: "⌘,", role: .button, selected: false, action: actions.onOpenSettings)
         }
         .frame(width: width, height: Float(S.railHeight), alignment: .topLeading))
     }

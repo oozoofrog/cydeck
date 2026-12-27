@@ -5,15 +5,6 @@ enum OverlayCorner: String, CaseIterable, Codable, Equatable, Sendable {
 
     var label: String {
         switch self {
-        case .bottomRight: L10n.text("corner.bottomRight")
-        case .topRight: L10n.text("corner.topRight")
-        case .bottomLeft: L10n.text("corner.bottomLeft")
-        case .topLeft: L10n.text("corner.topLeft")
-        }
-    }
-
-    var fullLabel: String {
-        switch self {
         case .bottomRight: L10n.text("corner.fullBottomRight")
         case .topRight: L10n.text("corner.fullTopRight")
         case .bottomLeft: L10n.text("corner.fullBottomLeft")
@@ -23,9 +14,10 @@ enum OverlayCorner: String, CaseIterable, Codable, Equatable, Sendable {
 }
 
 enum OverlayStyle: String, CaseIterable, Codable, Equatable, Sendable {
+    /// `strip` is the persisted name of the Minimal layout.
     case xray, strip
 
-    var label: String { self == .xray ? "X-Ray" : L10n.text("hud.strip") }
+    var label: String { self == .xray ? "X-Ray" : L10n.text("style.minimal") }
     var cornerRadius: CGFloat { self == .xray ? 16 : 14 }
 }
 

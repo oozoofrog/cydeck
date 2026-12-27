@@ -28,7 +28,7 @@ final class HistoryGlideDrive: @unchecked Sendable {
         let places = Dictionary(scene.spatialLayers.lazy.filter { $0.id.hasPrefix(Self.prefix) }.map { ($0.id, $0.declared) }) { $1 }
         // A board that returns shows its figures at rest.
         var changes = wheels(scene, at: now, plays: !rests.isEmpty)
-        // CFG, CYDECK or a still board: the next part starts from its own reading.
+        // CYDECK or a still board: the next part starts from its own reading.
         (rests, flights) = (rests.filter { places[$0.key] != nil }, flights.filter { places[$0.key] != nil })
         // A tile that has moved carries all its parts at once, so they stay in contact.
         let moved = Set(places.filter { rests[$0.key].map(\.anchor) != $0.value.anchor }.map { Self.tile($0.key) })

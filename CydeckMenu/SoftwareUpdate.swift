@@ -179,10 +179,7 @@ final class SoftwareUpdate {
     private var automaticPreparation = false
     private var stopping = false
     private var polling: Task<Void, Never>?
-    private var stream: Task<Void, Never>?
-    private var lastHint: Double?
     private var lastLookup: Double?
-    private var currentSignalAt: Double?
     private var expiry: Task<Void, Never>?
     private var displayObserver: AnyCancellable?
     private(set) var notice: UpdateNotice?
@@ -208,7 +205,6 @@ final class SoftwareUpdate {
         set {
             defaults.set(!newValue, forKey: "update.disableChecks")
             if !newValue && automaticPreparation { preparation?.cancel() }
-            if polling != nil { restartStream() }
         }
     }
 
@@ -272,64 +268,16 @@ final class SoftwareUpdate {
                 do { try await Task.sleep(for: .seconds(Int.random(in: 20_700...22_500))) } catch { return }
             }
         }
-        restartStream()
-    }
-
-    private func restartStream() {
-        stream?.cancel()
-        stream = nil
-        guard automaticChecks, !stopping else { return }
-        stream = Task { [weak self] in
-            await UpdateStream.listen { [weak self] version, minimum in
-                await self?.receiveReleaseHint(version, minimum: minimum)
-            }
-        }
     }
 
     func didWake() async {
         refreshAssembly()
         guard automaticChecks, !stopping else { return }
-        restartStream()
         await checkIfDue()
     }
 
     func checkIfDue() async {
-        // The server sends the current version on connect. Skip the redundant
-        // launch lookup, but never let a stale stream suppress the periodic audit.
-        if prepared == nil, let signal = currentSignalAt, now() - signal < 60 {
-            currentSignalAt = nil
-            return
-        }
         guard lastLookup.map({ now() - $0 < 60 }) != true else { return }
-        await check()
-    }
-
-    func receiveReleaseHint(_ version: String, minimum: String? = nil,
-                            system: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) async {
-        guard automaticChecks, !stopping, !replacing, !Task.isCancelled else { return }
-        if version == CydeckVersion.current {
-            currentSignalAt = now()
-            return
-        }
-        guard let current = UpdateRelease.components(CydeckVersion.current),
-              let next = UpdateRelease.components(version), current.lexicographicallyPrecedes(next),
-              prepared?.release.version != version, lastHint.map({ now() - $0 < 60 }) != true else { return }
-        lastHint = now()
-        // A newer hint may name only the nested release. Still check for a compatible
-        // outer update, but do not take over the display until metadata confirms it.
-        let eligible = minimum.map { (try? UpdateRelease.supports($0, on: system)) == true } ?? true
-        // Present the signal before awaiting the network. A hint can join a silent
-        // lookup but must never displace an already prepared or in-flight release.
-        if eligible, prepared == nil, notice?.transit == nil, notice?.phase != .failed(.recovery),
-           notice?.phase.busy != true, signalAt == nil {
-            signalAt = now()
-            if preparation == nil { manualOffer = false }
-            show(.checking)
-        }
-        if let pending = preparation {
-            await pending.value
-            guard !Task.isCancelled, prepared?.release.version != version else { return }
-        }
         await check()
     }
 
@@ -773,7 +721,6 @@ final class SoftwareUpdate {
         stopping = true
         updateSound?.setNotice(nil)
         polling?.cancel()
-        stream?.cancel()
         expiry?.cancel()
         displayObserver = nil
         preparation?.cancel()

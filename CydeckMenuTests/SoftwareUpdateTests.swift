@@ -95,6 +95,111 @@ struct SoftwareUpdateTests {
         #expect(throws: UpdateFailure.invalid) { try selected(27) }
     }
 
+    @Test func lookupUsesGitHubDualFeedOnlyAndReportsPrimaryErrors() async throws {
+        #expect(UpdateRelease.feed.scheme == "https")
+        #expect(UpdateRelease.feed.host == "github.com")
+        #expect(UpdateRelease.feed.lastPathComponent == "cydeck-update.json")
+
+        var dual = release("1.19.1", minimum: "14.0")
+        dual["next"] = release("1.21.1", minimum: "26.0")
+        let dualData = try JSONSerialization.data(withJSONObject: dual)
+
+        for system in [
+            OperatingSystemVersion(majorVersion: 14, minorVersion: 0, patchVersion: 0),
+            OperatingSystemVersion(majorVersion: 15, minorVersion: 4, patchVersion: 0),
+        ] {
+            var reads: [URL] = []
+            let bridge = try await UpdateRelease.lookup(current: "1.19.0", system: system) { source in
+                reads.append(source)
+                return dualData
+            }
+            #expect(reads == [UpdateRelease.feed])
+            #expect(bridge?.version == "1.19.1")
+            do {
+                _ = try await UpdateRelease.lookup(current: "1.19.1", system: system) { _ in dualData }
+                Issue.record("Expected SystemRequirement on macOS \(system.majorVersion)")
+            } catch let requirement as UpdateRelease.SystemRequirement {
+                #expect(requirement.version == "1.21.1")
+                #expect(requirement.minimum == "26.0")
+            }
+        }
+
+        for system in [
+            OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 0),
+            OperatingSystemVersion(majorVersion: 26, minorVersion: 1, patchVersion: 0),
+        ] {
+            var reads: [URL] = []
+            let next = try await UpdateRelease.lookup(current: "1.19.1", system: system) { source in
+                reads.append(source)
+                return dualData
+            }
+            #expect(reads == [UpdateRelease.feed])
+            #expect(next?.version == "1.21.1")
+        }
+
+        let cases: [(Error, String)] = [
+            (UpdateRelease.LookupFailure(detail: "HTTP 429"), "GitHub · HTTP 429"),
+            (URLError(.cannotFindHost), "GitHub · DNS"),
+            (URLError(.timedOut), "GitHub · Timeout"),
+            (URLError(.notConnectedToInternet), "GitHub · Offline"),
+            (URLError(.serverCertificateUntrusted), "GitHub · TLS"),
+        ]
+        for (thrown, expectedDetail) in cases {
+            var reads: [URL] = []
+            do {
+                _ = try await UpdateRelease.lookup(current: "1.19.1") { source in
+                    reads.append(source)
+                    throw thrown
+                }
+                Issue.record("Expected primary lookup failure \(expectedDetail)")
+            } catch let failure as UpdateRelease.LookupFailure {
+                #expect(reads == [UpdateRelease.feed])
+                #expect(failure.detail == expectedDetail)
+            }
+        }
+
+        do {
+            _ = try await UpdateRelease.lookup(current: "1.19.1") { _ in Data("{not-json".utf8) }
+            Issue.record("Expected malformed JSON lookup failure")
+        } catch let failure as UpdateRelease.LookupFailure {
+            #expect(failure.detail == "GitHub · JSON")
+        }
+
+        await #expect(throws: UpdateFailure.invalid) {
+            try await UpdateRelease.lookup(current: "1.19.1") { _ in Data(repeating: 0x20, count: 4097) }
+        }
+
+        var tamperedDual = dual
+        var tamperedNext = release("1.21.1", minimum: "26.0")
+        tamperedNext["assets"] = [[
+            "name": "Cydeck-1.21.1-universal.dmg",
+            "browser_download_url": "https://other.example/Cydeck-1.21.1-universal.dmg",
+            "size": 42,
+            "digest": offer.digest,
+        ]]
+        tamperedDual["next"] = tamperedNext
+        let tampered = try JSONSerialization.data(withJSONObject: tamperedDual)
+        await #expect(throws: UpdateFailure.invalid) {
+            try await UpdateRelease.lookup(current: "1.19.1",
+                                           system: .init(majorVersion: 26, minorVersion: 0, patchVersion: 0)) { _ in tampered }
+        }
+    }
+
+    @Test func feedHostValidationAllowsOnlyOfficialGitHubHTTPSHosts() {
+        #expect(UpdateRelease.isTrustedFeedResponse(UpdateRelease.feed))
+        #expect(UpdateRelease.isTrustedFeedResponse(URL(string: "https://release-assets.githubusercontent.com/github-production-release-asset/123")))
+        for untrusted in [
+            nil,
+            URL(string: "http://github.com/oozoofrog/cydeck/releases/latest/download/cydeck-update.json"),
+            URL(string: "https://evil-github.com/cydeck-update.json"),
+            URL(string: "https://github.com.evil.test/cydeck-update.json"),
+            URL(string: "https://release-assets.githubusercontent.com.evil.test/123"),
+            URL(string: "https://other.example/v1/releases"),
+        ] {
+            #expect(!UpdateRelease.isTrustedFeedResponse(untrusted))
+        }
+    }
+
     private func sandbox() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)

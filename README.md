@@ -43,7 +43,7 @@ Cydeck checks for updates, downloads them and verifies them in the background by
 
 Versions 1.12.0 through 1.12.2 can still install a newer release automatically using their previous 12-second timer. Cydeck preserves your preference if you disabled automatic checks.
 
-While running, Cydeck listens for public version announcements at `cydeck-updates.oozoofrog.dev`. The stream carries a version number and its minimum macOS version. The client sends no device token or project data. As with any HTTPS request, network providers can see connection metadata such as the IP address. The app checks the small update file hosted on GitHub when a newer version is announced. If GitHub is unreachable, the client can retrieve the same public metadata from the announcement server for up to 30 minutes after its last successful refresh. The image still comes from the fixed GitHub release URL. Checks at launch, on wake and roughly every six hours cover missed announcements. Recent checks and an up-to-date signal suppress redundant requests.
+While running, Cydeck checks the small public update manifest hosted on GitHub (`cydeck-update.json`) at launch, on wake and roughly every six hours. The manifest selects the compatible release for your macOS version (`1.19.1` on macOS 14 and 15, or the latest release on macOS 26 and later). The client sends no device token or project data. As with any HTTPS request, network providers can see connection metadata such as the IP address. The disk image always comes from the fixed GitHub release URL. Recent checks suppress redundant requests.
 
 Cydeck downloads the official disk image in the background. It checks the SHA-256 digest, Developer ID signatures, bundle identifiers, version and macOS assessment. A Mac must be able to write to the app location to install an update.
 
@@ -51,7 +51,7 @@ The Cyberpunk theme shows download progress and retry controls in the HUD or mai
 
 **Cyberpunk update effect**
 
-When a newer version is announced, the live panel or HUD bends toward the spot where the cube will appear. For manual or scheduled checks, this starts when Cydeck finds a newer release. As the download advances, pixels collect into a blue cube. Around halfway through, the cube begins to rotate and red fingertips emerge through the text. Both palms reach forward. On the main panel, Alt’s shoulders and face follow. The compact HUD shows only the hands and cube.
+When Cydeck finds a newer release, the live panel or HUD bends toward the spot where the cube will appear. As the download advances, pixels collect into a blue cube. Around halfway through, the cube begins to rotate and red fingertips emerge through the text. Both palms reach forward. On the main panel, Alt’s shoulders and face follow. The compact HUD shows only the hands and cube.
 
 The effect follows the download and waits for verification. If the release is withdrawn or preparation fails, Cydeck returns to the normal screen. Once verification and assembly finish, hover over the cube to see it brighten and grow. The pointer changes to a hand and the click target stays fixed.
 

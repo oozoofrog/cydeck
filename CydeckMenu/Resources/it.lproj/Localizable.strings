@@ -178,7 +178,7 @@
 "orphan.hint" = "Termina i processi nel pannello di avviso qui sotto.";
 "orphan.lastSeen" = "Ora di fine sconosciuta · Visto l’ultima volta %@ fa";
 "orphan.loading" = "Verifica della cronologia dei processi…";
-"orphan.more" = "Altri %@";
+"orphan.more" = "Altri processi: %@";
 "orphan.none" = "Nessun processo orfano";
 "orphan.record" = "Continua a registrare a pannello chiuso";
 "orphan.title" = "Processi orfani";

@@ -32,7 +32,18 @@ struct LocalizationTests {
     }
 
     static func formats(_ value: String) -> [String] {
-        value.matches(of: #/%(?:%|@|(?:\d+\$)?(?:\.\d+)?[lduf]+)/#).map { String($0.output) }
+        value.matches(of: #/%(?:%|(?:\d+\$)?(?:@|(?:\.\d+)?[lduf]+))/#).map { String($0.output) }
+    }
+
+    @Test func formatsDetectsPositionalObjectSpecifiersAndMissingIndices() {
+        let en = "High in %1$@ of readings over the last %2$@ · Now: %3$@ · Swap: %4$@"
+        let reordered = "최근 %2$@ 동안 %1$@ 높음 · 현재: %3$@ · 스왑 %4$@"
+        let missing = "최근 %2$@ 동안 %1$@ 높음 · 스왑 %4$@"
+        let duplicated = "최근 %2$@ 동안 %1$@ 높음 · 현재: %2$@ · 스왑 %4$@"
+        #expect(Self.formats(en) == ["%1$@", "%2$@", "%3$@", "%4$@"])
+        #expect(Self.formats(en).sorted() == Self.formats(reordered).sorted())
+        #expect(Self.formats(en).sorted() != Self.formats(missing).sorted())
+        #expect(Self.formats(en).sorted() != Self.formats(duplicated).sorted())
     }
 
     @Test func bundledTranslationsMatch() throws {

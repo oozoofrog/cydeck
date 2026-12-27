@@ -437,7 +437,7 @@
 "plinth.gone" = "Śledzony proces już się zakończył";
 "calls.processTree" = "Drzewo procesów";
 "calls.simulatorUsage" = "Użycie symulatorów";
-"calls.developerStorage" = "Pamięć deweloperska";
+"calls.developerStorage" = "Dysk deweloperski";
 "calls.orphanProcesses" = "Osierocone procesy";
 "calls.agentSessions" = "Sesje agentów";
 "process.orphan" = "Osierocone";

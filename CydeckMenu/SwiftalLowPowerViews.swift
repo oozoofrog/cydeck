@@ -159,6 +159,7 @@ struct SwiftalLowPowerHUDView: SwiftalView {
             let cpuText = compactValue(p.cutaway.components[.cpu])
             let memText = compactValue(p.cutaway.components[.memory])
             let loadText = L10n.text("lowPower.load", String(p.strain.score))
+            let loadPrefix = L10n.text("lowPower.load", "").trimmingCharacters(in: .whitespaces)
             let badgeText = L10n.text("lowPower.badge")
             let spoken = [badgeText, p.strain.accessibilityLabel, "CPU \(cpuText)", "MEM \(memText)"].joined(separator: ", ")
 
@@ -231,7 +232,6 @@ struct SwiftalLowPowerHUDView: SwiftalView {
 
                     if let numericStreams {
                         let loadFont = palette.bodyFont(10, weight: .semibold)
-                        let loadPrefix = L10n.text("lowPower.load", "").trimmingCharacters(in: .whitespaces)
                         let prefixW = min(max(14, colW - 26),
                                           CoreTextMeasurer.shared.measure(loadPrefix, font: loadFont).width + 3)
                         out.fitted(loadPrefix, Rect2D(x: x0 + 7, y: f.y + 7, width: prefixW, height: 18),
@@ -650,6 +650,10 @@ struct SwiftalLowPowerPanelView: SwiftalView {
         let cellGap: Float = 6
         let cellW = (innerWidth - cellGap) / 2
         let topRows = Array(state.data.processRows.prefix(3))
+        let loadPrefix = L10n.text("lowPower.load", "").trimmingCharacters(in: .whitespaces)
+        let tierLabel = strain.tier.label
+        let loadSummary = L10n.text("lowPower.load", String(strain.score)) + " · " + tierLabel
+        let loadingText = L10n.text("origin.loading")
 
         return VStack(alignment: .leading, spacing: 6) {
             // Strain & Telemetry Summary Plate
@@ -660,11 +664,10 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                 let summaryW = max(40, f.width * 0.56)
                 if let numericStreams {
                     let loadFont = palette.bodyFont(11, weight: .bold)
-                    let prefix = L10n.text("lowPower.load", "").trimmingCharacters(in: .whitespaces)
                     let prefixW = min(max(20, summaryW * 0.45),
-                                      CoreTextMeasurer.shared.measure(prefix, font: loadFont).width + 4)
+                                      CoreTextMeasurer.shared.measure(loadPrefix, font: loadFont).width + 4)
                     let numW: Float = 26
-                    out.fitted(prefix, Rect2D(x: f.x + 8, y: f.y + 6, width: prefixW, height: 16),
+                    out.fitted(loadPrefix, Rect2D(x: f.x + 8, y: f.y + 6, width: prefixW, height: 16),
                                loadFont, faultColor, alignment: .leading)
                     out.numericText(
                         numericStreams.panelLoad,
@@ -675,12 +678,12 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                         maxSlots: numericStreams.panelLoad.maxSlots,
                         charset: GPUNumericStream.digitsCharset
                     )
-                    out.fitted("· " + strain.tier.label,
+                    out.fitted("· " + tierLabel,
                                Rect2D(x: f.x + 8 + prefixW + numW, y: f.y + 6,
                                       width: max(20, summaryW - prefixW - numW), height: 16),
                                loadFont, faultColor, alignment: .leading)
                 } else {
-                    out.fitted(L10n.text("lowPower.load", String(strain.score)) + " · " + strain.tier.label,
+                    out.fitted(loadSummary,
                                Rect2D(x: f.x + 8, y: f.y + 6, width: summaryW, height: 16),
                                palette.bodyFont(11, weight: .bold), faultColor, alignment: .leading)
                 }
@@ -725,7 +728,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                 if topRows.isEmpty {
                     Canvas { f, out in
                         palette.plate(&out, f)
-                        out.fitted(L10n.text("origin.loading"), Rect2D(x: f.x + 8, y: f.y + 6, width: max(20, f.width - 16), height: 14),
+                        out.fitted(loadingText, Rect2D(x: f.x + 8, y: f.y + 6, width: max(20, f.width - 16), height: 14),
                                    palette.bodyFont(10.5), palette.muted, alignment: .leading)
                     }
                     .frame(width: innerWidth, height: 26)
@@ -800,6 +803,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
         let rows = Array(state.data.processRows.prefix(12))
         let report = screen.orphans
         let orphans = report?.processes ?? []
+        let loadingText = L10n.text("origin.loading")
 
         return VStack(alignment: .leading, spacing: 4) {
             if let report, report.matched > 0 {
@@ -824,7 +828,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
             if rows.isEmpty {
                 Canvas { f, out in
                     palette.plate(&out, f)
-                    out.fitted(L10n.text("origin.loading"), Rect2D(x: f.x + 8, y: f.y + 7, width: max(20, f.width - 16), height: 14),
+                    out.fitted(loadingText, Rect2D(x: f.x + 8, y: f.y + 7, width: max(20, f.width - 16), height: 14),
                                palette.bodyFont(10.5), palette.muted, alignment: .leading)
                 }
                 .frame(width: innerWidth, height: 28)
@@ -891,7 +895,10 @@ struct SwiftalLowPowerPanelView: SwiftalView {
 
     private var agentsBody: some SwiftalView {
         let countText = screen.agents.isEmpty ? L10n.text("agent.idle") : L10n.text("agent.active", screen.agents.count)
-        let calls = Array(state.data.visibleCalls.prefix(6))
+        let callLines = state.data.visibleCalls.prefix(6).map { call in
+            let time = call.date.formatted(Date.FormatStyle(date: .omitted, time: .standard, locale: L10n.locale))
+            return time + "  " + call.agent + " · " + PanelView.toolLabel(call)
+        }
         return VStack(alignment: .leading, spacing: 5) {
             sectionHeader(L10n.text("section.agents"))
             Canvas { f, out in
@@ -903,14 +910,13 @@ struct SwiftalLowPowerPanelView: SwiftalView {
             ForEach(AgentTarget.allCases, id: \.rawValue) { target in
                 agentCard(target, state.data.agentPresentation(target))
             }
-            if !calls.isEmpty {
+            if !callLines.isEmpty {
                 sectionHeader(L10n.text("section.calls"))
-                ForEach(calls.indices, id: \.self) { index in
-                    let call = calls[index]
-                    let time = call.date.formatted(Date.FormatStyle(date: .omitted, time: .standard, locale: L10n.locale))
+                ForEach(callLines.indices, id: \.self) { index in
+                    let lineText = callLines[index]
                     Canvas { f, out in
                         palette.plate(&out, f)
-                        out.fitted(time + "  " + call.agent + " · " + PanelView.toolLabel(call),
+                        out.fitted(lineText,
                                    Rect2D(x: f.x + 8, y: f.y + 5, width: max(20, f.width - 16), height: 13),
                                    palette.valueFont(9.5, weight: .medium), palette.text, alignment: .leading)
                     }

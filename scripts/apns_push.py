@@ -7,10 +7,12 @@ import json
 import logging
 import os
 import re
+import secrets
 import sqlite3
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -18,7 +20,8 @@ from release_feed import system, version
 
 TEAM = "HY47J4787Q"
 TOPIC = "com.oozoofrog.cydeck"
-TOKEN = re.compile("[0-9a-f]{64,200}")
+TOKEN = re.compile("(?:[0-9a-f]{2}){32,100}")
+PAGE_SIZE = 10
 LIMIT = 100_000
 
 
@@ -33,6 +36,7 @@ def database():
     db.execute("""CREATE TABLE IF NOT EXISTS devices(
         token TEXT PRIMARY KEY, environment TEXT NOT NULL, app TEXT NOT NULL,
         os TEXT NOT NULL, revision INTEGER NOT NULL, notified TEXT)""")
+    db.execute("CREATE TABLE IF NOT EXISTS admissions (created REAL NOT NULL)")
     return db
 
 
@@ -60,6 +64,13 @@ def update(db, fields, remove):
         if not db.execute("SELECT 1 FROM devices WHERE token=?", (token,)).fetchone():
             if db.execute("SELECT count(*) FROM devices").fetchone()[0] >= LIMIT:
                 return 503
+            # Count new inserts even after unregister, pruning or a server restart.
+            now = time.time()
+            db.execute("DELETE FROM admissions WHERE created <= ?", (now - 3600,))
+            budget = int(os.getenv("CYDECK_APNS_MAX_NEW_PER_HOUR", "2000"))
+            if db.execute("SELECT count(*) FROM admissions").fetchone()[0] >= budget:
+                return 429
+            db.execute("INSERT INTO admissions VALUES (?)", (now,))
         db.execute("INSERT OR REPLACE INTO devices VALUES(?,?,?,?,?,NULL)",
                    (token, env, app, os_version, time.time_ns()))
     return 200
@@ -116,23 +127,61 @@ class Provider:
         return self.cached
 
 
-async def transport(url, headers, payload):
-    # Keep the token, JWT and payload out of process arguments and diagnostics.
-    config = [f'url = "{url}"', *(f'header = "{k}: {v}"' for k, v in headers.items()),
-              "data-binary = " + json.dumps(payload.decode("ascii"))]
+def response(data, status, exit_code):
+    if exit_code:
+        return 0, "CurlError"
+    if not data:
+        return status, None
+    try:
+        obj = json.loads(data)
+        if isinstance(obj, dict) and isinstance(obj.get("reason"), str):
+            return status, obj["reason"]
+    except (ValueError, RecursionError):
+        pass
+    return status if status >= 400 else 0, "MalformedResponse"
+
+
+async def transport(urls, headers, payload, *, loopback=False):
+    """One sequential curl handle pool per environment. Credentials stay on stdin."""
+    marker = secrets.token_hex(16)
+    proto = "=http" if loopback else "=https"
+    options = ["http2", 'noproxy = "*"', f'proto = "{proto}"', "max-time = 15", "max-filesize = 4096",
+               *(f'header = "{k}: {v}"' for k, v in headers.items()),
+               "data-binary = " + json.dumps(payload.decode("ascii"))]
+    transfers = []
+    for index, url in enumerate(urls):
+        if loopback and not re.fullmatch(r"http://127\.0\.0\.1:[0-9]+/[a-z0-9/]*", url):
+            raise ValueError("Expected loopback")
+        end = f"{marker}:{index}:%{{http_code}}:%{{exitcode}}"
+        transfers.append("\n".join(options + ["url = " + json.dumps(url), f'write-out = "{end}\\n"']))
     proc = await asyncio.create_subprocess_exec(
-        "/usr/bin/curl", "-q", "--http2", "--silent", "--max-time", "15", "--max-filesize", "4096",
-        "--write-out", "\\n%{http_code}", "--config", "-", stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-    body, _ = await proc.communicate(("\n".join(config) + "\n").encode("ascii"))
-    if proc.returncode:
-        raise OSError("APNs transport failed")
-    data, status = body.rsplit(b"\n", 1)
-    return int(status), json.loads(data).get("reason") if data else None
+        "/usr/bin/curl", "-q", "--silent", "--http2", "--noproxy", "*", "--proto", proto,
+        "-K", "-", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    output, _ = await proc.communicate(("\nnext\n".join(transfers) + "\n").encode("ascii"))
+    # curl's process exit describes the last transfer. Trust only complete indexed records.
+    results = [(0, "CurlError")] * len(urls)
+    start = 0
+    for match in re.finditer(marker.encode() + rb":(\d+):(\d{3}):(\d+)\n", output):
+        index, status, code = map(int, match.groups())
+        if index < len(results):
+            results[index] = response(output[start:match.start()], status, code)
+        start = match.end()
+    return results
+
+
+# Log only fixed categories. Never emit arbitrary provider text or exception details.
+REASONS = frozenset("""
+    BadDeviceToken DeviceTokenNotForTopic Unregistered InvalidProviderToken ExpiredProviderToken
+    MissingProviderToken TooManyProviderTokenUpdates BadTopic TopicDisallowed MissingTopic BadPriority
+    BadExpirationDate BadCollapseId BadCertificate BadCertificateEnvironment BadPath PayloadTooLarge
+    Forbidden TooManyRequests InternalServerError ServiceUnavailable Shutdown IdleTimeout
+    CurlError MalformedResponse TransportError SigningError
+""".split())
 
 
 class Sender:
-    def __init__(self, db, provider, send=transport):
+    def __init__(self, db, provider, send=transport, pause=asyncio.sleep):
+        self.pause = pause
         self.db, self.provider, self.send = db, provider, send
 
     @classmethod
@@ -143,6 +192,34 @@ class Sender:
         logging.warning("APNs disabled. Set CYDECK_APNS_KEY_PATH and CYDECK_APNS_KEY_ID.")
         return None
 
+    async def submit(self, env, batch, release, payload):
+        host = "api.push.apple.com" if env == "production" else "api.sandbox.push.apple.com"
+        try:
+            jwt = self.provider.jwt(int(time.time()))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return [(0, "SigningError")] * len(batch)
+        headers = {"authorization": "bearer " + jwt, "apns-topic": TOPIC, "apns-push-type": "background",
+                   "apns-priority": "5", "apns-expiration": str(int(time.time()) + 86400),
+                   "apns-collapse-id": "cydeck-update-" + release, "content-type": "application/json"}
+        urls = [f"https://{host}/3/device/{token}" for token, _ in batch]
+        try:
+            replies = await self.send(urls, headers, payload)
+            if len(replies) != len(batch):
+                raise ValueError("Incomplete batch")
+            return replies
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return [(0, "TransportError")] * len(batch)
+
+    def record(self, row, release, status, reason):
+        with self.db:
+            if status == 410 or (status == 400 and reason in ("BadDeviceToken", "DeviceTokenNotForTopic")):
+                self.db.execute("DELETE FROM devices WHERE token=? AND revision=?", row)
+            elif status == 200:
+                self.db.execute("UPDATE devices SET notified=? WHERE token=? AND revision=?", (release, *row))
+            else:
+                return False
+        return True
+
     async def dispatch(self, release, minimum, dry_run=False):
         target = version("v" + release)
         required = system(minimum) if minimum is not None else (0, 0, 0)
@@ -150,47 +227,68 @@ class Sender:
         if minimum is not None:
             hint["minimum_system_version"] = minimum
         payload = compact({"aps": {"content-available": 1}, "cydeck": hint})
-        count = failures = 0
-
-        async def deliver(token, env, revision, jwt):
-            host = "api.push.apple.com" if env == "production" else "api.sandbox.push.apple.com"
-            headers = {"authorization": "bearer " + jwt, "apns-topic": TOPIC, "apns-push-type": "background",
-                       "apns-priority": "5", "apns-expiration": str(int(time.time()) + 86400),
-                       "apns-collapse-id": "cydeck-update-" + release, "content-type": "application/json"}
-            try:
-                status, reason = await self.send(f"https://{host}/3/device/{token}", headers, payload)
-            except (OSError, ValueError):
-                return False
-            with self.db:
-                if status == 410 or (status == 400 and reason == "BadDeviceToken"):
-                    self.db.execute("DELETE FROM devices WHERE token=? AND revision=?", (token, revision))
-                elif status == 200:
-                    self.db.execute("UPDATE devices SET notified=? WHERE token=? AND revision=?",
-                                    (release, token, revision))
-                else:
-                    return False
-            return True
-
-        # Do not hold a read cursor or transaction across network I/O.
+        count = failures = completed = bad_tokens = 0
+        outcomes = Counter()
         cursor = ""
         while True:
+            # No open cursor or transaction across network I/O.
             rows = self.db.execute("""SELECT token,environment,app,os,revision FROM devices
-                WHERE token>? AND notified IS NOT ? ORDER BY token LIMIT 8""", (cursor, release)).fetchall()
+                WHERE token>? AND notified IS NOT ? ORDER BY token LIMIT ?""", (cursor, release, PAGE_SIZE)).fetchall()
             if not rows:
                 break
             cursor = rows[-1][0]
-            batch = []
+            groups = {}
             for token, env, app, os_version, revision in rows:
                 if env != "production" and not (env == "sandbox" and os.getenv("CYDECK_APNS_ALLOW_SANDBOX") == "1"):
                     continue
-                if TOKEN.fullmatch(token) and system(os_version) >= required and version("v" + app) < target:
-                    batch.append((token, env, revision))
-            count += len(batch)
-            if batch and not dry_run:
-                jwt = self.provider.jwt(int(time.time()))
-                failures += (await asyncio.gather(*(deliver(*row, jwt) for row in batch))).count(False)
+                try:
+                    if TOKEN.fullmatch(token) and system(os_version) >= required and version("v" + app) < target:
+                        groups.setdefault(env, []).append((token, revision))
+                        count += 1
+                except (ValueError, TypeError):
+                    outcomes[0, "InvalidRow"] += 1
+                    failures += 1
+            if dry_run:
+                continue
+            for env, batch in groups.items():
+                for attempt in range(2):
+                    replies = await self.submit(env, batch, release, payload)
+                    retry = []
+                    for row, (status, reason) in zip(batch, replies):
+                        category = reason if reason in REASONS else ("Other" if reason else "None")
+                        outcomes[status, category] += 1
+                        completed += status > 0
+                        bad_tokens += status == 400 and reason == "BadDeviceToken"
+                        if attempt == 0 and (status == 429 or 500 <= status < 600):
+                            retry.append(row)
+                            continue
+                        try:
+                            if not self.record(row, release, status, reason):
+                                failures += 1
+                        except sqlite3.Error:
+                            outcomes[0, "DatabaseError"] += 1
+                            failures += 1
+                    if completed >= 20 and bad_tokens * 2 >= completed:
+                        logging.warning("APNs stopped: BadDeviceToken=%d completed=%d outcomes=%s",
+                                        bad_tokens, completed, dict(outcomes))
+                        return failures + len(retry) + 1
+                    if not retry:
+                        break
+                    await self.pause(1)
+                    # A user may opt out or rotate the token during the retry delay.
+                    batch = []
+                    for row in retry:
+                        try:
+                            if self.db.execute("SELECT 1 FROM devices WHERE token=? AND revision=?", row).fetchone():
+                                batch.append(row)
+                        except sqlite3.Error:
+                            outcomes[0, "DatabaseError"] += 1
+                            failures += 1
+                    if not batch:
+                        break
             await asyncio.sleep(0)
-        logging.info("APNs %s eligible=%d failed=%d dry_run=%s", release, count, failures, dry_run)
+        logging.info("APNs %s eligible=%d failed=%d dry_run=%s outcomes=%s", release, count, failures,
+                     dry_run, dict(outcomes))
         return failures
 
 

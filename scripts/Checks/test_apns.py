@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -44,7 +45,7 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
     async def post(self, fields=BODY, route="register", length=None, mime="application/json", extra=""):
         reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
         try:
-            body = json.dumps(fields).encode()
+            body = fields if isinstance(fields, bytes) else json.dumps(fields).encode()
             if length is None:
                 length = len(body)
             headers = (f"POST /v1/apns/{route} HTTP/1.1\r\nContent-Type: {mime}\r\n"
@@ -65,6 +66,9 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.post(), 200)
         self.assertEqual(self.count(), 1)
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+        with self.db:
+            self.db.execute("UPDATE devices SET app='1.21.2'")
+            self.assertEqual(stat.S_IMODE(Path(str(self.path)+"-journal").stat().st_mode), 0o600)
         with patch.object(apns, "LIMIT", 1):
             self.assertEqual(await self.post(dict(BODY, token="b"*200)), 503)
             self.assertEqual(await self.post(dict(BODY, appVersion="1.21.2")), 200)
@@ -112,7 +116,10 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
             with patch.dict(os.environ, CYDECK_APNS_ALLOW_SANDBOX="1"):
                 self.assertEqual(await self.post(fields), 200)
         seen = []
-        async def send(url, headers, payload):
+        async def send(urls, headers, payload):
+            return [check(url, headers, payload) for url in urls]
+
+        def check(url, headers, payload):
             key = url[-1]
             seen.append(key)
             host = "api.sandbox.push.apple.com" if key == "6" else "api.push.apple.com"
@@ -138,28 +145,192 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await sender.dispatch("1.22.0", "26.0"), 1)
         self.assertEqual(seen, ["3"])
 
-    async def test_system_curl_posts_json_to_loopback_and_parses_reason(self):
-        # Exercise curl's stdin config and response parsing without an Apple connection.
-        fields = apns.compact(BODY)
-        code, reason = await apns.transport(f"http://127.0.0.1:{self.port}/v1/apns/register",
-                                            {"content-type": "application/json"}, fields)
-        self.assertEqual((code, reason, self.count()), (200, None, 1))
+    async def test_ipv6_prefix_and_hourly_admissions(self):
+        for i in range(30):
+            self.assertEqual(await self.post(extra=f"CF-Connecting-IP: 2001:db8::{i+1}\r\n"), 200)
+        self.assertEqual(await self.post(extra="CF-Connecting-IP: 2001:db8::ffff\r\n"), 429)
+        self.assertEqual(await self.post(extra="CF-Connecting-IP: 2001:db8:0:1::1\r\n"), 200)
+        self.assertEqual(await self.post(extra="CF-Connecting-IP: fe80::1%en0\r\n"), 400)
+        with patch.dict(os.environ, CYDECK_APNS_MAX_NEW_PER_HOUR="2"):
+            second = dict(BODY, token="cd"*32)
+            self.assertEqual(await self.post(second), 200)
+            self.assertEqual(await self.post(dict(second, appVersion="1.22.0")), 200)
+            self.assertEqual(await self.post({"token": TOKEN}, "unregister"), 200)
+            self.assertEqual(await self.post(extra="CF-Connecting-IP: 192.0.2.5\r\n"), 429)
+            other = apns.database()
+            try:
+                self.assertEqual(apns.update(other, BODY, False), 429)
+                with other:
+                    other.execute("UPDATE admissions SET created=created-3601")
+            finally:
+                other.close()
+            self.assertEqual(await self.post(), 200)
 
-        async def answer(reader, writer):
-            await reader.readuntil(b"\r\n\r\n")
-            writer.write(b'HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n{"reason":"BadDeviceToken"}')
-            await writer.drain()
-            writer.close()
-        async with await asyncio.start_server(answer, "127.0.0.1", 0) as listener:
+    async def test_strict_json_and_token_bytes(self):
+        duplicate = b'{"token":"bad",' + apns.compact(BODY)[1:]
+        for body in [duplicate, b"not JSON", b"[]", b"\xff"]:
+            self.assertEqual(await self.post(body), 400)
+        self.assertEqual(await self.post(extra="Content-Encoding: gzip\r\n"), 400)
+        self.assertEqual(await self.post(dict(BODY, token="a"*65)), 400)
+        self.assertEqual(await self.post({"token": "a"*199}, "unregister"), 400)
+        self.assertEqual(self.count(), 0)
+
+    def populate(self, count):
+        for i in range(count):
+            self.assertEqual(apns.update(self.db, dict(BODY, token=f"{i:064x}"), False), 200)
+
+    def sender(self, send, pause=asyncio.sleep):
+        provider = Mock()
+        provider.jwt.return_value = "fake"
+        return apns.Sender(self.db, provider, send, pause=pause)
+
+    async def test_pages_and_single_retry(self):
+        self.populate(2*apns.PAGE_SIZE + 3)
+        calls, delays = [], []
+        async def pause(delay):
+            delays.append(delay)
+        async def send(urls, headers, payload):
+            ids = [int(url.rsplit("/", 1)[1], 16) for url in urls]
+            calls.append(ids)
+            results = {0: (400, "DeviceTokenNotForTopic"), 1: (429, "TooManyRequests"),
+                       2: (503, "ServiceUnavailable"), 3: (403, TOKEN)}
+            if len(calls) == 2:
+                results[2] = (200, None)
+            return [results.get(i, (200, None)) for i in ids]
+        with self.assertLogs(level="INFO") as logs:
+            self.assertEqual(await self.sender(send, pause).dispatch("1.22.0", "26"), 2)
+        self.assertEqual([len(c) for c in calls], [apns.PAGE_SIZE, 2, apns.PAGE_SIZE, 3])
+        self.assertEqual(calls[1], [1, 2])
+        self.assertEqual(delays, [1])
+        self.assertEqual(self.count(), 2*apns.PAGE_SIZE + 2)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM devices WHERE notified IS NULL").fetchone()[0], 2)
+        output = " ".join(logs.output)
+        self.assertIn("(429, 'TooManyRequests'): 2", output)
+        self.assertIn("(503, 'ServiceUnavailable'): 1", output)
+        self.assertNotIn(TOKEN, output)
+
+    async def test_bad_token_breaker_at_half_of_twenty(self):
+        self.populate(31)
+        seen = []
+        async def send(urls, headers, payload):
+            seen.extend(urls)
+            return [(400, "BadDeviceToken") if i % 2 else (200, None) for i in range(len(urls))]
+        with self.assertLogs(level="WARNING") as logs:
+            self.assertGreater(await self.sender(send).dispatch("1.22.0", "26"), 0)
+        self.assertEqual(len(seen), 20)
+        self.assertIn("BadDeviceToken=10 completed=20", logs.output[0])
+        self.assertNotIn("0"*64, logs.output[0])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM devices WHERE notified IS NULL").fetchone()[0], 11)
+
+    async def test_breaker_waits_for_sample_and_ignores_unrelated_errors(self):
+        self.populate(21)
+        seen = []
+        async def send(urls, headers, payload):
+            seen.extend(urls)
+            return [(400, "BadDeviceToken" if int(url.rsplit("/", 1)[1], 16) < 9 else "DeviceTokenNotForTopic")
+                    for url in urls]
+        self.assertEqual(await self.sender(send).dispatch("1.22.0", "26"), 0)
+        self.assertEqual(len(seen), 21)
+        self.assertEqual(self.count(), 0)
+
+    async def test_failed_pages_and_sqlite_error_do_not_abort_later_rows(self):
+        self.populate(3*apns.PAGE_SIZE+2)
+        calls = 0
+        async def send(urls, headers, payload):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise OSError()
+            if calls == 2:
+                raise subprocess.TimeoutExpired("curl", 15)
+            return [(200, None)] * len(urls)
+        sender = self.sender(send)
+        sender.provider.jwt.side_effect = [subprocess.TimeoutExpired("openssl", 5), "fake", "fake", "fake"]
+        def busy():
+            raise sqlite3.OperationalError("fixture")
+
+        self.db.create_function("busy", 0, busy)
+        blocked = f"{3*apns.PAGE_SIZE:064x}"
+        self.db.execute(f"""CREATE TRIGGER fail_first BEFORE UPDATE ON devices
+                         WHEN OLD.token='{blocked}' BEGIN SELECT busy(); END""")
+        self.assertEqual(await sender.dispatch("1.22.0", "26"), 3*apns.PAGE_SIZE+1)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM devices WHERE notified IS NOT NULL").fetchone()[0], 1)
+
+    async def test_opt_out_during_retry_skips_stale_row(self):
+        self.populate(1)
+        async def pause(_):
+            apns.update(self.db, {"token": "0"*64}, True)
+        calls = []
+        async def send(urls, headers, payload):
+            calls.append(len(urls))
+            return [(503, "ServiceUnavailable")]
+        self.assertEqual(await self.sender(send, pause).dispatch("1.22.0", "26"), 0)
+        self.assertEqual(calls, [1])
+
+    async def test_production_config_and_curl_failure_stay_private(self):
+        url = "https://example.invalid/3/device/" + TOKEN
+        class Process:
+            returncode = 28
+            async def communicate(self, config):
+                self.config = config
+                return b"", None
+        process = Process()
+        async def spawn(*args, **kwargs):
+            self.assertNotIn(TOKEN, str(args))
+            self.assertNotIn("secret", str(args))
+            self.assertNotIn(url, str(args))
+            self.assertEqual(args[args.index("--proto")+1], "=https")
+            self.assertEqual(args[args.index("--noproxy")+1], "*")
+            self.assertEqual(args[-2:], ("-K", "-"))
+            return process
+        with patch.object(asyncio, "create_subprocess_exec", spawn):
+            results = await apns.transport([url, url], {"authorization": "bearer secret"}, b"{}")
+            self.assertEqual(results, [(0, "CurlError")]*2)
+        self.assertEqual(process.config.count(b'proto = "=https"'), 2)
+        self.assertEqual(process.config.count(b"bearer secret"), 2)
+
+    async def test_single_curl_reuses_connection_and_maps_per_transfer_results(self):
+        connections = []
+        received = []
+        async def handle(reader, writer):
+            connections.append(writer)
+            try:
+                for status, body in [(200, b""), (400, b'{"reason":"BadDeviceToken"}'), (200, b"[]"),
+                                     (503, b"not JSON"), (200, b"")]:
+                    head = await reader.readuntil(b"\r\n\r\n")
+                    received.append((head, await reader.readexactly(2)))
+                    writer.write(f"HTTP/1.1 {status} Test\r\nContent-Length: {len(body)}\r\n\r\n".encode()+body)
+                    await writer.drain()
+            except asyncio.IncompleteReadError:
+                pass
+            finally:
+                writer.close()
+        async with await asyncio.start_server(handle, "127.0.0.1", 0) as listener:
             port = listener.sockets[0].getsockname()[1]
-            result = await apns.transport(f"http://127.0.0.1:{port}/", {}, b"{}")
-            self.assertEqual(result, (400, "BadDeviceToken"))
+            urls = [f"http://127.0.0.1:{port}/{i}" for i in range(5)]
+            with patch.object(asyncio, "create_subprocess_exec", wraps=asyncio.create_subprocess_exec) as spawn:
+                result = await apns.transport(urls, {"authorization": "bearer fake"}, b"{}", loopback=True)
+                spawn.assert_called_once()
+                args = spawn.call_args.args
+                self.assertNotIn("fake", str(args))
+                self.assertNotIn(str(port), str(args))
+                self.assertIn("--http2", args)
+                self.assertIn("--noproxy", args)
+        self.assertEqual(len(connections), 1)
+        self.assertEqual(len(received), 5)
+        for i, (head, data) in enumerate(received):
+            self.assertTrue(head.startswith(f"POST /{i} ".encode()))
+            self.assertIn(b"authorization: bearer fake", head.lower())
+            self.assertEqual(data, b"{}")
+        self.assertEqual(result, [(200, None), (400, "BadDeviceToken"), (0, "MalformedResponse"),
+                                  (503, "MalformedResponse"), (200, None)])
+        self.assertEqual(apns.response(b"", 200, 28), (0, "CurlError"))
 
     async def test_late_invalid_response_keeps_new_registration(self):
         self.assertEqual(await self.post(), 200)
         async def send(*_):
             self.assertEqual(await self.post(dict(BODY, osVersion="27.0")), 200)
-            return 410, "Unregistered"
+            return [(410, "Unregistered")]
         provider = Mock()
         provider.jwt.return_value = "fake"
         sender = apns.Sender(self.db, provider, send)
@@ -173,11 +344,14 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(logs.output), 1)
         self.server.publish({"tag_name": "v1.22.0"})
         self.assertEqual(self.server.version, "1.22.0")
-        result = subprocess.run([sys.executable, "-I", "-B", str(SCRIPTS/"apns_push.py"),
-                                 "--version", "1.22.0", "--minimum-system-version", "26", "--dry-run"],
-                                capture_output=True, check=True)
-        self.assertIn(b"eligible=1", result.stderr)
-        self.assertNotIn(TOKEN.encode(), result.stderr)
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-I", "-B", str(SCRIPTS/"apns_push.py"),
+            "--version", "1.22.0", "--minimum-system-version", "26", "--dry-run",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        _, error = await proc.communicate()
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn(b"eligible=1", error)
+        self.assertNotIn(TOKEN.encode(), error)
 
     async def test_dual_feed_triggers_one_dispatch_per_version(self):
         calls = []

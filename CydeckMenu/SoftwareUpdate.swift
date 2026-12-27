@@ -323,9 +323,9 @@ final class SoftwareUpdate {
         }
         let time = now()
         recentPushes = recentPushes.filter { time - $0.value < 60 }
-        guard recentPushes[key] == nil, recentPushes.count < 8 else { return nil }
+        guard recentPushes[key] == nil, recentPushes.count < 8, let task = queueRefresh() else { return nil }
         recentPushes[key] = time
-        return queueRefresh()
+        return task
     }
 
     private var lookupDue: Bool { lastLookup.map { now() - $0 >= 60 } ?? true }
@@ -576,6 +576,13 @@ final class SoftwareUpdate {
                 return
             }
 
+            // Leave a manual result and its original expiry intact during a silent refresh.
+            if !manual, latest == nil, manualOffer {
+                switch notice?.phase {
+                case .current, .requiresSystem: return
+                default: break
+                }
+            }
             let obsolete = prepared
             prepared = nil
             offer = latest
@@ -787,8 +794,7 @@ final class SoftwareUpdate {
     func shouldTerminate(finish: @escaping @MainActor () async -> Void,
                          reply: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply {
         guard !replacing else { return .terminateCancel }
-        stopping = true
-        pendingRefresh = false
+        stopChecks()
         Task {
             await shutdown()
             await finish()
@@ -797,9 +803,14 @@ final class SoftwareUpdate {
         return .terminateLater
     }
 
-    func shutdown() async {
+    private func stopChecks() {
         stopping = true
         pendingRefresh = false
+        push.shutdown()
+    }
+
+    func shutdown() async {
+        stopChecks()
         updateSound?.setNotice(nil)
         launchCheck?.cancel()
         expiry?.cancel()

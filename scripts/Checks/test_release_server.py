@@ -131,6 +131,10 @@ class ReleaseFeedTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(ValueError, "Update the local"):
                 generator.check_fallback(dual)
             response.status = 503
+            response.reason = "Busy"
+            with self.assertRaisesRegex(ValueError, "busy"):
+                generator.check_fallback(dual)
+            response.reason = "Stale"
             with self.assertRaises(ValueError) as caught:
                 generator.check_fallback(dual)
             self.assertEqual(str(caught.exception), "The local release server has no current feed. "
@@ -257,22 +261,64 @@ class ReleaseFeedTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         self.releases = server.Releases()
-        self.local = await asyncio.start_server(self.releases.client, "127.0.0.1", 0)
+        self.handlers = []
+
+        def connected(reader, writer):
+            self.handlers.append(asyncio.create_task(self.releases.client(reader, writer)))
+
+        self.local = await asyncio.start_server(connected, "127.0.0.1", 0)
         self.port = self.local.sockets[0].getsockname()[1]
         self.writers = []
 
     async def asyncTearDown(self):
+        self.local.close()
         for writer in self.writers:
             writer.close()
             await writer.wait_closed()
-        self.local.close()
+        await asyncio.gather(*self.handlers)
         await self.local.wait_closed()
+        self.assertEqual((self.releases.http_clients, self.releases.sse_clients), (0, 0))
 
     async def connect(self, request=b"GET /v1/releases", accept=b"text/event-stream"):
         r, w = await asyncio.open_connection("127.0.0.1", self.port)
         self.writers.append(w)
         w.write(request + b" HTTP/1.1\r\nHost: localhost\r\nAccept: " + accept + b"\r\n\r\n")
         return r, await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), 1)
+
+    async def test_full_legacy_stream_pool_leaves_json_and_registration_available(self):
+        with tempfile.TemporaryDirectory() as root:
+            _, feed = self.releases_for_test(Path(root))
+            with patch.dict(os.environ, CYDECK_APNS_DB=str(Path(root)/"devices.sqlite3")):
+                self.releases.db = server.apns_push.database()
+            try:
+                self.releases.publish(feed)
+                self.assertEqual(server.MAX_SSE_CLIENTS, 512)
+                for _ in range(512):
+                    stream, headers = await self.connect()
+                    self.assertIn(b"200 OK", headers)
+                    event = await asyncio.wait_for(stream.readuntil(b"\n\n"), 1)
+                    self.assertTrue(all(len(line) < 48 for line in event.splitlines()))
+                self.assertEqual(self.releases.sse_clients, 512)
+                _, headers = await self.connect()
+                self.assertIn(b"503 Busy", headers)
+                reader, headers = await self.connect(accept=b"application/json")
+                self.assertIn(b"200 OK", headers)
+                self.assertEqual(json.loads(await reader.read()), feed)
+                fields = dict(token="af"*32, appVersion="1.21.1", osVersion="26", environment="production")
+                for route, body in [("register", fields), ("unregister", {"token": fields["token"]})]:
+                    response = await server.apns_push.transport(
+                        [f"http://127.0.0.1:{self.port}/v1/apns/{route}"],
+                        {"Content-Type": "application/json"}, json.dumps(body).encode(), loopback=True)
+                    self.assertEqual(response, [(200, None)])
+            finally:
+                self.releases.db.close()
+
+    async def test_maximum_version_lines_fit_legacy_decoder(self):
+        self.releases.publish(dict(tag_name="v9999.9999.9999", minimum_system_version="9999.9999.9999"))
+        reader, _ = await self.connect()
+        event = await asyncio.wait_for(reader.readuntil(b"\n\n"), 1)
+        self.assertEqual(event, b": macOS 9999.9999.9999\ndata: 9999.9999.9999\n\n")
+        self.assertTrue(all(line.isascii() and len(line) < 48 for line in event.splitlines()))
 
     async def test_fanout_deduplication_and_reconnect(self):
         self.releases.publish({"tag_name": "v1.11.0"})

@@ -10,3 +10,5 @@ _context/
 /Packages/swiftal
 
 /default.profraw
+
+/scripts/devices.sqlite3*

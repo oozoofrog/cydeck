@@ -62,6 +62,8 @@ def check_fallback(feed):
         except ConnectionRefusedError as error:
             raise ValueError("Start the transition server before publishing") from error
         response = server.getresponse()
+        if response.status == 503 and response.reason == "Busy":
+            raise ValueError("The local release server is busy. Retry the publication check later.")
         if response.status == 503:
             raise ValueError("The local release server has no current feed. "
                              "Refresh it with SIGUSR1 before publishing.")

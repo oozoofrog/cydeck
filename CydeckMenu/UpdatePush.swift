@@ -23,6 +23,8 @@ final class UpdatePush {
     private let send: (Endpoint, Fields) async throws -> Void
     private let pause: (Int) async throws -> Void
     private var enabled = false
+    private var stopped = false
+    private var backoff: Task<Void, Error>?
     private var receivedToken = false
     private var pending: Fields?
     private var acknowledged: Fields? { defaults.dictionary(forKey: Self.receipt) as? Fields }
@@ -49,7 +51,7 @@ final class UpdatePush {
     }
 
     func enable() {
-        guard environment != nil, !enabled else { return }
+        guard !stopped, environment != nil, !enabled else { return }
         enabled = true
         register()
     }
@@ -75,7 +77,6 @@ final class UpdatePush {
         if pending == nil && fields == acknowledged { return }
         let stale = Set([pending?["token"], acknowledged?["token"]].compactMap { $0 }).subtracting([token])
         pending = fields
-        defaults.removeObject(forKey: Self.receipt)
         enqueue(removing: stale)
     }
 
@@ -85,19 +86,37 @@ final class UpdatePush {
         else if !receivedToken { register() }
     }
 
+    func shutdown() {
+        guard !stopped else { return }
+        stopped = true
+        enabled = false
+        pending = nil
+        invalidateRegistration()
+    }
+
+    // Only the sleep is interruptible. An in-flight POST still owns its place in the chain.
+    private func invalidateRegistration() {
+        generation = UUID()
+        backoff?.cancel()
+    }
+
     // Serialize removal after any in-flight POST, including a quick disable/enable.
     private func enqueue(removing tokens: Set<String>) {
         let previous = transfer
-        generation = UUID()
+        invalidateRegistration()
         let id = generation
         transfer = Task { [self] in
+            defer { if generation == id || stopped { transfer = nil } }
             await previous?.value
             for token in tokens { try? await send(.unregister, ["token": token]) }
-            guard generation == id else { return }
-            defer { if generation == id { transfer = nil } }
-            guard enabled, let pending else { return }
+            guard generation == id, enabled, let pending else { return }
             for delay in [0, 2, 8] {
-                if delay > 0 { do { try await pause(delay) } catch { return } }
+                if delay > 0 {
+                    let sleep = Task { try await pause(delay) }
+                    backoff = sleep
+                    defer { backoff = nil }
+                    do { try await sleep.value } catch { return }
+                }
                 guard generation == id else { return }
                 do {
                     try await send(.register, pending)

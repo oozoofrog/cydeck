@@ -45,7 +45,7 @@ echo "=== 2. Stage Universal Cydeck.app ==="
 APP="$OUT_DIR/stage/Cydeck.app"
 rm -rf "$APP"
 ditto "$OUT_DIR/derived/Build/Products/Release/Cydeck.app" "$APP"
-rm -f "$APP/Contents/Resources/Info.plist"
+rm -f "$APP/Contents/Resources/Info.plist" "$APP/Contents/Resources/Cydeck-Release-APNs.entitlements"
 
 VER=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
 lipo -archs "$APP/Contents/MacOS/CydeckMenu"
@@ -67,6 +67,7 @@ codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP/Contents
 cp "$OUT_DIR/tmp/embedded.provisionprofile" "$APP/Contents/embedded.provisionprofile"
 codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$APP"
 for arch in arm64 x86_64; do
+  codesign -dv --arch "$arch" "$APP" 2>&1 | grep -E 'flags=.*runtime'
   codesign -d --arch "$arch" --entitlements - --xml "$APP" > "$OUT_DIR/tmp/signed.plist"
   python3 -B - "$ENTITLEMENTS" "$OUT_DIR/tmp/signed.plist" <<'PYTHON'
 import plistlib, sys

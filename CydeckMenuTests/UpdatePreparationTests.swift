@@ -238,9 +238,16 @@ struct UpdatePreparationTests {
         let f = try Fixture()
         let updates = try #require(f.subject)
         let (gate, release) = AsyncStream<Void>.makeStream()
-        let restore = Task { for await _ in gate {} }
+        let (entered, signal) = AsyncStream<Void>.makeStream()
+        var restored = false
+        f.duringLookup = { #expect(restored) }
+        let restore = Task {
+            signal.finish()
+            for await _ in gate {}
+            restored = true
+        }
         let launch = try #require(updates.scheduleLaunchCheck(after: restore, delay: .zero))
-        await Task.yield()
+        for await _ in entered {}
         #expect(f.checks == 0)
         release.finish()
         await launch.value
@@ -321,6 +328,181 @@ struct UpdatePreparationTests {
         dev.received(token, version: "9.9.9")
         await dev.transfer?.value
         #expect(requests.last?["environment"] == "sandbox")
+    }
+
+    @Test(arguments: [false, true])
+    func optOutOrdersRemovalBehindActiveRegistration(reenable: Bool) async throws {
+        let f = try Fixture()
+        let defaults = try #require(UserDefaults(suiteName: f.suite))
+        let (entered, signal) = AsyncStream<Void>.makeStream()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        var events = [String]()
+        var registrations = 0
+        let push = UpdatePush(defaults: defaults, environment: "production",
+                              register: { registrations += 1 }, unregister: {}, send: { endpoint, _ in
+            if endpoint == .register {
+                events.append("start")
+                signal.finish()
+                for await _ in gate {}
+                #expect(!Task.isCancelled)
+                events.append("insert")
+            } else {
+                #expect(defaults.object(forKey: "update.apns.registration") == nil)
+                events.append("delete")
+            }
+        })
+        let token = Data(repeating: 1, count: 32)
+        push.enable()
+        push.wake()
+        #expect(registrations == 2)
+        push.received(token)
+        for await _ in entered {}
+        push.disable()
+        if reenable {
+            push.enable()
+            push.received(token)
+        }
+        #expect(events == ["start"])
+        release.finish()
+        await push.transfer?.value
+        let expected = ["start", "insert", "delete"] + (reenable ? ["start", "insert"] : [])
+        #expect(events == expected)
+        #expect((defaults.object(forKey: "update.apns.registration") != nil) == reenable)
+    }
+
+    @Test(arguments: ["disable", "rotate", "shutdown"])
+    func supersedingRegistrationCancelsBackoffImmediately(action: String) async throws {
+        let f = try Fixture()
+        let defaults = try #require(UserDefaults(suiteName: f.suite))
+        let (sleeping, entered) = AsyncStream<Void>.makeStream()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let old = Data(repeating: 1, count: 32)
+        let new = Data(repeating: 2, count: 32)
+        let oldHex = String(repeating: "01", count: 32)
+        let newHex = String(repeating: "02", count: 32)
+        var events = [String]()
+        let push = UpdatePush(defaults: defaults, environment: "production", register: {}, unregister: {},
+                              send: { endpoint, fields in
+            let token = try #require(fields["token"])
+            if endpoint == .unregister {
+                #expect(token == oldHex)
+                events.append("delete")
+            } else if token == oldHex {
+                events.append("failed")
+                throw URLError(.timedOut)
+            } else {
+                #expect(token == newHex)
+                events.append("rotated")
+            }
+        }, pause: { delay in
+            if delay == 2 { return }
+            #expect(delay == 8)
+            entered.finish()
+            for await _ in gate {}
+            #expect(Task.isCancelled)
+            events.append("cancelled")
+            try Task.checkCancellation()
+        })
+        push.enable()
+        push.received(old)
+        for await _ in sleeping {}
+        switch action {
+        case "disable": push.disable()
+        case "rotate": push.received(new)
+        default: await SoftwareUpdate(defaults: defaults, push: push).shutdown()
+        }
+        // The suspended sleep must already be cancelled before returning to the actor.
+        release.finish()
+        await push.transfer?.value
+        var expected = ["failed", "failed", "cancelled"]
+        if action != "shutdown" { expected.append("delete") }
+        if action == "rotate" { expected.append("rotated") }
+        #expect(events == expected)
+        #expect((defaults.object(forKey: "update.apns.registration") != nil) == (action == "rotate"))
+    }
+
+    @Test func quitFencesLateRegistrationAndKeepsLastReceipt() async throws {
+        let f = try Fixture()
+        let defaults = try #require(UserDefaults(suiteName: f.suite))
+        let (entered, signal) = AsyncStream<Void>.makeStream()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        var posts = 0
+        let push = UpdatePush(defaults: defaults, environment: "production", register: {}, unregister: {},
+                              send: { endpoint, _ in
+            guard endpoint == .register else { return }
+            posts += 1
+            if posts == 2 {
+                signal.finish()
+                for await _ in gate {}
+            }
+        })
+        let updates = SoftwareUpdate(defaults: defaults, push: push)
+        push.enable()
+        let token = Data(repeating: 3, count: 32)
+        push.received(token, version: "1.0.0")
+        await push.transfer?.value
+        push.received(token, version: "2.0.0")
+        for await _ in entered {}
+        let receipt = "update.apns.registration"
+        #expect(defaults.dictionary(forKey: receipt)?["appVersion"] as? String == "1.0.0")
+        let (replied, done) = AsyncStream<Void>.makeStream()
+        let reply = updates.shouldTerminate(finish: {
+            release.finish()
+            await push.transfer?.value
+            push.enable()
+            push.wake()
+            push.received(token, version: "3.0.0")
+            await push.transfer?.value
+            #expect(posts == 2)
+            #expect(defaults.dictionary(forKey: receipt)?["appVersion"] as? String == "1.0.0")
+        }, reply: { _ in done.finish() })
+        #expect(reply == .terminateLater)
+        for await _ in replied {}
+    }
+
+    @Test func pushBudgetExpiresEachAcceptedVersionSeparately() async throws {
+        let f = try Fixture()
+        f.offer = nil
+        let updates = try #require(f.subject)
+        for version in 10...17 {
+            let task = try #require(updates.receivedPush(hint("\(version).0.0")))
+            await task.value
+            f.clock += 1
+        }
+        f.clock = 1059
+        #expect(updates.receivedPush(hint("18.0.0")) == nil)
+        f.clock = 1060
+        await updates.receivedPush(hint("18.0.0"))?.value
+        #expect(updates.receivedPush(hint("19.0.0")) == nil)
+        f.clock = 1061
+        await updates.receivedPush(hint("19.0.0"))?.value
+        #expect(f.checks == 10)
+        await updates.shutdown()
+    }
+
+    @Test(arguments: [false, true])
+    func silentFollowUpPreservesManualResult(requiresSystem: Bool) async throws {
+        let f = try Fixture()
+        f.offer = nil
+        let updates = try #require(f.subject)
+        let (entered, signal) = AsyncStream<Void>.makeStream()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        f.duringLookup = { [unowned f] in
+            if f.checks == 1 {
+                signal.finish()
+                for await _ in gate {}
+                if requiresSystem { throw UpdateRelease.SystemRequirement(version: "10.0.0", minimum: "99") }
+            }
+        }
+        let initial = Task { await updates.check(manual: true) }
+        for await _ in entered {}
+        let followUp = try #require(updates.receivedPush(hint("11.0.0")))
+        release.finish()
+        await initial.value
+        await followUp.value
+        let expected: UpdatePhase = requiresSystem ? .requiresSystem(version: "10.0.0", minimum: "99") : .current
+        #expect(updates.notice?.phase == expected && f.checks == 2)
+        await updates.shutdown()
     }
 
     @Test func wakeNeverPollsAndUnversionedPushRespectsThrottle() async throws {
@@ -409,7 +591,6 @@ struct UpdatePreparationTests {
         f.clock += 61
         let followUp = try #require(updates.receivedPush(hint("10.0.0")))
         var replied: Bool?
-        var stopTask: Task<Void, Never>?
         if viaTerminate {
             let (repliedStream, markReplied) = AsyncStream<Bool>.makeStream()
             let reply = updates.shouldTerminate(finish: {}, reply: { value in
@@ -421,10 +602,10 @@ struct UpdatePreparationTests {
             markRelease.finish()
             for await _ in repliedStream {}
         } else {
-            stopTask = Task { await updates.shutdown() }
-            await Task.yield()
+            // Cancelling preparation ends the suspended AsyncStream iteration.
+            await updates.shutdown()
+            #expect(followUp.isCancelled)
             markRelease.finish()
-            await stopTask?.value
         }
         await initial.value
         await followUp.value

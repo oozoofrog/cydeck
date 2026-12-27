@@ -4,6 +4,7 @@ import asyncio
 import ipaddress
 import json
 import logging
+import os
 import re
 import sqlite3
 import signal
@@ -17,7 +18,8 @@ import apns_push
 from release_feed import encode, published
 
 PORT = 48562
-MAX_CLIENTS = 512
+MAX_SSE_CLIENTS = 512
+MAX_HTTP_CLIENTS = 64
 
 
 class Releases:
@@ -32,7 +34,8 @@ class Releases:
         self.fetched = 0
         self.changed = asyncio.Event()
         self.refresh = asyncio.Event()
-        self.connections = 0
+        self.http_clients = 0
+        self.sse_clients = 0
 
     def publish(self, manifest):
         if manifest is None:
@@ -53,8 +56,11 @@ class Releases:
         while True:
             await self.announce.wait()
             self.announce.clear()
+            version = self.version
             try:
-                await sender.dispatch(self.version, self.minimum)
+                failures = await sender.dispatch(version, self.minimum)
+                if failures:
+                    logging.warning("APNs dispatch incomplete for %s", version)
             except Exception as error:
                 logging.warning("APNs dispatch failed (%s)", type(error).__name__)
 
@@ -70,8 +76,12 @@ class Releases:
                 return 400
             headers[key] = value.strip(b" \t")
         forwarded = headers.get(b"cf-connecting-ip")
+        if forwarded is not None and b"%" in forwarded:
+            return 400
         client = ipaddress.ip_address(forwarded.decode("ascii") if forwarded is not None
                                       else writer.get_extra_info("peername")[0])
+        if client.version == 6:
+            client = ipaddress.IPv6Network((client, 64), strict=False)
         if time.monotonic() - self.window >= 60:
             self.clients.clear()
             self.window = time.monotonic()
@@ -117,10 +127,11 @@ class Releases:
                 pass
 
     async def client(self, reader, writer):
-        self.connections += 1
+        self.http_clients += 1
+        streaming = False
         disconnected = None
         try:
-            if self.connections > MAX_CLIENTS:
+            if self.http_clients > MAX_HTTP_CLIENTS:
                 writer.write(b"HTTP/1.1 503 Busy\r\nConnection: close\r\n\r\n")
                 return
             headers = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)
@@ -151,6 +162,12 @@ class Releases:
                              + self.manifest)
                 await asyncio.wait_for(writer.drain(), 5)
                 return
+            if self.sse_clients >= MAX_SSE_CLIENTS:
+                writer.write(b"HTTP/1.1 503 Busy\r\nConnection: close\r\n\r\n")
+                return
+            streaming = True
+            self.http_clients -= 1
+            self.sse_clients += 1
             writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
                          b"Cache-Control: no-store, no-transform\r\n"
                          b"X-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n")
@@ -175,14 +192,18 @@ class Releases:
         except (asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, OSError):
             pass
         finally:
+            writer.close()
+            if streaming:
+                self.sse_clients -= 1
+            else:
+                self.http_clients -= 1
             if disconnected is not None:
                 disconnected.cancel()
                 await asyncio.gather(disconnected, return_exceptions=True)
-            writer.close()
-            self.connections -= 1
 
 
 async def main():
+    os.umask(0o077)
     try:
         db = apns_push.database()
     except (OSError, sqlite3.Error):

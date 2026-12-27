@@ -31,8 +31,10 @@ struct LocalizationTests {
         #expect(!text.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) }, "Unexpected Hangul in \(text)")
     }
 
+    private static let formatToken = #/%(?:%|(?:\d+\$)?(?:@|(?:\.\d+)?[lduf]+))/#
+
     static func formats(_ value: String) -> [String] {
-        value.matches(of: #/%(?:%|(?:\d+\$)?(?:@|(?:\.\d+)?[lduf]+))/#).map { String($0.output) }
+        value.matches(of: Self.formatToken).map { String($0.output) }
     }
 
     @Test func formatsDetectsPositionalObjectSpecifiersAndMissingIndices() {
@@ -262,7 +264,7 @@ extension LocalizationTests {
     private func localizedFragments(_ language: L10n.Language) throws -> [String] {
         let separators = CharacterSet.whitespaces.union(.punctuationCharacters).union(.symbols)
         return try table(language.rawValue).filter { !$0.key.hasPrefix("fixture.") }.values.flatMap { value in
-            value.split(separator: #/%(?:%|@|(?:\d+\$)?(?:\.\d+)?[lduf]+)/#).map {
+            value.split(separator: Self.formatToken).map {
                 $0.trimmingCharacters(in: separators)
             }
         }.filter { $0.count >= 2 }

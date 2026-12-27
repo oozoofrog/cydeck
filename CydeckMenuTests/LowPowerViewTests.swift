@@ -568,6 +568,14 @@ struct LowPowerViewTests {
                     #expect(texts.contains("프로세스 계보를 읽는 중…"), "\(stratum) \(Int(width))pt: \(texts)")
                     #expect(!texts.contains("Reading process tree…"), "\(stratum) \(Int(width))pt: \(texts)")
                 }
+
+                let ready = UpdateNotice(phase: .ready, release: offer, verifiedAt: 2, signalAt: 1)
+                let readyState = SwiftalPanelState(data: PanelData(snapshot), theme: theme, size: size,
+                                                   softwareUpdate: ready, language: .ko)
+                let readyTexts = SwiftalEngine(root: SwiftalMainPanelView(state: readyState, streams: streams), viewport: vp)
+                    .buildSceneSync().textRuns.map(\.text)
+                #expect(readyTexts.contains { $0.contains("설치 준비 완료") }, "missing Korean ready title at \(Int(width))pt: \(readyTexts)")
+                #expect(!readyTexts.contains { $0.contains("Ready to install") }, "leaked English ready title at \(Int(width))pt: \(readyTexts)")
             }
         }
     }

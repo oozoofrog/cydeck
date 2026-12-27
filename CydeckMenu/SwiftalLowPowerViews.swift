@@ -521,13 +521,14 @@ struct SwiftalLowPowerPanelView: SwiftalView {
     private func updateRow(_ notice: UpdateNotice) -> some SwiftalView {
         if notice.canInstall {
             let version = "v" + (notice.release?.version ?? CydeckVersion.current)
+            let readyText = version + " · " + notice.phase.title
             let actionTitle = notice.phase.action ?? L10n.text("update.installAction")
             let btnW: Float = 96
             return AnySwiftalView(
                 HStack(spacing: 6) {
                     Canvas { f, out in
                         palette.plate(&out, f, border: palette.activeBorder, borderWidth: palette.borderWidth)
-                        out.fitted(version + " · " + notice.phase.title,
+                        out.fitted(readyText,
                                    Rect2D(x: f.x + 8, y: f.y + 5, width: max(20, f.width - 16), height: 18),
                                    palette.bodyFont(10.5, weight: .semibold), palette.text, alignment: .leading)
                     }

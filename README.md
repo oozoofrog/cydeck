@@ -23,7 +23,7 @@ brew install --cask oozoofrog/tap/cydeck && open -a Cydeck
 
 | Get it | Link |
 |---|---|
-| Apple-notarized Universal DMG (Developer ID signed + double-notarized + stapled) | [Cydeck-1.20.0-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v1.20.0/Cydeck-1.20.0-universal.dmg) |
+| Apple-notarized Universal DMG (Developer ID signed + double-notarized + stapled) | [Cydeck-1.21.0-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v1.21.0/Cydeck-1.21.0-universal.dmg) |
 | Landing page | [oozoofrog.dev/cydeck](https://oozoofrog.dev/cydeck/) |
 | Swiftal, the open-source background-layout Metal UI DSL that draws the HUD and charts | [github.com/oozoofrog/Swiftal](https://github.com/oozoofrog/Swiftal) |
 
@@ -35,7 +35,7 @@ If you downloaded the DMG, drag Cydeck into Applications and open it there. Clic
 
 ### Deus Ex Machina theme
 
-Right-click the menu bar icon and choose **Theme** › **Deus Ex Machina** to see the fans, the P and E cores and six gauges (CPU, GPU, memory, SSD, network and power) as one mechanical board. Through Cydeck 1.19.x, the theme has a HUD. From Cydeck 1.20, it opens from the menu bar and has no HUD. To go back, choose **CYDECK** in the same menu. Your HUD settings return with the CYDECK theme.
+Right-click the menu bar icon and choose **Theme** › **Deus Ex Machina** to see the fans, the P and E cores and six gauges (CPU, GPU, memory, SSD, network and power) as one mechanical board. Through Cydeck 1.19.x, the theme has a HUD. From Cydeck 1.20, it opens from the menu bar and has no HUD. From Cydeck 1.21, three keys under the board open its own screens for processes, agents and alerts (⌘2 to ⌘4; ⌘1 closes them). To go back, choose **CYDECK** in the same menu. Your HUD settings return with the CYDECK theme.
 
 ### Updating Cydeck
 
@@ -161,7 +161,7 @@ Hardware readings, process names and agent activity stay on the Mac. To disable 
 Choose one connection method per client. Your client can read local hardware metrics and information about your processes.
 
 - **VS Code** — Install Cydeck in `/Applications`, then select **Add to VS Code** on the [setup page](https://oozoofrog.dev/cydeck/#connect). Review the local command before accepting.
-- **Claude Desktop without the menu bar app** — Open the [Universal MCP bundle for macOS 26 or later](https://github.com/oozoofrog/cydeck/releases/download/v1.20.0/Cydeck-1.20.0-universal.mcpb) in Claude Desktop. The bundle contains the same Developer ID signed CLI as the DMG. The extension archive itself is unsigned. Install a new bundle to update this standalone copy. History requires the menu bar app.
+- **Claude Desktop without the menu bar app** — Open the [Universal MCP bundle for macOS 26 or later](https://github.com/oozoofrog/cydeck/releases/download/v1.21.0/Cydeck-1.21.0-universal.mcpb) in Claude Desktop. The bundle contains the same Developer ID signed CLI as the DMG. The extension archive itself is unsigned. Install a new bundle to update this standalone copy. History requires the menu bar app.
 - **Other stdio clients** — Set the command to `/Applications/Cydeck.app/Contents/MacOS/cydeck` and the arguments to `["mcp"]`. Adjust the path if you moved the app.
 
 Homebrew also installs the CLI on your PATH. To register it from Terminal, run one of the following commands.

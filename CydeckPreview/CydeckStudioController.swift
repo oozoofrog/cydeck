@@ -25,6 +25,8 @@ import Swiftal
 
     let source = StudioPanelModel()
     private(set) var panel: PanelHost?
+    private(set) var bayUnifyStore: DEMBayUnificationStore?
+    private(set) var bayUnifyHost: SwiftalHostView?
     private(set) var mode = StudioSamples.Mode.lowLoad
     private(set) var activeTarget: DeusExPreviewTarget = .panel
     private(set) var compact = false
@@ -350,6 +352,17 @@ import Swiftal
             width: size.width,
             height: size.height + bar
         )
+        if let bayUnifyHost, let bayUnifyStore {
+            bayUnifyStore.update { $0.width = viewport.width }
+            let state = bayUnifyStore.signal.peek()
+            let uSize = CGSize(width: state.width, height: state.totalHeight)
+            bayUnifyHost.frame = CGRect(
+                x: floor((view.bounds.width - uSize.width) / 2),
+                y: floor(safeBottom + max(0, (safeHeight - uSize.height) / 2)),
+                width: uSize.width,
+                height: uSize.height
+            )
+        }
     }
 
     func resume() {
@@ -360,6 +373,8 @@ import Swiftal
             theme.options = .current
             if flight != nil { finishFlight() }
             panel?.settings(theme)
+            let updatedOptions = theme.options
+            bayUnifyStore?.update { $0.options = updatedOptions }
             if compact { showHUD() } else { syncSurfaceForUpdate() }
         }
         source.unavailable = { [weak self] in self?.blocked() }
@@ -408,10 +423,40 @@ import Swiftal
         isScrubbingTransition = false
         scrubTargets = nil
         source.stop()
+        detachBayUnifyHost()
         panel?.retireSurface()
         panel?.controller.view.removeFromSuperview()
         panel?.controller.removeFromParent()
         panel = nil
+    }
+
+    private func mountBayUnifyHost() {
+        guard bayUnifyHost == nil else { placeDeck(); return }
+        var initial = DEMBayUnificationState()
+        initial.width = viewport.width
+        initial.options = theme.options
+        initial.language = korean ? .ko : .en
+        initial.showModeBar = true
+        let store = DEMBayUnificationStore(initial)
+        store.onSizeChange = { [weak self] in self?.placeDeck() }
+        do {
+            let host = try DEMBayUnificationHostFactory.makeLiveHost(store: store)
+            bayUnifyStore = store
+            bayUnifyHost = host
+            panel?.controller.view.isHidden = true
+            view.addSubview(host, positioned: .below, relativeTo: row1)
+            placeDeck()
+            view.window?.makeFirstResponder(host.metalView)
+        } catch {
+            caption.stringValue = error.localizedDescription
+        }
+    }
+
+    private func detachBayUnifyHost() {
+        bayUnifyHost?.removeFromSuperview()
+        bayUnifyHost = nil
+        bayUnifyStore = nil
+        panel?.controller.view.isHidden = false
     }
 
     func suspend() {
@@ -548,6 +593,11 @@ import Swiftal
         if target != .panel {
             switchSource(.recorded)
             setAppearance(.dem)
+        }
+        if target == .demBayUnify {
+            mountBayUnifyHost()
+        } else {
+            detachBayUnifyHost()
         }
         if let panel {
             if target == .panel { panel.selectStratum(.system, animated: false) }

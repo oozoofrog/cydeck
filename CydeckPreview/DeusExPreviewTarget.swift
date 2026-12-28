@@ -6,6 +6,7 @@ import Foundation
 public enum DeusExPreviewTarget: String, CaseIterable, Sendable {
     case panel = "panel"
     case deusBoard = "deus-board"
+    case demBayUnify = "dem-bay-unify"
 
     var targetID: String { rawValue }
 
@@ -13,6 +14,7 @@ public enum DeusExPreviewTarget: String, CaseIterable, Sendable {
         switch self {
         case .panel: "Cydeck · Panel & HUD"
         case .deusBoard: "Deus Ex · B1 + B2 Board"
+        case .demBayUnify: "Deus Ex · 240 pt Bay Unification"
         }
     }
 
@@ -20,6 +22,7 @@ public enum DeusExPreviewTarget: String, CaseIterable, Sendable {
         switch self {
         case .panel: "Panel & HUD"
         case .deusBoard: "B1 + B2"
+        case .demBayUnify: "240 pt Bay"
         }
     }
 

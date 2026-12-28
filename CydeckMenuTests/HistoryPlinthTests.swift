@@ -842,6 +842,37 @@ struct HistoryPlinthTests {
         #expect(liveBody.translation.y < -100, "\(screen): body must start stowed behind sole bridge, got y=\(liveBody.translation.y)")
         let liveLeft = try #require(host.spatialTransform(forLayer: HistoryPlinthLayer.headLeft.id))
         #expect(liveLeft.rotationEuler.y < -2.5, "\(screen): headLeft wing must start folded behind core, got yaw=\(liveLeft.rotationEuler.y)")
+        #expect(host.metalView.layerContentsPlacement == .topLeft,
+                "\(screen): layerContentsPlacement must be pinned to .topLeft so AppKit setFrameSize never resets contentsGravity to .resize")
+        #expect(host.metalView.layer?.contentsGravity == .topLeft)
+    }
+
+    @Test func linkageDeclaredPoseMatchesAcrossScreensAndFooterIsNotNestedInBody() throws {
+        var declaredLinks: [HistoryPlinthScreen: Transform3D] = [:]
+        for screen in HistoryPlinthScreen.allCases {
+            var snapshot = try PanelFixtures.processScreen()
+            if screen == .agents { snapshot.recordingError = "disk full" }
+            let scene = Self.scene(try Self.state(screen, snapshot: snapshot))
+            let linkLayer = try #require(scene.spatialLayers.first { $0.id == HistoryPlinthLayer.link.id })
+            let bodyLayer = try #require(scene.spatialLayers.first { $0.id == HistoryPlinthLayer.body.id })
+            declaredLinks[screen] = linkLayer.declared
+            if screen == .agents {
+                let footerLayer = try #require(scene.spatialLayers.first { $0.id == HistoryPlinthLayer.footer.id })
+                #expect(footerLayer.parentGroup != bodyLayer.groupId,
+                        "footer must be a sibling of body so stowed 89.4° rotations never compose into a 178.8° upside-down flip")
+                let dogs = scene.spatialLayers.filter { $0.id.hasPrefix(HistoryGlideDrive.prefix + "dog") }
+                #expect(!dogs.isEmpty && dogs.allSatisfy { $0.parentGroup == bodyLayer.groupId },
+                        "AGENT clutch dogs must ride inside body so they stay stowed behind the watch until body deploys")
+            } else if screen == .alerts {
+                let stopbar = try #require(scene.spatialLayers.first { $0.id == HistoryGlideDrive.prefix + "stopbar" })
+                #expect(stopbar.parentGroup == bodyLayer.groupId,
+                        "ALERT stopbar must ride inside body so it stays stowed behind the watch until body deploys")
+            }
+        }
+        let baseline = try #require(declaredLinks[.trace])
+        for (screen, declared) in declaredLinks {
+            #expect(declared == baseline, "\(screen) link declared transform must match trace so swap pre-seeding survives reconcile")
+        }
     }
 
     /// A new reading moves the parts that show it. The machine does not start again.

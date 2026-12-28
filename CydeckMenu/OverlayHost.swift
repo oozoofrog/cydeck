@@ -908,11 +908,15 @@ final class DeckHost: NSObject, NSWindowDelegate {
         window.setAccessibilityLabel(L10n.text("hud.label"))
     }
 
-    /// Pins `CAMetalLayer.contentsGravity` to the anchored HUD corner (never `.resize`) so the 1-frame window
-    /// resize boundary on `expand` and `landCompact` keeps the previous drawable at 1:1 unscaled pixel size
-    /// instead of stretching vertically to 760 pt or squashing into a 20 px strip.
+    /// Pins both AppKit `layerContentsPlacement` and Core Animation `contentsGravity` to the anchored corner
+    /// (never `.scaleAxesIndependently` / `.resize`). Without `layerContentsPlacement`, AppKit silently resets
+    /// `CAMetalLayer.contentsGravity` back to `.resize` inside `NSView.setFrameSize`, squashing/stretching the
+    /// retained frontbuffer for 1 frame on window resize.
     private func syncDrawableGravity(on host: SwiftalHostView?, corner: OverlayCorner) {
-        guard let layer = host?.metalView.layer else { return }
+        guard let host, let layer = host.metalView.layer else { return }
+        let placement = corner.layerContentsPlacement
+        host.layerContentsPlacement = placement
+        host.metalView.layerContentsPlacement = placement
         layer.contentsGravity = corner.contentsGravity
         layer.masksToBounds = true
     }
@@ -1555,49 +1559,53 @@ final class DeckHost: NSObject, NSWindowDelegate {
         let y = max(visible.minY, min(top - size.height, visible.maxY - size.height))
         let targetFrame = CGRect(x: old.minX, y: y, width: size.width, height: size.height)
 
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        syncDrawableGravity(on: host, corner: .topLeft)
         if let host, panel.shift == nil {
             let renderer = host.metalView.renderer
             let layer = host.metalView.layer as? CAMetalLayer
             let liveVisible = window.isVisible && layer.map { !$0.bounds.isEmpty } == true
-            // 1. Guard MetalFrameDriver during the resize (`viewport == .zero` skips drawing the stale-size
-            //    scene onto the newly resized drawable).
+            // 1. Block future frames with a zero viewport AND drain any in-flight `renderQueue` encode
+            //    that already snapshotted the old-size scene BEFORE mutating `window.frame` or
+            //    `CAMetalLayer.drawableSize`. Otherwise the in-flight old-size scene can acquire a
+            //    newly resized drawable and stretch/squish the watch dial for 1 frame.
             renderer.submit(scene: RenderScene(viewport: .zero, scale: 1))
-            // 2. Batch window resize, host frame, and new Swiftal root atomically so `setViewport` never
-            //    triggers a background layout pass with the stale root.
+            if liveVisible, let layer {
+                let drainDeadline = GPUMotionClock.now() + 0.016
+                while !renderer.render(to: layer), GPUMotionClock.now() < drainDeadline {
+                    usleep(100)
+                }
+            }
+            // 2. Commit and flush the window/layer resize transaction FIRST while `.topLeft` pins the
+            //    old-size frontbuffer 1:1 at the top (transparent below when growing, cleanly clipped
+            //    when shrinking). Flushing before presenting the resized drawable prevents
+            //    `presentsWithTransaction == false` from presenting a taller drawable into stale bounds.
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            syncDrawableGravity(on: host, corner: .topLeft)
             host.engine.withBatchedUpdates {
                 setWindowFrame(targetFrame)
                 host.frame = panel.controller.view.bounds
+                syncDrawableGravity(on: host, corner: .topLeft)
                 panel.syncSurface()
             }
+            CATransaction.commit()
+            if liveVisible { CATransaction.flush() }
             // 3. Synchronously lay out and submit the exact resized scene (starting GPU flights at `now`).
-            //    `submit(scene:)` wakes `MetalFrameDriver` at 120 Hz so the driver itself encodes the
-            //    resized frame at the monotonic `CADisplayLink.targetTimestamp` — never call
-            //    `renderer.render(to:)` with `GPUMotionClock.now()` on a live visible window, or it can
-            //    present ~16–33 ms backward in time relative to `targetTimestamp` (causing a 1-frame
-            //    ping-pong blink on newly launched GPU transitions).
-            let beforeLayoutFrames = renderer.metrics.layoutDrivenFrames
+            //    On a live visible window, `submit(scene:)` wakes `MetalFrameDriver` at 120 Hz so the
+            //    driver encodes the resized frame at its monotonic `CADisplayLink.targetTimestamp`.
             _ = host.engine.buildSceneSync(viewport: Size2D(width: Float(size.width), height: Float(size.height)))
-            if let layer {
-                if liveVisible {
-                    let deadline = GPUMotionClock.now() + 0.025
-                    while renderer.metrics.layoutDrivenFrames == beforeLayoutFrames,
-                          GPUMotionClock.now() < deadline {
-                        usleep(200)
-                    }
-                } else {
-                    _ = renderer.render(to: layer)
-                }
+            if !liveVisible, let layer {
+                _ = renderer.render(to: layer)
             }
         } else {
             // A theme change shows only its point now, and waits for the new scene without the main thread.
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            syncDrawableGravity(on: host, corner: .topLeft)
             setWindowFrame(targetFrame)
             panel.syncSurface()
+            CATransaction.commit()
         }
-        CATransaction.commit()
-        window.invalidateShadow()
+        if window.hasShadow { window.invalidateShadow() }
         checkpoint()
     }
 
@@ -1888,6 +1896,16 @@ private extension NSScreen {
 private extension OverlayCorner {
     /// Core Animation `contentsGravity` pinning the unscaled Metal drawable to this HUD corner on macOS.
     var contentsGravity: CALayerContentsGravity {
+        switch self {
+        case .topLeft: .topLeft
+        case .topRight: .topRight
+        case .bottomLeft: .bottomLeft
+        case .bottomRight: .bottomRight
+        }
+    }
+
+    /// Matching AppKit `NSView.LayerContentsPlacement` so `NSView.setFrameSize` never resets `contentsGravity` to `.resize`.
+    var layerContentsPlacement: NSView.LayerContentsPlacement {
         switch self {
         case .topLeft: .topLeft
         case .topRight: .topRight

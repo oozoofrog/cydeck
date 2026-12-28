@@ -130,8 +130,48 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
             nil
         }
 
+        let clutchBodyOverlay: (() -> AnySwiftalView)? = {
+            AnySwiftalView(ZStack(alignment: .topLeading) {
+                if !still {
+                    rows.map { row -> AnySwiftalView in
+                        guard row.clutch.coupling != .covered && row.clutch.coupling != .absent else {
+                            return AnySwiftalView(EmptyView())
+                        }
+                        let rC = HistoryPlinth.rowCenterRect(y: row.y)
+                        let chamber = Rect2D(x: rC.x + 3.5, y: rC.y + 3.0, width: rC.width - 7.0, height: rC.height - 6.0)
+                        let midY = chamber.midY
+                        let driveLeft = wormX + 4.5
+                        let fixedMaxX = driveLeft + 13.5
+                        let gap = row.clutch.gap * 0.65
+                        let yOffset: Float = row.clutch.coupling == .offset ? 2.0 : 0
+                        let looseColor: ColorRGBA = switch row.clutch.coupling {
+                        case .engaged: F.verdigrisBright
+                        case .offset, .checking: F.amberWarm
+                        case .blocked, .covered: F.rustRed
+                        case .open, .absent: F.mix(F.castIron, F.brass, 0.35)
+                        }
+                        return AnySwiftalView(Surface3D(id: HistoryGlideDrive.prefix + "dog" + row.target.rawValue,
+                                                        transform: Transform3D(translation: SIMD3(gap, yOffset, 0))) {
+                            picture { out in
+                                Self.drawCastellatedRightDog(&out, x: fixedMaxX + 1.0, midY: midY,
+                                                             color: contrast ? F.ivory : looseColor, contrast: contrast)
+                            }
+                        })
+                    }
+                }
+                if let motion = collab.motion {
+                    motion.overlayLayers(slot: .chamber, size: size, frame: chamberGaugeRect)
+                    rows.map { row in
+                        let rC = HistoryPlinth.rowCenterRect(y: row.y)
+                        let gaugeRect = Rect2D(x: rC.maxX - 24.5, y: rC.y + 6.0, width: 19.0, height: 7.0)
+                        return motion.overlayLayers(slot: .row(row.target), size: size, frame: gaugeRect)
+                    }
+                }
+            }.frame(width: size.width, height: size.height, alignment: .topLeading))
+        }
+
         return AnySwiftalView(ZStack(alignment: .topLeading) {
-            bayPicture(rackRows: AgentTarget.allCases.count, footerOverlay: tapeMotionOverlay) { out in
+            bayPicture(rackRows: AgentTarget.allCases.count, bodyOverlay: clutchBodyOverlay, footerOverlay: tapeMotionOverlay) { out in
                 // Header Left (`88 pt`): MCP Link / Session Count dark recessed plaque
                 F.bayChassisPlate(&out, hL, rim: contrast ? F.ivory : F.brass, contrast: contrast)
                 let plaque = Rect2D(x: hL.x + 3.5, y: hL.y + 3.2, width: hL.width - 7, height: hL.height - 6.4)
@@ -227,44 +267,6 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
             }
 
             // GPU-only sliding dog-clutch sleeves driven by `HistoryGlideDrive` (0 layout cost on state changes)
-            if !still {
-                rows.map { row -> AnySwiftalView in
-                    guard row.clutch.coupling != .covered && row.clutch.coupling != .absent else {
-                        return AnySwiftalView(EmptyView())
-                    }
-                    let rC = HistoryPlinth.rowCenterRect(y: row.y)
-                    let chamber = Rect2D(x: rC.x + 3.5, y: rC.y + 3.0, width: rC.width - 7.0, height: rC.height - 6.0)
-                    let midY = chamber.midY
-                    let driveLeft = wormX + 4.5
-                    let fixedMaxX = driveLeft + 13.5
-                    let gap = row.clutch.gap * 0.65
-                    let yOffset: Float = row.clutch.coupling == .offset ? 2.0 : 0
-                    let looseColor: ColorRGBA = switch row.clutch.coupling {
-                    case .engaged: F.verdigrisBright
-                    case .offset, .checking: F.amberWarm
-                    case .blocked, .covered: F.rustRed
-                    case .open, .absent: F.mix(F.castIron, F.brass, 0.35)
-                    }
-                    return AnySwiftalView(Surface3D(id: HistoryGlideDrive.prefix + "dog" + row.target.rawValue,
-                                                    transform: Transform3D(translation: SIMD3(gap, yOffset, 0))) {
-                        picture { out in
-                            Self.drawCastellatedRightDog(&out, x: fixedMaxX + 1.0, midY: midY,
-                                                         color: contrast ? F.ivory : looseColor, contrast: contrast)
-                        }
-                    })
-                }
-            }
-
-            // GPU 600 ms collaboration impulse overlay layers (zero-layout SpatialTransitions)
-            if let motion = collab.motion {
-                motion.overlayLayers(slot: .chamber, size: size, frame: chamberGaugeRect)
-                rows.map { row in
-                    let rC = HistoryPlinth.rowCenterRect(y: row.y)
-                    let gaugeRect = Rect2D(x: rC.maxX - 24.5, y: rC.y + 6.0, width: 19.0, height: 7.0)
-                    return motion.overlayLayers(slot: .row(row.target), size: size, frame: gaugeRect)
-                }
-            }
-
             stowHitZone(onClose: actions.onClosePlinth)
 
             // Interactive row hit zones + single right control + right-click context menu

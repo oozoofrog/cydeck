@@ -143,8 +143,19 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
         let screwY = screwChamberY + (tC.height - 6.0) - 6.2
         let wireColor: ColorRGBA = contrast ? F.ivory : (armed ? F.amber : F.mix(F.parchment, F.castIron, 0.45))
 
+        let stopBarOverlay: (() -> AnySwiftalView)? = !still ? {
+            AnySwiftalView(Surface3D(id: HistoryGlideDrive.prefix + "stopbar",
+                                     transform: Transform3D(translation: SIMD3(thresholdX - scaleLeft, 0, 0))) {
+                picture { out in
+                    Self.drawThresholdAssembly(&out, atX: scaleLeft, screwY: screwY, firstStrikerY: firstStrikerY,
+                                               lastStrikerBottom: lastStrikerBottom, armed: armed,
+                                               wireColor: wireColor, contrast: contrast)
+                }
+            })
+        } : nil
+
         return AnySwiftalView(ZStack(alignment: .topLeading) {
-            bayPicture(rackRows: HistoryStopBar.rodLimit + 1) { out in
+            bayPicture(rackRows: HistoryStopBar.rodLimit + 1, bodyOverlay: stopBarOverlay) { out in
                 // Vertical rack guide rails behind center chambers
                 for rx: Float in [tC.x + 12, tC.maxX - 12] {
                     F.girder(&out, Point2D(x: rx, y: hC.maxY - 1), Point2D(x: rx, y: lastStrikerBottom), width: 2.2)
@@ -413,18 +424,6 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
                     Self.drawThresholdAssembly(&out, atX: thresholdX, screwY: screwY, firstStrikerY: firstStrikerY,
                                                lastStrikerBottom: lastStrikerBottom, armed: armed,
                                                wireColor: wireColor, contrast: contrast)
-                }
-            }
-
-            // GPU-only sliding vernier nut + continuous vertical golden threshold wire (`HistoryGlideDrive`)
-            if !still {
-                Surface3D(id: HistoryGlideDrive.prefix + "stopbar",
-                          transform: Transform3D(translation: SIMD3(thresholdX - scaleLeft, 0, 0))) {
-                    picture { out in
-                        Self.drawThresholdAssembly(&out, atX: scaleLeft, screwY: screwY, firstStrikerY: firstStrikerY,
-                                                   lastStrikerBottom: lastStrikerBottom, armed: armed,
-                                                   wireColor: wireColor, contrast: contrast)
-                    }
                 }
             }
 

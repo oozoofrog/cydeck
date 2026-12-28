@@ -275,21 +275,26 @@ enum HistoryPlinthLayer: Hashable, Sendable {
         }
     }
 
+    /// Top Y of the linkage `Surface3D` in rail coordinates so `anchor == (0.5, 0, 0)` stays identical across
+    /// all three screens (`SpatialPresentation.reconcile` never drops a pre-seeded stowed pose on screen swap).
+    static func linkSocketY(for screen: HistoryPlinthScreen) -> Float {
+        switch screen {
+        case .trace: 200
+        case .agents: 208
+        case .alerts: 86
+        }
+    }
+
     /// Rigid-body settled (`open == true`) or stowed (`open == false`) pose.
-    /// Every anchor is strictly invariant to dynamic `bayHeight` so Swiftal's `reconcile` never cancels a running flight.
+    /// Every declared (`open == true`) pose is strictly invariant to dynamic `bayHeight` AND `screen`
+    /// so Swiftal's `reconcile` never cancels a running flight or drops a pre-seeded stowed override on swap.
     func transform(screen: HistoryPlinthScreen, open: Bool) -> Transform3D {
         switch self {
         case .link:
-            let socketY: Float = switch screen {
-            case .trace: 204
-            case .agents: 212
-            case .alerts: 100
-            }
-            let anchor = SIMD3<Float>(0.5, socketY / HistoryPlinth.linkageStageHeight, 0)
             return Transform3D(
                 translation: open ? .zero : SIMD3(0, 0, -4),
                 rotationEuler: SIMD3(open ? 0 : HistoryPlinth.folded, 0, 0),
-                anchor: anchor
+                anchor: SIMD3(0.5, 0, 0)
             )
         case .body:
             return Transform3D(
@@ -312,8 +317,10 @@ enum HistoryPlinthLayer: Hashable, Sendable {
                 anchor: anchor
             )
         case .footer:
+            // Sibling of `body` (not nested inside it) so stowed `89.4°` never composes with `body`'s `89.4°`
+            // into a `178.8°` upside-down flip, and `y = -240` keeps it strictly behind the opaque watch chassis.
             return Transform3D(
-                translation: open ? .zero : SIMD3(0, 0, -3.2),
+                translation: open ? .zero : SIMD3(0, -240, -12),
                 rotationEuler: SIMD3(open ? 0 : HistoryPlinth.folded, 0, 0),
                 anchor: SIMD3(0.5, 0, 0)
             )
@@ -581,14 +588,18 @@ struct HistoryCasePodsView: SwiftalView {
         let compactAlertLink = layout.compact && linkedScreen == .alerts
 
         func linkageSurface(_ screen: HistoryPlinthScreen) -> some SwiftalView {
-            Surface3D(id: HistoryPlinthLayer.link.id,
-                      transform: HistoryPlinthLayer.link.transform(screen: screen, open: true)) {
-                Canvas(size: size) { f, out in
+            let socketY = HistoryPlinthLayer.linkSocketY(for: screen)
+            let linkHeight = max(1, railHeight - socketY)
+            return Surface3D(id: HistoryPlinthLayer.link.id,
+                             transform: HistoryPlinthLayer.link.transform(screen: screen, open: true)) {
+                Canvas(size: Size2D(width: width, height: linkHeight)) { f, out in
                     var local = PrimitiveEmitter(bounds: Rect2D(width: width, height: railHeight))
                     Self.drawBayLinkage(&local, layout: layout, screen: screen, contrast: contrast, lowPower: lowPower)
-                    out.emitTranslated(local, dx: f.x, dy: f.y)
-                }.frame(width: width, height: railHeight)
-            }.frame(width: width, height: railHeight)
+                    out.emitTranslated(local, dx: f.x, dy: f.y - socketY)
+                }.frame(width: width, height: linkHeight)
+            }
+            .frame(width: width, height: linkHeight)
+            .padding(EdgeInsets(top: socketY, leading: 0))
         }
 
         return L10n.withLocale(panel.language.rawValue) {
@@ -1077,19 +1088,23 @@ struct HistoryPlinthView: SwiftalView {
         var camera = PanelSpatial.nestedCamera(size, distance: PanelSpatial.distance(panelHeight: Float(S.panelHeight)))
         camera.orthographic = true
         let pose = HistoryPlinthLayer.body.transform(screen: state.screen, open: true)
-        let layerID = still ? "history.height.plinth.body" : HistoryPlinthLayer.body.id
+        let inner = ZStack(alignment: .topLeading) {
+            content(process, bayHeight: bayHeight)
+            Canvas(size: Size2D(width: 60, height: 12)) { _, _ in }
+                .frame(width: 60, height: 12)
+                .accessibility(identifier: HistoryPlinth.markerID(state), label: state.screen.title, role: .header)
+                .padding(EdgeInsets(top: 6, leading: HistoryPlinth.leftWidth + 8))
+        }.frame(width: size.width, height: size.height, alignment: .topLeading)
 
         return L10n.withLocale(panel.language.rawValue) {
             Viewport3D(id: "history.plinth", camera: camera, depthBuffer: .automatic) {
-                Surface3D(id: layerID, transform: pose) {
-                    ZStack(alignment: .topLeading) {
-                        content(process, bayHeight: bayHeight)
-                        Canvas(size: Size2D(width: 60, height: 12)) { _, _ in }
-                            .frame(width: 60, height: 12)
-                            .accessibility(identifier: HistoryPlinth.markerID(state), label: state.screen.title, role: .header)
-                            .padding(EdgeInsets(top: 6, leading: HistoryPlinth.leftWidth + 8))
-                    }.frame(width: size.width, height: size.height, alignment: .topLeading)
-                }.frame(width: size.width, height: size.height)
+                if still {
+                    Surface3D(id: "history.height.plinth.body", transform: pose) {
+                        inner
+                    }.frame(width: size.width, height: size.height)
+                } else {
+                    inner
+                }
             }.frame(width: size.width, height: size.height)
         }
     }
@@ -1154,6 +1169,7 @@ extension HistoryPlinthDrawing {
     /// optional sliding footer carriage (`history.plinth.footer`). Under `still`, emits one flat static `Canvas`.
     func bayPicture(rackRows: Int = HistoryProcessBayGeometry.rowCount,
                     inlineRange: ClosedRange<Float>? = nil,
+                    bodyOverlay: (() -> AnySwiftalView)? = nil,
                     footerOverlay: ((Float, Float) -> AnySwiftalView)? = nil,
                     _ draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) -> AnySwiftalView {
         let extraInline = inlineRange.map { $0.upperBound - $0.lowerBound } ?? 0
@@ -1162,10 +1178,11 @@ extension HistoryPlinthDrawing {
         let footerHeight = max(1, size.height - footerOriginY)
         if still {
             let base = picture(draw)
-            guard let footerOverlay else { return base }
+            guard bodyOverlay != nil || footerOverlay != nil else { return base }
             return AnySwiftalView(ZStack(alignment: .topLeading) {
                 base
-                footerOverlay(0, size.height)
+                if let bodyOverlay { bodyOverlay() }
+                if let footerOverlay { footerOverlay(0, size.height) }
             }.frame(width: size.width, height: size.height, alignment: .topLeading))
         }
         let size = size, language = panel.language
@@ -1242,10 +1259,6 @@ extension HistoryPlinthDrawing {
         let backplateSnapshot = backplate, footerSnapshot = footer, centerSnapshot = center
 
         return AnySwiftalView(ZStack(alignment: .topLeading) {
-            if hasBackplate {
-                Canvas(size: size) { f, out in out.emitTranslated(backplateSnapshot, dx: f.x, dy: f.y) }
-                    .frame(width: size.width, height: size.height)
-            }
             if hasFooter {
                 Surface3D(id: HistoryPlinthLayer.footer.id,
                           transform: HistoryPlinthLayer.footer.transform(screen: screen, open: true)) {
@@ -1262,16 +1275,26 @@ extension HistoryPlinthDrawing {
                 .frame(width: size.width, height: footerHeight)
                 .padding(EdgeInsets(top: footerOriginY, leading: 0))
             }
-            // Left and Right hinged wings emitted BEFORE the opaque 100 pt Center Core so when folded (±176°)
-            // the Center Core completely occludes them — zero backface bleed, zero opacity fade!
-            activeWings.map { (layer, emitter) in
-                Surface3D(id: layer.id, transform: layer.transform(screen: screen, open: true)) {
-                    Canvas(size: size) { f, out in out.emitTranslated(emitter, dx: f.x, dy: f.y) }
+            Surface3D(id: HistoryPlinthLayer.body.id,
+                      transform: HistoryPlinthLayer.body.transform(screen: screen, open: true)) {
+                ZStack(alignment: .topLeading) {
+                    if hasBackplate {
+                        Canvas(size: size) { f, out in out.emitTranslated(backplateSnapshot, dx: f.x, dy: f.y) }
+                            .frame(width: size.width, height: size.height)
+                    }
+                    // Left and Right hinged wings emitted BEFORE the opaque 100 pt Center Core so when folded (±176°)
+                    // the Center Core completely occludes them — zero backface bleed, zero opacity fade!
+                    activeWings.map { (layer, emitter) in
+                        Surface3D(id: layer.id, transform: layer.transform(screen: screen, open: true)) {
+                            Canvas(size: size) { f, out in out.emitTranslated(emitter, dx: f.x, dy: f.y) }
+                                .frame(width: size.width, height: size.height)
+                        }.frame(width: size.width, height: size.height)
+                    }
+                    Canvas(size: size) { f, out in out.emitTranslated(centerSnapshot, dx: f.x, dy: f.y) }
                         .frame(width: size.width, height: size.height)
-                }.frame(width: size.width, height: size.height)
-            }
-            Canvas(size: size) { f, out in out.emitTranslated(centerSnapshot, dx: f.x, dy: f.y) }
-                .frame(width: size.width, height: size.height)
+                    if let bodyOverlay { bodyOverlay() }
+                }.frame(width: size.width, height: size.height, alignment: .topLeading)
+            }.frame(width: size.width, height: size.height)
         }.frame(width: size.width, height: size.height, alignment: .topLeading))
     }
 

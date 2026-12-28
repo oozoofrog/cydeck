@@ -1171,6 +1171,8 @@ final class PanelHost {
         // Pin CAMetalLayer to top-left from creation so the very first resize (e.g. opening PROC/ALERT/AGENT
         // right after opening the panel from the menu bar, before `configurePanelSurface` runs on occlusion)
         // never squishes the resized drawable into the pre-commit window frame.
+        host.layerContentsPlacement = .topLeft
+        host.metalView.layerContentsPlacement = .topLeft
         host.metalView.layer?.contentsGravity = .topLeft
         host.metalView.layer?.masksToBounds = true
         if bezelless {

@@ -176,16 +176,53 @@ enum HistoryPlinth {
         Rect2D(x: leftWidth + centerWidth, y: y, width: rightWidth, height: height)
     }
 
-    // MARK: - Motion
+    // MARK: - Motion (4-Stage Horological Deployment: Linkage -> Core Spine Drop -> Cascading Hinged Wings -> Footer)
 
-    static let body = "history.plinth.body"
-    static let openDuration: Float = 0.36, foldDuration: Float = 0.26, swapDuration: Float = 0.16
+    static let body = HistoryPlinthLayer.body.id
+    static let linkageStageHeight: Float = 292
+    /// Vertical stowed drop travel (`-140 pt`) placing the edge-folded (`89.4°`) `100 pt` core spine
+    /// strictly behind the opaque center CPU/GPU chassis of `HistoryBoard` (`y ≈ 123 pt`) with zero protrusion.
+    static let stowedDropY: Float = -140
+    static let openDuration: Float = 0.72, foldDuration: Float = 0.52, swapDuration: Float = 0.30
     /// A folded leaf points at the person, so an orthographic camera sees its edge only.
     static let folded: Float = 89.4 * .pi / 180
 
-    static func bayPose(open: Bool, stageHeight: Float) -> Transform3D {
-        let anchorY = min(0.12, 2.0 / max(1, stageHeight))
-        return Transform3D(rotationEuler: SIMD3(open ? 0 : folded, 0, 0), anchor: SIMD3(0.5, anchorY, 0))
+    static func bayPose(open: Bool, stageHeight: Float = baseBayHeight) -> Transform3D {
+        HistoryPlinthLayer.body.transform(screen: .trace, open: open)
+    }
+
+    static func unfoldWindow(for part: HistoryPlinthLayer, compressed: Bool = false) -> HistoryProcessBayGeometry.StageWindow {
+        let scale: Float = compressed ? 0.82 : 1
+        func w(_ start: Float, _ duration: Float, _ curve: GPUTimingCurve) -> HistoryProcessBayGeometry.StageWindow {
+            .init(start: start * scale, duration: duration * scale, curve: curve)
+        }
+        switch part {
+        case .link:            return w(0.00, 0.22, .easeOut)
+        case .body:            return w(0.06, 0.28, .easeOut)
+        case .headLeft:        return w(0.24, 0.24, .easeOut)
+        case .headRight:       return w(0.27, 0.24, .easeOut)
+        case .rowLeft(let i):  return w(0.28 + Float(i) * 0.032, 0.24, .easeOut)
+        case .rowRight(let i): return w(0.31 + Float(i) * 0.032, 0.24, .easeOut)
+        case .footer:          return w(0.44, 0.22, .easeOut)
+        }
+    }
+
+    /// Exact reverse order for folding back behind the watch sole bridge (`compressed` used during screen swaps).
+    static func foldWindow(for part: HistoryPlinthLayer, compressed: Bool = false) -> HistoryProcessBayGeometry.StageWindow {
+        let scale: Float = compressed ? (swapDuration / foldDuration) : 1
+        func w(_ start: Float, _ duration: Float, _ curve: GPUTimingCurve) -> HistoryProcessBayGeometry.StageWindow {
+            .init(start: start * scale, duration: duration * scale, curve: curve)
+        }
+        let maxIndex = HistoryPlinthLayer.maxRows - 1
+        switch part {
+        case .footer:          return w(0.00, 0.14, .easeInOut)
+        case .rowRight(let i): return w(0.02 + Float(maxIndex - i) * 0.022, 0.18, .easeInOut)
+        case .rowLeft(let i):  return w(0.04 + Float(maxIndex - i) * 0.022, 0.18, .easeInOut)
+        case .headRight:       return w(0.14, 0.18, .easeInOut)
+        case .headLeft:        return w(0.16, 0.18, .easeInOut)
+        case .body:            return w(0.24, 0.22, .easeInOut)
+        case .link:            return w(0.34, 0.16, .easeInOut)
+        }
     }
 
     private static let marker = "history.plinth.marker."
@@ -204,43 +241,169 @@ enum HistoryPlinth {
     }
 }
 
-/// Swings the unified `240 pt` bay leaf on the GPU. Zero layout passes and zero timers.
+/// Fixed bounded set of 17 rigid-body spatial layer IDs for the `240 pt` `PROC` / `AGENT` / `ALERT` bay's
+/// 4-stage mechanical deployment (zero unbounded layer growth, `scale == .one`, `opacity == 1`, constant anchors).
+enum HistoryPlinthLayer: Hashable, Sendable {
+    case link
+    case body
+    case headLeft, headRight
+    case rowLeft(Int), rowRight(Int)
+    case footer
+
+    static let prefix = "history.plinth."
+    static let maxRows = 6
+
+    static var allCases: [Self] {
+        var list: [Self] = [.link, .body, .headLeft, .headRight]
+        for i in 0..<maxRows {
+            list.append(.rowLeft(i))
+            list.append(.rowRight(i))
+        }
+        list.append(.footer)
+        return list
+    }
+
+    var id: String {
+        switch self {
+        case .link: Self.prefix + "link"
+        case .body: Self.prefix + "body"
+        case .headLeft: Self.prefix + "head.l"
+        case .headRight: Self.prefix + "head.r"
+        case .rowLeft(let i): Self.prefix + "row.\(i).l"
+        case .rowRight(let i): Self.prefix + "row.\(i).r"
+        case .footer: Self.prefix + "footer"
+        }
+    }
+
+    /// Rigid-body settled (`open == true`) or stowed (`open == false`) pose.
+    /// Every anchor is strictly invariant to dynamic `bayHeight` so Swiftal's `reconcile` never cancels a running flight.
+    func transform(screen: HistoryPlinthScreen, open: Bool) -> Transform3D {
+        switch self {
+        case .link:
+            let socketY: Float = switch screen {
+            case .trace: 204
+            case .agents: 212
+            case .alerts: 100
+            }
+            let anchor = SIMD3<Float>(0.5, socketY / HistoryPlinth.linkageStageHeight, 0)
+            return Transform3D(
+                translation: open ? .zero : SIMD3(0, 0, -4),
+                rotationEuler: SIMD3(open ? 0 : HistoryPlinth.folded, 0, 0),
+                anchor: anchor
+            )
+        case .body:
+            return Transform3D(
+                translation: open ? .zero : SIMD3(0, HistoryPlinth.stowedDropY, -10),
+                rotationEuler: SIMD3(open ? 0 : HistoryPlinth.folded, 0, 0),
+                anchor: SIMD3(0.5, 0, 0)
+            )
+        case .headLeft, .rowLeft:
+            let anchor = SIMD3<Float>(HistoryPlinth.leftWidth / HistoryPlinth.bayWidth, 0.5, 0)
+            return Transform3D(
+                translation: open ? .zero : SIMD3(0, 0, -1.4),
+                rotationEuler: SIMD3(0, open ? 0 : BayGeo.leftWingFoldedYaw, 0),
+                anchor: anchor
+            )
+        case .headRight, .rowRight:
+            let anchor = SIMD3<Float>((HistoryPlinth.leftWidth + HistoryPlinth.centerWidth) / HistoryPlinth.bayWidth, 0.5, 0)
+            return Transform3D(
+                translation: open ? .zero : SIMD3(0, 0, -2.6),
+                rotationEuler: SIMD3(0, open ? 0 : BayGeo.rightWingFoldedYaw, 0),
+                anchor: anchor
+            )
+        case .footer:
+            return Transform3D(
+                translation: open ? .zero : SIMD3(0, 0, -3.2),
+                rotationEuler: SIMD3(open ? 0 : HistoryPlinth.folded, 0, 0),
+                anchor: SIMD3(0.5, 0, 0)
+            )
+        }
+    }
+}
+
+/// Drives the 4-stage horological unfolding and reverse folding of `PROC` / `AGENT` / `ALERT` bays purely on the GPU
+/// via staggered `SpatialTransition` flights. Zero layout passes, zero timers, exact 1:1 scale, zero opacity fade.
 final class HistoryPlinthDrive: @unchecked Sendable {
     private var active: HistoryPlinthState?
     private var flights: [String: SpatialTransition] = [:]
 
     func advance(_ scene: RenderScene, at now: Double) -> [SpatialTransition] {
-        guard let state = HistoryPlinth.state(in: scene),
-              scene.spatialLayers.contains(where: { $0.id == HistoryPlinth.body }) else {
+        let layers = Dictionary(
+            scene.spatialLayers.lazy.filter { $0.id.hasPrefix(HistoryPlinthLayer.prefix) }.map { ($0.id, $0.declared) }
+        ) { $1 }
+        guard let state = HistoryPlinth.state(in: scene), layers[HistoryPlinth.body] != nil else {
             (active, flights) = (nil, [:])
             return []
         }
+        // Live telemetry updates while open or already transitioning keep existing GPU flights untouched.
         guard state != active else { return [] }
         let before = active
         active = state
-        let stageHeight = HistoryPlinth.baseBayHeight
-        func fly(_ id: String, from start: Transform3D, to end: Transform3D, _ duration: Float, _ curve: GPUTimingCurve) -> SpatialTransition {
-            let flight = SpatialTransition(id: id, from: flights[id]?.transform(at: now) ?? start, to: end,
-                                           timeline: GPUTimeline(startTime: now, duration: duration, curve: curve))
-            flights[id] = flight
-            return flight
-        }
-        let openPose = HistoryPlinth.bayPose(open: true, stageHeight: stageHeight)
-        let foldedPose = HistoryPlinth.bayPose(open: false, stageHeight: stageHeight)
+
+        var changes: [SpatialTransition] = []
         switch (state.phase, before?.phase) {
-        case (.open, nil), (.open, .closing):
-            return [fly(HistoryPlinth.body, from: foldedPose, to: openPose, HistoryPlinth.openDuration, .easeOut)]
-        case (.open, .swapping):
-            return [fly(HistoryPlinth.body, from: foldedPose, to: openPose, 0.24, .easeOut)]
-        case (.open, .open):
-            return []
-        case (.swapping, _):
-            return [fly(HistoryPlinth.body, from: openPose, to: foldedPose, HistoryPlinth.swapDuration, .easeInOut)]
+        case (.open, nil), (.open, .swapping), (.open, .open):
+            let compressed = before?.phase == .swapping
+            for part in HistoryPlinthLayer.allCases {
+                let id = part.id
+                guard let settled = layers[id] else { continue }
+                let from = part.transform(screen: state.screen, open: false)
+                let window = HistoryPlinth.unfoldWindow(for: part, compressed: compressed)
+                let flight = SpatialTransition(
+                    id: id,
+                    from: from,
+                    to: settled,
+                    timeline: GPUTimeline(startTime: now + Double(window.start), duration: window.duration, curve: window.curve)
+                )
+                flights[id] = flight
+                changes.append(flight)
+            }
+        case (.open, .closing):
+            // Re-tapped mid-close: smoothly reverse every part immediately from its exact live on-screen pose.
+            for part in HistoryPlinthLayer.allCases {
+                let id = part.id
+                guard let settled = layers[id] else { continue }
+                let from = (before?.screen == state.screen ? flights[id]?.transform(at: now) : nil)
+                    ?? part.transform(screen: state.screen, open: false)
+                let window = HistoryPlinth.unfoldWindow(for: part, compressed: true)
+                let flight = SpatialTransition(
+                    id: id,
+                    from: from,
+                    to: settled,
+                    timeline: GPUTimeline(startTime: now, duration: window.duration, curve: .easeOut)
+                )
+                flights[id] = flight
+                changes.append(flight)
+            }
         case (.closing, nil):
-            return [fly(HistoryPlinth.body, from: foldedPose, to: foldedPose, 0, .easeOut)]
-        case (.closing, _):
-            return [fly(HistoryPlinth.body, from: openPose, to: foldedPose, HistoryPlinth.foldDuration, .easeInOut)]
+            for part in HistoryPlinthLayer.allCases {
+                let id = part.id
+                guard layers[id] != nil else { continue }
+                let stowed = part.transform(screen: state.screen, open: false)
+                let flight = SpatialTransition(id: id, from: stowed, to: stowed,
+                                               timeline: GPUTimeline(startTime: now, duration: 0, curve: .easeOut))
+                flights[id] = flight
+                changes.append(flight)
+            }
+        case (.closing, _), (.swapping, _):
+            let compressed = state.phase == .swapping
+            for part in HistoryPlinthLayer.allCases {
+                let id = part.id
+                guard let declared = layers[id] else { continue }
+                let from = (before?.screen == state.screen ? flights[id]?.transform(at: now) : nil) ?? declared
+                let to = part.transform(screen: state.screen, open: false)
+                let window = HistoryPlinth.foldWindow(for: part, compressed: compressed)
+                let flight = SpatialTransition(
+                    id: id,
+                    from: from,
+                    to: to,
+                    timeline: GPUTimeline(startTime: now + Double(window.start), duration: window.duration, curve: window.curve)
+                )
+                flights[id] = flight
+                changes.append(flight)
+            }
         }
+        return changes
     }
 }
 
@@ -378,13 +541,18 @@ struct HistoryCasePodsView: SwiftalView {
 
     var body: some SwiftalView {
         let width = Float(panel.size.width)
-        let height = Float(panel.size.height)
-        let size = Size2D(width: width, height: height)
+        let fullHeight = Float(panel.size.height)
+        let railHeight = panel.historyPlinth == nil
+            ? min(fullHeight, Float(HistoryBoard.panelHeight))
+            : min(fullHeight, HistoryPlinth.linkageStageHeight)
+        let size = Size2D(width: width, height: railHeight)
         let stands = panel.assembly?.stands ?? true
         let contrast = panel.theme.options.increaseContrast
         let lowPower = panel.theme.options.lowPower
+        let still = panel.theme.options.still
         let open = panel.historyPlinth.flatMap { $0.phase == .closing ? nil : $0.screen }
-        let layout = HistoryCasePodsLayout(panelWidth: width, panelHeight: height, boardTop: HistoryPlinth.boardTop(panel))
+        let linkedScreen = panel.historyPlinth?.screen
+        let layout = HistoryCasePodsLayout(panelWidth: width, panelHeight: railHeight, boardTop: HistoryPlinth.boardTop(panel))
         let collab = collaboration
         let collabCtx = CollaborationDrawContext(
             contrast: contrast,
@@ -410,6 +578,18 @@ struct HistoryCasePodsView: SwiftalView {
 
         var camera = PanelSpatial.nestedCamera(size, distance: PanelSpatial.distance(panelHeight: Float(S.panelHeight)))
         camera.orthographic = true
+        let compactAlertLink = layout.compact && linkedScreen == .alerts
+
+        func linkageSurface(_ screen: HistoryPlinthScreen) -> some SwiftalView {
+            Surface3D(id: HistoryPlinthLayer.link.id,
+                      transform: HistoryPlinthLayer.link.transform(screen: screen, open: true)) {
+                Canvas(size: size) { f, out in
+                    var local = PrimitiveEmitter(bounds: Rect2D(width: width, height: railHeight))
+                    Self.drawBayLinkage(&local, layout: layout, screen: screen, contrast: contrast, lowPower: lowPower)
+                    out.emitTranslated(local, dx: f.x, dy: f.y)
+                }.frame(width: width, height: railHeight)
+            }.frame(width: width, height: railHeight)
+        }
 
         return L10n.withLocale(panel.language.rawValue) {
             let agentCollabA11y = collab.status.railAccessibilitySummary ?? L10n.text("agent.idle")
@@ -424,9 +604,12 @@ struct HistoryCasePodsView: SwiftalView {
                 Surface3D(id: panel.assembly == nil ? "history.height.keys" : HistoryAssembly.keys,
                           transform: HistoryAssembly.keysPose(stands: stands)) {
                     ZStack(alignment: .topLeading) {
+                        if !still, let linkedScreen, !compactAlertLink {
+                            linkageSurface(linkedScreen)
+                        }
                         Canvas(size: size) { f, out in
-                            var local = PrimitiveEmitter(bounds: Rect2D(width: width, height: height))
-                            if let open, !(layout.compact && open == .alerts) {
+                            var local = PrimitiveEmitter(bounds: Rect2D(width: width, height: railHeight))
+                            if still, let open, !(layout.compact && open == .alerts) {
                                 Self.drawBayLinkage(&local, layout: layout, screen: open, contrast: contrast, lowPower: lowPower)
                             }
                             Self.drawProcPod(&local, layout: layout, selected: open == .trace,
@@ -437,18 +620,22 @@ struct HistoryCasePodsView: SwiftalView {
                                               focused: panel.focusedID == "history.key.agents",
                                               signal: agentSignal, activeSessions: activeSessions,
                                               hasDrift: hasDrift, collaboration: collab, collabCtx: collabCtx,
-                                              bridgedForAlert: layout.compact && open == .alerts,
+                                              bridgedForAlert: layout.compact && (still ? open : linkedScreen) == .alerts,
                                               contrast: contrast, lowPower: lowPower)
                             Self.drawAlertPod(&local, layout: layout, selected: open == .alerts,
                                               focused: panel.focusedID == "history.key.alerts",
                                               mode: alertMode, contrast: contrast, lowPower: lowPower)
                             // On compact widths (`< 360 pt`), route the inboard ALERT shaft cleanly ABOVE AGENT's split mounting bridge
                             // through a framed brass pass-through bushing so the shaft is never occluded!
-                            if layout.compact, open == .alerts {
+                            if still, layout.compact, open == .alerts {
                                 Self.drawBayLinkage(&local, layout: layout, screen: .alerts, contrast: contrast, lowPower: lowPower)
                             }
                             out.emitTranslated(local, dx: f.x, dy: f.y)
-                        }.frame(width: width, height: height)
+                        }.frame(width: width, height: railHeight)
+
+                        if !still, let linkedScreen, compactAlertLink {
+                            linkageSurface(linkedScreen)
+                        }
 
                         if let motion = collab.motion {
                             motion.overlayLayers(slot: .rail, size: size, frame: layout.agentCollabBox)
@@ -474,9 +661,9 @@ struct HistoryCasePodsView: SwiftalView {
                                                isSelected: open == screen, isEnabled: true)
                                 .padding(EdgeInsets(top: rect.y, leading: rect.x))
                         }
-                    }.frame(width: width, height: height)
+                    }.frame(width: width, height: railHeight)
                 }
-            }.frame(width: width, height: height)
+            }.frame(width: width, height: railHeight)
         }
     }
 
@@ -889,8 +1076,8 @@ struct HistoryPlinthView: SwiftalView {
         let size = Size2D(width: HistoryPlinth.bayWidth, height: bayHeight)
         var camera = PanelSpatial.nestedCamera(size, distance: PanelSpatial.distance(panelHeight: Float(S.panelHeight)))
         camera.orthographic = true
-        let pose = HistoryPlinth.bayPose(open: true, stageHeight: bayHeight)
-        let layerID = still ? "history.height.plinth.body" : HistoryPlinth.body
+        let pose = HistoryPlinthLayer.body.transform(screen: state.screen, open: true)
+        let layerID = still ? "history.height.plinth.body" : HistoryPlinthLayer.body.id
 
         return L10n.withLocale(panel.language.rawValue) {
             Viewport3D(id: "history.plinth", camera: camera, depthBuffer: .automatic) {
@@ -932,6 +1119,13 @@ struct HistoryPlinthView: SwiftalView {
 
 // MARK: - Shared 240 pt Bay Drawing Protocol & Text Helpers
 
+private enum HistoryPlinthBayBucket {
+    case backplate
+    case footer
+    case center
+    case wing(HistoryPlinthLayer)
+}
+
 protocol HistoryPlinthDrawing {
     var panel: SwiftalPanelState { get }
     var size: Size2D { get }
@@ -953,6 +1147,132 @@ extension HistoryPlinthDrawing {
             L10n.withLocale(language.rawValue) { draw(&local) }
             out.emitTranslated(local, dx: f.x, dy: f.y)
         }.frame(width: size.width, height: size.height))
+    }
+
+    /// Emits a `240 pt` (`88 + 100 + 52 pt`) bay picture partitioned into rigid hinged 3D mechanical wings
+    /// (`headLeft`/`headRight` + `rowLeft(i)`/`rowRight(i)`) behind the opaque `100 pt` Center Core, plus an
+    /// optional sliding footer carriage (`history.plinth.footer`). Under `still`, emits one flat static `Canvas`.
+    func bayPicture(rackRows: Int = HistoryProcessBayGeometry.rowCount,
+                    inlineRange: ClosedRange<Float>? = nil,
+                    footerOverlay: ((Float, Float) -> AnySwiftalView)? = nil,
+                    _ draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) -> AnySwiftalView {
+        let extraInline = inlineRange.map { $0.upperBound - $0.lowerBound } ?? 0
+        let footerTopY = HistoryPlinth.firstRowY + Float(rackRows) * HistoryPlinth.rowPitch + extraInline - 1.5
+        let footerOriginY = max(0, min(size.height, footerTopY))
+        let footerHeight = max(1, size.height - footerOriginY)
+        if still {
+            let base = picture(draw)
+            guard let footerOverlay else { return base }
+            return AnySwiftalView(ZStack(alignment: .topLeading) {
+                base
+                footerOverlay(0, size.height)
+            }.frame(width: size.width, height: size.height, alignment: .topLeading))
+        }
+        let size = size, language = panel.language
+        let screen = panel.historyPlinth?.screen ?? .trace
+        let bounds = Rect2D(width: size.width, height: size.height)
+        var full = PrimitiveEmitter(bounds: bounds)
+        L10n.withLocale(language.rawValue) { draw(&full) }
+
+        var backplate = PrimitiveEmitter(bounds: bounds)
+        var footer = PrimitiveEmitter(bounds: bounds)
+        var center = PrimitiveEmitter(bounds: bounds)
+        var wings: [HistoryPlinthLayer: PrimitiveEmitter] = [:]
+
+        let leftHinge = HistoryPlinth.leftWidth
+        let rightHinge = HistoryPlinth.leftWidth + HistoryPlinth.centerWidth
+
+        func bucket(for frame: Rect2D) -> HistoryPlinthBayBucket {
+            if frame.midY >= footerTopY { return .footer }
+            if let inlineRange, frame.midY >= inlineRange.lowerBound - 0.5 && frame.midY <= inlineRange.upperBound + 0.5 {
+                return .backplate
+            }
+            if frame.width > 120 { return .backplate }
+            let isLeft = frame.maxX <= leftHinge + 1.0 && frame.midX < leftHinge - 3.0
+            let isRight = frame.x >= rightHinge - 1.0 && frame.midX > rightHinge + 3.0
+            if isLeft || isRight {
+                if frame.midY < HistoryPlinth.firstRowY - 2.0 {
+                    return .wing(isLeft ? .headLeft : .headRight)
+                }
+                let adjustedY: Float
+                if let inlineRange, frame.midY > inlineRange.upperBound {
+                    adjustedY = frame.midY - (inlineRange.upperBound - inlineRange.lowerBound)
+                } else {
+                    adjustedY = frame.midY
+                }
+                let row = min(max(0, rackRows - 1), max(0, Int((adjustedY - HistoryPlinth.firstRowY) / HistoryPlinth.rowPitch)))
+                return .wing(isLeft ? .rowLeft(row) : .rowRight(row))
+            }
+            return .center
+        }
+
+        for primitive in full.primitives {
+            switch bucket(for: primitive.frame) {
+            case .backplate: backplate.emit(primitive)
+            case .footer: footer.emit(primitive)
+            case .center: center.emit(primitive)
+            case .wing(let layer):
+                var e = wings[layer] ?? PrimitiveEmitter(bounds: bounds)
+                e.emit(primitive)
+                wings[layer] = e
+            }
+        }
+        for run in full.textRuns {
+            switch bucket(for: run.frame) {
+            case .backplate: backplate.emit(run)
+            case .footer: footer.emit(run)
+            case .center: center.emit(run)
+            case .wing(let layer):
+                var e = wings[layer] ?? PrimitiveEmitter(bounds: bounds)
+                e.emit(run)
+                wings[layer] = e
+            }
+        }
+
+        let hasBackplate = !backplate.primitives.isEmpty || !backplate.textRuns.isEmpty
+        let hasFooter = !footer.primitives.isEmpty || !footer.textRuns.isEmpty || footerOverlay != nil
+        var wingOrder: [HistoryPlinthLayer] = [.headLeft]
+        for i in 0..<rackRows { wingOrder.append(.rowLeft(i)) }
+        wingOrder.append(.headRight)
+        for i in 0..<rackRows { wingOrder.append(.rowRight(i)) }
+        let activeWings: [(HistoryPlinthLayer, PrimitiveEmitter)] = wingOrder.compactMap { layer in
+            guard let emitter = wings[layer], !emitter.primitives.isEmpty || !emitter.textRuns.isEmpty else { return nil }
+            return (layer, emitter)
+        }
+        let backplateSnapshot = backplate, footerSnapshot = footer, centerSnapshot = center
+
+        return AnySwiftalView(ZStack(alignment: .topLeading) {
+            if hasBackplate {
+                Canvas(size: size) { f, out in out.emitTranslated(backplateSnapshot, dx: f.x, dy: f.y) }
+                    .frame(width: size.width, height: size.height)
+            }
+            if hasFooter {
+                Surface3D(id: HistoryPlinthLayer.footer.id,
+                          transform: HistoryPlinthLayer.footer.transform(screen: screen, open: true)) {
+                    ZStack(alignment: .topLeading) {
+                        if !footerSnapshot.primitives.isEmpty || !footerSnapshot.textRuns.isEmpty {
+                            Canvas(size: Size2D(width: size.width, height: footerHeight)) { f, out in
+                                out.emitTranslated(footerSnapshot, dx: f.x, dy: f.y - footerOriginY)
+                            }
+                            .frame(width: size.width, height: footerHeight)
+                        }
+                        if let footerOverlay { footerOverlay(footerOriginY, footerHeight) }
+                    }.frame(width: size.width, height: footerHeight, alignment: .topLeading)
+                }
+                .frame(width: size.width, height: footerHeight)
+                .padding(EdgeInsets(top: footerOriginY, leading: 0))
+            }
+            // Left and Right hinged wings emitted BEFORE the opaque 100 pt Center Core so when folded (±176°)
+            // the Center Core completely occludes them — zero backface bleed, zero opacity fade!
+            activeWings.map { (layer, emitter) in
+                Surface3D(id: layer.id, transform: layer.transform(screen: screen, open: true)) {
+                    Canvas(size: size) { f, out in out.emitTranslated(emitter, dx: f.x, dy: f.y) }
+                        .frame(width: size.width, height: size.height)
+                }.frame(width: size.width, height: size.height)
+            }
+            Canvas(size: size) { f, out in out.emitTranslated(centerSnapshot, dx: f.x, dy: f.y) }
+                .frame(width: size.width, height: size.height)
+        }.frame(width: size.width, height: size.height, alignment: .topLeading))
     }
 
     func hitZone(id: String, label: String, rect: Rect2D, help: String? = nil,

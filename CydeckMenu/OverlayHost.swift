@@ -1530,20 +1530,27 @@ final class DeckHost: NSObject, NSWindowDelegate {
     private func fitPanelWindow() {
         guard mode == .expanded, let screen = window.screen ?? NSScreen.main else { return }
         let host = panel.swiftalHostView
+        let old = window.frame
+        let size = panel.prepareResize(on: screen)
+        guard old.size != size else {
+            panel.syncSurface()
+            return
+        }
+        let visible = screen.visibleFrame
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         syncDrawableGravity(on: host, corner: .topLeft)
-        panel.resize(on: screen)
-        let old = window.frame, size = panel.size, visible = screen.visibleFrame
-        guard old.size != size else { return }
         // A theme change that turned back gives the window the place that it had before.
         let top = old.maxY - panel.pointDrop
         let y = max(visible.minY, min(top - size.height, visible.maxY - size.height))
+        // Resize window, Metal layer drawableSize, and engine viewport BEFORE publishing the new root
+        // so Swiftal never lays out or renders a stale-viewport scene into the resized drawable.
         setWindowFrame(CGRect(x: old.minX, y: y, width: size.width, height: size.height))
+        panel.syncSurface()
         // A theme change shows only its point now, and waits for the new scene without the main thread.
         if let host, panel.shift == nil {
-            _ = host.engine.buildSceneSync()
+            _ = host.engine.buildSceneSync(viewport: Size2D(width: Float(size.width), height: Float(size.height)))
             if let layer = host.metalView.layer as? CAMetalLayer { host.metalView.renderer.render(to: layer) }
         }
         window.invalidateShadow()

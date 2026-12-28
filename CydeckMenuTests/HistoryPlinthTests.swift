@@ -738,18 +738,84 @@ struct HistoryPlinthTests {
             drive.advance(Self.scene(try Self.state(screen, phase: phase)), at: now)
         }
         let open = try fly(.trace, at: 10)
-        #expect(open.map(\.id) == [HistoryPlinth.body])
-        #expect(open.allSatisfy { !$0.timeline.repeats && $0.transform(at: 10).rotationEuler.x > 1.5 && $0.transform(at: 11).rotationEuler.x == 0 })
-        #expect(try fly(.trace, at: 11).isEmpty, "a new reading starts nothing")
-        #expect(try fly(.trace, .swapping, at: 12).map(\.id) == [HistoryPlinth.body])
-        #expect(try fly(.agents, at: 13).map(\.id) == [HistoryPlinth.body])
-        let half = try fly(.agents, .closing, at: 14)
-        #expect(half.count == 1)
-        // Turned back half way, the bay goes on from where it is.
-        let middle = half[0].transform(at: 14.15).rotationEuler.x, back = try fly(.agents, at: 14.15)
-        #expect(middle > 0.05 && middle < 1.5 && abs(back[0].transform(at: 14.15).rotationEuler.x - middle) < 0.001)
-        #expect(try fly(nil, at: 15).isEmpty)
-        #expect(try fly(.agents, at: 16).count == 1, "a new start opens again")
+        let byID = Dictionary(uniqueKeysWithValues: open.map { ($0.id, $0) })
+        let link = try #require(byID[HistoryPlinthLayer.link.id])
+        let body = try #require(byID[HistoryPlinthLayer.body.id])
+        let headL = try #require(byID[HistoryPlinthLayer.headLeft.id])
+        let headR = try #require(byID[HistoryPlinthLayer.headRight.id])
+        let row0L = try #require(byID[HistoryPlinthLayer.rowLeft(0).id])
+        let row4L = try #require(byID[HistoryPlinthLayer.rowLeft(4).id])
+        // Strict causal 4-stage mechanical deployment: linkage -> 100 pt core spine drop -> cascading hinged wings.
+        #expect(open.allSatisfy { !$0.timeline.repeats && $0.from.scale == .one && $0.to.scale == .one && $0.from.opacity == 1 && $0.to.opacity == 1 })
+        #expect(link.timeline.startTime < body.timeline.startTime)
+        #expect(body.timeline.startTime < headL.timeline.startTime)
+        #expect(headL.timeline.startTime < headR.timeline.startTime)
+        #expect(headL.timeline.startTime < row0L.timeline.startTime)
+        #expect(row0L.timeline.startTime < row4L.timeline.startTime)
+        #expect(body.transform(at: 10).translation.y <= HistoryPlinth.stowedDropY + 0.1 && body.transform(at: 12).translation.y == 0)
+        #expect(headL.transform(at: 10).rotationEuler.y < -3.0 && headL.transform(at: 12).rotationEuler.y == 0)
+        #expect(headR.transform(at: 10).rotationEuler.y > 3.0 && headR.transform(at: 12).rotationEuler.y == 0)
+
+        #expect(try fly(.trace, at: 12).isEmpty, "a new reading starts nothing")
+        let swapFold = try fly(.trace, .swapping, at: 13)
+        #expect(swapFold.contains { $0.id == HistoryPlinth.body } && swapFold.contains { $0.id == HistoryPlinthLayer.link.id })
+        let nextOpen = try fly(.agents, at: 14)
+        #expect(nextOpen.contains { $0.id == HistoryPlinth.body } && nextOpen.contains { $0.id == HistoryPlinthLayer.rowLeft(0).id })
+
+        // Reverse-order fold on close: wings fold inward BEFORE the core spine retracts and linkage stows.
+        let half = try fly(.agents, .closing, at: 16)
+        let foldByID = Dictionary(uniqueKeysWithValues: half.map { ($0.id, $0) })
+        let foldRow4R = try #require(foldByID[HistoryPlinthLayer.rowRight(4).id])
+        let foldHeadL = try #require(foldByID[HistoryPlinthLayer.headLeft.id])
+        let foldBody = try #require(foldByID[HistoryPlinthLayer.body.id])
+        let foldLink = try #require(foldByID[HistoryPlinthLayer.link.id])
+        #expect(foldRow4R.timeline.startTime < foldHeadL.timeline.startTime)
+        #expect(foldHeadL.timeline.startTime < foldBody.timeline.startTime)
+        #expect(foldBody.timeline.startTime < foldLink.timeline.startTime)
+
+        // Turned back half way, every part reverses seamlessly from its exact live on-screen pose.
+        let sampleTime = 16.32
+        let midBodyY = foldBody.transform(at: sampleTime).translation.y
+        let midHeadYaw = foldHeadL.transform(at: sampleTime).rotationEuler.y
+        #expect(midBodyY < -1 && midBodyY > HistoryPlinth.stowedDropY + 1)
+        #expect(midHeadYaw < -0.05 && midHeadYaw > HistoryProcessBayGeometry.leftWingFoldedYaw + 0.05)
+        let back = Dictionary(uniqueKeysWithValues: try fly(.agents, at: sampleTime).map { ($0.id, $0) })
+        #expect(abs((back[HistoryPlinthLayer.body.id]?.transform(at: sampleTime).translation.y ?? 0) - midBodyY) < 0.01)
+        #expect(abs((back[HistoryPlinthLayer.headLeft.id]?.transform(at: sampleTime).rotationEuler.y ?? 0) - midHeadYaw) < 0.01)
+
+        #expect(try fly(nil, at: 18).isEmpty)
+        #expect(try fly(.alerts, at: 19).contains { $0.id == HistoryPlinthLayer.rowRight(5).id }, "ALERT unfolds all 6 mechanical rows")
+    }
+
+    @Test(arguments: HistoryPlinthScreen.allCases)
+    func plinthDeclaredPosesStayInvariantToDynamicBayHeight(_ screen: HistoryPlinthScreen) throws {
+        var snapshot = try PanelFixtures.processScreen()
+        var processA = SwiftalProcessPanelState()
+        var processB = SwiftalProcessPanelState()
+        switch screen {
+        case .trace:
+            processB.tab = .orphan
+        case .agents:
+            snapshot.recentCalls = []
+            snapshot.recordingError = nil
+        case .alerts:
+            processB.alertMessage = "alerts.allow"
+            processB.offerSettings = true
+        }
+        let sceneA = Self.scene(try Self.state(screen, snapshot: snapshot, process: processA), processA)
+        var snapshotB = snapshot
+        if screen == .agents {
+            snapshotB.recordingError = "disk full"
+        }
+        let sceneB = Self.scene(try Self.state(screen, snapshot: snapshotB, process: processB), processB)
+        let layersA = Dictionary(sceneA.spatialLayers.filter { $0.id.hasPrefix(HistoryPlinthLayer.prefix) }.map { ($0.id, $0.declared) }) { $1 }
+        let layersB = Dictionary(sceneB.spatialLayers.filter { $0.id.hasPrefix(HistoryPlinthLayer.prefix) }.map { ($0.id, $0.declared) }) { $1 }
+        #expect(layersA[HistoryPlinthLayer.body.id] != nil)
+        for (id, declaredA) in layersA {
+            if let declaredB = layersB[id] {
+                #expect(declaredA == declaredB, "\(screen) layer \(id) declared transform changed across dynamic bayHeight (would cancel Swiftal reconcile)")
+            }
+        }
     }
 
     @Test(arguments: HistoryPlinthScreen.allCases)
@@ -757,8 +823,25 @@ struct HistoryPlinthTests {
         let process = Self.heaviest(try PanelFixtures.processScreen().tree)
         let scene = Self.scene(try Self.state(screen, options: .init(reduceMotion: true)), process)
         #expect(HistoryPlinthDrive().advance(scene, at: 1).isEmpty && HistoryGlideDrive().advance(scene, at: 1).isEmpty)
-        #expect(!scene.spatialLayers.contains { $0.id.hasPrefix(HistoryGlideDrive.prefix) || $0.id == HistoryPlinth.body })
+        #expect(!scene.spatialLayers.contains { $0.id.hasPrefix(HistoryGlideDrive.prefix) || $0.id.hasPrefix(HistoryPlinthLayer.prefix) })
         #expect(HistoryPlinth.state(in: scene)?.screen == screen)
+    }
+
+    @Test(arguments: HistoryPlinthScreen.allCases)
+    func openingPlinthPreSeedsStowedTransformsAndResizesWithoutStaleViewport(_ screen: HistoryPlinthScreen) async throws {
+        let live = try await Live(reduceMotion: false)
+        defer { live.close() }
+        let host = try #require(live.panel.swiftalHostView)
+        live.panel.togglePlinth(screen)
+        // Immediately after open, window height and latest scene viewport already match the target size (no stale 280 pt viewport pass).
+        let scene = try #require(host.engine.latestScene)
+        #expect(abs(CGFloat(scene.viewport.height) - live.window.frame.height) < 0.5,
+                "\(screen): scene viewport \(scene.viewport.height) must match resized window \(live.window.frame.height)")
+        // At t ≈ 0, the core spine starts tucked behind the watch sole bridge (never flat-open at translation.y == 0).
+        let liveBody = try #require(host.spatialTransform(forLayer: HistoryPlinthLayer.body.id))
+        #expect(liveBody.translation.y < -100, "\(screen): body must start stowed behind sole bridge, got y=\(liveBody.translation.y)")
+        let liveLeft = try #require(host.spatialTransform(forLayer: HistoryPlinthLayer.headLeft.id))
+        #expect(liveLeft.rotationEuler.y < -2.5, "\(screen): headLeft wing must start folded behind core, got yaw=\(liveLeft.rotationEuler.y)")
     }
 
     /// A new reading moves the parts that show it. The machine does not start again.
@@ -2003,5 +2086,38 @@ struct HistoryPlinthTests {
         var icState = try Self.state(.agents, snapshot: full, options: .init(reduceMotion: true, increaseContrast: true), language: .ko, width: 380)
         icState.focusedID = "history.key.agents"
         try render(icState, ringing, to: "10_ic_focus_agent_warn_ko", cropYRange: 240...516)
+    }
+
+    @Test func renderPlinthOpenSequenceSnapshots() throws {
+        guard let output = ProcessInfo.processInfo.environment["CYDECK_PLINTH_MOTION_SHOTS"], !output.isEmpty else { return }
+        let directory = URL(fileURLWithPath: output)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let full = try PanelFixtures.processScreen()
+        var ringing = SwiftalProcessPanelState()
+        ringing.alerts = true
+        ringing.thresholds[.cpu] = 85
+        let screens: [(HistoryPlinthScreen, SwiftalProcessPanelState)] = [(.trace, .init()), (.agents, .init()), (.alerts, ringing)]
+        let times: [Double] = [0.00, 0.14, 0.28, 0.42, 0.56, 0.75]
+        for (screen, process) in screens {
+            let panelState = try Self.state(screen, snapshot: full, process: process, language: .ko, width: 360)
+            let root = Self.root(panelState, process)
+            let vp = Size2D(width: Float(panelState.size.width), height: Float(panelState.size.height))
+            let baseScene = SwiftalEngine(root: root, viewport: vp, scale: 2, clearColor: .clear).buildSceneSync()
+            let drive = HistoryPlinthDrive()
+            let flights = drive.advance(baseScene, at: 0)
+            let streams = SwiftalPanelChartStreams(panelState.data.screen)
+            for (idx, t) in times.enumerated() {
+                var overrides: [String: Transform3D] = [:]
+                for flight in flights { overrides[flight.id] = flight.transform(at: t) }
+                let image = try SwiftalSnapshot.render(
+                    root: SwiftalMainPanelView(state: panelState, streams: streams, processes: SwiftalProcessController(process)),
+                    viewport: vp, scale: 2, clearColor: Ink.ground.rgba,
+                    streams: [streams.cpu, streams.gpu], animationClock: t,
+                    spatialTransforms: overrides
+                ).image
+                let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+                try png.write(to: directory.appendingPathComponent("\(screen.rawValue)_\(idx)_t\(Int(t * 100)).png"))
+            }
+        }
     }
 }

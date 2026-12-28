@@ -566,8 +566,13 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
         let drilledSubRect = Rect2D(x: hC.x + 21, y: hC.y + 18.0, width: drilledSubWidth, height: 9.0)
         let topSubRect = Rect2D(x: hC.x + 21, y: hC.y + 17.5, width: hC.width - 23, height: 9.0)
 
+        let inlineRange: ClosedRange<Float>? = selectedIdx.map { idx in
+            let baseH = HistoryPlinth.rowHeight
+            return (ys[idx] + baseH)...(ys[idx] + hs[idx])
+        }
+
         return AnySwiftalView(ZStack(alignment: .topLeading) {
-            picture { out in
+            bayPicture(rackRows: HistoryProcDrilldown.rowLimit, inlineRange: inlineRange) { out in
                 // Vertical guide rails linking the 5 cartridges into one rigid 240 pt rack
                 let lastBottom = (ys.last ?? HistoryPlinth.firstRowY) + (hs.last ?? HistoryPlinth.rowHeight)
                 for rx: Float in [HistoryPlinth.leftWidth + 12, HistoryPlinth.leftWidth + HistoryPlinth.centerWidth - 12] {
@@ -1115,8 +1120,15 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthDrawing {
         let focusedMetric: OriginMetric? = OriginMetric.allCases.first { panel.focusedID == "process.sort." + $0.rawValue }
         let titleText = report == nil ? L10n.text("orphan.loading") : L10n.text(danger ? "orphan.title" : "orphan.none")
 
+        let recordSwitch: (Float, Float) -> AnySwiftalView = { originY, _ in
+            place(HistorySwitch(id: "orphan.record", on: process.closedPanel, contrast: contrast,
+                                focused: panel.focusedID == "orphan.record", label: recordLabel) {
+                controller.update(focus: "orphan.record") { $0.closedPanel.toggle() }
+            }, HistoryPlinth.bayWidth - 38, footerY + 5 - originY)
+        }
+
         return AnySwiftalView(ZStack(alignment: .topLeading) {
-            picture { out in
+            bayPicture(rackRows: HistoryProcDrilldown.rowLimit, footerOverlay: recordSwitch) { out in
                 // Header Left: metric gate
                 F.bayMetricShiftGate(&out, rect: hL, active: metric, focusedMetric: focusedMetric, contrast: contrast)
 
@@ -1311,11 +1323,6 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthDrawing {
                 }
             }
 
-            // Orphan recording switch (`orphan.record`)
-            place(HistorySwitch(id: "orphan.record", on: process.closedPanel, contrast: contrast,
-                                focused: panel.focusedID == "orphan.record", label: recordLabel) {
-                controller.update(focus: "orphan.record") { $0.closedPanel.toggle() }
-            }, HistoryPlinth.bayWidth - 38, footerY + 5)
         }.frame(width: size.width, height: size.height, alignment: .topLeading))
     }
 

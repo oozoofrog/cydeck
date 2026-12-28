@@ -673,6 +673,25 @@ final class PanelHost {
         resize(to: fittingSize(on: screen))
     }
 
+    /// Updates `dimensions` for `screen` without mutating the Swiftal root yet, so `DeckHost.fitPanelWindow()`
+    /// can resize the window and `CAMetalLayer.drawableSize` before publishing the new scene.
+    func prepareResize(on screen: NSScreen?) -> CGSize {
+        let target = fittingSize(on: screen)
+        if shift != nil, target != dimensions { settleTheme() }
+        guard dimensions != target else { return target }
+        dimensions = target
+        if managesWindowSize {
+            controller.preferredContentSize = target
+            controller.view.frame.size = target
+        }
+        return target
+    }
+
+    /// Publishes the current panel state into the Swiftal root view (used after `prepareResize(on:)`).
+    func syncSurface() {
+        render()
+    }
+
     private func fittingSize(on screen: NSScreen?) -> CGSize {
         // DEM shows the board alone, or expanded with a B2 process bay or with a 240 pt plinth bay.
         let demHeight: CGFloat
@@ -1434,6 +1453,13 @@ final class PanelHost {
         historyBay = HistoryBayState(zone: zone, phase: .open, generation: historyBayGeneration)
         viewModel.send(.inspectedZone(zone))
         playSound(.select)
+        if !instant, isExposed, let host = swiftalHostView {
+            let g = HistoryProcessBayGeometry(zone: zone, board: HistoryBoard(appliedData?.screen.sample))
+            for part in HistoryProcessBayLayer.allCases {
+                host.setSpatialTransform(part.transform(in: g, open: false), forLayer: part.id)
+            }
+            quicken(until: GPUMotionClock.now() + Double(HistoryProcessBayGeometry.unfoldDuration) + 0.05)
+        }
         applyHistoryBaySize()
         render()
     }
@@ -1515,6 +1541,7 @@ final class PanelHost {
         }
         nextPlinth = request
         historyPlinth?.phase = .swapping
+        quicken(until: GPUMotionClock.now() + Double(HistoryPlinth.swapDuration) + 0.05)
         render()
         plinthTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(Double(HistoryPlinth.swapDuration)))
@@ -1533,6 +1560,7 @@ final class PanelHost {
 
     private func showPlinth(_ request: PlinthRequest) {
         let screen = request.screen, next = HistoryPlinthState(screen: screen), changes = historyPlinth != next
+        let previous = historyPlinth
         if historyPlinth?.screen == .agents && screen != .agents { cancelAgentContextMenu() }
         if historyPlinth?.screen == .alerts && screen != .alerts { processes.abortScrub() }
         (historyPlinth, nextPlinth) = (next, nil)
@@ -1552,6 +1580,15 @@ final class PanelHost {
             if changes { playSound(.select) }
         }
         awaitsLeftovers = false
+        if changes, previous == nil || previous?.phase == .swapping,
+           !theme.options.reduceMotion, !lowPower, isExposed, let host = swiftalHostView {
+            // Pre-seed stowed rigid poses BEFORE publishing the new scene so the interval between
+            // `consumer.submit(scene:)` and `onScenePublished` can never flash the bay flat-open.
+            for layer in HistoryPlinthLayer.allCases {
+                host.setSpatialTransform(layer.transform(screen: screen, open: false), forLayer: layer.id)
+            }
+            quicken(until: GPUMotionClock.now() + Double(HistoryPlinth.openDuration) + 0.05)
+        }
         applyHistoryBaySize()
         render()
         if let focus = request.focus { focusAfterLayout(focus) }
@@ -1567,6 +1604,7 @@ final class PanelHost {
         guard !theme.options.reduceMotion, !lowPower, isExposed, open.phase != .closing else { return stowPlinth() }
         historyPlinth?.phase = .closing
         playSound(.toggle)
+        quicken(until: GPUMotionClock.now() + Double(HistoryPlinth.foldDuration) + 0.05)
         render()
         plinthTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(Double(HistoryPlinth.foldDuration) + 0.02))

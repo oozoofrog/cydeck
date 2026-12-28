@@ -121,8 +121,17 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
         let stampBox = tapeLayout.stampBox
         let noteText = buildFooterNote(collab: collab)
 
+        let tapeMotionOverlay: ((Float, Float) -> AnySwiftalView)? = if showsTape, let motion = collab.motion {
+            { originY, footerHeight in
+                let localBox = Rect2D(x: stampBox.x, y: stampBox.y - originY, width: stampBox.width, height: stampBox.height)
+                return AnySwiftalView(motion.overlayLayers(slot: .tape, size: Size2D(width: size.width, height: footerHeight), frame: localBox))
+            }
+        } else {
+            nil
+        }
+
         return AnySwiftalView(ZStack(alignment: .topLeading) {
-            picture { out in
+            bayPicture(rackRows: AgentTarget.allCases.count, footerOverlay: tapeMotionOverlay) { out in
                 // Header Left (`88 pt`): MCP Link / Session Count dark recessed plaque
                 F.bayChassisPlate(&out, hL, rim: contrast ? F.ivory : F.brass, contrast: contrast)
                 let plaque = Rect2D(x: hL.x + 3.5, y: hL.y + 3.2, width: hL.width - 7, height: hL.height - 6.4)
@@ -253,9 +262,6 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
                     let rC = HistoryPlinth.rowCenterRect(y: row.y)
                     let gaugeRect = Rect2D(x: rC.maxX - 24.5, y: rC.y + 6.0, width: 19.0, height: 7.0)
                     return motion.overlayLayers(slot: .row(row.target), size: size, frame: gaugeRect)
-                }
-                if showsTape {
-                    motion.overlayLayers(slot: .tape, size: size, frame: stampBox)
                 }
             }
 

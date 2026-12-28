@@ -144,7 +144,7 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
         let wireColor: ColorRGBA = contrast ? F.ivory : (armed ? F.amber : F.mix(F.parchment, F.castIron, 0.45))
 
         return AnySwiftalView(ZStack(alignment: .topLeading) {
-            picture { out in
+            bayPicture(rackRows: HistoryStopBar.rodLimit + 1) { out in
                 // Vertical rack guide rails behind center chambers
                 for rx: Float in [tC.x + 12, tC.maxX - 12] {
                     F.girder(&out, Point2D(x: rx, y: hC.maxY - 1), Point2D(x: rx, y: lastStrikerBottom), width: 2.2)

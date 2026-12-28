@@ -9,11 +9,27 @@ private typealias BayGeo = HistoryProcessBayGeometry
 
 // MARK: - Interactive Preview State
 
-/// Interactive state for the Item 767 Step 1 real Swiftal preview comparing
-/// Reference (`240 pt` B2 tile bays), Before (`328 pt` plinth dialogs), and
-/// Proposed (`240 pt` unified 3-split mechanical cartridge bays).
+/// Interactive state for the Item 767 Step 1 + 1B real Swiftal preview comparing
+/// Reference (`240 pt` B2 tile bays), Before (`328 pt` plinth dialogs), Proposed
+/// (`240 pt` unified 3-split mechanical cartridge bays), and mechanical entry-point
+/// proposals Option 1 (`B3` instrument tile row) & Option 2 (outer watch-case pods).
 struct DEMBayUnificationState: Equatable, Sendable {
+    enum EntryStyle: String, CaseIterable, Sendable {
+        case b3Tiles
+        case outerCasePods
+        case legacyKeyRail
+
+        func title(korean: Bool) -> String {
+            switch self {
+            case .b3Tiles: korean ? "안 1 · B3 타일" : "Opt 1 · B3 Tiles"
+            case .outerCasePods: korean ? "안 2 · 외곽 부속" : "Opt 2 · Case Pods"
+            case .legacyKeyRail: korean ? "기존 키 바" : "Legacy Rail"
+            }
+        }
+    }
+
     enum Mode: String, CaseIterable, Sendable {
+        case closed
         case refCPU
         case refMEM
         case beforeProc
@@ -25,14 +41,29 @@ struct DEMBayUnificationState: Equatable, Sendable {
 
         var shortTitle: String {
             switch self {
+            case .closed: "닫힘"
             case .refCPU: "Ref CPU"
             case .refMEM: "Ref MEM"
             case .beforeProc: "Before PROC"
             case .beforeAgent: "Before AGT"
             case .beforeAlert: "Before ALT"
-            case .proposedProc: "240 PROC"
-            case .proposedAgent: "240 AGT"
-            case .proposedAlert: "240 ALT"
+            case .proposedProc: "PROC"
+            case .proposedAgent: "AGENT"
+            case .proposedAlert: "ALERT"
+            }
+        }
+
+        func quickTitle(korean: Bool) -> String {
+            switch self {
+            case .closed: korean ? "닫힘" : "Closed"
+            case .refCPU: "Ref CPU"
+            case .refMEM: "Ref MEM"
+            case .beforeProc: "Before PROC"
+            case .beforeAgent: "Before AGT"
+            case .beforeAlert: "Before ALT"
+            case .proposedProc: "PROC"
+            case .proposedAgent: "AGENT"
+            case .proposedAlert: "ALERT"
             }
         }
 
@@ -43,16 +74,21 @@ struct DEMBayUnificationState: Equatable, Sendable {
             }
         }
 
+        var usesCustomEntrySurface: Bool {
+            self == .closed || isProposed
+        }
+
         var plinthScreen: HistoryPlinthScreen? {
             switch self {
             case .beforeProc, .proposedProc: .trace
             case .beforeAgent, .proposedAgent: .agents
             case .beforeAlert, .proposedAlert: .alerts
-            case .refCPU, .refMEM: nil
+            case .closed, .refCPU, .refMEM: nil
             }
         }
     }
 
+    var entryStyle: EntryStyle = .b3Tiles
     var mode: Mode = .proposedProc
     var metric: OriginMetric = .memory
     var drilledGroup: String? = nil
@@ -79,26 +115,74 @@ struct DEMBayUnificationState: Equatable, Sendable {
     /// Height of the interactive mode switcher bar mounted inside the Swiftal preview surface.
     static let modeBarHeight: Float = 52
 
+    /// Option 1 (`B3` mechanical instrument row) vertical geometry in board-local coordinates.
+    /// Top (`236.5`) fuses directly onto `HistoryCaliber`'s curved `sole` bridge below `NET`/`PWR` (`maxY = 226.94`).
+    static let b3RowTopInBoard: Float = 236.5
+    static let b3RowHeight: Float = 45.5
+    static let b3TileWidth: Float = 77.0
+    static let b3TileGap: Float = 4.5
+    static let b3ClosedPanelHeight: CGFloat = 314
+    static let b3BayTopInBoard: Float = b3RowTopInBoard + b3RowHeight + 4.0 // 286.0
+
+    /// Option 2 (outer watch-case appendages): zero bottom bar, pure `280 pt` closed watch height.
+    /// Open `240 pt` bay attaches snugly directly below the curved `sole` bridge (`y = 240.94`).
+    static let outerCaseBayTopInBoard: Float = 247.0
+
+    var bayTopInBoard: Float {
+        switch entryStyle {
+        case .b3Tiles: Self.b3BayTopInBoard
+        case .outerCasePods: Self.outerCaseBayTopInBoard
+        case .legacyKeyRail: BayGeo.bayTop
+        }
+    }
+
+    var activeCouplingLocalX: Float {
+        switch entryStyle {
+        case .b3Tiles:
+            switch mode {
+            case .proposedProc: return Self.b3TileWidth / 2                           // 38.5
+            case .proposedAgent: return Self.b3TileWidth + Self.b3TileGap + Self.b3TileWidth / 2 // 120.0
+            case .proposedAlert: return 2 * (Self.b3TileWidth + Self.b3TileGap) + Self.b3TileWidth / 2 // 201.5
+            default: return BayGeo.bayWidth / 2
+            }
+        case .outerCasePods:
+            return BayGeo.bayWidth / 2 // Central sole-bridge yoke (pod drive arm routes visually to shoulder)
+        case .legacyKeyRail:
+            switch mode {
+            case .proposedProc: return 49
+            case .proposedAgent: return BayGeo.bayWidth / 2
+            case .proposedAlert: return 191
+            default: return BayGeo.bayWidth / 2
+            }
+        }
+    }
+
     var hasExpandedInlineTrace: Bool {
         mode == .proposedProc && !showLeftovers && drilledGroup != nil && selectedChildPID != nil
     }
 
-    /// Exact panel height matching `HistoryProcessBayGeometry.expandedPanelHeight` (`507 pt`) on 5-row views.
+    /// Exact panel height across closed and expanded states for all 3 entry-point proposals.
     var panelHeight: CGFloat {
+        let baseDelta = CGFloat(bayTopInBoard - BayGeo.bayTop)
         switch mode {
+        case .closed:
+            switch entryStyle {
+            case .b3Tiles: return Self.b3ClosedPanelHeight
+            case .outerCasePods, .legacyKeyRail: return HistoryBoard.panelHeight
+            }
         case .refCPU, .refMEM:
             return BayGeo.expandedPanelHeight
         case .beforeProc, .beforeAgent, .beforeAlert:
             return HistoryPlinth.panelHeight
         case .proposedProc:
             let extra: Float = hasExpandedInlineTrace ? Self.inlineTraceStripHeight : 0
-            return BayGeo.expandedPanelHeight + CGFloat(extra)
+            return BayGeo.expandedPanelHeight + baseDelta + CGFloat(extra)
         case .proposedAgent:
             let extra: Float = showTicker ? (Self.agentTickerHeight + BayGeo.rowGap) : 0
-            return BayGeo.expandedPanelHeight + CGFloat(extra)
+            return BayGeo.expandedPanelHeight + baseDelta + CGFloat(extra)
         case .proposedAlert:
             // Row 1 Threshold Control Cartridge + Rows 2–6 Top-5 Striker Cartridges (+1 rowPitch = +34 pt).
-            return BayGeo.expandedPanelHeight + CGFloat(BayGeo.rowPitch)
+            return BayGeo.expandedPanelHeight + baseDelta + CGFloat(BayGeo.rowPitch)
         }
     }
 
@@ -276,6 +360,8 @@ enum DEMBayUnificationFixtures {
             language: preview.language
         )
         switch preview.mode {
+        case .closed:
+            break
         case .refCPU:
             state.historyBay = HistoryBayState(zone: .cpu, phase: .open, generation: 1)
         case .refMEM:
@@ -519,30 +605,32 @@ struct DEMBayUnificationView: SwiftalView {
             },
             onCloseHistoryBay: {
                 Task { @MainActor in
-                    store?.update { $0.mode = .proposedProc }
+                    store?.update { $0.mode = .closed }
                 }
             },
             onTogglePlinth: { target in
                 Task { @MainActor in
                     store?.update { s in
-                        switch target {
-                        case .trace: s.mode = .proposedProc
-                        case .agents: s.mode = .proposedAgent
-                        case .alerts: s.mode = .proposedAlert
+                        let next: DEMBayUnificationState.Mode = switch target {
+                        case .trace: .proposedProc
+                        case .agents: .proposedAgent
+                        case .alerts: .proposedAlert
                         }
+                        s.mode = (s.mode == next) ? .closed : next
+                        if s.mode == .proposedAlert { s.metric = .cpu }
                     }
                 }
             },
             onClosePlinth: {
                 Task { @MainActor in
-                    store?.update { $0.mode = .refCPU }
+                    store?.update { $0.mode = .closed }
                 }
             }
         )
 
         return L10n.withLocale(preview.language.rawValue) {
             ZStack(alignment: .topLeading) {
-                if preview.mode.isProposed {
+                if preview.mode.usesCustomEntrySurface {
                     proposedScreen(preview: preview, panelState: panelState, processState: processState,
                                    collaboration: collaboration, actions: panelActions,
                                    width: width, panelHeight: panelHeight)
@@ -561,7 +649,7 @@ struct DEMBayUnificationView: SwiftalView {
         }
     }
 
-    // MARK: - Proposed 240 pt Unified Screen Composition
+    // MARK: - Proposed 240 pt Unified Screen Composition (Option 1 B3 / Option 2 Case Pods / Legacy Rail)
 
     private func proposedScreen(preview: DEMBayUnificationState,
                                 panelState: SwiftalPanelState,
@@ -573,22 +661,35 @@ struct DEMBayUnificationView: SwiftalView {
         let boardLeading = (width - HistoryBoard.size.width) / 2
         let railLeading = (width - HistoryPlinth.railWidth) / 2
         let bayLeading = (width - BayGeo.bayWidth) / 2
-        let bayTopY = HistoryPlinth.boardTop + BayGeo.bayTop
-        let bayHeight = panelHeight - bayTopY - 8
+        let bayTopY = HistoryPlinth.boardTop + preview.bayTopInBoard
+        let bayHeight = max(0, panelHeight - bayTopY - 8)
 
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             // 1. Real HistoryBoardView (B1 + B2 watch face, identical X/Y placement as production!)
             HistoryBoardView(state: panelState, actions: actions)
                 .padding(EdgeInsets(top: HistoryPlinth.boardTop, leading: boardLeading))
 
-            // 2. Real HistoryKeyRail (PROC | AGENT | ALERT depressed key + DEMCollaboration closed-rail flanks!)
-            HistoryKeyRail(panel: panelState, process: processState, collaboration: collaboration,
-                           onSelect: actions.onTogglePlinth)
-                .padding(EdgeInsets(top: HistoryPlinth.boardTop + HistoryPlinth.railTop, leading: railLeading))
+            // 2. Entry-Point Proposal Hardware (mutually exclusive: Option 1 B3 / Option 2 Case Pods / Legacy Rail)
+            switch preview.entryStyle {
+            case .b3Tiles:
+                b3InstrumentRow(preview: preview, collaboration: collaboration)
+                    .padding(EdgeInsets(top: HistoryPlinth.boardTop + DEMBayUnificationState.b3RowTopInBoard,
+                                        leading: bayLeading))
+            case .outerCasePods:
+                outerCaseAppendages(preview: preview, collaboration: collaboration,
+                                    width: width, panelHeight: panelHeight,
+                                    boardLeading: boardLeading, bayLeading: bayLeading, bayTopY: bayTopY)
+            case .legacyKeyRail:
+                HistoryKeyRail(panel: panelState, process: processState, collaboration: collaboration,
+                               onSelect: actions.onTogglePlinth)
+                    .padding(EdgeInsets(top: HistoryPlinth.boardTop + HistoryPlinth.railTop, leading: railLeading))
+            }
 
-            // 3. Unified 240 pt Mechanical Cartridge Bay (exact ±0 px X/Y parity with HistoryProcessBayView!)
-            unifiedBay(preview: preview, collaboration: collaboration, bayHeight: bayHeight)
-                .padding(EdgeInsets(top: bayTopY - 6, leading: bayLeading))
+            // 3. Unified 240 pt Mechanical Cartridge Bay (exact ±0 px X parity with HistoryProcessBayView!)
+            if preview.mode.isProposed {
+                unifiedBay(preview: preview, collaboration: collaboration, bayHeight: bayHeight)
+                    .padding(EdgeInsets(top: bayTopY - 6, leading: bayLeading))
+            }
         }.frame(width: width, height: panelHeight, alignment: .topLeading))
     }
 
@@ -645,8 +746,8 @@ struct DEMBayUnificationView: SwiftalView {
             Canvas(size: Size2D(width: bayW, height: totalH)) { f, out in
                 var local = PrimitiveEmitter(bounds: Rect2D(width: bayW, height: totalH))
                 L10n.withLocale(preview.language.rawValue) {
-                // Coupling rails & active PROC key latch (key center in bay-local coords: 120 - 71 = 49 pt)
-                Self.drawBayCoupling(&local, activeKeyLocalX: 49, topY: topPad, lastBottom: lastBottom, contrast: contrast)
+                // Coupling rails & active latch aligned ±0 px to active entry instrument/key
+                Self.drawBayCoupling(&local, activeKeyLocalX: preview.activeCouplingLocalX, topY: topPad, lastBottom: lastBottom, contrast: contrast)
 
                 // Header Left: 3-detent brass gear-shift gate (CPU · MEM · DISK)
                 Self.drawMetricShiftGate(&local, rect: hL, activeMetric: metric, contrast: contrast)
@@ -787,7 +888,7 @@ struct DEMBayUnificationView: SwiftalView {
 
             // Interactive hit target for Header Right `수납`
             hitZone(id: "unify.proc.stow", label: L10n.text("bay.stow"), rect: hR) {
-                Task { @MainActor in store?.update { $0.mode = .refCPU } }
+                Task { @MainActor in store?.update { $0.mode = .closed } }
             }
 
             // Interactive hit targets for the 5 rows
@@ -903,7 +1004,7 @@ struct DEMBayUnificationView: SwiftalView {
                 var local = PrimitiveEmitter(bounds: Rect2D(width: bayW, height: totalH))
                 L10n.withLocale(preview.language.rawValue) {
                 // Coupling struts (AGENT key center in bay-local coords = 120 pt)
-                Self.drawBayCoupling(&local, activeKeyLocalX: bayW / 2, topY: topPad, lastBottom: lastBottom, contrast: contrast)
+                Self.drawBayCoupling(&local, activeKeyLocalX: preview.activeCouplingLocalX, topY: topPad, lastBottom: lastBottom, contrast: contrast)
 
                 // Continuous vertical worm shaft spanning from Header Center crown gear through all 5 rows
                 F.rod(&local, Point2D(x: wormX, y: hC.midY), Point2D(x: wormX, y: rowsBottom - 3), gauge: 5.0, shadows: !contrast && !lowPower)
@@ -1004,7 +1105,7 @@ struct DEMBayUnificationView: SwiftalView {
 
             // Header Right `수납`
             hitZone(id: "unify.agent.stow", label: L10n.text("bay.stow"), rect: hR) {
-                Task { @MainActor in store?.update { $0.mode = .refCPU } }
+                Task { @MainActor in store?.update { $0.mode = .closed } }
             }
 
             // Row 0 odometer -> trace Claude Code in PROC
@@ -1095,8 +1196,8 @@ struct DEMBayUnificationView: SwiftalView {
             Canvas(size: Size2D(width: bayW, height: totalH)) { f, out in
                 var local = PrimitiveEmitter(bounds: Rect2D(width: bayW, height: totalH))
                 L10n.withLocale(preview.language.rawValue) {
-                // Coupling struts (ALERT key center in bay-local coords: 120 + 71 = 191 pt)
-                Self.drawBayCoupling(&local, activeKeyLocalX: 191, topY: topPad, lastBottom: lastBottom, contrast: contrast)
+                // Coupling struts aligned ±0 px to active entry instrument/key
+                Self.drawBayCoupling(&local, activeKeyLocalX: preview.activeCouplingLocalX, topY: topPad, lastBottom: lastBottom, contrast: contrast)
 
                 // Header Left: 3-detent brass gear-shift gate (CPU · MEM · DISK)
                 Self.drawMetricShiftGate(&local, rect: hL, activeMetric: metric, contrast: contrast)
@@ -1291,7 +1392,7 @@ struct DEMBayUnificationView: SwiftalView {
 
             // Header Right `수납`
             hitZone(id: "unify.alert.stow", label: L10n.text("bay.stow"), rect: hR) {
-                Task { @MainActor in store?.update { $0.mode = .refCPU } }
+                Task { @MainActor in store?.update { $0.mode = .closed } }
             }
 
             // Row 1 lead-screw left/right adjustment hit zones
@@ -1333,14 +1434,856 @@ struct DEMBayUnificationView: SwiftalView {
         }.frame(width: bayW, height: totalH, alignment: .topLeading))
     }
 
+    // MARK: - Option 1: B3 Mechanical Instrument Tile Row (240 × 45.5 pt, Fused Under NET / PWR)
+
+    private func b3InstrumentRow(preview: DEMBayUnificationState,
+                                 collaboration: CollaborationPresentation) -> AnySwiftalView {
+        let bayW = BayGeo.bayWidth
+        let rowH = DEMBayUnificationState.b3RowHeight
+        let tileW = DEMBayUnificationState.b3TileWidth
+        let tileGap = DEMBayUnificationState.b3TileGap
+        let tileY: Float = 4.0
+        let tileH = rowH - tileY
+        let contrast = preview.options.increaseContrast
+        let lowPower = preview.options.lowPower
+        let orphans = UnifySampleData.orphans.count(where: { !preview.terminatedOrphanPIDs.contains($0.pid) })
+        let activeSessions = max(preview.connectedPreviewTargets.count + (preview.repairedCodex ? 1 : 0),
+                                 preview.connectedPreviewTargets.contains(.claudeCode) ? 2 : 0)
+        let alertMetric: OriginMetric = preview.mode == .proposedAlert
+            ? ((preview.metric == .cpu || preview.metric == .memory || preview.metric == .disk) ? preview.metric : .cpu)
+            : .cpu
+        let alertThreshold: Double = alertMetric == .cpu ? preview.alertThreshold : (alertMetric == .memory ? 2048 : 32)
+        let alertRinging = preview.alertArmed && UnifySampleData.strikers.contains(where: { $0.value(for: alertMetric) >= alertThreshold })
+        let store = self.store
+
+        let procRect = Rect2D(x: 0, y: tileY, width: tileW, height: tileH)
+        let agentRect = Rect2D(x: tileW + tileGap, y: tileY, width: tileW, height: tileH)
+        let alertRect = Rect2D(x: 2 * (tileW + tileGap), y: tileY, width: tileW, height: tileH)
+
+        return AnySwiftalView(ZStack(alignment: .topLeading) {
+            Canvas(size: Size2D(width: bayW, height: rowH)) { f, out in
+                var local = PrimitiveEmitter(bounds: Rect2D(width: bayW, height: rowH))
+                L10n.withLocale(preview.language.rawValue) {
+                    // 1. Arched cast-iron sole-plate fusion apron bridging HistoryCaliber's curved `sole` directly into B3.
+                    let segs = 12
+                    for i in 0..<segs {
+                        let t0 = Float(i) / Float(segs), t1 = Float(i + 1) / Float(segs)
+                        let x0 = 6 + (bayW - 12) * t0, x1 = 6 + (bayW - 12) * t1
+                        let u = (t0 + t1) - 1
+                        let topY: Float = 4.2 - 3.4 * u * u
+                        let strip = Rect2D(x: x0 - 0.5, y: topY, width: (x1 - x0) + 1.0, height: tileY + 2.4 - topY)
+                        local.roundedRect(strip, fill: contrast ? F.rivetShadow : F.sootCharcoal, cornerRadius: 0.4)
+                        if !contrast {
+                            local.line(from: Point2D(x: x0, y: topY + 0.4), to: Point2D(x: x1, y: topY + 0.4),
+                                       color: F.brassDark.opacity(0.76), width: 0.65, glow: 0)
+                        }
+                    }
+
+                    // Structural sole clamping lugs & outer cheek gussets anchoring B3 under NET / PWR.
+                    for lugX: Float in [20, tileW + tileGap / 2, 2 * tileW + 1.5 * tileGap, bayW - 20] {
+                        let lug = Rect2D(x: lugX - 2.6, y: 0.8, width: 5.2, height: tileY + 2.2)
+                        local.chamferRect(lug.expanded(0.35), cut: 0.9, fill: F.rivetShadow)
+                        local.chamferRect(lug, cut: 0.7, fill: contrast ? F.rivetShadow : F.castIron,
+                                          border: contrast ? F.ivory : F.brassDark, borderWidth: 0.6)
+                        if !contrast {
+                            F.rivet(&local, at: Point2D(x: lugX, y: 2.7), radius: 0.85, cap: F.brass)
+                        }
+                    }
+
+                    // 2. Inter-tile mechanical brass coupling bridges & exposed meshed micro-gears (`4.5 pt` channels).
+                    for gapX in [tileW, 2 * tileW + tileGap] {
+                        let cx = gapX + tileGap / 2
+                        let bridge = Rect2D(x: gapX - 1.2, y: tileY + tileH * 0.30, width: tileGap + 2.4, height: tileH * 0.40)
+                        local.roundedRect(bridge.expanded(0.35), fill: F.rivetShadow, cornerRadius: 1.0)
+                        local.roundedRect(bridge, fill: contrast ? F.rivetShadow : F.castIron, cornerRadius: 0.8,
+                                          border: contrast ? F.ivory : F.brassDark, borderWidth: 0.6)
+                        Self.drawMiniGear(&local, center: Point2D(x: cx, y: tileY + tileH * 0.50),
+                                          radius: 3.4, teeth: 7, color: F.brass, contrast: contrast)
+                    }
+
+                    // 3. Tile 0 — PROC: Balance-Beam & Counterweight Optical Instrument Tile
+                    Self.drawB3ProcTile(&local, rect: procRect,
+                                        selected: preview.mode == .proposedProc,
+                                        orphanCount: orphans,
+                                        contrast: contrast, lowPower: lowPower)
+
+                    // 4. Tile 1 — AGENT: Dog-Clutch & DEMCollaboration Escapement Optical Instrument Tile
+                    Self.drawB3AgentTile(&local, rect: agentRect,
+                                         selected: preview.mode == .proposedAgent,
+                                         activeSessions: activeSessions,
+                                         codexDrifted: !preview.repairedCodex,
+                                         collaboration: collaboration,
+                                         contrast: contrast, lowPower: lowPower)
+
+                    // 5. Tile 2 — ALERT: Alarm Bell & Striker Escapement Optical Instrument Tile
+                    Self.drawB3AlertTile(&local, rect: alertRect,
+                                         selected: preview.mode == .proposedAlert,
+                                         ringing: alertRinging,
+                                         armed: preview.alertArmed,
+                                         thresholdLabel: alertMetric == .cpu ? String(format: "%.0f%%", alertThreshold) : "2G",
+                                         contrast: contrast, lowPower: lowPower)
+                }
+                out.emitTranslated(local, dx: f.x, dy: f.y)
+            }.frame(width: bayW, height: rowH)
+
+            // Interactive hit zones for the 3 B3 mechanical instrument tiles
+            hitZone(id: "unify.b3.proc", label: "PROC 계기 타일", rect: procRect) {
+                Task { @MainActor in
+                    store?.update { s in s.mode = (s.mode == .proposedProc) ? .closed : .proposedProc }
+                }
+            }
+            hitZone(id: "unify.b3.agent", label: "AGENT 계기 타일", rect: agentRect) {
+                Task { @MainActor in
+                    store?.update { s in s.mode = (s.mode == .proposedAgent) ? .closed : .proposedAgent }
+                }
+            }
+            hitZone(id: "unify.b3.alert", label: "ALERT 계기 타일", rect: alertRect) {
+                Task { @MainActor in
+                    store?.update { s in
+                        s.mode = (s.mode == .proposedAlert) ? .closed : .proposedAlert
+                        if s.mode == .proposedAlert { s.metric = .cpu }
+                    }
+                }
+            }
+        }.frame(width: bayW, height: rowH, alignment: .topLeading))
+    }
+
+    private static func drawB3TileChamber(_ out: inout PrimitiveEmitter, rect: Rect2D,
+                                          selected: Bool, hotAccent: ColorRGBA?,
+                                          contrast: Bool, lowPower: Bool) -> Rect2D {
+        if !contrast && !lowPower {
+            F.cast(&out, rect, cornerRadius: 3.0, height: selected ? 2.4 : 1.7, selected ? 0.78 : 0.62)
+        }
+        let rim: ColorRGBA = contrast ? F.ivory
+            : (selected ? (hotAccent ?? F.verdigrisBright) : (hotAccent ?? F.brass))
+        F.rivetedPlate(&out, rect, cut: 3.0, fill: F.sootCharcoal, bevel: contrast ? F.rivetShadow : F.castIron,
+                       rim: rim, doubleHairline: false, rivets: true, rivetInset: 3.3, rivetRadius: 1.0)
+        // Recessed optical chamber matching B2 tile depth (MEM / CPU / NET / PWR)
+        let chamber = rect.expanded(-2.6)
+        out.chamferRect(chamber, cut: 2.0, fill: F.rivetShadow,
+                        border: contrast ? F.ivory : (selected ? rim.opacity(0.85) : F.brassDark.opacity(0.65)),
+                        borderWidth: selected ? 0.85 : 0.6)
+        if !contrast {
+            let glowCol = selected ? (hotAccent ?? F.verdigris) : (hotAccent ?? F.brassDark)
+            out.roundedRect(chamber.expanded(-1.2),
+                            fill: glowCol.opacity(selected ? 0.16 : 0.09),
+                            cornerRadius: 1.6)
+            // Subtle machined foundry backplate ribbing & recessed corner screws matching B2 interior craft
+            for ry in [chamber.y + 6.5, chamber.y + 13.5, chamber.y + 20.5] {
+                out.line(from: Point2D(x: chamber.x + 2.5, y: ry),
+                         to: Point2D(x: chamber.maxX - 2.5, y: ry),
+                         color: F.brassDark.opacity(0.22), width: 0.5, glow: 0)
+            }
+            for sx in [chamber.x + 3.2, chamber.maxX - 3.2] {
+                out.circle(.disk(Point2D(x: sx, y: chamber.y + 3.2), 0.9), fill: F.brassDark.opacity(0.75))
+            }
+        }
+        // Selected active bottom rim highlight & lower rack socket
+        if selected {
+            let lip = Rect2D(x: rect.x + 8, y: rect.maxY - 1.4, width: rect.width - 16, height: 1.4)
+            out.roundedRect(lip, fill: contrast ? F.ivory : rim, cornerRadius: 0.6)
+        }
+        return chamber
+    }
+
+    /// Visually identical to `HistoryFoundry.nameplate`, while omitting the drop shadow when `lowPower || contrast`.
+    private static func drawFoundryNameplate(_ out: inout PrimitiveEmitter, _ text: String, _ box: Rect2D,
+                                             alignment: Swiftal.TextAlignment, metal: ColorRGBA,
+                                             contrast: Bool, lowPower: Bool) {
+        var size: Float = 8
+        var font = F.displayFont(size)
+        while size > 6, CoreTextMeasurer.shared.measure(text, font: font).width > box.width - 1.2 {
+            size -= 0.5
+            font = F.displayFont(size)
+        }
+        let width = min(box.width, CoreTextMeasurer.shared.measure(text, font: font).width + 4)
+        let plate = Rect2D(x: alignment == .center ? box.midX - width / 2 : box.x, y: box.y, width: width, height: box.height)
+        if contrast {
+            out.chamferRect(plate, cut: 1.4, fill: F.rivetShadow, border: F.ivory, borderWidth: 0.6)
+            out.emit(TextRun(text: text, frame: plate, font: font, color: F.ivory, alignment: .center, lineLimit: 1))
+            return
+        }
+        if !lowPower {
+            F.cast(&out, plate, cornerRadius: 1.4, height: 1.6)
+        }
+        out.chamferRect(plate.expanded(0.5), cut: 1.7, fill: F.rivetShadow)
+        out.chamferRect(plate, cut: 1.4, fill: metal, gradient: F.lit(metal, 0.35, 0.04))
+        out.line(from: Point2D(x: plate.x + 1.6, y: plate.y + 0.35), to: Point2D(x: plate.maxX - 1.6, y: plate.y + 0.35),
+                 color: F.mix(metal, F.ivory, 0.7), width: 0.5, glow: 0)
+        for (offset, ink) in [(Float(0.45), F.engravedEdge), (0, F.rivetShadow)] {
+            let frame = Rect2D(x: plate.x + offset * 0.8, y: plate.y + offset, width: plate.width, height: plate.height)
+            out.emit(TextRun(text: text, frame: frame, font: font, color: ink, alignment: .center, lineLimit: 1))
+        }
+    }
+
+    private static func drawB3CornerNameplate(_ out: inout PrimitiveEmitter, title: String, value: String,
+                                              in tile: Rect2D, accent: ColorRGBA,
+                                              contrast: Bool, lowPower: Bool) {
+        let nameW: Float = title.count >= 5 ? 30.5 : 26.5
+        let tagBox = Rect2D(x: tile.x + 3.2, y: tile.maxY - 11.4, width: nameW, height: 8.6)
+        F.ironPlate(&out, [tagBox], contrast: contrast, shadows: !lowPower && !contrast)
+        drawFoundryNameplate(&out, title, tagBox, alignment: .leading, metal: contrast ? F.ivory : accent,
+                             contrast: contrast, lowPower: lowPower)
+
+        // Subtle recessed tabular readout jewel at bottom-right
+        let valW: Float = 26.0
+        let valBox = Rect2D(x: tile.maxX - valW - 3.4, y: tile.maxY - 10.8, width: valW, height: 7.8)
+        out.roundedRect(valBox, fill: F.rivetShadow, cornerRadius: 1.2,
+                        border: contrast ? F.ivory : F.brassDark.opacity(0.65), borderWidth: 0.45)
+        out.emit(TextRun(text: value, frame: valBox.expanded(-0.6),
+                         font: F.instrumentFont(5.4, weight: .bold),
+                         color: contrast ? F.ivory : F.parchment,
+                         alignment: .trailing, lineLimit: 1))
+    }
+
+    /// B3 Tile 0 (`PROC`): Pivoting brass balance-beam & hanging counterweights + red orphan catch pin.
+    private static func drawB3ProcTile(_ out: inout PrimitiveEmitter, rect: Rect2D,
+                                       selected: Bool, orphanCount: Int,
+                                       contrast: Bool, lowPower: Bool) {
+        let accent = orphanCount > 0 ? F.amberWarm : F.brass
+        let chamber = drawB3TileChamber(&out, rect: rect, selected: selected,
+                                        hotAccent: selected ? F.amberWarm : nil,
+                                        contrast: contrast, lowPower: lowPower)
+        let cx = chamber.midX
+        let pivotY = chamber.y + 13.8
+
+        // Calibrated upper tilt-scale arc (`-24° ... +24°`)
+        let arcR: Float = 16.0
+        let arcCenter = Point2D(x: cx, y: pivotY + 6.5)
+        var arcPts: [Point2D] = []
+        for s in 0...10 {
+            let deg = -26.0 + 52.0 * Float(s) / 10.0
+            let rad = (deg - 90) * .pi / 180
+            arcPts.append(Point2D(x: arcCenter.x + cos(rad) * arcR, y: arcCenter.y + sin(rad) * arcR))
+        }
+        out.path(arcPts, color: contrast ? F.ivory : F.brassDark.opacity(0.85), width: 0.75)
+        for s in stride(from: 0, through: 10, by: 2) {
+            let deg = -26.0 + 52.0 * Float(s) / 10.0
+            let rad = (deg - 90) * .pi / 180
+            let p0 = Point2D(x: arcCenter.x + cos(rad) * (arcR - 1.5), y: arcCenter.y + sin(rad) * (arcR - 1.5))
+            let p1 = Point2D(x: arcCenter.x + cos(rad) * (arcR + 1.2), y: arcCenter.y + sin(rad) * (arcR + 1.2))
+            out.line(from: p0, to: p1, color: contrast ? F.ivory : F.brass.opacity(0.75), width: 0.55, glow: 0)
+        }
+
+        // Central cast-iron knife-edge fulcrum pedestal
+        let pedBaseY = chamber.maxY - 9.0
+        out.line(from: Point2D(x: cx - 4.2, y: pedBaseY), to: Point2D(x: cx, y: pivotY),
+                 color: contrast ? F.ivory : F.castIron, width: 2.0, glow: 0)
+        out.line(from: Point2D(x: cx + 4.2, y: pedBaseY), to: Point2D(x: cx, y: pivotY),
+                 color: contrast ? F.ivory : F.castIron, width: 2.0, glow: 0)
+        out.roundedRect(Rect2D(x: cx - 6.5, y: pedBaseY - 1.2, width: 13, height: 2.2),
+                        fill: contrast ? F.ivory : F.brassDark, cornerRadius: 0.7)
+
+        // Tilted brass balance beam (heavier left pan lowered, showing dominant process share)
+        let tilt: Float = -0.21 // radians (~-12°)
+        let halfBeam: Float = 21.5
+        let leftEnd = Point2D(x: cx - cos(tilt) * halfBeam, y: pivotY - sin(tilt) * halfBeam)
+        let rightEnd = Point2D(x: cx + cos(tilt) * halfBeam, y: pivotY + sin(tilt) * halfBeam)
+        out.line(from: leftEnd, to: rightEnd, color: F.rivetShadow, width: 3.1, glow: 0)
+        out.line(from: leftEnd, to: rightEnd, color: contrast ? F.ivory : F.brassBright, width: 1.9, glow: 0)
+        // Pointer needle rising perpendicular to beam toward calibrated scale arc
+        let needleTip = Point2D(x: cx + sin(tilt) * 9.0, y: pivotY - cos(tilt) * 9.0)
+        out.line(from: Point2D(x: cx, y: pivotY), to: needleTip,
+                 color: contrast ? F.ivory : F.amberWarm, width: 1.0, glow: 0)
+        // Fulcrum jewel
+        out.circle(.disk(Point2D(x: cx, y: pivotY), 2.5), fill: contrast ? F.ivory : F.brassBright)
+        out.circle(.disk(Point2D(x: cx, y: pivotY), 1.8), fill: F.rivetShadow)
+        out.circle(.disk(Point2D(x: cx, y: pivotY), 0.9), fill: contrast ? F.ivory : F.copper)
+
+        // Left hanging heavier copper counterweight pan (lower, with machined top rim & stirrup)
+        let leftDrop: Float = 7.2
+        out.line(from: leftEnd, to: Point2D(x: leftEnd.x - 2.2, y: leftEnd.y + leftDrop),
+                 color: contrast ? F.ivory : F.brass.opacity(0.85), width: 0.65, glow: 0)
+        out.line(from: leftEnd, to: Point2D(x: leftEnd.x + 2.2, y: leftEnd.y + leftDrop),
+                 color: contrast ? F.ivory : F.brass.opacity(0.85), width: 0.65, glow: 0)
+        let leftWt = Rect2D(x: leftEnd.x - 5.6, y: leftEnd.y + leftDrop - 0.8, width: 11.2, height: 5.4)
+        out.chamferRect(leftWt, cut: 1.3, fill: contrast ? F.ivory : F.copper,
+                        border: contrast ? F.rivetShadow : F.brassBright, borderWidth: 0.6,
+                        gradient: contrast ? nil : F.lit(F.copper, 0.35, 0.45))
+
+        // Right hanging lighter brass counterweight pan (higher, with twin stirrup wires)
+        let rightDrop: Float = 6.8
+        out.line(from: rightEnd, to: Point2D(x: rightEnd.x - 1.8, y: rightEnd.y + rightDrop),
+                 color: contrast ? F.ivory : F.brass.opacity(0.85), width: 0.65, glow: 0)
+        out.line(from: rightEnd, to: Point2D(x: rightEnd.x + 1.8, y: rightEnd.y + rightDrop),
+                 color: contrast ? F.ivory : F.brass.opacity(0.85), width: 0.65, glow: 0)
+        let rightWt = Rect2D(x: rightEnd.x - 4.2, y: rightEnd.y + rightDrop - 0.8, width: 8.4, height: 4.0)
+        out.chamferRect(rightWt, cut: 1.1, fill: contrast ? F.ivory : F.brass,
+                        border: contrast ? F.rivetShadow : F.brassBright, borderWidth: 0.55,
+                        gradient: contrast ? nil : F.lit(F.brass, 0.35, 0.45))
+
+        // Upper-right red severed-hook / orphan catch indicator when orphans > 0
+        if orphanCount > 0 {
+            let pinCenter = Point2D(x: chamber.maxX - 7.5, y: chamber.y + 6.2)
+            if !lowPower && !contrast {
+                out.circle(.disk(pinCenter, 4.4), fill: F.rustBright.opacity(0.24))
+            }
+            out.circle(.disk(pinCenter, 3.0), fill: contrast ? F.ivory : F.rustBright)
+            out.circle(.disk(pinCenter, 2.2), fill: F.rivetShadow)
+            out.circle(.disk(pinCenter, 1.4), fill: contrast ? F.ivory : F.rustBright)
+        }
+
+        drawB3CornerNameplate(&out, title: "PROC", value: "20.8G", in: rect, accent: accent,
+                              contrast: contrast, lowPower: lowPower)
+    }
+
+    /// B3 Tile 1 (`AGENT`): Horizontal fluted worm-shaft + meshed dog-clutch gear + DEMCollaboration escapement detent.
+    private static func drawB3AgentTile(_ out: inout PrimitiveEmitter, rect: Rect2D,
+                                        selected: Bool, activeSessions: Int, codexDrifted: Bool,
+                                        collaboration: CollaborationPresentation,
+                                        contrast: Bool, lowPower: Bool) {
+        let accent = activeSessions > 0 ? F.verdigrisBright : F.brass
+        let chamber = drawB3TileChamber(&out, rect: rect, selected: selected,
+                                        hotAccent: selected ? F.verdigrisBright : nil,
+                                        contrast: contrast, lowPower: lowPower)
+
+        // Horizontal fluted brass worm-shaft across upper-mid chamber
+        let shaftY = chamber.y + 8.6
+        let shaftRect = Rect2D(x: chamber.x + 5.0, y: shaftY - 2.2, width: chamber.width - 24.0, height: 4.4)
+        out.roundedRect(shaftRect.expanded(0.4), fill: F.rivetShadow, cornerRadius: 1.5)
+        out.roundedRect(shaftRect, fill: contrast ? F.ivory : F.brassDark, cornerRadius: 1.2,
+                        border: contrast ? F.rivetShadow : F.brassBright.opacity(0.65), borderWidth: 0.5)
+        // Diagonal helical worm threads
+        var tx = shaftRect.x + 3.0
+        while tx < shaftRect.maxX - 3.0 {
+            out.line(from: Point2D(x: tx, y: shaftRect.y + 0.5),
+                     to: Point2D(x: tx + 2.2, y: shaftRect.maxY - 0.5),
+                     color: contrast ? F.rivetShadow : F.brassBright, width: 0.75, glow: 0)
+            tx += 4.2
+        }
+        // Left pillow-block bearing
+        let bearing = Rect2D(x: chamber.x + 3.2, y: shaftY - 3.6, width: 4.0, height: 7.2)
+        out.roundedRect(bearing, fill: contrast ? F.ivory : F.castIron, cornerRadius: 0.8,
+                        border: contrast ? F.rivetShadow : F.brass, borderWidth: 0.55)
+
+        // Meshed dog-clutch toothed wheel below worm-shaft
+        let gearCenter = Point2D(x: chamber.x + 25.5, y: chamber.y + 18.2)
+        let gearCol = activeSessions > 0 ? F.verdigrisBright : (codexDrifted ? F.amberWarm : F.brass)
+        Self.drawMiniGear(&out, center: gearCenter, radius: 7.4, teeth: 10, color: gearCol, contrast: contrast)
+        // Sliding clutch fork sleeve engaging the right side of the wheel
+        let fork = Rect2D(x: gearCenter.x + 6.5, y: gearCenter.y - 2.6, width: 9.0, height: 5.2)
+        out.chamferRect(fork, cut: 1.0, fill: contrast ? F.ivory : F.castIron,
+                        border: contrast ? F.rivetShadow : (codexDrifted ? F.amberWarm : F.verdigrisBright),
+                        borderWidth: 0.65)
+        out.line(from: Point2D(x: fork.x + 1.5, y: fork.midY), to: Point2D(x: fork.maxX - 1.5, y: fork.midY),
+                 color: contrast ? F.rivetShadow : F.brassBright, width: 0.7, glow: 0)
+
+        // Right-side DEMCollaboration horological escapement detent arc & live pulse pip
+        let escCenter = Point2D(x: chamber.maxX - 14.5, y: chamber.y + 15.2)
+        let escR: Float = 8.4
+        var escArc: [Point2D] = []
+        for s in 0...10 {
+            let deg = -135.0 + 180.0 * Float(s) / 10.0
+            let rad = deg * .pi / 180
+            escArc.append(Point2D(x: escCenter.x + cos(rad) * escR, y: escCenter.y + sin(rad) * escR))
+        }
+        out.path(escArc, color: contrast ? F.ivory : F.brass, width: 0.85)
+        // Escapement pallet lever pointing to active detent
+        out.line(from: escCenter, to: Point2D(x: escCenter.x + 5.8, y: escCenter.y - 5.2),
+                 color: contrast ? F.ivory : F.brassBright, width: 1.1, glow: 0)
+        // Active DEMCollaboration jewel & pulse pip
+        let pipColor: ColorRGBA = contrast ? F.ivory : (activeSessions > 0 ? F.verdigrisBright : F.amberWarm)
+        if !lowPower && !contrast {
+            out.circle(.disk(escCenter, 4.6), fill: pipColor.opacity(0.24))
+        }
+        out.circle(.disk(escCenter, 3.0), fill: pipColor)
+        out.circle(.disk(escCenter, 2.2), fill: F.rivetShadow)
+        out.circle(.disk(escCenter, 1.4), fill: pipColor)
+        // Secondary drift/link bead if Codex path drifted
+        if codexDrifted {
+            let driftPt = Point2D(x: escCenter.x - 5.2, y: escCenter.y + 5.0)
+            out.circle(.disk(driftPt, 1.8), fill: contrast ? F.ivory : F.amberWarm)
+        }
+        _ = collaboration // semantics mirrored cleanly inside compact 77 pt chamber
+
+        drawB3CornerNameplate(&out, title: "AGENT", value: "\(activeSessions)·148%", in: rect, accent: accent,
+                              contrast: contrast, lowPower: lowPower)
+    }
+
+    /// B3 Tile 2 (`ALERT`): Turned domed brass alarm bell + articulated striker hammer + ringing arcs + red trip flag.
+    private static func drawB3AlertTile(_ out: inout PrimitiveEmitter, rect: Rect2D,
+                                        selected: Bool, ringing: Bool, armed: Bool,
+                                        thresholdLabel: String,
+                                        contrast: Bool, lowPower: Bool) {
+        let accent: ColorRGBA = ringing ? F.rustBright : (armed ? F.amberWarm : F.brass)
+        let chamber = drawB3TileChamber(&out, rect: rect, selected: selected,
+                                        hotAccent: ringing ? F.rustBright : (selected ? F.amberWarm : nil),
+                                        contrast: contrast, lowPower: lowPower)
+
+        let bellCenter = Point2D(x: chamber.midX + 1.5, y: chamber.y + 15.8)
+        let bellR: Float = 9.0
+        // Turned domed brass alarm bell with metallic depth
+        if ringing && !lowPower && !contrast {
+            out.circle(.disk(bellCenter, bellR + 2.6), fill: F.amberWarm.opacity(0.22))
+        }
+        out.circle(.disk(bellCenter, bellR + 1.0), fill: F.rivetShadow)
+        out.circle(.disk(bellCenter, bellR + 0.35), fill: contrast ? F.ivory : F.brassBright)
+        out.circle(.disk(bellCenter, bellR - 0.55),
+                   fill: contrast ? F.ivory : (ringing ? F.amberWarm : F.brass),
+                   gradient: contrast ? nil : F.lit(ringing ? F.amberWarm : F.brass, 0.45, 0.55))
+        if !contrast {
+            out.circle(.disk(bellCenter, bellR - 2.6), fill: F.brassDark.opacity(0.35))
+            // Specular highlight arc on upper-left dome
+            out.circle(.disk(Point2D(x: bellCenter.x - 2.6, y: bellCenter.y - 2.8), 2.8),
+                       fill: F.brassBright.opacity(0.55))
+        }
+        // Central brass mounting finial nut
+        out.circle(.disk(bellCenter, 2.5), fill: contrast ? F.ivory : F.brassBright)
+        out.circle(.disk(bellCenter, 1.8), fill: F.rivetShadow)
+        out.circle(.disk(bellCenter, 1.0), fill: F.ivory)
+
+        // Articulated pivoting brass striker hammer on coiled mainspring stud
+        let stud = Point2D(x: chamber.x + 12.0, y: chamber.y + 21.5)
+        let hammerHead = ringing
+            ? Point2D(x: bellCenter.x - bellR - 1.2, y: bellCenter.y - 3.6)
+            : Point2D(x: chamber.x + 9.2, y: chamber.y + 11.2)
+        out.line(from: stud, to: hammerHead, color: contrast ? F.ivory : F.brassBright, width: 1.4, glow: 0)
+        out.circle(.disk(stud, 2.4), fill: contrast ? F.ivory : F.brass)
+        out.circle(.disk(stud, 1.6), fill: F.rivetShadow)
+        out.circle(.disk(hammerHead, 2.7), fill: contrast ? F.rivetShadow : F.brassBright)
+        out.circle(.disk(hammerHead, 2.1), fill: contrast ? F.ivory : (ringing ? F.rustBright : F.copper))
+
+        // Ringing acoustic arcs & raised red semaphore trip flag when threshold exceeded
+        if ringing {
+            for rOff: Float in [3.2, 6.2] {
+                var pts: [Point2D] = []
+                for s in 0...6 {
+                    let deg = -58.0 + 76.0 * Float(s) / 6.0
+                    let rad = deg * .pi / 180
+                    pts.append(Point2D(x: bellCenter.x + cos(rad) * (bellR + rOff),
+                                       y: bellCenter.y + sin(rad) * (bellR + rOff)))
+                }
+                out.path(pts, color: contrast ? F.ivory : F.amberWarm.opacity(rOff < 5 ? 0.92 : 0.55), width: 0.95)
+            }
+            // Raised red semaphore trip flag at upper-right
+            let postX = chamber.maxX - 9.0
+            out.line(from: Point2D(x: postX, y: chamber.y + 18.0), to: Point2D(x: postX, y: chamber.y + 4.8),
+                     color: contrast ? F.ivory : F.brass, width: 0.95, glow: 0)
+            let flag = Rect2D(x: postX - 1.0, y: chamber.y + 4.6, width: 7.2, height: 4.8)
+            out.chamferRect(flag, cut: 0.8, fill: contrast ? F.ivory : F.rustBright,
+                            border: contrast ? F.rivetShadow : F.brassBright, borderWidth: 0.45)
+        }
+
+        drawB3CornerNameplate(&out, title: "ALERT", value: thresholdLabel, in: rect, accent: accent,
+                              contrast: contrast, lowPower: lowPower)
+    }
+
+    // MARK: - Option 2: Outer Watch-Case Physical Appendages (Pure 280 pt Closed Watch Height)
+
+    private func outerCaseAppendages(preview: DEMBayUnificationState,
+                                     collaboration: CollaborationPresentation,
+                                     width: Float,
+                                     panelHeight: Float,
+                                     boardLeading: Float,
+                                     bayLeading: Float,
+                                     bayTopY: Float) -> AnySwiftalView {
+        let contrast = preview.options.increaseContrast
+        let lowPower = preview.options.lowPower
+        let boardTop = HistoryPlinth.boardTop
+        let boardRight = boardLeading + HistoryBoard.size.width
+        let compactFlanks = width < 344
+        let store = self.store
+
+        let orphans = UnifySampleData.orphans.count(where: { !preview.terminatedOrphanPIDs.contains($0.pid) })
+        let activeSessions = max(preview.connectedPreviewTargets.count + (preview.repairedCodex ? 1 : 0),
+                                 preview.connectedPreviewTargets.contains(.claudeCode) ? 2 : 0)
+        let alertMetric: OriginMetric = preview.mode == .proposedAlert
+            ? ((preview.metric == .cpu || preview.metric == .memory || preview.metric == .disk) ? preview.metric : .cpu)
+            : .cpu
+        let alertThreshold: Double = alertMetric == .cpu ? preview.alertThreshold : (alertMetric == .memory ? 2048 : 32)
+        let alertRinging = preview.alertArmed && UnifySampleData.strikers.contains(where: { $0.value(for: alertMetric) >= alertThreshold })
+
+        // Responsive outer watch-case appendage rects (comfortable >= 36×60 pt hit areas, zero clipping at 320/360/380 pt)
+        let sideW: Float = compactFlanks ? 36 : 46
+        let sideH: Float = compactFlanks ? 68 : 74
+        let procPod = Rect2D(
+            x: max(3, boardLeading - (compactFlanks ? 28 : 40)),
+            y: boardTop + 124,
+            width: sideW,
+            height: sideH
+        )
+        let agentPod = Rect2D(
+            x: min(width - 3 - sideW, boardRight - (compactFlanks ? 8 : 6)),
+            y: boardTop + 132,
+            width: sideW,
+            height: sideH
+        )
+        let alertW: Float = compactFlanks ? 38 : 48
+        let alertH: Float = compactFlanks ? 60 : 66
+        let alertPod = Rect2D(
+            x: min(width - 3 - alertW, boardRight - (compactFlanks ? 9 : 8)),
+            y: boardTop + 34,
+            width: alertW,
+            height: alertH
+        )
+
+        return AnySwiftalView(ZStack(alignment: .topLeading) {
+            Canvas(size: Size2D(width: width, height: panelHeight)) { f, out in
+                var local = PrimitiveEmitter(bounds: Rect2D(width: width, height: panelHeight))
+                L10n.withLocale(preview.language.rawValue) {
+                    // 1. When a bay is open under Option 2, draw sole-bridge yoke & external brass drive linkage rod
+                    if preview.mode.isProposed {
+                        Self.drawOuterCaseBayLinkage(
+                            &local,
+                            mode: preview.mode,
+                            procPod: procPod,
+                            agentPod: agentPod,
+                            alertPod: alertPod,
+                            bayLeading: bayLeading,
+                            bayTopY: bayTopY,
+                            boardTop: boardTop,
+                            contrast: contrast
+                        )
+                    }
+
+                    // 2. Left Case Flank — PROC Cantilevered Plumb-Scale Pod
+                    Self.drawOuterProcPod(&local, rect: procPod,
+                                          caseSeamX: boardLeading + 18,
+                                          selected: preview.mode == .proposedProc,
+                                          orphanCount: orphans,
+                                          compact: compactFlanks,
+                                          contrast: contrast, lowPower: lowPower)
+
+                    // 3. Right Case Flank — AGENT Side Winding Crown & Clutch Coupler Pod
+                    Self.drawOuterAgentPod(&local, rect: agentPod,
+                                           caseSeamX: boardRight - 18,
+                                           selected: preview.mode == .proposedAgent,
+                                           activeSessions: activeSessions,
+                                           codexDrifted: !preview.repairedCodex,
+                                           collaboration: collaboration,
+                                           compact: compactFlanks,
+                                           contrast: contrast, lowPower: lowPower)
+
+                    // 4. Upper-Right Shoulder (~2 o'clock) — ALERT External Minute-Repeater Bell & Hammer Pod
+                    Self.drawOuterAlertPod(&local, rect: alertPod,
+                                           caseSeamX: boardRight - 18,
+                                           selected: preview.mode == .proposedAlert,
+                                           ringing: alertRinging,
+                                           armed: preview.alertArmed,
+                                           compact: compactFlanks,
+                                           contrast: contrast, lowPower: lowPower)
+                }
+                out.emitTranslated(local, dx: f.x, dy: f.y)
+            }.frame(width: width, height: panelHeight)
+
+            // Interactive hit targets for the 3 sculptural outer watch-case appendages
+            hitZone(id: "unify.pod.proc", label: "PROC 외곽 수직 저울 부속", rect: procPod) {
+                Task { @MainActor in
+                    store?.update { s in s.mode = (s.mode == .proposedProc) ? .closed : .proposedProc }
+                }
+            }
+            hitZone(id: "unify.pod.agent", label: "AGENT 외곽 크라운 클러치 부속", rect: agentPod) {
+                Task { @MainActor in
+                    store?.update { s in s.mode = (s.mode == .proposedAgent) ? .closed : .proposedAgent }
+                }
+            }
+            hitZone(id: "unify.pod.alert", label: "ALERT 외곽 미닛 리피터 벨 부속", rect: alertPod) {
+                Task { @MainActor in
+                    store?.update { s in
+                        s.mode = (s.mode == .proposedAlert) ? .closed : .proposedAlert
+                        if s.mode == .proposedAlert { s.metric = .cpu }
+                    }
+                }
+            }
+        }.frame(width: width, height: panelHeight, alignment: .topLeading))
+    }
+
+    /// Draws the physical sole-bridge coupling yoke and external brass drive linkage rod connecting the
+    /// active outer watch-case appendage into the unfolded `240 pt` bay below the curved `sole` bridge.
+    private static func drawOuterCaseBayLinkage(_ out: inout PrimitiveEmitter,
+                                                mode: DEMBayUnificationState.Mode,
+                                                procPod: Rect2D, agentPod: Rect2D, alertPod: Rect2D,
+                                                bayLeading: Float, bayTopY: Float, boardTop: Float,
+                                                contrast: Bool) {
+        let soleY = boardTop + 239.0
+        let centerX = bayLeading + BayGeo.bayWidth / 2
+        // Central cast-iron & brass coaxial drive yoke clamping the curved sole bridge to the 240 pt bay
+        let yoke = Rect2D(x: centerX - 13, y: soleY, width: 26, height: bayTopY - soleY + 2)
+        out.chamferRect(yoke.expanded(0.5), cut: 1.4, fill: F.rivetShadow)
+        out.chamferRect(yoke, cut: 1.1, fill: contrast ? F.rivetShadow : F.castIron,
+                        border: contrast ? F.ivory : F.brassBright, borderWidth: 0.7)
+        F.rivet(&out, at: Point2D(x: centerX - 8, y: soleY + 3.5), radius: 1.0, cap: F.brass)
+        F.rivet(&out, at: Point2D(x: centerX + 8, y: soleY + 3.5), radius: 1.0, cap: F.brass)
+        // Twin outer sole-bridge stabilization pins docking left/right shoulders of the 240 pt bay
+        for pinX in [bayLeading + 20, bayLeading + BayGeo.bayWidth - 20] {
+            let pin = Rect2D(x: pinX - 2.2, y: soleY - 1.5, width: 4.4, height: bayTopY - soleY + 3.5)
+            out.roundedRect(pin, fill: contrast ? F.rivetShadow : F.castIron, cornerRadius: 0.7,
+                            border: contrast ? F.ivory : F.brassDark, borderWidth: 0.55)
+        }
+
+        // External brass linkage rod routing from the selected outer pod cleanly outside all crowns into the bay shoulder
+        let rodColor = contrast ? F.ivory : (mode == .proposedAlert ? F.rustBright : (mode == .proposedAgent ? F.verdigrisBright : F.amberWarm))
+        let pts: [Point2D]
+        switch mode {
+        case .proposedProc:
+            pts = [
+                Point2D(x: procPod.midX, y: procPod.maxY - 1),
+                Point2D(x: procPod.midX, y: bayTopY + 12),
+                Point2D(x: bayLeading + 1.5, y: bayTopY + 12)
+            ]
+        case .proposedAgent:
+            pts = [
+                Point2D(x: agentPod.midX - 3, y: agentPod.maxY - 1),
+                Point2D(x: agentPod.midX - 3, y: bayTopY + 12),
+                Point2D(x: bayLeading + BayGeo.bayWidth - 1.5, y: bayTopY + 12)
+            ]
+        case .proposedAlert:
+            // Route cleanly outboard of AGENT's protruding fluted winding crown (`agentPod.maxX + 4.5`)
+            let clearX = min(bayLeading + BayGeo.bayWidth + 55, max(alertPod.maxX, agentPod.maxX) + 4.5)
+            pts = [
+                Point2D(x: alertPod.maxX - 4, y: alertPod.maxY - 9),
+                Point2D(x: clearX, y: alertPod.maxY - 9),
+                Point2D(x: clearX, y: bayTopY + 12),
+                Point2D(x: bayLeading + BayGeo.bayWidth - 1.5, y: bayTopY + 12)
+            ]
+        default:
+            pts = []
+        }
+        guard !pts.isEmpty else { return }
+        out.path(pts, color: F.rivetShadow, width: 3.4)
+        out.path(pts, color: rodColor, width: 1.6)
+        if let elbow = pts.dropFirst().first {
+            out.circle(.disk(elbow, 2.4), fill: rodColor)
+            out.circle(.disk(elbow, 1.6), fill: F.rivetShadow)
+        }
+    }
+
+    /// Option 2 Left Flank (`PROC`): Cantilevered Plumb-Scale Pod bolted onto the left watch perimeter.
+    private static func drawOuterProcPod(_ out: inout PrimitiveEmitter, rect: Rect2D, caseSeamX: Float,
+                                         selected: Bool, orphanCount: Int, compact: Bool,
+                                         contrast: Bool, lowPower: Bool) {
+        let rim = contrast ? F.ivory : (selected ? F.amberWarm : F.brass)
+        // Twin cast-iron mounting brackets clamping rightward onto the watch case perimeter + meshed pinion
+        for by in [rect.y + 12.0, rect.maxY - 18.0] {
+            let lug = Rect2D(x: rect.maxX - 2.5, y: by, width: max(8, caseSeamX - rect.maxX + 4), height: 6.0)
+            out.chamferRect(lug.expanded(0.4), cut: 1.0, fill: F.rivetShadow)
+            out.chamferRect(lug, cut: 0.8, fill: contrast ? F.rivetShadow : F.castIron,
+                            border: contrast ? F.ivory : F.brassDark, borderWidth: 0.65)
+            F.rivet(&out, at: Point2D(x: lug.maxX - 3.2, y: lug.midY), radius: 1.0, cap: F.brass)
+        }
+        Self.drawMiniGear(&out, center: Point2D(x: rect.maxX + 1.2, y: rect.midY),
+                          radius: 5.2, teeth: 8, color: F.brass, contrast: contrast)
+
+        // Sculptural vertical cast-iron & oxidized-brass pod body
+        if !contrast && !lowPower {
+            F.cast(&out, rect, cornerRadius: 4.0, height: selected ? 2.6 : 1.9, selected ? 0.8 : 0.65)
+        }
+        F.rivetedPlate(&out, rect, cut: 4.0, fill: F.sootCharcoal, bevel: contrast ? F.rivetShadow : F.castIron,
+                       rim: rim, doubleHairline: false, rivets: true, rivetInset: 3.6, rivetRadius: 0.95)
+
+        // Vertical plumb sight-glass chamber with warm brass-ruled backplate & tapered watchmaker's plumb-bob
+        let glass = Rect2D(x: rect.x + 5.5, y: rect.y + 7.5, width: rect.width - 11.0, height: rect.height - 23.0)
+        out.roundedRect(glass, fill: F.rivetShadow, cornerRadius: 2.2,
+                        border: contrast ? F.ivory : (selected ? F.amberWarm : F.brassDark), borderWidth: 0.7)
+        if !contrast {
+            out.roundedRect(glass.expanded(-1.0), fill: F.brassDark.opacity(selected ? 0.16 : 0.08), cornerRadius: 1.6)
+            // Center brass plumb guide rail
+            out.line(from: Point2D(x: glass.midX, y: glass.y + 4.0), to: Point2D(x: glass.midX, y: glass.maxY - 3.0),
+                     color: F.brassDark.opacity(0.45), width: 0.6, glow: 0)
+        }
+        // Calibration ticks inside sight-glass
+        for step in 1...4 {
+            let ty = glass.y + glass.height * Float(step) / 5.0
+            out.line(from: Point2D(x: glass.x + 1.4, y: ty), to: Point2D(x: glass.x + 5.2, y: ty),
+                     color: contrast ? F.ivory : F.brass.opacity(0.75), width: 0.6, glow: 0)
+            out.line(from: Point2D(x: glass.maxX - 5.2, y: ty), to: Point2D(x: glass.maxX - 1.4, y: ty),
+                     color: contrast ? F.ivory : F.brass.opacity(0.75), width: 0.6, glow: 0)
+        }
+        // Top pivoting balance rocker & hanging tapered copper plumb-bob counterweight
+        let rockY = glass.y + 6.5
+        out.line(from: Point2D(x: glass.x + 3.0, y: rockY - 2.2), to: Point2D(x: glass.maxX - 3.0, y: rockY + 2.4),
+                 color: contrast ? F.ivory : F.brassBright, width: 1.6, glow: 0)
+        out.circle(.disk(Point2D(x: glass.midX, y: rockY), 1.9), fill: contrast ? F.ivory : F.brass)
+        let plumbY = glass.y + glass.height * 0.54
+        out.line(from: Point2D(x: glass.midX, y: rockY + 1.5), to: Point2D(x: glass.midX, y: plumbY),
+                 color: contrast ? F.ivory : F.brassBright.opacity(0.9), width: 0.8, glow: 0)
+        let plumb = Rect2D(x: glass.midX - (compact ? 4.4 : 5.8), y: plumbY,
+                           width: compact ? 8.8 : 11.6, height: 10.2)
+        out.chamferRect(plumb, cut: 2.2, fill: contrast ? F.ivory : F.copper,
+                        border: contrast ? F.rivetShadow : F.brassBright, borderWidth: 0.65,
+                        gradient: contrast ? nil : F.lit(F.copper, 0.35, 0.45))
+        // Pointed brass plumb tip beneath cylinder
+        out.line(from: Point2D(x: plumb.midX, y: plumb.maxY), to: Point2D(x: plumb.midX, y: plumb.maxY + 3.4),
+                 color: contrast ? F.ivory : F.brassBright, width: 1.4, glow: 0)
+        // Red orphan catch pin at top-left shoulder
+        if orphanCount > 0 {
+            let pin = Point2D(x: glass.maxX - 3.6, y: glass.y + 4.0)
+            if !lowPower && !contrast {
+                out.circle(.disk(pin, 3.6), fill: F.rustBright.opacity(0.24))
+            }
+            out.circle(.disk(pin, 2.2), fill: contrast ? F.ivory : F.rustBright)
+        }
+
+        // Bottom stamped dark-iron `PROC` lug plate
+        let tag = Rect2D(x: rect.x + 3.4, y: rect.maxY - 12.2, width: rect.width - 6.8, height: 9.2)
+        F.ironPlate(&out, [tag], contrast: contrast, shadows: !lowPower && !contrast)
+        drawFoundryNameplate(&out, "PROC", tag, alignment: .center, metal: contrast ? F.ivory : (selected ? F.amberWarm : F.brassBright),
+                             contrast: contrast, lowPower: lowPower)
+    }
+
+    /// Option 2 Right Flank (`AGENT`): Side Winding Crown & Dog-Clutch Coupler Pod bolted beside SSD / PWR.
+    private static func drawOuterAgentPod(_ out: inout PrimitiveEmitter, rect: Rect2D, caseSeamX: Float,
+                                          selected: Bool, activeSessions: Int, codexDrifted: Bool,
+                                          collaboration: CollaborationPresentation, compact: Bool,
+                                          contrast: Bool, lowPower: Bool) {
+        let rim = contrast ? F.ivory : (selected ? F.verdigrisBright : F.brass)
+        // Left riveted brass stem collar clamping leftward into watch rim beside SSD / PWR
+        let collarW = max(8, rect.x - caseSeamX + 4)
+        let collar = Rect2D(x: rect.x - collarW + 2.5, y: rect.midY - 11.0, width: collarW, height: 22.0)
+        out.chamferRect(collar.expanded(0.45), cut: 1.2, fill: F.rivetShadow)
+        out.chamferRect(collar, cut: 1.0, fill: contrast ? F.rivetShadow : F.castIron,
+                        border: contrast ? F.ivory : F.brass, borderWidth: 0.7)
+        F.rivet(&out, at: Point2D(x: collar.x + 3.2, y: collar.y + 4.5), radius: 1.0, cap: F.brass)
+        F.rivet(&out, at: Point2D(x: collar.x + 3.2, y: collar.maxY - 4.5), radius: 1.0, cap: F.brass)
+
+        // Sculptural cast-iron & brass clutch pod body (leaving right room for protruding fluted winding crown)
+        let crownW: Float = compact ? 6.5 : 8.5
+        let body = Rect2D(x: rect.x, y: rect.y, width: rect.width - crownW + 1.5, height: rect.height)
+        if !contrast && !lowPower {
+            F.cast(&out, body, cornerRadius: 4.0, height: selected ? 2.6 : 1.9, selected ? 0.8 : 0.65)
+        }
+        // Exposed knurled watchmaker's winding crown protruding cleanly on the outer right edge
+        let crownH: Float = 28.0
+        let crown = Rect2D(x: body.maxX - 1.5, y: body.y + 14.0, width: crownW + 1.5, height: crownH)
+        out.chamferRect(crown.expanded(0.45), cut: 1.6, fill: F.rivetShadow)
+        out.chamferRect(crown, cut: 1.4, fill: contrast ? F.ivory : F.brass,
+                        border: contrast ? F.rivetShadow : F.brassBright, borderWidth: 0.65)
+        for ridge in 0..<6 {
+            let ry = crown.y + 3.4 + Float(ridge) * 4.2
+            out.line(from: Point2D(x: crown.x + 1.2, y: ry), to: Point2D(x: crown.maxX - 1.0, y: ry),
+                     color: contrast ? F.rivetShadow : F.brassDark, width: 1.0, glow: 0)
+        }
+
+        F.rivetedPlate(&out, body, cut: 4.0, fill: F.sootCharcoal, bevel: contrast ? F.rivetShadow : F.castIron,
+                       rim: rim, doubleHairline: false, rivets: true, rivetInset: 3.4, rivetRadius: 0.9)
+
+        // Cutaway chamber: meshed dog-clutch gear + DEMCollaboration jewel detent & live pulse pip
+        let chamber = Rect2D(x: body.x + 4.0, y: body.y + 7.5, width: body.width - 8.0, height: body.height - 23.0)
+        out.roundedRect(chamber, fill: F.rivetShadow, cornerRadius: 2.2,
+                        border: contrast ? F.ivory : (selected ? F.verdigrisBright : F.brassDark), borderWidth: 0.65)
+        let gearCenter = Point2D(x: chamber.midX, y: chamber.y + 13.5)
+        Self.drawMiniGear(&out, center: gearCenter, radius: compact ? 6.8 : 8.4, teeth: 9,
+                          color: activeSessions > 0 ? F.verdigrisBright : F.brass, contrast: contrast)
+
+        // DEMCollaboration horological detent bar & glowing jewel beneath clutch wheel
+        let jewelPt = Point2D(x: chamber.midX, y: chamber.maxY - 9.5)
+        let pipColor: ColorRGBA = contrast ? F.ivory : (activeSessions > 0 ? F.verdigrisBright : F.amberWarm)
+        out.line(from: Point2D(x: chamber.x + 3.0, y: jewelPt.y), to: Point2D(x: chamber.maxX - 3.0, y: jewelPt.y),
+                 color: contrast ? F.ivory : F.brassDark, width: 1.2, glow: 0)
+        if !lowPower && !contrast {
+            out.circle(.disk(jewelPt, 5.2), fill: pipColor.opacity(0.24))
+        }
+        out.circle(.disk(jewelPt, 3.6), fill: pipColor)
+        out.circle(.disk(jewelPt, 2.7), fill: F.rivetShadow)
+        out.circle(.disk(jewelPt, 1.7), fill: pipColor)
+        if codexDrifted {
+            out.circle(.disk(Point2D(x: chamber.maxX - 4.2, y: chamber.maxY - 4.0), 1.5),
+                       fill: contrast ? F.ivory : F.amberWarm)
+        }
+        _ = collaboration
+
+        // Bottom stamped dark-iron `AGENT` lug plate
+        let tag = Rect2D(x: body.x + 2.6, y: body.maxY - 12.2, width: body.width - 5.2, height: 9.2)
+        F.ironPlate(&out, [tag], contrast: contrast, shadows: !lowPower && !contrast)
+        drawFoundryNameplate(&out, "AGENT", tag, alignment: .center, metal: contrast ? F.ivory : (selected ? F.verdigrisBright : F.brassBright),
+                             contrast: contrast, lowPower: lowPower)
+    }
+
+    /// Option 2 Upper-Right Crown Shoulder (~2 o'clock, `ALERT`): External Minute-Repeater Bell & Hammer Pod.
+    private static func drawOuterAlertPod(_ out: inout PrimitiveEmitter, rect: Rect2D, caseSeamX: Float,
+                                          selected: Bool, ringing: Bool, armed: Bool, compact: Bool,
+                                          contrast: Bool, lowPower: Bool) {
+        let rim = contrast ? F.ivory : (ringing ? F.rustBright : (selected ? F.amberWarm : F.brass))
+        // Curved cast-iron & brass minute-repeater mounting horn bolting onto the upper-right watch rim
+        let horn = [
+            Point2D(x: caseSeamX - 4, y: rect.y + 22),
+            Point2D(x: rect.x + 6, y: rect.y + 18),
+            Point2D(x: rect.x + 8, y: rect.maxY - 14),
+            Point2D(x: caseSeamX - 2, y: rect.maxY - 8)
+        ]
+        out.path(horn, color: F.rivetShadow, width: 6.2)
+        out.path(horn, color: contrast ? F.rivetShadow : F.castIron, width: 4.4)
+        F.rivet(&out, at: Point2D(x: caseSeamX - 2, y: rect.y + 21), radius: 1.1, cap: F.brass)
+        F.rivet(&out, at: Point2D(x: caseSeamX - 1, y: rect.maxY - 10), radius: 1.1, cap: F.brass)
+
+        // Sculptural minute-repeater bell-turret silhouette: proud circular bell crown above compact lower escutcheon skirt
+        let bellCenter = Point2D(x: rect.midX + 1.0, y: rect.y + 23.0)
+        let bellR: Float = compact ? 11.5 : 13.8
+        let skirt = Rect2D(x: rect.x + 2, y: bellCenter.y + 5.0, width: rect.width - 4, height: rect.maxY - (bellCenter.y + 5.0) - 2.0)
+        if !contrast && !lowPower {
+            F.cast(&out, bellCenter, bellR + 2.5, height: selected ? 2.8 : 2.0, selected ? 0.8 : 0.65)
+            F.cast(&out, skirt, cornerRadius: 3.0, height: selected ? 2.4 : 1.7, selected ? 0.75 : 0.6)
+        }
+        // Curved cast-iron bell cradle ring framing the upper circular dome (breaks rectangular silhouette!)
+        out.circle(.disk(bellCenter, bellR + 3.4), fill: F.rivetShadow)
+        out.circle(.disk(bellCenter, bellR + 2.5), fill: contrast ? F.rivetShadow : F.castIron)
+        out.circle(.disk(bellCenter, bellR + 1.7), fill: rim)
+        F.rivetedPlate(&out, skirt, cut: 3.0, fill: F.sootCharcoal, bevel: contrast ? F.rivetShadow : F.castIron,
+                       rim: rim, doubleHairline: false, rivets: false)
+
+        // Proud external domed brass minute-repeater alarm bell
+        if ringing && !lowPower && !contrast {
+            out.circle(.disk(bellCenter, bellR + 3.4), fill: F.amberWarm.opacity(0.22))
+        }
+        out.circle(.disk(bellCenter, bellR + 0.9), fill: F.rivetShadow)
+        out.circle(.disk(bellCenter, bellR + 0.3), fill: contrast ? F.ivory : F.brassBright)
+        out.circle(.disk(bellCenter, bellR - 0.65),
+                   fill: contrast ? F.ivory : (ringing ? F.amberWarm : F.brass),
+                   gradient: contrast ? nil : F.lit(ringing ? F.amberWarm : F.brass, 0.45, 0.55))
+        if !contrast {
+            out.circle(.disk(bellCenter, bellR - 3.4), fill: F.brassDark.opacity(0.35))
+            out.circle(.disk(Point2D(x: bellCenter.x - 3.5, y: bellCenter.y - 3.8), 3.4),
+                       fill: F.brassBright.opacity(0.60))
+        }
+        out.circle(.disk(bellCenter, 2.8), fill: contrast ? F.ivory : F.brassBright)
+        out.circle(.disk(bellCenter, 2.0), fill: F.rivetShadow)
+        out.circle(.disk(bellCenter, 1.1), fill: F.ivory)
+
+        // External articulated striker hammer pivoting from lower-left skirt stud up onto the proud bell rim
+        let stud = Point2D(x: skirt.x + 6.5, y: skirt.y + 7.5)
+        let strike = ringing
+            ? Point2D(x: bellCenter.x - bellR + 0.8, y: bellCenter.y + 4.5)
+            : Point2D(x: skirt.x + 4.8, y: bellCenter.y + 8.5)
+        out.line(from: stud, to: strike, color: contrast ? F.ivory : F.brassBright, width: 1.6, glow: 0)
+        out.circle(.disk(stud, 2.3), fill: contrast ? F.ivory : F.brass)
+        out.circle(.disk(stud, 1.5), fill: F.rivetShadow)
+        out.circle(.disk(strike, 2.8), fill: contrast ? F.rivetShadow : F.brassBright)
+        out.circle(.disk(strike, 2.1), fill: contrast ? F.ivory : (ringing ? F.rustBright : F.copper))
+
+        // Concentric acoustic ringing arcs radiating freely above the circular dome + raised red trip flag
+        if ringing && armed {
+            for rOff: Float in [4.2, 7.2] {
+                var pts: [Point2D] = []
+                for s in 0...6 {
+                    let deg = -132.0 + 96.0 * Float(s) / 6.0
+                    let rad = deg * .pi / 180
+                    pts.append(Point2D(x: bellCenter.x + cos(rad) * (bellR + rOff),
+                                       y: bellCenter.y + sin(rad) * (bellR + rOff)))
+                }
+                out.path(pts, color: contrast ? F.ivory : F.amberWarm.opacity(rOff < 5.5 ? 0.92 : 0.58), width: 1.0)
+            }
+            let flag = Rect2D(x: rect.maxX - 9.0, y: rect.y + 4.5, width: 6.8, height: 4.8)
+            out.chamferRect(flag, cut: 0.8, fill: contrast ? F.ivory : F.rustBright,
+                            border: contrast ? F.rivetShadow : F.brassBright, borderWidth: 0.45)
+        }
+
+        // Bottom stamped dark-iron `ALERT` lug plate
+        let tag = Rect2D(x: skirt.x + 2.8, y: skirt.maxY - 10.6, width: skirt.width - 5.6, height: 8.8)
+        F.ironPlate(&out, [tag], contrast: contrast, shadows: !lowPower && !contrast)
+        drawFoundryNameplate(&out, "ALERT", tag, alignment: .center,
+                             metal: contrast ? F.ivory : (ringing ? F.rustBright : (selected ? F.amberWarm : F.brassBright)),
+                             contrast: contrast, lowPower: lowPower)
+    }
+
     // MARK: - In-Surface Interactive Mode Switcher Bar
 
     private func modeSwitcherBar(preview: DEMBayUnificationState, width: Float) -> AnySwiftalView {
         let barH = DEMBayUnificationState.modeBarHeight
         let contrast = preview.options.increaseContrast
+        let korean = preview.language == .ko
         let store = self.store
-        let row1: [DEMBayUnificationState.Mode] = [.refCPU, .refMEM, .beforeProc, .beforeAgent, .beforeAlert]
-        let row2: [DEMBayUnificationState.Mode] = [.proposedProc, .proposedAgent, .proposedAlert]
+        let entryRow: [DEMBayUnificationState.EntryStyle] = [.b3Tiles, .outerCasePods, .legacyKeyRail]
+        let stateRow: [DEMBayUnificationState.Mode] = [.closed, .refCPU, .proposedProc, .proposedAgent, .proposedAlert]
 
         func buttonRect(row: Int, index: Int, count: Int) -> Rect2D {
             let pad: Float = 8, gap: Float = 4
@@ -1355,28 +2298,37 @@ struct DEMBayUnificationView: SwiftalView {
                 local.roundedRect(Rect2D(x: 4, y: 2, width: width - 8, height: barH - 4),
                                   fill: F.sootCharcoal, cornerRadius: 4,
                                   border: contrast ? F.ivory : F.brassDark, borderWidth: 0.8)
-                for (i, m) in row1.enumerated() {
-                    let r = buttonRect(row: 0, index: i, count: row1.count)
-                    Self.drawMachinedButton(&local, title: m.shortTitle, in: r,
-                                            metal: preview.mode == m ? F.amberWarm : F.brass,
-                                            down: preview.mode == m, contrast: contrast, fontSize: 6.4)
+                for (i, entry) in entryRow.enumerated() {
+                    let r = buttonRect(row: 0, index: i, count: entryRow.count)
+                    let active = preview.entryStyle == entry
+                    Self.drawMachinedButton(&local, title: entry.title(korean: korean), in: r,
+                                            metal: active ? F.amberWarm : F.brass,
+                                            down: active, contrast: contrast, fontSize: 6.5)
                 }
-                for (i, m) in row2.enumerated() {
-                    let r = buttonRect(row: 1, index: i, count: row2.count)
-                    Self.drawMachinedButton(&local, title: m.shortTitle, in: r,
-                                            metal: preview.mode == m ? F.verdigrisBright : F.copper,
-                                            down: preview.mode == m, contrast: contrast, fontSize: 6.8)
+                for (i, m) in stateRow.enumerated() {
+                    let r = buttonRect(row: 1, index: i, count: stateRow.count)
+                    let active = preview.mode == m
+                    Self.drawMachinedButton(&local, title: m.quickTitle(korean: korean), in: r,
+                                            metal: active ? F.verdigrisBright : F.copper,
+                                            down: active, contrast: contrast, fontSize: 6.6)
                 }
                 out.emitTranslated(local, dx: f.x, dy: f.y)
             }.frame(width: width, height: barH)
 
-            row1.enumerated().map { i, m in
-                hitZone(id: "unify.mode.\(m.rawValue)", label: m.shortTitle, rect: buttonRect(row: 0, index: i, count: row1.count)) {
-                    Task { @MainActor in store?.update { $0.mode = m } }
+            entryRow.enumerated().map { i, entry in
+                hitZone(id: "unify.entry.\(entry.rawValue)", label: entry.title(korean: korean),
+                        rect: buttonRect(row: 0, index: i, count: entryRow.count)) {
+                    Task { @MainActor in
+                        store?.update { s in
+                            s.entryStyle = entry
+                            if !s.mode.usesCustomEntrySurface { s.mode = .closed }
+                        }
+                    }
                 }
             }
-            row2.enumerated().map { i, m in
-                hitZone(id: "unify.mode.\(m.rawValue)", label: m.shortTitle, rect: buttonRect(row: 1, index: i, count: row2.count)) {
+            stateRow.enumerated().map { i, m in
+                hitZone(id: "unify.mode.\(m.rawValue)", label: m.quickTitle(korean: korean),
+                        rect: buttonRect(row: 1, index: i, count: stateRow.count)) {
                     Task { @MainActor in
                         store?.update { s in
                             s.mode = m
@@ -2064,49 +3016,42 @@ enum DEMBayUnificationHostFactory {
 }
 
 #if DEBUG
-#Preview("DEM 240 pt · Interactive Bay Unification Studio", traits: .fixedLayout(width: 360, height: 595)) {
+#Preview("DEM 240 pt · Interactive Bay & Entry Studio", traits: .fixedLayout(width: 360, height: 581)) {
     DEMBayUnificationHostFactory.makePreviewNSView { s in
+        s.entryStyle = .b3Tiles
         s.mode = .proposedProc
         s.showModeBar = true
     }
 }
 
-#Preview("01 · PROC 상위 5그룹 (240 pt)", traits: .fixedLayout(width: 360, height: 507)) {
+#Preview("안 1 · B3 기계 계기 타일 (닫힘)", traits: .fixedLayout(width: 360, height: 314)) {
     DEMBayUnificationHostFactory.makePreviewNSView { s in
+        s.entryStyle = .b3Tiles
+        s.mode = .closed
+        s.showModeBar = false
+    }
+}
+
+#Preview("안 1 · B3 기계 계기 타일 (PROC 열림)", traits: .fixedLayout(width: 360, height: 529)) {
+    DEMBayUnificationHostFactory.makePreviewNSView { s in
+        s.entryStyle = .b3Tiles
         s.mode = .proposedProc
         s.metric = .memory
         s.showModeBar = false
     }
 }
 
-#Preview("02 · PROC 하위 드릴다운 + 인라인 추적 (240 pt)", traits: .fixedLayout(width: 360, height: 533)) {
+#Preview("안 2 · 외곽 물리 부속품 (닫힘 · 280 pt)", traits: .fixedLayout(width: 360, height: 280)) {
     DEMBayUnificationHostFactory.makePreviewNSView { s in
-        s.mode = .proposedProc
-        s.metric = .cpu
-        s.drilledGroup = "에이전트"
-        s.selectedChildPID = 4821
+        s.entryStyle = .outerCasePods
+        s.mode = .closed
         s.showModeBar = false
     }
 }
 
-#Preview("03 · PROC 남은 프로세스 (240 pt)", traits: .fixedLayout(width: 360, height: 507)) {
+#Preview("안 2 · 외곽 물리 부속품 (ALERT 열림)", traits: .fixedLayout(width: 360, height: 524)) {
     DEMBayUnificationHostFactory.makePreviewNSView { s in
-        s.mode = .proposedProc
-        s.metric = .memory
-        s.showLeftovers = true
-        s.showModeBar = false
-    }
-}
-
-#Preview("04 · AGENT 클러치 + DEMCollaboration (240 pt)", traits: .fixedLayout(width: 360, height: 532)) {
-    DEMBayUnificationHostFactory.makePreviewNSView { s in
-        s.mode = .proposedAgent
-        s.showModeBar = false
-    }
-}
-
-#Preview("05 · ALERT 기준 다이얼 + 스트라이커 (240 pt)", traits: .fixedLayout(width: 360, height: 541)) {
-    DEMBayUnificationHostFactory.makePreviewNSView { s in
+        s.entryStyle = .outerCasePods
         s.mode = .proposedAlert
         s.metric = .cpu
         s.alertThreshold = 85

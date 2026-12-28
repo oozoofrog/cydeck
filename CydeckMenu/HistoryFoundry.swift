@@ -1,3 +1,4 @@
+import CydeckCore
 import Foundation
 import Swiftal
 
@@ -498,5 +499,396 @@ enum HistoryFoundry {
             out.line(from: Point2D(x: pipX, y: pip.y + 0.8), to: Point2D(x: pipX, y: pip.maxY - 0.8),
                      color: rivetShadow, width: 0.6, glow: 0)
         }
+    }
+
+    // MARK: - Shared 240 pt Unified Bay Foundry Primitives
+
+    /// Visually identical to `nameplate`, while omitting the drop shadow when `lowPower || contrast`.
+    static func foundryNameplate(
+        _ out: inout PrimitiveEmitter,
+        _ text: String,
+        _ box: Rect2D,
+        alignment: TextAlignment,
+        metal: ColorRGBA,
+        contrast: Bool,
+        lowPower: Bool
+    ) {
+        var size: Float = 8
+        var font = displayFont(size)
+        while size > 6, CoreTextMeasurer.shared.measure(text, font: font).width > box.width - 1.2 {
+            size -= 0.5
+            font = displayFont(size)
+        }
+        let width = min(box.width, CoreTextMeasurer.shared.measure(text, font: font).width + 4)
+        let plate = Rect2D(x: alignment == .center ? box.midX - width / 2 : box.x, y: box.y, width: width, height: box.height)
+        if contrast {
+            out.chamferRect(plate, cut: 1.4, fill: rivetShadow, border: ivory, borderWidth: 0.6)
+            out.emit(TextRun(text: text, frame: plate, font: font, color: ivory, alignment: .center, lineLimit: 1))
+            return
+        }
+        if !lowPower {
+            cast(&out, plate, cornerRadius: 1.4, height: 1.6)
+        }
+        out.chamferRect(plate.expanded(0.5), cut: 1.7, fill: rivetShadow)
+        out.chamferRect(plate, cut: 1.4, fill: metal, gradient: lit(metal, 0.35, 0.04))
+        out.line(from: Point2D(x: plate.x + 1.6, y: plate.y + 0.35), to: Point2D(x: plate.maxX - 1.6, y: plate.y + 0.35),
+                 color: mix(metal, ivory, 0.7), width: 0.5, glow: 0)
+        for (offset, ink) in [(Float(0.45), engravedEdge), (0, rivetShadow)] {
+            let frame = Rect2D(x: plate.x + offset * 0.8, y: plate.y + offset, width: plate.width, height: plate.height)
+            out.emit(TextRun(text: text, frame: frame, font: font, color: ink, alignment: .center, lineLimit: 1))
+        }
+    }
+
+    /// Beveled cast-iron cartridge chassis plate shared across all 7 B2 process bays and PROC / AGENT / ALERT bays.
+    static func bayChassisPlate(_ out: inout PrimitiveEmitter, _ rect: Rect2D, rim: ColorRGBA, contrast: Bool) {
+        let base = contrast ? rivetShadow : castIron
+        out.chamferRect(rect.expanded(0.6), cut: 2.2, fill: rivetShadow)
+        out.chamferRect(rect, cut: 1.9, fill: base,
+                        border: contrast ? ivory : brassDark, borderWidth: 0.75,
+                        gradient: contrast ? nil : lit(base, 0.28, 0.50))
+        let inner = rect.expanded(-1.1)
+        out.chamferRect(inner, cut: 1.3, fill: contrast ? rivetShadow : sootCharcoal, border: rim, borderWidth: 0.8)
+        if !contrast {
+            out.line(from: Point2D(x: rect.x + 2.2, y: rect.y + 0.45), to: Point2D(x: rect.maxX - 2.2, y: rect.y + 0.45),
+                     color: brassBright.opacity(0.55), width: 0.55, glow: 0)
+        }
+    }
+
+    /// Twin turned-brass hinge knuckle barrels joining the `88 | 100 | 52 pt` rigid cartridge leaves.
+    static func bayHingeKnuckles(_ out: inout PrimitiveEmitter, x: Float, y: Float, height: Float, contrast: Bool) {
+        let half = height * 0.34
+        for ky in [y - half, y + half] {
+            let barrel = Rect2D(x: x - 2.0, y: ky - 2.4, width: 4.0, height: 4.8)
+            out.roundedRect(barrel.expanded(0.45), fill: rivetShadow, cornerRadius: 1.1)
+            out.roundedRect(barrel, fill: contrast ? ivory : brass, cornerRadius: 0.9,
+                            gradient: contrast ? nil : lit(brass, 0.4, 0.4))
+            out.line(from: Point2D(x: x - 1.2, y: ky), to: Point2D(x: x + 1.2, y: ky),
+                     color: rivetShadow, width: 0.65, glow: 0)
+        }
+    }
+
+    /// Flush copper-patina spring-release `수납` (`STOW`) latch shared by every `240 pt` bay header right wing.
+    static func bayStowLatch(_ out: inout PrimitiveEmitter, rect: Rect2D, focused: Bool, contrast: Bool) {
+        bayChassisPlate(&out, rect, rim: focused ? verdigrisBright : (contrast ? ivory : brass), contrast: contrast)
+        let button = rect.expanded(-3.8)
+        let tone = machinedTone(for: copper, down: false, enabled: true)
+        out.chamferRect(button.expanded(0.45), cut: 2.2, fill: rivetShadow)
+        if contrast {
+            out.chamferRect(button, cut: 1.8, fill: rivetShadow,
+                            border: focused ? verdigrisBright : ivory, borderWidth: focused ? 1.5 : 0.9)
+            if focused {
+                out.chamferRect(button.expanded(-1.2), cut: 1.2, fill: .clear, border: amber, borderWidth: 0.8)
+            }
+        } else {
+            out.chamferRect(button, cut: 1.8, fill: tone.bottom,
+                            border: focused ? verdigrisBright : tone.rim, borderWidth: focused ? 1.3 : 0.85,
+                            gradient: LinearGradient(startColor: tone.top, endColor: tone.bottom, angleRadians: lightAngle))
+            out.line(from: Point2D(x: button.x + 2, y: button.y + 0.45), to: Point2D(x: button.maxX - 2, y: button.y + 0.45),
+                     color: tone.highlight, width: 0.55, glow: 0)
+            rivet(&out, at: Point2D(x: button.x + 4.2, y: button.midY), radius: 1.1, cap: brassBright)
+        }
+        let label = L10n.text("bay.stow")
+        let font = labelFont(7.4, weight: .bold)
+        let textBox = Rect2D(x: button.x + 7.5, y: button.y, width: button.width - 9.5, height: button.height)
+        out.emit(TextRun(text: HistoryProcessBayMechanisms.fitText(label, font: font, maxWidth: textBox.width),
+                         frame: textBox, font: font,
+                         color: contrast ? (focused ? verdigrisBright : ivory) : tone.ink, alignment: .center, lineLimit: 1))
+    }
+
+    /// Recessed mechanical odometer drum window matching upper DEM board registers & B2 bay rows.
+    static func bayOdometerWindow(
+        _ out: inout PrimitiveEmitter,
+        rect: Rect2D,
+        text: String,
+        ink: ColorRGBA = ivory,
+        contrast: Bool,
+        highlightBorder: ColorRGBA? = nil,
+        focused: Bool = false
+    ) {
+        let win = Rect2D(x: rect.x + 3.8, y: rect.y + 6.5, width: rect.width - 7.6, height: rect.height - 13.0)
+        out.roundedRect(win.expanded(1.1), fill: rivetShadow, cornerRadius: 2.0)
+        let bezel: ColorRGBA = focused ? verdigrisBright : (contrast ? ivory : (highlightBorder ?? brass))
+        out.roundedRect(win.expanded(0.6), fill: bezel, cornerRadius: 1.6,
+                        gradient: (contrast || focused) ? nil : lit(bezel, 0.3, 0.45))
+        out.roundedRect(win, fill: rivetShadow, cornerRadius: 1.0)
+        if !contrast {
+            out.roundedRect(Rect2D(x: win.x + 0.4, y: win.y + 0.25, width: win.width - 0.8, height: 2.0),
+                            fill: ColorRGBA.black.opacity(0.68), cornerRadius: 0.5)
+            out.roundedRect(Rect2D(x: win.x + 0.4, y: win.maxY - 2.1, width: win.width - 0.8, height: 1.9),
+                            fill: ColorRGBA.black.opacity(0.58), cornerRadius: 0.5)
+            for rx: Float in [rect.x + 6.5, rect.maxX - 6.5] {
+                rivet(&out, at: Point2D(x: rx, y: rect.y + 3.4), radius: 0.7, cap: brassDark)
+                rivet(&out, at: Point2D(x: rx, y: rect.maxY - 3.4), radius: 0.7, cap: brassDark)
+            }
+        }
+        var font = instrumentFont(7.0, weight: .bold)
+        while font.size > 5.6, CoreTextMeasurer.shared.measure(text, font: font).width > win.width - 3.5 {
+            font.size -= 0.25
+        }
+        let fitted = HistoryProcessBayMechanisms.fitText(text, font: font, maxWidth: win.width - 3.5)
+        let measured = CoreTextMeasurer.shared.measure(fitted, font: font).width
+        let left = win.midX - measured / 2, cell = measured / Float(max(1, fitted.count))
+        for (idx, ch) in fitted.enumerated().dropFirst() where ch.isNumber {
+            let dx = left + cell * Float(idx)
+            out.line(from: Point2D(x: dx, y: win.y + 1.2), to: Point2D(x: dx, y: win.maxY - 1.2),
+                     color: brassDark.opacity(0.45), width: 0.45, glow: 0)
+        }
+        out.emit(TextRun(text: fitted, frame: Rect2D(x: win.x + 1.5, y: win.y, width: win.width - 3.0, height: win.height),
+                         font: font, color: contrast ? ivory : ink, alignment: .center, lineLimit: 1))
+        if focused && contrast {
+            out.roundedRect(win.expanded(1.4), fill: .clear, cornerRadius: 2.0, border: amber, borderWidth: 0.9)
+        }
+    }
+
+    /// Turned brass rank or warning medallion on the far left of an `88 pt` cartridge row.
+    static func bayRankMedallion(_ out: inout PrimitiveEmitter, center: Point2D, text: String, accent: ColorRGBA, contrast: Bool) {
+        out.circle(.disk(center, 6.2), fill: rivetShadow)
+        out.circle(.disk(center, 5.4), fill: contrast ? sootCharcoal : castIron,
+                   gradient: contrast ? nil : lit(castIron, 0.25, 0.5))
+        out.circle(.disk(center, 5.4), fill: contrast ? ivory : accent, ringWidth: 0.95)
+        out.emit(TextRun(text: text, frame: Rect2D(x: center.x - 5, y: center.y - 4.5, width: 10, height: 9),
+                         font: instrumentFont(6.5, weight: .bold), color: ivory, alignment: .center, lineLimit: 1))
+    }
+
+    /// Compact 3-detent `CPU · MEM · DISK` brass gear-shift gate seated in the `88 × 30 pt` left bay header wing.
+    /// Models a physical slotted cast-iron selector gate with horizontal brass guide bar and 3 beveled shift plungers.
+    static func bayMetricShiftGate(
+        _ out: inout PrimitiveEmitter,
+        rect: Rect2D,
+        active: OriginMetric,
+        focusedMetric: OriginMetric?,
+        contrast: Bool
+    ) {
+        bayChassisPlate(&out, rect, rim: contrast ? ivory : brass, contrast: contrast)
+        let gate = Rect2D(x: rect.x + 3.0, y: rect.y + 3.2, width: rect.width - 6.0, height: rect.height - 6.4)
+        out.chamferRect(gate, cut: 1.6, fill: rivetShadow, border: contrast ? ivory : brassDark, borderWidth: 0.7)
+        // Recessed horizontal brass selector rail running behind all 3 key plungers
+        if !contrast {
+            rod(&out, Point2D(x: gate.x + 2.0, y: gate.maxY - 2.4), Point2D(x: gate.maxX - 2.0, y: gate.maxY - 2.4),
+                gauge: 1.8, shadows: false)
+        }
+        let metrics = OriginMetric.allCases
+        let gap: Float = 1.6
+        let keyW = (gate.width - 3.6 - gap * Float(metrics.count - 1)) / Float(metrics.count)
+        for (i, metric) in metrics.enumerated() {
+            let kx = gate.x + 1.8 + Float(i) * (keyW + gap)
+            let isOn = metric == active
+            // Depressed active plunger sits 1.0 pt deeper into its key-well; resting plungers stand proud.
+            let kr = Rect2D(x: kx, y: gate.y + (isOn ? 2.4 : 1.5), width: keyW, height: gate.height - 5.2)
+            let isFocused = metric == focusedMetric
+            bayMachinedLever(&out, title: metric.tag, rect: kr,
+                             metal: isOn ? verdigrisBright : brass,
+                             down: isOn, enabled: true, focused: isFocused, contrast: contrast, fontSize: 6.0)
+            // Mechanical detent pawl notch seated directly beneath the engaged plunger on the brass rail
+            if isOn {
+                let pawl = Rect2D(x: kr.midX - 3.5, y: gate.maxY - 3.0, width: 7.0, height: 2.0)
+                out.roundedRect(pawl, fill: contrast ? ivory : verdigrisBright, cornerRadius: 0.5)
+            }
+        }
+    }
+
+    /// Single machined mechanical telegraph/typewriter push-key plunger inside a `240 pt` cartridge slot.
+    /// Includes recessed key-well rim, lower cast-iron bevel flange thickness, top specular crown, and twin micro-rivets.
+    static func bayMachinedLever(
+        _ out: inout PrimitiveEmitter,
+        title: String,
+        rect: Rect2D,
+        metal: ColorRGBA,
+        down: Bool = false,
+        enabled: Bool = true,
+        focused: Bool = false,
+        contrast: Bool,
+        fontSize: Float = 7.0
+    ) {
+        let tone = machinedTone(for: metal, down: down, enabled: enabled)
+        // Recessed machined key-well socket
+        out.chamferRect(rect.expanded(0.65), cut: 1.9, fill: rivetShadow)
+        if contrast {
+            out.chamferRect(rect, cut: 1.5, fill: down ? ivory : rivetShadow,
+                            border: focused ? verdigrisBright : ivory, borderWidth: focused ? 1.5 : 0.85)
+            if focused {
+                out.chamferRect(rect.expanded(-1.1), cut: 1.0, fill: .clear, border: amber, borderWidth: 0.8)
+            }
+        } else {
+            // Lower beveled side-flange skirt giving resting plungers physical height above the deck
+            if !down {
+                let skirt = Rect2D(x: rect.x, y: rect.y + 1.2, width: rect.width, height: rect.height)
+                out.chamferRect(skirt, cut: 1.6, fill: mix(tone.bottom, rivetShadow, 0.55),
+                                border: rivetShadow, borderWidth: 0.55)
+            }
+            let face = down ? Rect2D(x: rect.x, y: rect.y + 0.5, width: rect.width, height: rect.height - 0.5)
+                            : Rect2D(x: rect.x, y: rect.y, width: rect.width, height: rect.height - 0.8)
+            out.chamferRect(face, cut: 1.5, fill: tone.bottom,
+                            border: focused ? verdigrisBright : tone.rim, borderWidth: focused ? 1.3 : (down ? 1.0 : 0.8),
+                            gradient: LinearGradient(startColor: tone.top, endColor: tone.bottom, angleRadians: lightAngle))
+            // Inner chamfered crown bezel + top specular highlight edge
+            let crown = face.expanded(-1.2)
+            if crown.width > 6 && crown.height > 4 {
+                out.chamferRect(crown, cut: 1.0, fill: .clear,
+                                border: down ? rivetShadow.opacity(0.45) : tone.highlight.opacity(0.42),
+                                borderWidth: 0.45)
+            }
+            if down {
+                out.line(from: Point2D(x: face.x + 1.8, y: face.maxY - 0.5), to: Point2D(x: face.maxX - 1.8, y: face.maxY - 0.5),
+                         color: tone.accent, width: 0.8, glow: 0)
+            } else {
+                out.line(from: Point2D(x: face.x + 1.8, y: face.y + 0.5), to: Point2D(x: face.maxX - 1.8, y: face.y + 0.5),
+                         color: tone.highlight, width: 0.6, glow: 0)
+            }
+            // Twin micro-rivet pins on full-height machined push-key plungers (`width >= 40, height >= 16`)
+            if face.width >= 40 && face.height >= 16 {
+                rivet(&out, at: Point2D(x: face.x + 2.4, y: face.midY), radius: 0.65, cap: tone.rim)
+                rivet(&out, at: Point2D(x: face.maxX - 2.4, y: face.midY), radius: 0.65, cap: tone.rim)
+            }
+        }
+        var font = labelFont(fontSize, weight: .bold)
+        let hasRivets = !contrast && rect.width >= 40 && rect.height >= 16
+        let pad: Float = hasRivets ? 6.8 : 3.0
+        let room = max(4, rect.width - pad)
+        while font.size > 5.3, CoreTextMeasurer.shared.measure(title, font: font).width > room {
+            font.size -= 0.25
+        }
+        let fitted = HistoryProcessBayMechanisms.fitText(title, font: font, maxWidth: room)
+        let ink = contrast ? (down ? rivetShadow : ivory) : tone.ink
+        out.emit(TextRun(text: fitted, frame: Rect2D(x: rect.x + pad * 0.5, y: rect.y, width: room, height: rect.height),
+                         font: font, color: ink, alignment: .center, lineLimit: 1))
+    }
+
+    /// Physical ribbed cast-iron blanking plate with resting guide rails & bolted brass arrestors for empty cartridge slots.
+    static func bayBlankingSlot(_ out: inout PrimitiveEmitter, chamber: Rect2D, contrast: Bool) {
+        if !contrast {
+            // Diagonal machined iron foundry ribbing inside resting slot
+            var rx = chamber.x + 6.0
+            while rx < chamber.maxX - 4.0 {
+                out.line(from: Point2D(x: rx, y: chamber.y + 2.2), to: Point2D(x: rx - 4.5, y: chamber.maxY - 2.2),
+                         color: castIron.opacity(0.45), width: 0.7, glow: 0)
+                rx += 7.0
+            }
+        }
+        // Twin horizontal machined steel resting rails
+        let railTop = chamber.midY - 3.6
+        let railBot = chamber.midY + 3.6
+        for ry in [railTop, railBot] {
+            out.line(from: Point2D(x: chamber.x + 5.0, y: ry), to: Point2D(x: chamber.maxX - 5.0, y: ry),
+                     color: contrast ? ivory.opacity(0.45) : brassDark.opacity(0.75), width: 0.9, glow: 0)
+        }
+        // Left & right bolted cast-iron end-stops + central brass arrestor stud
+        for sx in [chamber.x + 5.5, chamber.maxX - 5.5] {
+            let stop = Rect2D(x: sx - 1.8, y: chamber.midY - 5.0, width: 3.6, height: 10.0)
+            out.roundedRect(stop, fill: contrast ? sootCharcoal : castIron, cornerRadius: 0.7,
+                            border: contrast ? ivory.opacity(0.6) : brassDark, borderWidth: 0.55)
+        }
+        out.circle(.disk(Point2D(x: chamber.midX, y: chamber.midY), 2.4), fill: rivetShadow)
+        out.circle(.disk(Point2D(x: chamber.midX, y: chamber.midY), 1.6), fill: contrast ? ivory.opacity(0.55) : brassDark)
+    }
+
+    /// Coiled helical steel/brass compression spring between `x0` and `x1` centered at `y`.
+    static func bayHelicalSpring(
+        _ out: inout PrimitiveEmitter,
+        from x0: Float,
+        to x1: Float,
+        y: Float,
+        radius: Float,
+        coils: Int,
+        color: ColorRGBA,
+        contrast: Bool
+    ) {
+        let span = x1 - x0
+        guard span > 2.0, coils > 0 else { return }
+        let pitch = span / Float(coils)
+        let wire = contrast ? ivory : color
+        let shade = mix(wire, rivetShadow, 0.45)
+        // Back diagonal turns
+        for i in 0..<coils {
+            let ax = x0 + Float(i) * pitch
+            out.line(from: Point2D(x: ax, y: y - radius), to: Point2D(x: ax + pitch * 0.5, y: y + radius),
+                     color: contrast ? ivory.opacity(0.55) : shade, width: 0.9, glow: 0)
+        }
+        // Front sunlit turns
+        for i in 0..<coils {
+            let ax = x0 + Float(i) * pitch + pitch * 0.5
+            out.line(from: Point2D(x: ax, y: y + radius), to: Point2D(x: ax + pitch * 0.5, y: y - radius),
+                     color: rivetShadow, width: 1.6, glow: 0)
+            out.line(from: Point2D(x: ax, y: y + radius), to: Point2D(x: ax + pitch * 0.5, y: y - radius),
+                     color: wire, width: 0.95, glow: 0)
+        }
+    }
+
+    /// Articulated cylindrical brass drive linkage replacing flat 2D schematic lines.
+    /// Draws machined cylindrical shafts, bolted cast-iron flange collars at ends, and riveted brass clevis elbows at bends.
+    static func bayArticulatedLinkage(
+        _ out: inout PrimitiveEmitter,
+        points: [Point2D],
+        accent: ColorRGBA,
+        contrast: Bool,
+        lowPower: Bool
+    ) {
+        guard points.count >= 2 else { return }
+        let tube: ColorRGBA = contrast ? ivory : mix(brass, accent, 0.35)
+        let hi: ColorRGBA = contrast ? ivory : mix(brassBright, ivory, 0.35)
+        // Draw each cylindrical shaft segment with dark outline, core metal body, and specular highlight strip
+        for i in 0..<(points.count - 1) {
+            let a = points[i], b = points[i + 1]
+            let dx = b.x - a.x, dy = b.y - a.y
+            let len = hypot(dx, dy)
+            guard len > 0.5 else { continue }
+            let nx = -dy / len, ny = dx / len
+            if !contrast && !lowPower {
+                out.line(from: Point2D(x: a.x + 0.8, y: a.y + 1.2), to: Point2D(x: b.x + 0.8, y: b.y + 1.2),
+                         color: rivetShadow.opacity(0.65), width: 4.8, glow: 0)
+            }
+            out.line(from: a, to: b, color: rivetShadow, width: 4.6, glow: 0)
+            out.line(from: a, to: b, color: contrast ? sootCharcoal : castIron, width: 3.4, glow: 0)
+            out.line(from: a, to: b, color: tube, width: 2.3, glow: 0)
+            if !contrast {
+                out.line(from: Point2D(x: a.x + nx * 0.55, y: a.y + ny * 0.55),
+                         to: Point2D(x: b.x + nx * 0.55, y: b.y + ny * 0.55),
+                         color: hi.opacity(0.85), width: 0.75, glow: 0)
+                // Machined brass coupling sleeves along long straight runs
+                if len >= 26 {
+                    let mid = Point2D(x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5)
+                    let sleeve = Rect2D(x: mid.x - 2.6, y: mid.y - 2.6, width: 5.2, height: 5.2)
+                    out.chamferRect(sleeve.expanded(0.4), cut: 0.9, fill: rivetShadow)
+                    out.chamferRect(sleeve, cut: 0.8, fill: brass, border: brassBright, borderWidth: 0.5)
+                }
+            }
+        }
+        // Bolted flange collars at start and end docking points
+        for end in [points.first!, points.last!] {
+            let flange = Rect2D(x: end.x - 3.2, y: end.y - 3.2, width: 6.4, height: 6.4)
+            out.chamferRect(flange.expanded(0.45), cut: 1.2, fill: rivetShadow)
+            out.chamferRect(flange, cut: 1.0, fill: contrast ? sootCharcoal : castIron,
+                            border: contrast ? ivory : accent, borderWidth: 0.75)
+            out.circle(.disk(end, 1.3), fill: contrast ? ivory : brassBright)
+        }
+        // Riveted circular brass clevis elbow bearings at intermediate bends
+        for joint in points.dropFirst().dropLast() {
+            out.circle(.disk(joint, 4.1), fill: rivetShadow)
+            out.circle(.disk(joint, 3.3), fill: contrast ? sootCharcoal : castIron,
+                       gradient: contrast ? nil : lit(castIron, 0.25, 0.5))
+            out.circle(.disk(joint, 3.3), fill: contrast ? ivory : accent, ringWidth: 0.9)
+            out.circle(.disk(joint, 1.4), fill: contrast ? ivory : brassBright)
+        }
+    }
+
+    /// Static miniature gear wheel shared by pods and bay headers.
+    static func bayMiniGear(_ out: inout PrimitiveEmitter, center: Point2D, radius: Float, teeth: Int,
+                            color: ColorRGBA, contrast: Bool) {
+        let rim = contrast ? ivory : color
+        for i in 0..<teeth {
+            let angle = Float(i) * 2 * .pi / Float(max(1, teeth))
+            out.line(from: .polar(center, radius * 0.74, angle), to: .polar(center, radius * 1.12, angle),
+                     color: rivetShadow, width: 2.0, glow: 0)
+            out.line(from: .polar(center, radius * 0.74, angle), to: .polar(center, radius * 1.12, angle),
+                     color: rim, width: 1.05, glow: 0)
+        }
+        out.circle(.disk(center, radius * 0.82), fill: rivetShadow)
+        out.circle(.disk(center, radius * 0.68), fill: rim, ringWidth: max(1.1, radius * 0.24))
+        for i in 0..<4 {
+            let a = Float(i) * .pi / 2 + 0.35
+            out.line(from: .polar(center, radius * 0.24, a), to: .polar(center, radius * 0.56, a),
+                     color: rim, width: 0.85, glow: 0)
+        }
+        out.circle(.disk(center, max(1.2, radius * 0.22)), fill: rivetShadow)
     }
 }

@@ -673,11 +673,22 @@ final class PanelHost {
     }
 
     private func fittingSize(on screen: NSScreen?) -> CGSize {
-        // DEM shows the board alone, or expanded with a B2 process bay or with a screen on the plinth.
-        let demHeight = historyPlinth != nil ? HistoryPlinth.panelHeight
-            : historyBay != nil ? HistoryProcessBayGeometry.expandedPanelHeight : HistoryBoard.panelHeight
+        // DEM shows the board alone, or expanded with a B2 process bay or with a 240 pt plinth bay.
+        let demHeight: CGFloat
+        if let plinth = historyPlinth {
+            demHeight = HistoryPlinth.panelHeight(screen: plinth.screen, process: processes.state.peek(), data: appliedData)
+        } else if historyBay != nil {
+            demHeight = HistoryProcessBayGeometry.expandedPanelHeight
+        } else {
+            demHeight = HistoryBoard.panelHeight
+        }
         return S.fit(CGSize(width: S.panelWidth, height: appearance == .dem ? demHeight : S.panelHeight), on: screen)
     }
+
+    /// Optional test hook allowing unit tests to inspect and invoke constructed `AGENT` context menus without blocking on popup.
+    var onAgentContextMenu: (@MainActor (AgentTarget, NSMenu) -> Bool)?
+    /// Retains active context menu target bridges while the menu is open.
+    private var contextMenuTargets: [AgentContextMenuTarget] = []
 
     /// The deck owns the window, so it applies the new content size and calls `resize(on:)` back.
     var onContentSizeChange: (@MainActor () -> Void)?
@@ -905,6 +916,9 @@ final class PanelHost {
         if let previous, !changed { scheduleDataTransitions(from: previous, to: next) }
         else { primeDataTransitions(next) }
         if changed || previousResults != resultEpochs { onMotionChange?() }
+        if appearance == .dem, historyPlinth != nil, fittingSize(on: window?.screen ?? NSScreen.main) != dimensions {
+            applyHistoryBaySize()
+        }
         render()
         if !pendingCollaborationTransitions.isEmpty, let host = swiftalHostView {
             for transition in pendingCollaborationTransitions {
@@ -1240,7 +1254,68 @@ final class PanelHost {
             onToggleHistoryZone: { zone in run { $0.toggleHistoryZone(zone) } },
             onCloseHistoryBay: { run { $0.closeHistoryBay() } },
             onTogglePlinth: { screen in run { $0.togglePlinth(screen) } },
-            onClosePlinth: { run { $0.closePlinth() } })
+            onClosePlinth: { run { $0.closePlinth() } },
+            onShowAgentContextMenu: { target, point in run { $0.showAgentContextMenu(target, at: point) } })
+    }
+
+    @MainActor
+    private final class AgentContextMenuTarget: NSObject {
+        private let action: @MainActor () -> Void
+        init(_ action: @escaping @MainActor () -> Void) { self.action = action }
+        @objc func invoke(_ sender: Any?) { action() }
+    }
+
+    /// Presents a native AppKit context menu for a DEM `AGENT` 240 pt cartridge row (`Trace` + `Disconnect`).
+    func showAgentContextMenu(_ target: AgentTarget, at point: Point2D) {
+        guard let data = appliedData else { return }
+        let regState = data.screen.registrations[target]?.state
+        let hasSessions = data.screen.tree.map { !ProcessTreeRows.sessions(of: target, in: $0).isEmpty } ?? false
+        let canDisconnect: Bool = {
+            switch regState {
+            case .installed?, .pathUpdateNeeded?: true
+            default: false
+            }
+        }()
+        guard hasSessions || canDisconnect else { return }
+
+        let menu = NSMenu(title: target.displayName)
+        var bridges: [AgentContextMenuTarget] = []
+
+        if hasSessions {
+            let bridge = AgentContextMenuTarget { [weak self] in
+                self?.traceAgent(target)
+            }
+            bridges.append(bridge)
+            let item = NSMenuItem(title: L10n.text("process.trace"), action: #selector(AgentContextMenuTarget.invoke(_:)), keyEquivalent: "")
+            item.target = bridge
+            item.representedObject = "trace"
+            menu.addItem(item)
+        }
+        if canDisconnect {
+            let bridge = AgentContextMenuTarget { [weak self] in
+                guard let self else { return }
+                if let embedded = self.embedded { embedded.unavailable() }
+                else { self.viewModel.send(.perform(.disconnect, target)) }
+            }
+            bridges.append(bridge)
+            let item = NSMenuItem(title: L10n.text("agent.disconnect"), action: #selector(AgentContextMenuTarget.invoke(_:)), keyEquivalent: "")
+            item.target = bridge
+            item.representedObject = "disconnect"
+            menu.addItem(item)
+        }
+        contextMenuTargets = bridges
+        if let hook = onAgentContextMenu, hook(target, menu) {
+            return
+        }
+        guard let host = swiftalHostView else { return }
+        let anchor: NSPoint
+        if let event = NSApp.currentEvent, event.type == .rightMouseDown || event.type == .rightMouseUp {
+            anchor = host.convert(event.locationInWindow, from: nil)
+        } else {
+            let y = host.isFlipped ? CGFloat(point.y) : max(0, host.bounds.height - CGFloat(point.y))
+            anchor = NSPoint(x: CGFloat(point.x), y: y)
+        }
+        menu.popUp(positioning: nil, at: anchor, in: host)
     }
 
     private func applyHistoryBaySize() {
@@ -1398,8 +1473,11 @@ final class PanelHost {
             let leftovers = awaitsLeftovers
             processes.update {
                 $0.page = 0
-                // The key says processes: the last choice of the other theme does not hide the scales.
-                if screen == .trace, $0.tab == .orphan, !leftovers { $0.tab = .trace }
+                // The pod opens top-level origin groups unless an explicit trace drilled into a group.
+                if screen == .trace, !request.traced {
+                    $0.drilledGroupID = nil
+                    if $0.tab == .orphan, !leftovers { $0.tab = .trace }
+                }
             }
             playSound(.select)
         }
@@ -1440,18 +1518,10 @@ final class PanelHost {
         viewModel.send(.processScreen(false))
     }
 
-    /// Nothing is chosen yet, so the scales show where the heaviest process comes from. A later reading does not move them.
+    /// Fresh DEM `PROC` opens to the 5-group top-level cartridge rack (`drilledGroupID == nil`);
+    /// explicit `traceProcess` / `traceAgent` drills directly into the owning group and child.
     private func hangHeaviest() {
-        guard awaitsHeaviest, historyPlinth?.screen == .trace, let tree = appliedData?.screen.tree else { return }
-        let now = processes.state.peek()
-        guard !HistoryScales(tree, now).isChosen else { return awaitsHeaviest = false }
-        guard let pid = ProcessTreeRows.leader(tree, metric: now.metric) else { return }
         awaitsHeaviest = false
-        processes.update {
-            let tab = $0.tab
-            $0.reveal(pid, token: tree.nodes[pid]?.startToken, in: tree)
-            $0.tab = tab
-        }
     }
 
     func setAnatomyMode(_ mode: AnatomyMode, animated: Bool = true) {
@@ -1733,6 +1803,21 @@ final class PanelHost {
             transitions.traceRevealParent = opened.first
             animate(.traceReveal, from: 0, to: 1)
             changed = true
+        }
+        if appearance == .dem, historyPlinth != nil {
+            if previous.drilledGroupID != next.drilledGroupID
+                || previous.metric != next.metric
+                || previous.selected != next.selected
+                || previous.alerts != next.alerts
+                || previous.thresholds != next.thresholds
+                || previous.alertMessage != next.alertMessage
+                || previous.offerSettings != next.offerSettings {
+                changed = true
+            }
+            if fittingSize(on: window?.screen ?? NSScreen.main) != dimensions {
+                applyHistoryBaySize()
+                return
+            }
         }
         if changed { render() }
     }
@@ -2269,6 +2354,7 @@ final class PanelHost {
         if appearance == .dem {
             // A process that is gone stays the chosen one, and the screen says so.
             if tree != nil, next.selected == nil { next.selected = String(pid) }
+            next.drilledGroupID = tree.flatMap { HistoryScales.topGroupID(for: pid, in: $0, metric: next.metric) }
             processes.update { $0 = next }
             return openPlinth(.trace, focus: next.selected.map { "process.tree." + $0 }, traced: next.selected != nil)
         }
@@ -2455,6 +2541,11 @@ final class PanelHost {
         case "3": selectStratum(.agents)
         case "4" where appearance == .dem: openPlinth(.alerts)
         case "[" where strata: goBack()
+        case "[" where appearance == .dem && historyPlinth?.screen == .trace && processes.state.peek().drilledGroupID != nil:
+            processes.update(focus: "history.proc.back") {
+                $0.drilledGroupID = nil
+                $0.selected = nil
+            }
         default: return false
         }
         return true

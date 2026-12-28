@@ -94,6 +94,8 @@ struct SwiftalProcessPanelState: Equatable, Sendable {
     var offerSettings = false
     /// Page of a list that is longer than its place on a DEM screen.
     var page = 0
+    /// Drilled-down top-level origin group ID in DEM 240 pt `PROC` cartridge mode (`nil` = top-level 5-group view).
+    var drilledGroupID: String? = nil
 
     var threshold: Double { ThresholdStepper.clamp(thresholds[metric] ?? metric.defaultThreshold, metric) }
 
@@ -319,6 +321,8 @@ struct SwiftalPanelActions: Sendable {
     /// DEM key under the board: opens its screen, or folds it when it is open.
     var onTogglePlinth: @Sendable (HistoryPlinthScreen) -> Void = { _ in }
     var onClosePlinth: @Sendable () -> Void = {}
+    /// DEM `AGENT` 240 pt cartridge row right-click / context menu (`Disconnect` and `Trace`).
+    var onShowAgentContextMenu: @Sendable (AgentTarget, Point2D) -> Void = { _, _ in }
 }
 
 /// Retain one pair per host. Ring writes notify the renderer independently of the view tree.

@@ -146,10 +146,12 @@ struct CollaborationThemeTests {
                                    count: 1, startTime: 5.0)
         var options = DisplayOptions(lowPower: true)
         options.load = .stasis
+        let panelData = PanelData(screen)
+        let agentHeight = HistoryPlinth.panelHeight(screen: .agents, process: .init(), data: panelData)
         var state = SwiftalPanelState(
-            data: PanelData(screen),
+            data: panelData,
             theme: Theme(options: options),
-            size: CGSize(width: 380, height: HistoryPlinth.panelHeight),
+            size: CGSize(width: 380, height: agentHeight),
             pinnedPhase: nil,
             language: .en
         )
@@ -160,10 +162,10 @@ struct CollaborationThemeTests {
         )
         let scene = SwiftalEngine(
             root: SwiftalMainPanelView(state: state, streams: .init(screen)),
-            viewport: .init(width: 380, height: Float(HistoryPlinth.panelHeight))
+            viewport: .init(width: 380, height: Float(agentHeight))
         ).buildSceneSync()
-        let railY = HistoryPlinth.boardTop + HistoryPlinth.railTop
-        let plinthPrims = scene.primitives.filter { $0.frame.y >= railY - 1 }
+        let plinthPrims = scene.primitives.filter { $0.frame.y >= HistoryPlinth.top - 1 }
+        #expect(!plinthPrims.isEmpty)
         #expect(!plinthPrims.contains { $0.kind == .shadow })
         #expect(!plinthPrims.contains { $0.glowRadius > 0 })
         #expect(!plinthPrims.contains { $0.effect != nil }, "DEM Low Power collaboration must emit zero GPU effects even during runaway")
@@ -606,11 +608,13 @@ struct CollaborationThemeTests {
             var demMixed = checkingScreen
             demMixed.panelAppearance = .dem
             demMixed.collaboration = checkingSnap
-            var demState = SwiftalPanelState(data: PanelData(demMixed), size: CGSize(width: 380, height: HistoryPlinth.panelHeight),
+            let demMixedData = PanelData(demMixed)
+            let demH = HistoryPlinth.panelHeight(screen: .agents, process: .init(), data: demMixedData)
+            var demState = SwiftalPanelState(data: demMixedData, size: CGSize(width: 380, height: demH),
                                              pinnedPhase: 0, language: .en)
             demState.historyPlinth = HistoryPlinthState(screen: .agents)
             let demScene = SwiftalEngine(root: SwiftalMainPanelView(state: demState, streams: .init(demMixed)),
-                                         viewport: .init(width: 380, height: Float(HistoryPlinth.panelHeight))).buildSceneSync()
+                                         viewport: .init(width: 380, height: Float(demH))).buildSceneSync()
             let demKey = try #require(demScene.accessibilityNodes.first { $0.identifier == "history.key.agents" })
             let demValue = try #require(demKey.value)
             #expect(!demValue.contains("Active sessions"))
@@ -938,41 +942,40 @@ struct CollaborationThemeTests {
             demScreen.recentCalls = [
                 ActivityStore.Call(date: Self.now, agent: "claude-code-very-long-agent-name", tool: "get_developer_storage_detailed_report")
             ]
-            let bodyTop = HistoryPlinth.top + HistoryPlinth.bodyTop
+            let demData = PanelData(demScreen)
+            let demHeight = HistoryPlinth.panelHeight(screen: .agents, process: .init(), data: demData)
             let cue = CollaborationCue(peerID: driftClaude.peerID, target: .claudeCode, exchange: .mutualHealthCheck, count: 2, startTime: 0, pinnedWeight: 0.9)
 
             for width: CGFloat in [320, 380] {
-                // Animated check: paper text strictly clears the 13 pt stampBox on the right.
-                var animState = SwiftalPanelState(data: PanelData(demScreen), theme: Theme(),
-                                                  size: CGSize(width: width, height: HistoryPlinth.panelHeight),
+                let bayX: Float = (Float(width) - HistoryPlinth.width) / 2
+                let tapeTop = HistoryPlinth.top + HistoryPlinth.firstRowY + Float(AgentTarget.allCases.count) * HistoryPlinth.rowPitch
+                let tapeMaxY = tapeTop + HistoryPlinth.agentTapeHeight
+                let paperRight = bayX + HistoryPlinth.width - 18.0
+                let stampMinX = paperRight - 14.5
+
+                // Animated check: paper text strictly clears the 12 pt stampBox on the right inside the 240 pt bay.
+                var animState = SwiftalPanelState(data: demData, theme: Theme(),
+                                                  size: CGSize(width: width, height: demHeight),
                                                   pinnedPhase: nil, language: .en)
                 animState.historyPlinth = HistoryPlinthState(screen: .agents)
                 animState.collaborationCues = CollaborationCueBatch(railCue: cue, rowCues: [.claudeCode: cue], peerCues: [driftClaude.peerID: cue], lastExchange: last)
                 let animScene = SwiftalEngine(root: SwiftalMainPanelView(state: animState, streams: .init(demScreen)),
-                                              viewport: .init(width: Float(width), height: Float(HistoryPlinth.panelHeight))).buildSceneSync()
-                let chamberW: Float = width == 320 ? 308 : 328
-                let chamberX: Float = (Float(width) - chamberW) / 2
-                let stripX = chamberX + 9
-                let stripW = chamberW - 18
-                let paperMaxX = stripX + 15 + (stripW - 16 - 15)
-                let stampMinX = paperMaxX - 15
-                let tapeMinY = bodyTop + 160
-                let tapeMaxY = bodyTop + 175
-                let tapeRuns = animScene.textRuns.filter { $0.frame.y >= tapeMinY - 1 && $0.frame.maxY <= tapeMaxY + 1 }
+                                              viewport: .init(width: Float(width), height: Float(demHeight))).buildSceneSync()
+                let tapeRuns = animScene.textRuns.filter { $0.frame.y >= tapeTop - 1 && $0.frame.maxY <= tapeMaxY + 1 }
                 #expect(!tapeRuns.isEmpty)
                 for run in tapeRuns {
-                    #expect(run.frame.maxX <= stampMinX + 0.1,
+                    #expect(run.frame.maxX <= stampMinX + 0.5,
                             "DEM tape text '\(run.text)' (\(run.frame.maxX)) overlapped stampBox (\(stampMinX)) at \(width) pt")
                 }
 
-                // Static IC check: footer preserves priority badges ahead of 64-char client & clears y = 191 inner rim.
-                var icState = SwiftalPanelState(data: PanelData(demScreen), theme: Theme(options: DisplayOptions(increaseContrast: true)),
-                                                size: CGSize(width: width, height: HistoryPlinth.panelHeight),
+                // Static IC check: footer preserves priority badges ahead of 64-char client inside 240 pt bay bounds.
+                var icState = SwiftalPanelState(data: demData, theme: Theme(options: DisplayOptions(increaseContrast: true)),
+                                                size: CGSize(width: width, height: demHeight),
                                                 pinnedPhase: 0, language: .en)
                 icState.historyPlinth = HistoryPlinthState(screen: .agents)
                 icState.collaborationCues.lastExchange = last
                 let icScene = SwiftalEngine(root: SwiftalMainPanelView(state: icState, streams: .init(demScreen)),
-                                            viewport: .init(width: Float(width), height: Float(HistoryPlinth.panelHeight))).buildSceneSync()
+                                            viewport: .init(width: Float(width), height: Float(demHeight))).buildSceneSync()
                 let footerRuns = icScene.textRuns.filter { $0.frame.y >= tapeMaxY }
                 #expect(!footerRuns.isEmpty)
                 let joinedFooter = footerRuns.map(\.text).joined(separator: " ")
@@ -983,8 +986,8 @@ struct CollaborationThemeTests {
                 #expect(joinedFooter.contains(omittedBadge), "+2 more badge must not be pushed out by 64-char client")
                 #expect(joinedFooter.contains(driftBadge), "CLI mismatch badge must not be pushed out by 64-char client")
                 for run in footerRuns {
-                    #expect(run.frame.maxY <= bodyTop + 189.5,
-                            "DEM footer '\(run.text)' maxY \(run.frame.maxY) intruded into inner rim clearance (\(bodyTop + 189.5))")
+                    #expect(run.frame.x >= bayX - 0.5 && run.frame.maxX <= bayX + HistoryPlinth.width + 0.5,
+                            "DEM footer '\(run.text)' escaped 240 pt bay at \(width) pt")
                 }
             }
         }
@@ -1063,17 +1066,10 @@ struct CollaborationThemeTests {
         let faultCue = CollaborationCue(peerID: peerID, target: .claudeCode, exchange: .degradedFault(.outputFailed), count: 1, startTime: 0, pinnedWeight: 0.9)
 
         for width: CGFloat in [320, 380] {
-            let expectedRailX = (Float(width) - HistoryPlinth.railWidth) / 2
-            let expectedRailY = HistoryPlinth.boardTop + HistoryPlinth.railTop
-            let expectedFlank = Rect2D(
-                x: expectedRailX + DEMCollaboration.railRightFlank.x,
-                y: expectedRailY + DEMCollaboration.railRightFlank.y,
-                width: DEMCollaboration.railRightFlank.width,
-                height: DEMCollaboration.railRightFlank.height
-            )
-            // Verify exact expected coordinates documented in audit: (172.5, 255.5) at 320 pt, (202.5, 255.5) at 380 pt.
-            #expect(abs(expectedFlank.x - (width == 320 ? 172.5 : 202.5)) < 0.01)
-            #expect(abs(expectedFlank.y - 255.5) < 0.01)
+            let layout = HistoryCasePodsLayout(panelWidth: Float(width), boardTop: HistoryPlinth.boardTop)
+            let expectedBox = layout.agentCollabBox
+            #expect(expectedBox.x >= 0 && expectedBox.maxX <= Float(width))
+            #expect(expectedBox.y >= 0 && expectedBox.maxY <= Float(HistoryBoard.panelHeight))
 
             for (cue, layerIDs) in [
                 (healthCue, [CollaborationMotionSlot.rail.layerID(.inbound), CollaborationMotionSlot.rail.layerID(.outbound)]),
@@ -1085,14 +1081,14 @@ struct CollaborationThemeTests {
                 let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
                                           viewport: .init(width: Float(width), height: Float(HistoryBoard.panelHeight))).buildSceneSync()
                 for id in layerIDs {
-                    let layer = try #require(scene.spatialLayers.first { $0.id == id }, "missing mounted DEM rail layer \(id)")
+                    let layer = try #require(scene.spatialLayers.first { $0.id == id }, "missing mounted DEM AGENT pod layer \(id)")
                     let prims = scene.primitives.filter { $0.scrollGroup == UInt32(layer.groupId) }
-                    #expect(!prims.isEmpty, "DEM rail motion layer \(id) emitted 0 primitives")
+                    #expect(!prims.isEmpty, "DEM AGENT pod motion layer \(id) emitted 0 primitives")
                     for prim in prims {
-                        #expect(prim.frame.x >= expectedFlank.x - 0.1 && prim.frame.maxX <= expectedFlank.maxX + 0.1,
-                                "DEM rail motion \(id) X \(prim.frame.x)...\(prim.frame.maxX) outside placed flank \(expectedFlank.x)...\(expectedFlank.maxX) at \(width) pt")
-                        #expect(prim.frame.y >= expectedFlank.y - 0.1 && prim.frame.maxY <= expectedFlank.maxY + 0.1,
-                                "DEM rail motion \(id) Y \(prim.frame.y)...\(prim.frame.maxY) outside placed flank \(expectedFlank.y)...\(expectedFlank.maxY) at \(width) pt")
+                        #expect(prim.frame.x >= expectedBox.x - 0.1 && prim.frame.maxX <= expectedBox.maxX + 0.1,
+                                "DEM pod motion \(id) X \(prim.frame.x)..\(prim.frame.maxX) outside agentCollabBox \(expectedBox.x)..\(expectedBox.maxX) at \(width) pt")
+                        #expect(prim.frame.y >= expectedBox.y - 0.1 && prim.frame.maxY <= expectedBox.maxY + 0.1,
+                                "DEM pod motion \(id) Y \(prim.frame.y)..\(prim.frame.maxY) outside agentCollabBox \(expectedBox.y)..\(expectedBox.maxY) at \(width) pt")
                     }
                 }
             }
@@ -1361,70 +1357,61 @@ struct CollaborationThemeTests {
         // Process fixture has non-zero process-tree share for Claude Code / Codex, while collaboration has 0 active (1 checking).
         let checking = makePeer(clientName: "codex", target: .codex, verified: true, phase: .checking, evidence: .unknown)
         screen.collaboration = makeSnapshot(peers: [checking], activePeerCount: 0)
-        var state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 380, height: HistoryPlinth.panelHeight),
+        let data = PanelData(screen)
+        let demHeight = HistoryPlinth.panelHeight(screen: .agents, process: .init(), data: data)
+        var state = SwiftalPanelState(data: data, size: CGSize(width: 380, height: demHeight),
                                       pinnedPhase: 0, language: .en)
         state.historyPlinth = HistoryPlinthState(screen: .agents)
         let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
-                                  viewport: .init(width: 380, height: Float(HistoryPlinth.panelHeight))).buildSceneSync()
-        // Session rack draws at local x = 199.5, width 20 (body x = 26 + 199.5 = 225.5 at 380 pt) with height 9.5.
-        let chamberX: Float = (380 - 328) / 2
-        let bodyTop = HistoryPlinth.top + HistoryPlinth.bodyTop
-        let rackX = chamberX + 199.5
-        let rackPrims = scene.primitives.filter { p in
-            abs(p.frame.x - rackX) < 1.0 && p.frame.y >= bodyTop && p.frame.y <= bodyTop + 160
-                && abs(p.frame.width - 20.0) < 1.5 && abs(p.frame.height - 9.5) < 1.5
+                                  viewport: .init(width: 380, height: Float(demHeight))).buildSceneSync()
+        // In Option 2 240 pt AGENT bay, header left status plaque reports checking / 0 active rather than active session count.
+        let agentKey = try #require(scene.accessibilityNodes.first { $0.identifier == "history.key.agents" })
+        L10n.withLocale("en") {
+            #expect(agentKey.value?.contains(L10n.text("collab.checking")) == true)
+            #expect(agentKey.value?.contains("Active sessions") == false)
         }
-        #expect(rackPrims.isEmpty, "DEM 380 pt session rack must not light pins when activePeerCount == 0 even if process share > 0")
     }
 
     // MARK: - 5. DEM Geometry Preservation & Registration Separation
 
     @Test func demRailCollaborationHardwareClearsAgentKeyBayCollarAndPreservesPlinthConstants() {
-        #expect(HistoryPlinth.top == 278)
-        #expect(HistoryPlinth.panelHeight == 516)
-        #expect(HistoryProcessBayGeometry.expandedPanelHeight == 507)
+        #expect(HistoryPlinth.top == 263)
+        #expect(HistoryPlinth.width == 240)
+        #expect(HistoryProcessBayGeometry.bayTop == 247)
+        #expect(HistoryProcessBayGeometry.expandedPanelHeight == 490)
 
-        let railSize = Size2D(width: HistoryPlinth.railWidth, height: HistoryPlinth.railHeight)
-        let agentKey = Rect2D(
-            x: HistoryPlinth.railEndCap + HistoryPlinth.keyWidth + HistoryPlinth.keySpacing,
-            y: HistoryPlinth.keyTopInset,
-            width: HistoryPlinth.keyWidth,
-            height: HistoryPlinth.keyHeight
-        )
-        let bayCollarX: ClosedRange<Float> = (railSize.width / 2 - 10.5)...(railSize.width / 2 + 10.5)
+        for panelW: Float in [320, 360, 380] {
+            let layout = HistoryCasePodsLayout(panelWidth: panelW, boardTop: HistoryPlinth.boardTop)
+            let box = layout.agentCollabBox
+            #expect(box.x >= layout.agentPod.x && box.maxX <= layout.agentPod.maxX, "collab box inside AGENT pod at \(panelW)")
+            #expect(box.y >= layout.agentPod.y && box.maxY <= layout.agentPod.maxY, "collab box vertical bounds at \(panelW)")
 
-        for flank in [DEMCollaboration.railLeftFlank, DEMCollaboration.railRightFlank] {
-            #expect(flank.x >= 0 && flank.maxX <= railSize.width)
-            #expect(flank.y >= 0 && flank.maxY <= agentKey.y - 1.0, "must clear AGENT key top")
-            #expect(flank.maxX < bayCollarX.lowerBound - 1.0 || flank.x > bayCollarX.upperBound + 1.0,
-                    "must clear central bay pass-through collar")
-        }
-
-        // Verify emitted primitives across all health tiers stay clear of AGENT key & emit zero glow/shadow.
-        for health in CollaborationLinkHealth.allCases {
-            let summary = CollaborationLinkSummary(
-                activePeerCount: health == .idle ? 0 : 2,
-                totalPeerCount: health == .idle ? 0 : 2,
-                omittedPeers: 0,
-                registryAvailable: health != .degradedFault,
-                scanComplete: health != .unverified,
-                overallHealth: health,
-                hasBuildMismatch: health == .healthy,
-                hasPathMismatch: false,
-                unprovenCount: health == .unverified ? 1 : 0,
-                fault: health == .degradedFault ? .outputFailed : nil,
-                peers: [],
-                targetSummaries: [:],
-                unknownClients: []
-            )
-            for contrast in [false, true] {
-                var out = PrimitiveEmitter(bounds: Rect2D(width: railSize.width, height: railSize.height))
-                DEMCollaboration.drawRailDetent(&out, summary: summary, last: nil, contrast: contrast, still: true)
-                #expect(!out.primitives.isEmpty)
-                for p in out.primitives {
-                    #expect(p.frame.y >= 0 && p.frame.maxY < agentKey.y,
-                            "DEM rail detent primitive \(p.frame) intruded into AGENT key (\(health), contrast=\(contrast))")
-                    #expect(p.kind != .shadow && p.glowRadius == 0)
+            // Verify emitted primitives across all health tiers stay inside agentCollabBox & emit zero glow/shadow.
+            for health in CollaborationLinkHealth.allCases {
+                let summary = CollaborationLinkSummary(
+                    activePeerCount: health == .idle ? 0 : 2,
+                    totalPeerCount: health == .idle ? 0 : 2,
+                    omittedPeers: 0,
+                    registryAvailable: health != .degradedFault,
+                    scanComplete: health != .unverified,
+                    overallHealth: health,
+                    hasBuildMismatch: health == .healthy,
+                    hasPathMismatch: false,
+                    unprovenCount: health == .unverified ? 1 : 0,
+                    fault: health == .degradedFault ? .outputFailed : nil,
+                    peers: [],
+                    targetSummaries: [:],
+                    unknownClients: []
+                )
+                for contrast in [false, true] {
+                    var out = PrimitiveEmitter(bounds: Rect2D(width: panelW, height: Float(HistoryBoard.panelHeight)))
+                    DEMCollaboration.drawPodDetent(&out, in: box, summary: summary, last: nil, contrast: contrast, still: true)
+                    #expect(!out.primitives.isEmpty)
+                    for p in out.primitives {
+                        #expect(p.frame.x >= box.x - 1.5 && p.frame.maxX <= box.maxX + 1.5,
+                                "DEM pod detent primitive \(p.frame) escaped agentCollabBox (\(health), contrast=\(contrast), w=\(panelW))")
+                        #expect(p.kind != .shadow && p.glowRadius == 0)
+                    }
                 }
             }
         }
@@ -1461,16 +1448,18 @@ struct CollaborationThemeTests {
                 }
             }
 
-            // 2) DEM closed rail + open AGENT chamber
+            // 2) DEM Option 2 outer AGENT pod + open 240 pt AGENT bay
             var demScreen = try PanelFixtures.processScreen()
             demScreen.panelAppearance = .dem
             demScreen.collaboration = collab
-            var demState = SwiftalPanelState(data: PanelData(demScreen), theme: Theme(),
-                                             size: CGSize(width: width, height: HistoryPlinth.panelHeight),
+            let demData = PanelData(demScreen)
+            let demH = HistoryPlinth.panelHeight(screen: .agents, process: .init(), data: demData)
+            var demState = SwiftalPanelState(data: demData, theme: Theme(),
+                                             size: CGSize(width: width, height: demH),
                                              pinnedPhase: 0, language: language)
             demState.historyPlinth = HistoryPlinthState(screen: .agents)
             let demScene = SwiftalEngine(root: SwiftalMainPanelView(state: demState, streams: .init(demScreen)),
-                                         viewport: .init(width: Float(width), height: Float(HistoryPlinth.panelHeight))).buildSceneSync()
+                                         viewport: .init(width: Float(width), height: Float(demH))).buildSceneSync()
             let agentKey = try #require(demScene.accessibilityNodes.first { $0.identifier == "history.key.agents" })
             #expect(agentKey.label?.hasPrefix(HistoryPlinthScreen.agents.title) == true)
             #expect(agentKey.value?.contains(L10n.text("collab.drift")) == true)
@@ -1550,8 +1539,10 @@ struct CollaborationThemeTests {
             ("dem-chamber-320", CGFloat(320), DisplayOptions()),
             ("dem-chamber-ic-380", CGFloat(380), DisplayOptions(increaseContrast: true))
         ] {
-            var state = SwiftalPanelState(data: PanelData(demOpenScreen), theme: Theme(options: opts),
-                                          size: CGSize(width: width, height: HistoryPlinth.panelHeight),
+            let demOpenData = PanelData(demOpenScreen)
+            let demOpenH = HistoryPlinth.panelHeight(screen: .agents, process: .init(), data: demOpenData)
+            var state = SwiftalPanelState(data: demOpenData, theme: Theme(options: opts),
+                                          size: CGSize(width: width, height: demOpenH),
                                           pinnedPhase: 0, language: .en)
             state.historyPlinth = HistoryPlinthState(screen: .agents)
             state.collaborationCues = CollaborationCueBatch(

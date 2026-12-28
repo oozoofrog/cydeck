@@ -416,12 +416,13 @@ struct HistoryProcessBayTests {
             ("increaseContrast", .init(increaseContrast: true)),
             ("lowPower+IC", .init(increaseContrast: true, lowPower: true))
         ]
-        let railY = HistoryPlinth.boardTop + HistoryPlinth.railTop
+        let bayTopY = HistoryPlinth.boardTop + HistoryProcessBayGeometry.bayTop
+        #expect(HistoryProcessBayGeometry.bayTop == 247.0, "bayTop tightened directly below HistoryCaliber sole bridge")
         for (modeName, options) in modes {
             for (label, zone, ff) in zones {
                 let s = try bayState(zone: zone, formFactor: ff, options: options, language: .ko, width: 380)
                 let built = scene(s)
-                let bayPrims = built.primitives.filter { $0.frame.y >= railY - 2 }
+                let bayPrims = built.primitives.filter { $0.frame.y >= bayTopY - 12 }
                 #expect(!bayPrims.isEmpty, "\(modeName) \(label) emitted no bay primitives")
                 #expect(!bayPrims.contains { $0.kind == .shadow }, "\(modeName) \(label) emitted drop shadow")
                 #expect(!bayPrims.contains { $0.glowRadius > 0 }, "\(modeName) \(label) emitted positive glowRadius")

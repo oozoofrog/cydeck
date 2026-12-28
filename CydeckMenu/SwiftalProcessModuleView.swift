@@ -67,6 +67,12 @@ final class SwiftalProcessController: @unchecked Sendable {
         }
     }
 
+    func setThreshold(_ value: Double) {
+        update(focus: "process.threshold") {
+            $0.thresholds[$0.metric] = ThresholdStepper.clamp(value, $0.metric)
+        }
+    }
+
     func toggleAlerts() {
         guard !state.peek().requesting else { return }
         update {

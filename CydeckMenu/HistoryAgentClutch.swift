@@ -18,7 +18,6 @@ struct HistoryClutch: Equatable, Sendable {
         case absent
     }
 
-    /// Way of the loose half in points.
     static let travel: Float = 8
 
     let coupling: Coupling
@@ -47,29 +46,42 @@ struct HistoryClutch: Equatable, Sendable {
         }
     }
 
-    /// Only a closed clutch takes the wheel along.
     var turns: Bool { coupling == .engaged }
 }
 
-struct HistoryClutchView: SwiftalView, HistoryPlinthBody {
+/// Unified `240 pt` (`88 + 100 + 52 pt`) `AGENT` Clutch & `DEMCollaboration` cartridge rack.
+/// - Left (`88 pt`): client name + crisp 1-line compact status code (zero multi-line prose).
+/// - Center (`100 pt`): continuous vertical worm shaft + dog-clutch mechanism + `DEMCollaboration` link detent gauge.
+/// - Right (`52 pt`): ONE single control or readout per row — connected rows show clickable load odometer
+///   (right-click context menu holds `Disconnect`); disconnected/drift/conflict/error rows show ONE primary lever.
+/// - Bottom: conditional slim aged-paper teleprinter tape cartridge (`240 × 22 pt`) when calls or unknown clients exist.
+struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
     let panel: SwiftalPanelState
     let actions: SwiftalPanelActions
     let collaboration: CollaborationPresentation
+    let bayHeight: Float
     let page: Int
     let turnPage: @Sendable () -> Void
 
-    private static let firstRow: Float = 18, pitch: Float = 30.5, tapeTop: Float = 160
+    static let agedTapeTop = F.mix(F.parchment, F.brass, 0.22)
+    static let agedTapeBottom = F.mix(agedTapeTop, F.walnut, 0.14)
 
-    private struct Row: Sendable {
+    var size: Size2D { Size2D(width: HistoryPlinth.bayWidth, height: bayHeight) }
+
+    private struct RowModel: Sendable {
         let target: AgentTarget
-        let id: String, name: String, line: String, spoken: String, help: String
-        let ink: ColorRGBA
+        let id: String
+        let name: String
+        let compactStatus: String
+        let spokenStatus: String
+        let help: String
+        let statusInk: ColorRGBA
         let clutch: HistoryClutch
         let sessions: Int
         let heat: Double
-        let y: Float
-        let result: String?, detail: String?
+        let state: PanelAgentPresentation
         let hasCollabGauge: Bool
+        let y: Float
     }
 
     var body: some SwiftalView {
@@ -77,57 +89,205 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthBody {
     }
 
     private var machine: AnySwiftalView {
-        let size = size, contrast = contrast, lowPower = lowPower, trains = panel.trains
+        let contrast = contrast, lowPower = lowPower, trains = panel.trains
+        let hL = HistoryPlinth.headerLeftRect
+        let hC = HistoryPlinth.headerCenterRect
+        let hR = HistoryPlinth.headerRightRect
         let collab = collaboration
         let collabCtx = CollaborationDrawContext(
             contrast: contrast, lowPower: lowPower, reduceMotion: panel.theme.options.reduceMotion, still: collab.isStatic
         )
-        let rows = AgentTarget.allCases.enumerated().map { index, target in row(target, y: Self.firstRow + Float(index) * Self.pitch) }
+        let rows = AgentTarget.allCases.enumerated().map { idx, target in
+            buildRow(target, y: HistoryPlinth.firstRowY + Float(idx) * HistoryPlinth.rowPitch)
+        }
+        let still = panel.theme.options.reduceMotion || lowPower
+        let wormX: Float = hC.x + 11.0
+        let chamberGaugeRect = Rect2D(x: hC.x + 56, y: hC.y + 4.5, width: 39.5, height: 10.5)
+        let headerNote = collab.summary.primaryHeaderLine()
+        let showsTape = HistoryPlinth.agentShowsTape(data: panel.data)
+        let showsNote = HistoryPlinth.agentShowsNote(data: panel.data)
+        let tapeY = HistoryPlinth.firstRowY + Float(rows.count) * HistoryPlinth.rowPitch
+        let tapeRect = Rect2D(x: 0, y: tapeY, width: HistoryPlinth.bayWidth, height: HistoryPlinth.agentTapeHeight)
+        let noteRect = Rect2D(x: 4, y: tapeRect.maxY + 2, width: HistoryPlinth.bayWidth - 8, height: HistoryPlinth.agentNoteHeight)
+
+        let calls = Array(panel.data.visibleCalls)
+        let callLines = calls.map { call in
+            call.date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: L10n.locale))
+                + " " + call.agent + " · " + PanelView.toolLabel(call)
+        }
+        let callPages = max(1, callLines.count)
+        let shownCall = callLines.isEmpty ? nil : callLines[page % callPages]
+        let stampBox = Rect2D(x: tapeRect.maxX - 30, y: tapeRect.y + 6.5, width: 12, height: 9.0)
+        let noteText = buildFooterNote(collab: collab)
+
         return AnySwiftalView(ZStack(alignment: .topLeading) {
-            chassis([Self.rearWheel(size.width - 36, 48, 30, F.verdigris), Self.rearWheel(size.width - 36, 112, 28, F.brass, forward: false)])
             picture { out in
-                let bottom = Self.firstRow + Float(rows.count - 1) * Self.pitch + 13
-                Self.drawWorm(&out, from: Point2D(x: 15, y: 6), to: bottom, contrast: contrast, lowPower: lowPower)
-                for row in rows { Self.drawDrive(&out, row, trains: trains, contrast: contrast, lowPower: lowPower) }
-            }
-            rows.map { row in
-                part("dog" + row.target.rawValue, x: row.clutch.gap) { out in Self.drawLooseHalf(&out, row, contrast: contrast, lowPower: lowPower) }
-            }
-            picture { out in
+                // Header Left (`88 pt`): MCP Link / Session Count dark recessed plaque
+                F.bayChassisPlate(&out, hL, rim: contrast ? F.ivory : F.brass, contrast: contrast)
+                let plaque = Rect2D(x: hL.x + 3.5, y: hL.y + 3.2, width: hL.width - 7, height: hL.height - 6.4)
+                out.roundedRect(plaque, fill: F.rivetShadow, cornerRadius: 1.5,
+                                border: contrast ? F.ivory : F.brassDark, borderWidth: 0.7)
+                out.plinthText("MCP", Rect2D(x: plaque.x + 3.5, y: plaque.y + 1.5, width: plaque.width - 7, height: 10.5),
+                               size: 7.0, F.ivory, bold: true)
+                out.plinthText(headerNote, Rect2D(x: plaque.x + 3.5, y: plaque.y + 12.5, width: plaque.width - 7, height: 9.5),
+                               size: 5.8, least: 5.0,
+                               contrast ? F.ivory : (collab.summary.overallHealth == .degradedFault ? F.rustBright : (collab.summary.hasDrift ? F.amber : F.verdigrisBright)))
+
+                // Header Center (`100 pt`): Crown bevel gear + AGENT plaque + DEMCollaboration chamber gauge
+                F.bayChassisPlate(&out, hC, rim: contrast ? F.ivory : F.verdigrisBright, contrast: contrast)
+                F.bayHingeKnuckles(&out, x: hC.x, y: hC.midY, height: hC.height - 8, contrast: contrast)
+                F.bayHingeKnuckles(&out, x: hC.maxX, y: hC.midY, height: hC.height - 8, contrast: contrast)
+                F.bayMiniGear(&out, center: Point2D(x: wormX, y: hC.midY - 1.5), radius: 5.4, teeth: 9,
+                              color: F.brassBright, contrast: contrast)
+                out.plinthPlate("AGENT", Rect2D(x: hC.x + 18.5, y: hC.y + 3.8, width: 36, height: 11.5),
+                                alignment: .leading, metal: F.verdigrisBright, contrast: contrast, lowPower: lowPower)
+                collab.status.drawChamberBadge(&out, chamberGaugeRect, collabCtx)
+                let subLine = collab.summary.hasDrift
+                    ? L10n.text("agent.pathChanged")
+                    : (collab.summary.activePeerCount > 0 ? L10n.text("bay.coupled") : L10n.text("agent.offline"))
+                out.plinthText(subLine, Rect2D(x: hC.x + 19.0, y: hC.y + 17.8, width: hC.width - 22.5, height: 9.0),
+                               size: 5.8, least: 5.2, contrast ? F.ivory : F.parchment)
+
+                // Header Right (`52 pt`): `수납`
+                F.bayStowLatch(&out, rect: hR, focused: panel.focusedID == "history.plinth.close", contrast: contrast)
+
+                // 5 Client Cartridge Rows (`88 + 100 + 52 pt`)
                 for row in rows {
-                    Self.drawLock(&out, row, contrast: contrast)
-                    out.plinthPlate(row.name, Rect2D(x: 120, y: row.y - 11.5, width: min(80, size.width - 108 - 124), height: 10.5),
-                                    metal: row.clutch.turns ? F.verdigrisBright : [.open, .absent].contains(row.clutch.coupling) ? F.brass : F.amberWarm,
-                                    contrast: contrast, lowPower: lowPower)
-                    let lineWidth = size.width - 121 - (row.hasCollabGauge ? 94 : 74)
-                    let twoLines = row.result != nil || CoreTextMeasurer.shared.measure(row.line, font: F.labelFont(6.5)).width > lineWidth
-                    out.plinthLines(row.line, Rect2D(x: 121, y: row.y + (twoLines ? 0 : 1.5), width: lineWidth, height: twoLines ? 15 : 10), row.ink)
-                    if row.sessions > 0, size.width > 320 {
-                        Self.drawSessionRack(&out, sessions: row.sessions, heat: row.heat, at: Point2D(x: 199.5, y: row.y - 11), contrast: contrast)
-                    }
-                    if row.hasCollabGauge {
-                        let gaugeBox = Rect2D(x: size.width - 92, y: row.y + 2.0, width: 17.0, height: 6.0)
-                        collab.status.drawRow(&out, gaugeBox, row.target, collabCtx)
-                    }
+                    let rL = HistoryPlinth.rowLeftRect(y: row.y)
+                    let rC = HistoryPlinth.rowCenterRect(y: row.y)
+                    let rR = HistoryPlinth.rowRightRect(y: row.y)
+                    let rowFocused = panel.focusedID == row.id
+                    let activeRim: ColorRGBA = contrast ? F.ivory
+                        : rowFocused ? F.verdigrisBright
+                        : row.clutch.turns ? F.verdigris
+                        : (row.clutch.coupling == .blocked || row.clutch.coupling == .covered) ? F.rustRed : F.brassDark
+
+                    F.bayChassisPlate(&out, rL, rim: activeRim, contrast: contrast)
+                    F.bayChassisPlate(&out, rC, rim: contrast ? F.ivory : (row.clutch.turns ? F.verdigrisBright : F.brass), contrast: contrast)
+                    F.bayChassisPlate(&out, rR, rim: activeRim, contrast: contrast)
+                    F.bayHingeKnuckles(&out, x: rC.x, y: rC.midY, height: HistoryPlinth.rowHeight - 8, contrast: contrast)
+                    F.bayHingeKnuckles(&out, x: rC.maxX, y: rC.midY, height: HistoryPlinth.rowHeight - 8, contrast: contrast)
+
+                    // Left 88 pt: status pip + client name + 1-line compact status code (ZERO prose!)
+                    let plate = Rect2D(x: rL.x + 3.5, y: rL.y + 3.2, width: rL.width - 7.0, height: rL.height - 6.4)
+                    out.roundedRect(plate, fill: F.rivetShadow, cornerRadius: 1.8,
+                                    border: contrast ? F.ivory.opacity(0.85) : (rowFocused ? F.verdigrisBright : F.brassDark), borderWidth: 0.7)
+                    out.circle(.disk(Point2D(x: plate.x + 5.2, y: plate.y + 7.0), 1.8),
+                               fill: contrast ? F.ivory : row.statusInk)
+                    out.plinthText(row.name, Rect2D(x: plate.x + 9.2, y: plate.y + 1.4, width: plate.width - 11.5, height: 11.0),
+                                   size: 6.9, least: 5.5, F.ivory, bold: true)
+                    out.plinthText(row.compactStatus, Rect2D(x: plate.x + 9.2, y: plate.y + 13.0, width: plate.width - 11.5, height: 9.0),
+                                   size: 5.8, least: 5.1, contrast ? F.ivory : row.statusInk)
+
+                    // Center 100 pt: vertical worm shaft + dog-clutch mechanism + DEMCollaboration row detent
+                    let chamber = Rect2D(x: rC.x + 3.5, y: rC.y + 3.0, width: rC.width - 7.0, height: rC.height - 6.0)
+                    out.roundedRect(chamber, fill: F.rivetShadow, cornerRadius: 1.8,
+                                    border: contrast ? F.ivory : F.brassDark, borderWidth: 0.7)
+                    Self.drawCompactClutch(&out, row: row, chamber: chamber, wormX: wormX,
+                                           trains: trains, collab: collab, collabCtx: collabCtx,
+                                           contrast: contrast, lowPower: lowPower, drawRightDog: still)
+
+                    // Right 52 pt: ONE single control or clickable load odometer per row (ZERO 2-button walls!)
+                    Self.drawRowRightControl(&out, row: row, rect: rR, focusedID: panel.focusedID, contrast: contrast)
+                }
+
+                // Continuous vertical fluted worm shaft connecting header crown bevel gear down through all 5 rows
+                let wormTop = hC.midY + 4.5
+                let wormBottom = (rows.last?.y ?? HistoryPlinth.firstRowY) + HistoryPlinth.rowHeight - 4.0
+                Self.drawVerticalWormShaft(&out, x: wormX, top: wormTop, bottom: wormBottom, contrast: contrast, lowPower: lowPower)
+
+                // Bottom conditional slim aged-paper teleprinter tape cartridge (`240 × 22 pt`)
+                if showsTape {
+                    Self.drawTeleprinterCartridge(&out, rect: tapeRect, callText: shownCall ?? L10n.text("plinth.noCalls"),
+                                                  hasMore: callPages > 1, contrast: contrast)
+                }
+                if showsNote && !noteText.isEmpty {
+                    let noteInk: ColorRGBA = contrast ? F.ivory
+                        : panel.data.screen.recordingError != nil || !collab.summary.registryAvailable ? F.amber
+                        : collab.summary.overallHealth == .degradedFault ? F.rustBright : F.parchment
+                    // Riveted brass inspection plate bolted cleanly under the teleprinter roller carriage
+                    F.rivetedPlate(&out, noteRect, cut: 1.8, fill: F.rivetShadow,
+                                   bevel: contrast ? F.rivetShadow : F.castIron,
+                                   rim: contrast ? F.ivory : F.brassDark,
+                                   doubleHairline: false, rivets: !contrast, rivetInset: 3.0, rivetRadius: 0.7)
+                    out.plinthText(noteText, Rect2D(x: noteRect.x + 6.5, y: noteRect.y + 1.5, width: noteRect.width - 13.0, height: noteRect.height - 3.0),
+                                   size: 5.6, least: 5.0, noteInk)
                 }
             }
+
+            // GPU-only sliding dog-clutch sleeves driven by `HistoryGlideDrive` (0 layout cost on state changes)
+            if !still {
+                rows.map { row -> AnySwiftalView in
+                    guard row.clutch.coupling != .covered && row.clutch.coupling != .absent else {
+                        return AnySwiftalView(EmptyView())
+                    }
+                    let rC = HistoryPlinth.rowCenterRect(y: row.y)
+                    let chamber = Rect2D(x: rC.x + 3.5, y: rC.y + 3.0, width: rC.width - 7.0, height: rC.height - 6.0)
+                    let midY = chamber.midY
+                    let driveLeft = wormX + 4.5
+                    let fixedMaxX = driveLeft + 13.5
+                    let gap = row.clutch.gap * 0.65
+                    let yOffset: Float = row.clutch.coupling == .offset ? 2.0 : 0
+                    let looseColor: ColorRGBA = switch row.clutch.coupling {
+                    case .engaged: F.verdigrisBright
+                    case .offset, .checking: F.amberWarm
+                    case .blocked, .covered: F.rustRed
+                    case .open, .absent: F.mix(F.castIron, F.brass, 0.35)
+                    }
+                    return AnySwiftalView(Surface3D(id: HistoryGlideDrive.prefix + "dog" + row.target.rawValue,
+                                                    transform: Transform3D(translation: SIMD3(gap, yOffset, 0))) {
+                        picture { out in
+                            Self.drawCastellatedRightDog(&out, x: fixedMaxX + 1.0, midY: midY,
+                                                         color: contrast ? F.ivory : looseColor, contrast: contrast)
+                        }
+                    })
+                }
+            }
+
+            // GPU 600 ms collaboration impulse overlay layers (zero-layout SpatialTransitions)
             if let motion = collab.motion {
+                motion.overlayLayers(slot: .chamber, size: size, frame: chamberGaugeRect)
                 rows.map { row in
-                    motion.overlayLayers(slot: .row(row.target), size: size,
-                                         frame: Rect2D(x: size.width - 92, y: row.y + 2.0, width: 17.0, height: 6.0))
+                    let rC = HistoryPlinth.rowCenterRect(y: row.y)
+                    let gaugeRect = Rect2D(x: rC.maxX - 24.5, y: rC.y + 6.0, width: 19.0, height: 7.0)
+                    return motion.overlayLayers(slot: .row(row.target), size: size, frame: gaugeRect)
+                }
+                if showsTape {
+                    motion.overlayLayers(slot: .tape, size: size, frame: stampBox)
                 }
             }
-            rows.map { row in words(row) }
-            rows.map { row in keys(row) }
-            tape
-        })
+
+            stowHitZone(onClose: actions.onClosePlinth)
+
+            // Interactive row hit zones + single right control + right-click context menu
+            rows.map { row in
+                rowInteractiveLayer(row)
+            }
+
+            // Teleprinter tape accessibility & paging
+            if showsTape {
+                if let shownCall {
+                    spoken("call.\(page % callPages)", shownCall, tapeRect)
+                } else {
+                    spoken("call.none", L10n.text("plinth.noCalls"), tapeRect)
+                }
+                if callPages > 1 {
+                    hitZone(id: "history.page", label: L10n.text("section.calls") + ", " + L10n.text("plinth.next"),
+                            rect: tapeRect, action: turnPage)
+                }
+            }
+            if showsNote && !noteText.isEmpty {
+                spoken(panel.data.screen.recordingError == nil ? "clients" : "calls.error", noteText, noteRect)
+            }
+        }.frame(width: size.width, height: size.height, alignment: .topLeading))
     }
 
-    // MARK: - Rows
+    // MARK: - Row Building & Compact Status Codes
 
-    private func row(_ target: AgentTarget, y: Float) -> Row {
-        let state = panel.data.agentPresentation(target), clutch = HistoryClutch(state.state, busy: state.busy)
-        var ink = switch clutch.coupling {
+    private func buildRow(_ target: AgentTarget, y: Float) -> RowModel {
+        let state = panel.data.agentPresentation(target)
+        let clutch = HistoryClutch(state.state, busy: state.busy)
+        var ink: ColorRGBA = switch clutch.coupling {
         case .engaged: F.verdigrisBright
         case .offset, .checking: F.amber
         case .blocked, .covered: F.rustBright
@@ -139,333 +299,388 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthBody {
                     clutch.coupling == .engaged { ink = F.amber }
         }
         if state.message != nil { ink = state.messageIsError ? F.rustBright : F.verdigrisBright }
+        let sessions = state.collaboration?.activePeerCount ?? 0
+        let compact: String
+        if let message = state.message {
+            compact = message
+        } else if let op = state.operation {
+            compact = op
+        } else {
+            switch clutch.coupling {
+            case .engaged:
+                compact = sessions > 0
+                    ? L10n.text("agent.registered") + " · \(sessions)"
+                    : L10n.text("agent.registered")
+            case .offset: compact = L10n.text("agent.pathChanged")
+            case .open: compact = L10n.text("agent.offline")
+            case .blocked: compact = PrimitiveEmitter.plinthFit([L10n.text("agent.otherEntry"), L10n.text("fault.warn")], 68, least: 5.2)
+            case .covered: compact = PrimitiveEmitter.plinthFit([L10n.text("agent.retry"), L10n.text("fault.warn")], 68, least: 5.2)
+            case .absent: compact = L10n.text("agent.notInstalled")
+            case .checking: compact = L10n.text("bay.sampling")
+            }
+        }
         let collabBadge = state.collaboration?.badgeText()
-        let enrichedStatus = [state.status, collabBadge].compactMap { $0 }.joined(separator: " · ")
-        let status = state.operation ?? enrichedStatus
-        let liveSessions = state.collaboration?.activePeerCount ?? 0
+        let spoken = [state.status, collabBadge].compactMap { $0 }.joined(separator: " · ")
         let hasCollab = state.collaboration.map { $0.peerCount > 0 || $0.hasDrift || $0.fault != nil } ?? false
-        return Row(target: target, id: PanelFocus.row(target).id, name: target.displayName, line: state.message ?? status, spoken: status, help: state.help, ink: ink,
-                   clutch: clutch, sessions: liveSessions, heat: HistoryPlinthLoad.heat(state.share?.cpu, .cpu), y: y,
-                   result: state.message, detail: state.messageDetail, hasCollabGauge: hasCollab)
+        return RowModel(
+            target: target,
+            id: PanelFocus.row(target).id,
+            name: target.displayName,
+            compactStatus: compact,
+            spokenStatus: state.operation ?? spoken,
+            help: state.help,
+            statusInk: ink,
+            clutch: clutch,
+            sessions: sessions,
+            heat: HistoryPlinthLoad.heat(state.share?.cpu, .cpu),
+            state: state,
+            hasCollabGauge: hasCollab,
+            y: y
+        )
     }
 
-    private func words(_ row: Row) -> AnySwiftalView {
-        let box = Rect2D(x: 28, y: row.y - 13, width: 170, height: 26), focused = panel.focusedID == row.id
-        return AnySwiftalView(ZStack(alignment: .topLeading) {
-            place(Canvas(size: Size2D(width: box.width, height: box.height)) { f, out in
-                if focused { out.chamferRect(f, cut: 3, fill: .clear, border: F.verdigrisBright, borderWidth: 1.2) }
+    private func rowInteractiveLayer(_ row: RowModel) -> AnySwiftalView {
+        let rL = HistoryPlinth.rowLeftRect(y: row.y)
+        let rC = HistoryPlinth.rowCenterRect(y: row.y)
+        let rR = HistoryPlinth.rowRightRect(y: row.y)
+        let target = row.target
+        let actions = self.actions
+        let supportsContextMenu: Bool = {
+            switch row.state.state {
+            case .installed?, .pathUpdateNeeded?: true
+            default: false
             }
-            .frame(width: box.width, height: box.height)
+        }()
+        let contextMenuHandler: (@Sendable (Point2D, KeyModifiers) -> Void)?
+        if supportsContextMenu {
+            contextMenuHandler = { (pt: Point2D, _: KeyModifiers) in
+                actions.onShowAgentContextMenu(target, pt)
+            }
+        } else {
+            contextMenuHandler = nil
+        }
+
+        // Row identity & right-click context menu region spanning Left + Center wings
+        let infoRect = Rect2D(x: rL.x, y: rL.y, width: rL.width + rC.width, height: rL.height)
+        let rowGroupBase = Canvas(size: Size2D(width: infoRect.width, height: infoRect.height)) { _, _ in }
+            .frame(width: infoRect.width, height: infoRect.height)
             .focusable(id: row.id)
-            .accessibility(identifier: row.id, label: row.name, value: row.spoken, help: row.help, role: .group), box.x, box.y)
-            if let result = row.result { spoken(row.id + ".result", result, Rect2D(x: 121, y: row.y + 1.5, width: 80, height: 10), help: row.detail) }
-        })
-    }
+            .accessibility(identifier: row.id, label: row.name, value: row.spokenStatus, help: row.help, role: .group)
+        let rowGroup: AnySwiftalView
+        if let contextMenuHandler {
+            rowGroup = AnySwiftalView(rowGroupBase.onRightClick(contextMenuHandler).padding(EdgeInsets(top: infoRect.y, leading: infoRect.x)))
+        } else {
+            rowGroup = AnySwiftalView(rowGroupBase.padding(EdgeInsets(top: infoRect.y, leading: infoRect.x)))
+        }
 
-    private func keys(_ row: Row) -> AnySwiftalView {
-        let state = panel.data.agentPresentation(row.target), target = row.target, x = size.width - 70, actions = actions
+        // Single right-hand control or clickable load odometer inside `52 pt` wing
+        let rightControl: AnySwiftalView
+        if row.state.busy {
+            rightControl = AnySwiftalView(EmptyView())
+        } else {
+            switch row.state.state {
+            case .installed?:
+                let id = "agent.trace." + target.rawValue
+                let value = row.state.share.map { SwiftalMainPanelView.agentTraceValue($0.cpu) } ?? "—"
+                let label = row.state.share.map {
+                    L10n.text("plinth.traceAgent", target.displayName, value, $0.sessions)
+                } ?? (row.name + ", " + L10n.text("agent.disconnect"))
+                rightControl = hitZone(
+                    id: id,
+                    label: label,
+                    rect: rR.expanded(-2.5),
+                    help: L10n.text("agent.disconnect"),
+                    onRightClick: contextMenuHandler
+                ) {
+                    if row.state.share != nil {
+                        actions.onTraceAgent(target)
+                    } else {
+                        let panelX = (Float(panel.size.width) - HistoryPlinth.width) / 2 + rR.midX
+                        let panelY = HistoryPlinth.top + rR.midY
+                        actions.onShowAgentContextMenu(target, Point2D(x: panelX, y: panelY))
+                    }
+                }
+            case .notInstalled?:
+                let title = L10n.text("agent.connect")
+                rightControl = hitZone(id: PanelFocus.action(target, title).id,
+                                       label: row.name + ", " + title, rect: rR.expanded(-3.0)) {
+                    actions.perform(.connect, target)
+                }
+            case .pathUpdateNeeded?:
+                let title = L10n.text("agent.reconnect")
+                rightControl = hitZone(id: PanelFocus.action(target, title).id,
+                                       label: row.name + ", " + title, rect: rR.expanded(-3.0),
+                                       help: L10n.text("agent.pathHelp"),
+                                       onRightClick: contextMenuHandler) {
+                    actions.perform(.connect, target)
+                }
+            case .nameConflict?:
+                let title = L10n.text("agent.replace")
+                rightControl = hitZone(id: PanelFocus.action(target, title).id,
+                                       label: row.name + ", " + title, rect: rR.expanded(-3.0),
+                                       help: L10n.text("agent.replaceHelp")) {
+                    actions.confirm(target)
+                }
+            case .checkFailed?:
+                let title = L10n.text("agent.retry")
+                rightControl = hitZone(id: PanelFocus.action(target, title).id,
+                                       label: row.name + ", " + title, rect: rR.expanded(-3.0)) {
+                    actions.refreshRegistrations()
+                }
+            default:
+                rightControl = AnySwiftalView(EmptyView())
+            }
+        }
+
         return AnySwiftalView(ZStack(alignment: .topLeading) {
-            if let share = state.share {
-                let id = "agent.trace." + target.rawValue, value = SwiftalMainPanelView.agentTraceValue(share.cpu)
-                place(gauge(id, value, label: L10n.text("plinth.traceAgent", target.displayName, value, share.sessions)) { actions.onTraceAgent(target) },
-                      size.width - 108, row.y - 11.5)
-            }
-            if !state.busy {
-                switch state.state {
-                case .notInstalled?:
-                    key(row, "agent.connect", F.verdigrisBright, x, row.y - 8, 16) { actions.perform(.connect, target) }
-                case .installed?:
-                    key(row, "agent.disconnect", F.copper, x, row.y - 8, 16) { actions.perform(.disconnect, target) }
-                case .pathUpdateNeeded?:
-                    key(row, "agent.reconnect", F.verdigrisBright, x, row.y - 14, 14, help: L10n.text("agent.pathHelp")) { actions.perform(.connect, target) }
-                    key(row, "agent.disconnect", F.copper, x, row.y + 0.5, 14, suffix: ".remove") { actions.perform(.disconnect, target) }
-                case .checkFailed?:
-                    key(row, "agent.retry", F.brassBright, x, row.y - 8, 16, action: actions.refreshRegistrations)
-                case .nameConflict?:
-                    key(row, "agent.replace", F.amberWarm, x, row.y - 8, 16, help: L10n.text("agent.replaceHelp")) { actions.confirm(target) }
-                default: EmptyView()
-                }
+            rowGroup
+            rightControl
+            if let result = row.state.message {
+                spoken(row.id + ".result", result, rL, help: row.state.messageDetail)
             }
         })
     }
 
-    private func key(_ row: Row, _ text: String, _ metal: ColorRGBA, _ x: Float, _ y: Float, _ height: Float, help: String? = nil, suffix: String = "",
-                     action: @escaping @Sendable () -> Void) -> AnySwiftalView {
-        let title = L10n.text(text), id = PanelFocus.action(row.target, title).id + suffix
-        return place(HistoryKey(id: id, title: title, size: Size2D(width: 62, height: height), metal: metal, contrast: contrast, focused: panel.focusedID == id,
-                                label: row.name + ", " + title, help: help, action: action), x, y)
-    }
+    // MARK: - Mechanical Drawing (100 pt Clutch Chamber + Vertical Worm + Right Single Slot + Tape)
 
-    /// The load of an agent is the way to its processes.
-    private func gauge(_ id: String, _ value: String, label: String, action: @escaping @Sendable () -> Void) -> AnySwiftalView {
-        let contrast = contrast, focused = panel.focusedID == id
-        return AnySwiftalView(Canvas(size: Size2D(width: 34, height: 11)) { f, out in
-            if focused { out.roundedRect(f.expanded(1), fill: F.verdigrisBright, cornerRadius: 2) }
-            out.plinthCounter(value, Rect2D(x: f.x, y: f.y + 1, width: f.width, height: 9), focused ? F.verdigrisBright : F.ivory, alignment: .center, contrast: contrast)
+    private static func drawVerticalWormShaft(_ out: inout PrimitiveEmitter, x: Float, top: Float, bottom: Float,
+                                              contrast: Bool, lowPower: Bool) {
+        F.rod(&out, Point2D(x: x, y: top), Point2D(x: x, y: bottom), gauge: 4.8, shadows: !contrast && !lowPower)
+        var y = top + 2.5
+        while y < bottom - 2.5 {
+            out.line(from: Point2D(x: x - 2.3, y: y + 1.2), to: Point2D(x: x + 2.3, y: y - 1.2),
+                     color: F.rivetShadow, width: 1.0, glow: 0)
+            y += 3.6
         }
-        .frame(width: 34, height: 11)
-        .onTap(action)
-        .focusable(id: id, action: action)
-        .cursor(.pointingHand)
-        .accessibility(identifier: id, label: label, help: L10n.text("scan.hint"), role: .button))
-    }
-
-    // MARK: - Machine
-
-    /// The vertical worm shaft driven by Cydeck, anchored between upper and lower machined brass bearing pillow-blocks.
-    private static func drawWorm(_ out: inout PrimitiveEmitter, from top: Point2D, to bottom: Float, contrast: Bool, lowPower: Bool) {
-        let shadows = !contrast && !lowPower
-        // Dark cast-iron shaft trough behind the vertical worm gear.
-        let shaftWell = Rect2D(x: top.x - 4.8, y: top.y - 1, width: 9.6, height: bottom - top.y + 2)
-        out.roundedRect(shaftWell, fill: F.rivetShadow, cornerRadius: 1.5, border: contrast ? F.ivory.opacity(0.5) : F.brassDark.opacity(0.65), borderWidth: 0.55)
-        F.rod(&out, top, Point2D(x: top.x, y: bottom), gauge: 7, shadows: shadows)
-        var y = top.y + 3
-        while y < bottom - 3 {
-            out.line(from: Point2D(x: top.x - 3.3, y: y + 1.5), to: Point2D(x: top.x + 3.3, y: y - 1.5), color: F.rivetShadow, width: 1.25, glow: 0)
-            if !contrast {
-                out.line(from: Point2D(x: top.x - 2.9, y: y + 0.6), to: Point2D(x: top.x + 2.9, y: y - 2.2), color: F.brassBright.opacity(0.45), width: 0.45, glow: 0)
-            }
-            y += 4
-        }
-        // Upper and lower machined brass pillow-block bearing caps with dark bolts.
-        for capY in [top.y - 1.5, bottom - 2.5] {
-            let block = Rect2D(x: top.x - 5.2, y: capY, width: 10.4, height: 4.0)
-            out.chamferRect(block.expanded(0.45), cut: 1.1, fill: F.rivetShadow)
-            out.chamferRect(block, cut: 0.9, fill: contrast ? F.ivory : F.castIron,
-                            border: contrast ? F.rivetShadow : F.brass, borderWidth: 0.7,
-                            gradient: contrast ? nil : F.lit(F.castIron, 0.32, 0.45))
-            if !contrast {
-                for bx in [block.x + 2.0, block.maxX - 2.0] {
-                    F.rivet(&out, at: Point2D(x: bx, y: block.midY), radius: 0.75, cap: F.brassBright)
-                }
-            }
+        // Top & bottom pillow-block caps
+        for cy in [top - 0.5, bottom + 0.5] {
+            let cap = Rect2D(x: x - 3.6, y: cy - 1.5, width: 7.2, height: 3.0)
+            out.roundedRect(cap, fill: contrast ? F.ivory : F.castIron, cornerRadius: 0.6,
+                            border: contrast ? F.rivetShadow : F.brass, borderWidth: 0.6)
         }
     }
 
-    private static func drawDrive(_ out: inout PrimitiveEmitter, _ row: Row, trains: HistoryTrains, contrast: Bool, lowPower: Bool) {
-        let y = row.y, steel = F.mix(F.parchment, F.castIron, 0.35), shadows = !contrast && !lowPower
-        let well = Rect2D(x: 30, y: y - 12.5, width: 86, height: 25)
-        out.plinthWell(well, contrast: contrast)
-        // Left brass shaft-entry journal collar.
-        let leftBushing = Rect2D(x: well.x - 1.2, y: y - 4.4, width: 3.4, height: 8.8)
-        out.roundedRect(leftBushing.expanded(0.4), fill: F.rivetShadow, cornerRadius: 0.8)
-        out.roundedRect(leftBushing, fill: contrast ? F.ivory : F.brass, cornerRadius: 0.6,
+    private static func drawCastellatedRightDog(_ out: inout PrimitiveEmitter, x: Float, midY: Float,
+                                                color: ColorRGBA, contrast: Bool) {
+        let body = Rect2D(x: x + 1.4, y: midY - 5.6, width: 4.8, height: 11.2)
+        out.chamferRect(body.expanded(0.35), cut: 0.9, fill: F.rivetShadow)
+        out.chamferRect(body, cut: 0.8, fill: color, border: contrast ? F.rivetShadow : F.brassBright, borderWidth: 0.5,
+                        gradient: contrast ? nil : F.lit(color, 0.32, 0.45))
+        // Interlocking machined clutch crown teeth protruding leftward to mesh with fixed jaw
+        for dy: Float in [-3.4, 0, 3.4] {
+            let tooth = Rect2D(x: x - 0.5, y: midY + dy - 1.0, width: 2.2, height: 2.0)
+            out.roundedRect(tooth, fill: color, cornerRadius: 0.35, border: F.rivetShadow, borderWidth: 0.35)
+        }
+    }
+
+    private static func drawCompactClutch(_ out: inout PrimitiveEmitter, row: RowModel, chamber: Rect2D,
+                                          wormX: Float, trains: HistoryTrains,
+                                          collab: CollaborationPresentation, collabCtx: CollaborationDrawContext,
+                                          contrast: Bool, lowPower: Bool, drawRightDog: Bool = true) {
+        let midY = chamber.midY
+        let steel = F.mix(F.parchment, F.castIron, 0.35)
+        let driveLeft = wormX + 4.5
+        let driveRight = chamber.maxX - 24.5
+
+        // Left cast-iron pillow-block bearing + meshed brass bevel pinion coupling off the vertical worm shaft
+        let bearing = Rect2D(x: wormX + 2.2, y: midY - 4.4, width: 3.4, height: 8.8)
+        out.roundedRect(bearing, fill: contrast ? F.sootCharcoal : F.castIron, cornerRadius: 0.7,
+                        border: contrast ? F.ivory : F.brassDark, borderWidth: 0.55)
+        for ty: Float in [-2.6, 0, 2.6] {
+            out.line(from: Point2D(x: wormX + 2.2, y: midY + ty), to: Point2D(x: wormX + 5.6, y: midY + ty),
+                     color: contrast ? F.ivory : F.brassBright, width: 0.75, glow: 0)
+        }
+
+        // Horizontal splined cylindrical drive shaft from worm bevel pinion to client gear wheel
+        let shaftCol: ColorRGBA = contrast ? F.ivory : (row.clutch.turns ? HistoryPlinthLoad.metal(row.heat, contrast: false) : steel)
+        out.line(from: Point2D(x: driveLeft, y: midY), to: Point2D(x: driveRight - 7, y: midY),
+                 color: F.rivetShadow, width: 3.6, glow: 0)
+        out.line(from: Point2D(x: driveLeft, y: midY), to: Point2D(x: driveRight - 7, y: midY),
+                 color: shaftCol, width: 2.1, glow: 0)
+        if !contrast {
+            out.line(from: Point2D(x: driveLeft, y: midY - 0.6), to: Point2D(x: driveRight - 7, y: midY - 0.6),
+                     color: F.ivory.opacity(0.42), width: 0.55, glow: 0)
+        }
+
+        // Left fixed castellated dog-clutch jaw
+        let fixedX = driveLeft + 7.5
+        let fixedDisc = Rect2D(x: fixedX, y: midY - 5.6, width: 5.0, height: 11.2)
+        out.chamferRect(fixedDisc.expanded(0.35), cut: 0.9, fill: F.rivetShadow)
+        out.chamferRect(fixedDisc, cut: 0.8, fill: contrast ? F.ivory : F.brass,
+                        border: F.rivetShadow, borderWidth: 0.5,
                         gradient: contrast ? nil : F.lit(F.brass, 0.35, 0.45))
-
-        F.wheel(&out, HistoryCaliber.Wheel(x: 23.5, y: y, r: 7, color: F.brass, forward: true, spokes: 3),
-                rotor: trains.rotor(.rear, teeth: 12), blurred: false, gloss: 0.3, shadows: shadows)
-        out.line(from: Point2D(x: 31, y: y), to: Point2D(x: 42, y: y), color: F.rivetShadow, width: 5.8, glow: 0)
-        out.line(from: Point2D(x: 31, y: y), to: Point2D(x: 42, y: y), color: steel, width: 4.0, glow: 0)
-        if !contrast {
-            out.line(from: Point2D(x: 31, y: y - 1.0), to: Point2D(x: 42, y: y - 1.0), color: F.ivory.opacity(0.45), width: 0.65, glow: 0)
+        for dy: Float in [-1.8, 1.8] {
+            out.roundedRect(Rect2D(x: fixedDisc.maxX - 0.3, y: midY + dy - 1.0, width: 1.8, height: 2.0),
+                            fill: contrast ? F.ivory : F.brassBright, cornerRadius: 0.35,
+                            border: F.rivetShadow, borderWidth: 0.35)
         }
-        drawDogs(&out, Point2D(x: 42, y: y), facing: 1, F.brass, offset: 0, contrast: contrast, lowPower: lowPower)
-        // The loose half slides along this splined shaft.
-        let shaftColor = row.clutch.turns ? HistoryPlinthLoad.metal(row.heat, contrast: contrast) : steel
-        out.line(from: Point2D(x: 63, y: y), to: Point2D(x: 92, y: y), color: F.rivetShadow, width: 5.8, glow: 0)
-        out.line(from: Point2D(x: 63, y: y), to: Point2D(x: 92, y: y), color: shaftColor, width: 4.0, glow: 0)
-        if !contrast {
-            out.line(from: Point2D(x: 63, y: y - 1.0), to: Point2D(x: 92, y: y - 1.0), color: F.ivory.opacity(0.4), width: 0.65, glow: 0)
-        }
-        // Center shaft bearing bracket anchoring the sliding spline shaft.
-        let midBearing = Rect2D(x: 84.5, y: y - 5.2, width: 3.4, height: 10.4)
-        out.roundedRect(midBearing.expanded(0.4), fill: F.rivetShadow, cornerRadius: 0.8)
-        out.roundedRect(midBearing, fill: contrast ? F.ivory : F.castIron, cornerRadius: 0.6,
-                        border: contrast ? F.rivetShadow : F.brassDark, borderWidth: 0.55)
 
-        guard row.clutch.coupling != .absent else {
-            // An empty machined brass journal bearing.
-            out.circle(.disk(Point2D(x: 98, y: y), 5.2), fill: F.rivetShadow)
-            out.circle(.disk(Point2D(x: 98, y: y), 4.2), fill: contrast ? F.ivory : F.brassDark, ringWidth: 1.5)
-            return
-        }
-        let color = row.clutch.turns ? (row.sessions > 0 ? HistoryPlinthLoad.metal(row.heat, contrast: contrast) : F.verdigris) : F.mix(F.verdigris, F.castIron, 0.58)
-        if row.heat > 0.55, !contrast, !lowPower { out.circle(.disk(Point2D(x: 101, y: y), 12.2), fill: color.opacity(Float(row.heat - 0.4) * 0.55)) }
-        F.wheel(&out, HistoryCaliber.Wheel(x: 101, y: y, r: 11, color: color, forward: true),
-                rotor: row.clutch.turns ? trains.rotor(.rear, teeth: 20, forward: true) : GPURotor(), blurred: false, gloss: row.clutch.turns ? 0.4 : 0, shadows: shadows)
-        F.jewel(&out, at: Point2D(x: 101, y: y), radius: 1.35)
-    }
-
-    private static func drawLooseHalf(_ out: inout PrimitiveEmitter, _ row: Row, contrast: Bool, lowPower: Bool) {
-        let metal = switch row.clutch.coupling {
+        // Right sliding castellated dog-clutch jaw (statically drawn when `still`; GPU `Surface3D` glides it otherwise)
+        let gap = row.clutch.gap * 0.65
+        let looseX = fixedDisc.maxX + 1.0 + gap
+        let looseColor: ColorRGBA = switch row.clutch.coupling {
+        case .engaged: F.verdigrisBright
         case .offset, .checking: F.amberWarm
         case .blocked, .covered: F.rustRed
         case .open, .absent: F.mix(F.castIron, F.brass, 0.35)
-        case .engaged: F.verdigris
         }
-        drawDogs(&out, Point2D(x: 64.4, y: row.y), facing: -1, metal, offset: row.clutch.coupling == .offset ? 2.7 : 0, contrast: contrast, lowPower: lowPower)
-    }
+        let yOffset: Float = row.clutch.coupling == .offset ? 2.0 : 0
+        if row.clutch.coupling == .open {
+            // Visible coiled steel return spring holding the disengaged clutch jaw apart
+            F.bayHelicalSpring(&out, from: fixedDisc.maxX + 0.5, to: looseX + 0.8, y: midY,
+                               radius: 2.6, coils: 3, color: steel, contrast: contrast)
+        }
+        if drawRightDog && row.clutch.coupling != .covered && row.clutch.coupling != .absent {
+            Self.drawCastellatedRightDog(&out, x: looseX, midY: midY + yOffset,
+                                         color: contrast ? F.ivory : looseColor, contrast: contrast)
+        }
 
-    /// Half of a knurled brass/verdigris dog clutch. The teeth of the other half seat cleanly in its gaps.
-    private static func drawDogs(_ out: inout PrimitiveEmitter, _ foot: Point2D, facing d: Float, _ metal: ColorRGBA, offset: Float, contrast: Bool, lowPower: Bool) {
-        let disc = Rect2D(x: min(foot.x, foot.x + d * 9), y: foot.y - 8.5, width: 9, height: 17)
-        if !contrast && !lowPower { F.cast(&out, disc, cornerRadius: 1, height: 1.6) }
-        for i in 0..<3 {
-            let top = foot.y - 8 + Float(i) * 5.6 + (d > 0 ? 0 : 2.8) + offset, height = min(2.6, foot.y + 8.5 - top)
-            guard height > 0.6 else { continue }
-            let tooth = Rect2D(x: d > 0 ? disc.maxX - 0.4 : disc.x - 3.8, y: top, width: 4.2, height: height)
-            out.roundedRect(tooth.expanded(0.45), fill: contrast ? F.ivory : F.rivetShadow, cornerRadius: 0.5)
-            out.roundedRect(tooth, fill: F.mix(metal, F.ivory, 0.22), cornerRadius: 0.3)
-        }
-        out.roundedRect(disc.expanded(0.55), fill: contrast ? F.ivory : F.rivetShadow, cornerRadius: 1.2)
-        out.roundedRect(disc, fill: metal, cornerRadius: 1, gradient: contrast ? nil : F.lit(metal, 0.35, 0.48))
-        // Twin machined circumferential knurl grooves on the sliding clutch sleeve.
-        for gx: Float in [disc.x + 2.8, disc.maxX - 2.8] {
-            out.line(from: Point2D(x: gx, y: disc.y + 0.9), to: Point2D(x: gx, y: disc.maxY - 0.9),
-                     color: F.rivetShadow.opacity(0.68), width: 0.65, glow: 0)
-        }
-    }
-
-    /// What keeps the halves apart or flags a misaligned coupling.
-    private static func drawLock(_ out: inout PrimitiveEmitter, _ row: Row, contrast: Bool) {
-        let y = row.y
+        // Coupling-specific hardware signifier (eccentric brass cam / riveted shear-bolt / shutter plate)
         switch row.clutch.coupling {
         case .offset:
-            // Tripped copper-amber warning eccentric cam centered inside the split clutch gap, clearing the trough
-            // top border stroke (y - 11.65) and dark lip (y - 11.45) by >= 0.60 pt and staying clear of the loose disc shoulder.
-            let pivot = Point2D(x: 55.5, y: y - 9.1)
-            let cam = Rect2D(x: 53.0, y: y - 10.4, width: 5.0, height: 3.0)
-            out.line(from: Point2D(x: 55.5, y: y - 7.4), to: Point2D(x: 55.5, y: y - 3.2), color: F.rivetShadow, width: 2.0, glow: 0)
-            out.line(from: Point2D(x: 55.5, y: y - 7.4), to: Point2D(x: 55.5, y: y - 3.2), color: F.amberWarm, width: 1.0, glow: 0)
-            out.chamferRect(cam.expanded(0.4), cut: 0.8, fill: F.rivetShadow)
-            out.chamferRect(cam, cut: 0.65, fill: F.amber, border: F.rivetShadow, borderWidth: 0.45)
-            out.line(from: Point2D(x: cam.midX, y: cam.y + 0.55), to: Point2D(x: cam.midX, y: cam.maxY - 0.55), color: F.rivetShadow, width: 0.7, glow: 0)
-            out.circle(.disk(pivot, 0.65), fill: F.rivetShadow)
+            let cam = Rect2D(x: fixedDisc.maxX + 0.4, y: chamber.y + 1.6, width: 4.8, height: 3.0)
+            out.chamferRect(cam.expanded(0.35), cut: 0.6, fill: F.rivetShadow)
+            out.chamferRect(cam, cut: 0.5, fill: contrast ? F.ivory : F.amber, border: F.rivetShadow, borderWidth: 0.4)
         case .blocked:
-            let ring = Rect2D(x: 55.6, y: y - 10, width: 5.6, height: 20)
-            out.roundedRect(ring.expanded(0.55), fill: contrast ? F.ivory : F.rivetShadow, cornerRadius: 1.4)
-            out.roundedRect(ring, fill: F.rustRed, cornerRadius: 1.2, border: F.rustBright, borderWidth: 0.5,
-                            gradient: contrast ? nil : F.lit(F.rustRed, 0.25, 0.48))
-            out.circle(.disk(Point2D(x: ring.midX, y: y - 2), 1.3), fill: F.rivetShadow)
-            out.line(from: Point2D(x: ring.midX, y: y - 1.6), to: Point2D(x: ring.midX, y: y + 2.4), color: F.rivetShadow, width: 1, glow: 0)
+            let pin = Rect2D(x: fixedDisc.maxX + 1.0, y: midY - 7.6, width: 3.8, height: 15.2)
+            out.roundedRect(pin.expanded(0.35), fill: F.rivetShadow, cornerRadius: 0.9)
+            out.roundedRect(pin, fill: contrast ? F.ivory : F.rustBright, cornerRadius: 0.7,
+                            border: F.rivetShadow, borderWidth: 0.45,
+                            gradient: contrast ? nil : F.lit(F.rustBright, 0.28, 0.45))
+            out.circle(.disk(Point2D(x: pin.midX, y: midY), 1.1), fill: F.rivetShadow)
         case .covered:
-            let lid = Rect2D(x: 40, y: y - 10.5, width: 46, height: 21)
-            F.rivetedPlate(&out, lid, cut: 2, fill: contrast ? F.rivetShadow : F.walnut, rim: contrast ? F.ivory : F.brass, doubleHairline: false, rivetInset: 3.4, rivetRadius: 1.3)
-            out.emit(TextRun(text: "?", frame: lid, font: F.displayFont(11), color: F.ivory, alignment: .center, lineLimit: 1))
+            let lid = Rect2D(x: fixedX - 1, y: midY - 6.8, width: 21, height: 13.6)
+            F.rivetedPlate(&out, lid, cut: 1.5, fill: contrast ? F.rivetShadow : F.walnut,
+                           rim: contrast ? F.ivory : F.brass, doubleHairline: false, rivets: !contrast, rivetInset: 2.2, rivetRadius: 0.6)
+            out.emit(TextRun(text: "?", frame: lid, font: F.displayFont(8.5), color: F.ivory, alignment: .center, lineLimit: 1))
         default: break
         }
-    }
 
-    /// Slotted machined session-pin & load gauge rack replacing generic signal bars.
-    private static func drawSessionRack(_ out: inout PrimitiveEmitter, sessions: Int, heat: Double, at p: Point2D, contrast: Bool) {
-        let rack = Rect2D(x: p.x, y: p.y + 0.5, width: 18.0, height: 9.8)
-        out.roundedRect(rack.expanded(0.55), fill: F.rivetShadow, cornerRadius: 1.4)
-        out.roundedRect(rack, fill: F.rivetShadow, cornerRadius: 1.1,
-                        border: contrast ? F.ivory : F.brass, borderWidth: 0.75)
-        // Four vertical machined detent-pin sockets along the recessed brass rack (clear of group focus ring & trace gauge).
-        let pinFill = contrast ? F.ivory : (heat > 0.55 ? HistoryPlinthLoad.metal(heat, contrast: false) : F.verdigrisBright)
-        for i in 0..<4 {
-            let sx = rack.x + 1.6 + Float(i) * 3.9
-            let socket = Rect2D(x: sx, y: rack.y + 1.3, width: 2.8, height: rack.height - 2.6)
-            out.roundedRect(socket, fill: F.sootCharcoal, cornerRadius: 0.45,
-                            border: contrast ? F.ivory.opacity(0.4) : F.brassDark.opacity(0.45), borderWidth: 0.35)
-            if i < sessions {
-                let pin = Rect2D(x: sx + 0.25, y: rack.y + 1.2, width: 2.3, height: rack.height - 2.4)
-                out.roundedRect(pin, fill: pinFill, cornerRadius: 0.4,
-                                gradient: contrast ? nil : F.lit(pinFill, 0.34, 0.3))
-                out.line(from: Point2D(x: pin.x + 0.35, y: pin.y + 0.45), to: Point2D(x: pin.maxX - 0.35, y: pin.y + 0.45),
-                         color: F.ivory.opacity(0.72), width: 0.5, glow: 0)
-            } else {
-                // Seated low unengaged oxidized-brass pin stud so every slot reads as machined hardware.
-                let stud = Rect2D(x: sx + 0.35, y: rack.maxY - 3.6, width: 2.1, height: 2.2)
-                out.roundedRect(stud, fill: contrast ? F.parchment.opacity(0.6) : F.mix(F.brassDark, F.castIron, 0.4), cornerRadius: 0.35)
+        // Driven client gear wheel (spins via `trains` when engaged!)
+        let wheelCenter = Point2D(x: driveRight - 7.5, y: midY)
+        if row.clutch.coupling == .absent {
+            out.circle(.disk(wheelCenter, 4.4), fill: F.rivetShadow)
+            out.circle(.disk(wheelCenter, 3.4), fill: contrast ? F.ivory : F.brassDark, ringWidth: 1.2)
+        } else {
+            let wheelCol = row.clutch.turns ? (row.sessions > 0 ? HistoryPlinthLoad.metal(row.heat, contrast: contrast) : F.verdigris) : F.mix(F.verdigris, F.castIron, 0.58)
+            F.wheel(&out, HistoryCaliber.Wheel(x: wheelCenter.x, y: wheelCenter.y, r: 7.4, color: wheelCol, forward: true, spokes: 4),
+                    rotor: row.clutch.turns ? trains.rotor(.rear, teeth: 14, forward: true) : GPURotor(),
+                    blurred: false, gloss: row.clutch.turns ? 0.35 : 0, shadows: !contrast && !lowPower)
+            F.jewel(&out, at: wheelCenter, radius: 1.1)
+        }
+
+        // Right edge of center chamber: brass-framed sight-glass housing for DEMCollaboration detent & jeweled session ports
+        let housing = Rect2D(x: chamber.maxX - 22.2, y: chamber.y + 1.8, width: 20.6, height: chamber.height - 3.6)
+        out.chamferRect(housing, cut: 1.2, fill: F.sootCharcoal,
+                        border: contrast ? F.ivory.opacity(0.65) : F.brassDark, borderWidth: 0.6)
+        let gaugeBox = Rect2D(x: chamber.maxX - 21.0, y: chamber.y + 3.0, width: 18.2, height: 7.0)
+        if row.hasCollabGauge {
+            collab.status.drawRow(&out, gaugeBox, row.target, collabCtx)
+        } else {
+            out.roundedRect(gaugeBox, fill: F.rivetShadow, cornerRadius: 0.9,
+                            border: contrast ? F.ivory.opacity(0.45) : F.brassDark.opacity(0.55), borderWidth: 0.45)
+        }
+        // Lower brass-bezel sight ports (CPU odometer or 4 circular jeweled session ports)
+        let lowerBox = Rect2D(x: chamber.maxX - 21.0, y: chamber.maxY - 9.5, width: 18.2, height: 6.5)
+        if let share = row.state.share, row.clutch.coupling != .engaged {
+            out.roundedRect(lowerBox, fill: F.rivetShadow, cornerRadius: 0.8,
+                            border: contrast ? F.ivory.opacity(0.5) : F.brassDark.opacity(0.7), borderWidth: 0.45)
+            out.emit(TextRun(text: SwiftalMainPanelView.agentTraceValue(share.cpu), frame: lowerBox,
+                             font: F.instrumentFont(5.1, weight: .bold), color: contrast ? F.ivory : F.amber,
+                             alignment: .center, lineLimit: 1))
+        } else {
+            // 4 turned brass circular jewel sockets
+            for i in 0..<4 {
+                let cx = lowerBox.x + 2.5 + Float(i) * 4.4
+                let cy = lowerBox.midY
+                let lit = i < row.sessions
+                out.circle(.disk(Point2D(x: cx, y: cy), 1.8), fill: F.rivetShadow)
+                out.circle(.disk(Point2D(x: cx, y: cy), 1.45), fill: contrast ? F.ivory.opacity(0.55) : F.brassDark, ringWidth: 0.45)
+                out.circle(.disk(Point2D(x: cx, y: cy), 1.05),
+                           fill: lit ? (contrast ? F.ivory : F.verdigrisBright) : F.sootCharcoal)
             }
         }
     }
 
-    // MARK: - Teleprinter paper tape
+    private static func drawRowRightControl(_ out: inout PrimitiveEmitter, row: RowModel, rect: Rect2D,
+                                            focusedID: String?, contrast: Bool) {
+        guard !row.state.busy else {
+            F.bayOdometerWindow(&out, rect: rect, text: "…", ink: F.amber, contrast: contrast)
+            return
+        }
+        let btn = rect.expanded(-4.0)
+        switch row.state.state {
+        case .installed?:
+            // Connected row: clickable load odometer (clicking traces in PROC; right-click menu disconnects!)
+            let id = "agent.trace." + row.target.rawValue
+            let text = row.state.share.map { SwiftalMainPanelView.agentTraceValue($0.cpu) } ?? "—"
+            let ink: ColorRGBA = row.heat >= 0.6 ? F.amber : (row.state.share != nil ? F.verdigrisBright : F.parchment)
+            F.bayOdometerWindow(&out, rect: rect, text: text, ink: ink, contrast: contrast,
+                                highlightBorder: row.state.share != nil ? F.verdigrisBright : F.brass,
+                                focused: focusedID == id)
+        case .notInstalled?:
+            let title = L10n.text("agent.connect")
+            F.bayMachinedLever(&out, title: title, rect: btn, metal: F.verdigrisBright,
+                               focused: focusedID == PanelFocus.action(row.target, title).id,
+                               contrast: contrast, fontSize: 6.8)
+        case .pathUpdateNeeded?:
+            let title = L10n.text("agent.reconnect")
+            F.bayMachinedLever(&out, title: title, rect: btn, metal: F.verdigrisBright,
+                               focused: focusedID == PanelFocus.action(row.target, title).id,
+                               contrast: contrast, fontSize: 6.4)
+        case .nameConflict?:
+            let title = L10n.text("agent.replace")
+            F.bayMachinedLever(&out, title: title, rect: btn, metal: F.amberWarm,
+                               focused: focusedID == PanelFocus.action(row.target, title).id,
+                               contrast: contrast, fontSize: 6.4)
+        case .checkFailed?:
+            let title = L10n.text("agent.retry")
+            F.bayMachinedLever(&out, title: title, rect: btn, metal: F.brassBright,
+                               focused: focusedID == PanelFocus.action(row.target, title).id,
+                               contrast: contrast, fontSize: 6.4)
+        default:
+            F.bayOdometerWindow(&out, rect: rect, text: "—", ink: F.parchment, contrast: contrast)
+        }
+    }
 
-    /// Aged vellum teleprinter paper-tape tint (`>= 8.5:1` WCAG contrast against `F.rivetShadow` ink).
-    static let agedTapeTop = F.mix(F.parchment, F.brass, 0.22)
-    static let agedTapeBottom = F.mix(agedTapeTop, F.walnut, 0.14)
+    private static func drawTeleprinterCartridge(_ out: inout PrimitiveEmitter, rect: Rect2D,
+                                                 callText: String, hasMore: Bool, contrast: Bool) {
+        F.bayChassisPlate(&out, rect, rim: contrast ? F.ivory : F.brass, contrast: contrast)
+        let paper = Rect2D(x: rect.x + 15.0, y: rect.y + 3.5, width: rect.width - 30.0, height: rect.height - 7.0)
+        out.roundedRect(paper.expanded(0.4), fill: F.rivetShadow, cornerRadius: 0.9)
+        out.roundedRect(paper, fill: contrast ? F.ivory : Self.agedTapeTop, cornerRadius: 0.6,
+                        gradient: contrast ? nil : LinearGradient(startColor: Self.agedTapeTop, endColor: Self.agedTapeBottom, angleRadians: .pi / 2))
+        // Turned copper guide rollers on left & right ends
+        for rx: Float in [rect.x + 8.0, rect.maxX - 8.0] {
+            let c = Point2D(x: rx, y: rect.midY)
+            out.circle(.disk(c, 5.2), fill: F.rivetShadow)
+            out.circle(.disk(c, 4.4), fill: contrast ? F.ivory : F.copper,
+                       gradient: contrast ? nil : F.lit(F.copper, 0.32, 0.45))
+            out.circle(.disk(c, 1.8), fill: F.rivetShadow)
+        }
+        let textW = paper.width - (hasMore ? 28 : 22)
+        out.plinthText(callText, Rect2D(x: paper.x + 4.0, y: paper.y, width: textW, height: paper.height),
+                       size: 6.4, least: 5.4, F.rivetShadow, bold: true)
+        if hasMore {
+            out.emit(TextRun(text: "▸", frame: Rect2D(x: paper.maxX - 10, y: paper.y, width: 8, height: paper.height),
+                             font: F.instrumentFont(6.5, weight: .bold), color: F.rivetShadow, alignment: .center, lineLimit: 1))
+        }
+    }
 
-    /// Bounded unknown-client display entry so even 64-character names cannot push status badges off the DEM footer.
     private static func boundedClientLabel(_ client: CollaborationUnknownClient) -> String {
-        let name = client.name.count > 18 ? String(client.name.prefix(17)) + "…" : client.name
+        let name = client.name.count > 16 ? String(client.name.prefix(15)) + "…" : client.name
         return "◆ " + name + " · " + client.detailLabel()
     }
 
-    /// The calls of the agents on a recessed brass teleprinter paper-tape aperture with left and right guide rollers.
-    private var tape: AnySwiftalView {
-        let size = size, contrast = contrast, lowPower = lowPower, screen = panel.data.screen, calls = Array(panel.data.visibleCalls)
-        let collab = collaboration, unknowns = collab.summary.unknownClients
-        let rightRollerSpace: Float = 15
-        let stampReserve: Float = collab.motion != nil ? 17 : 0
-        let paperRoom = size.width - 18 - 17 - rightRollerSpace - stampReserve - (calls.count > 2 ? 30 : 0), lines = calls.map { call in
-            call.date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: L10n.locale)) + "  " + call.agent + " · " + PanelView.toolLabel(call)
+    private func buildFooterNote(collab: CollaborationPresentation) -> String {
+        if let err = panel.data.screen.recordingError {
+            return L10n.text("calls.error", err)
         }
-        // Two calls lie on the strip when both have room inside the stamp-cleared aperture.
-        let least = F.labelFont(6.5), slots = lines.allSatisfy { CoreTextMeasurer.shared.measure($0, font: least).width <= (paperRoom - 6) / 2 - 5 } ? 2 : 1, pages = max(1, (calls.count + slots - 1) / slots), start = (page % pages) * slots
-        let shown = Array(lines.dropFirst(start).prefix(slots))
-        let empty = L10n.text("plinth.noCalls"), error = screen.recordingError.map { L10n.text("calls.error", $0) }
-        // Prioritize diagnostic/status badges & static last-exchange ahead of bounded unknown-client labels.
         let detailNotes = collab.summary.detailBadges()
         let staticLast = collab.isStatic ? collab.status.lastExchange?.shortLabel() : nil
-        let maxInlineClients = detailNotes.isEmpty && staticLast == nil ? 3 : 2
-        let shownClients = unknowns.prefix(maxInlineClients).map(Self.boundedClientLabel)
-        let moreClients = unknowns.count > maxInlineClients ? [L10n.text("client.more", unknowns.count - maxInlineClients)] : []
-        let summaryParts = detailNotes + (staticLast.map { [$0] } ?? []) + shownClients + moreClients
-        let note = error ?? summaryParts.joined(separator: "   "), strip = Rect2D(x: 9, y: Self.tapeTop, width: size.width - 18, height: 15)
-        let pageReserve: Float = pages > 1 ? 30 : 0
-        let paper = Rect2D(x: strip.x + 15, y: strip.y + 2.0, width: strip.width - 16 - rightRollerSpace - pageReserve, height: strip.height - 4.0)
-        let textSpan = max(36, paper.width - stampReserve)
-        let half = (textSpan - 6) / Float(slots)
-        let stampBox = Rect2D(x: paper.maxX - 15, y: paper.y + 2.2, width: 13, height: paper.height - 4.4)
-        let footerRect = Rect2D(x: 12, y: strip.maxY + 0.5, width: size.width - 24, height: 13.5)
-        return AnySwiftalView(ZStack(alignment: .topLeading) {
-            picture { out in
-                // Recessed cast-iron & brass teleprinter housing window.
-                out.plinthWell(strip, contrast: contrast)
-                // Aged parchment paper-tape strip threaded through the recessed brass aperture.
-                out.roundedRect(paper.expanded(0.45), fill: F.rivetShadow, cornerRadius: 0.9)
-                out.roundedRect(paper, fill: contrast ? F.ivory : Self.agedTapeTop, cornerRadius: 0.5,
-                                gradient: contrast ? nil : LinearGradient(startColor: Self.agedTapeTop, endColor: Self.agedTapeBottom, angleRadians: .pi / 2))
-                if !contrast {
-                    // Subtle top & bottom aperture lip shadows + fine sprocket feed perforations.
-                    out.line(from: Point2D(x: paper.x, y: paper.y + 0.45), to: Point2D(x: paper.maxX, y: paper.y + 0.45),
-                             color: F.walnut.opacity(0.42), width: 0.8, glow: 0)
-                    out.line(from: Point2D(x: paper.x, y: paper.maxY - 0.4), to: Point2D(x: paper.maxX, y: paper.maxY - 0.4),
-                             color: F.walnut.opacity(0.35), width: 0.7, glow: 0)
-                    var sx = paper.x + 4
-                    while sx < paper.maxX - 3 {
-                        out.circle(.disk(Point2D(x: sx, y: paper.y + 0.65), 0.3), fill: F.walnut.opacity(0.48))
-                        out.circle(.disk(Point2D(x: sx, y: paper.maxY - 0.65), 0.3), fill: F.walnut.opacity(0.48))
-                        sx += 7.5
-                    }
-                }
-                // Left and right turned copper-and-brass teleprinter guide rollers.
-                let rollerXs: [Float] = [strip.x + 7.5, paper.maxX + 7.5]
-                for rx in rollerXs {
-                    let center = Point2D(x: rx, y: strip.midY)
-                    out.circle(.disk(center, 6.0), fill: F.rivetShadow)
-                    out.circle(.disk(center, 5.2), fill: contrast ? F.ivory : F.copper,
-                               gradient: contrast ? nil : F.lit(F.copper, 0.32, 0.45))
-                    out.circle(.disk(center, 3.8), fill: contrast ? F.rivetShadow : F.brassDark, ringWidth: 0.65)
-                    out.circle(.disk(center, 2.0), fill: F.rivetShadow)
-                    if !contrast {
-                        out.circle(.disk(center, 0.9), fill: F.brassBright)
-                    }
-                }
-                if shown.isEmpty { out.plinthText(empty, Rect2D(x: paper.x + 4, y: paper.y, width: textSpan - 8, height: paper.height), size: 7, F.rivetShadow) }
-                for (index, text) in shown.enumerated() {
-                    out.plinthText(text, Rect2D(x: paper.x + 4 + half * Float(index), y: paper.y, width: half - 5, height: paper.height), size: 7, F.rivetShadow)
-                }
-                if !note.isEmpty {
-                    let noteInk = error != nil || !collab.summary.registryAvailable ? F.amber
-                        : collab.summary.overallHealth == .degradedFault ? F.rustBright : F.parchment
-                    out.plinthLines(note, footerRect, noteInk)
-                }
-            }
-            if let motion = collab.motion {
-                motion.overlayLayers(slot: .tape, size: size, frame: stampBox)
-            }
-            if shown.isEmpty { spoken("call.none", empty, paper) }
-            shown.enumerated().map { index, text in spoken("call.\(start + index)", text, Rect2D(x: paper.x + half * Float(index), y: paper.y, width: half, height: paper.height)) }
-            if !note.isEmpty { spoken(error == nil ? "clients" : "calls.error", note, footerRect) }
-            if pages > 1 {
-                place(HistoryKey(id: "history.page", title: "▸", size: Size2D(width: 26, height: 13), contrast: contrast, focused: panel.focusedID == "history.page",
-                                 label: L10n.text("section.calls") + ", " + L10n.text("plinth.next"), action: turnPage), strip.maxX - 28, strip.y + 1)
-            }
-        })
+        let unknowns = collab.summary.unknownClients
+        let shownClients = unknowns.prefix(2).map(Self.boundedClientLabel)
+        let moreClients = unknowns.count > 2 ? [L10n.text("client.more", unknowns.count - 2)] : []
+        return (detailNotes + (staticLast.map { [$0] } ?? []) + shownClients + moreClients).joined(separator: "  ")
     }
 }

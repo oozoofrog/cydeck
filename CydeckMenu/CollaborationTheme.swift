@@ -1157,21 +1157,17 @@ struct CydeckCollaboration: CollaborationTheme {
 
 /// Deus Ex Machina horological collaboration renderer: brass pawls, inspection shutters, split vernier indices,
 /// micro-ratchet tooth advances, teleprinter brass stamp pips, and notched fault flags.
+/// Mounted in the Right Flank `AGENT` Winding Crown & Clutch Pod (`slot: .rail`) plus the unified `240 pt`
+/// `AGENT` bay header (`slot: .chamber`), per-client rows (`slot: .row`), and conditional teleprinter tape (`slot: .tape`).
 /// Zero generic LEDs, zero neon, zero sound, zero false CPU load, zero shadows/glow in static/Low Power/IC.
 struct DEMCollaboration: CollaborationTheme {
-    /// Two open sole-plate apron flanks directly above the `AGENT` key (`x in [78, 146]`, `y in [7.25, 20.75]`),
-    /// strictly clear of mullions (`76.5`, `147.5`), central bay pass-through collar (`101.5...122.5`),
-    /// `AGENT` engraving, left shutter, and right `4.1 × 3.4` registration semaphore.
-    static let railLeftFlank = Rect2D(x: 80.5, y: 1.0, width: 19.0, height: 4.8)
-    static let railRightFlank = Rect2D(x: 124.5, y: 1.0, width: 19.0, height: 4.8)
-
     func persistent(_ value: CollaborationLinkSummary) -> CollaborationStatusDrawing {
         let railA11y = value.railAccessibilitySummary()
         return CollaborationStatusDrawing(
             appearance: .dem, isStatic: false, summary: value, lastExchange: nil,
             railAccessibilitySummary: railA11y,
-            drawRail: { out, _, ctx in
-                Self.drawRailDetent(&out, summary: value, last: nil, contrast: ctx.contrast, still: false)
+            drawRail: { out, frame, ctx in
+                Self.drawPodDetent(&out, in: frame, summary: value, last: nil, contrast: ctx.contrast, still: false)
             },
             drawRow: { out, frame, target, ctx in
                 guard let info = value.targetSummaries[target], info.peerCount > 0 || info.hasDrift || info.fault != nil else { return }
@@ -1190,9 +1186,7 @@ struct DEMCollaboration: CollaborationTheme {
             appearance: .dem, batch: value,
             drawRailImpulse: { out, frame, ctx in
                 guard !ctx.still, !ctx.lowPower, !ctx.reduceMotion, !ctx.contrast, let cue = value.railCue else { return }
-                let targetBox = Rect2D(x: frame.x + Self.railRightFlank.x, y: frame.y + Self.railRightFlank.y,
-                                       width: Self.railRightFlank.width, height: Self.railRightFlank.height)
-                Self.drawHorologicalImpulse(&out, in: targetBox, cue: cue)
+                Self.drawHorologicalImpulse(&out, in: frame, cue: cue)
             },
             drawRowImpulse: { out, frame, target, ctx in
                 guard !ctx.still, !ctx.lowPower, !ctx.reduceMotion, !ctx.contrast, let cue = value.rowCues[target] else { return }
@@ -1214,8 +1208,8 @@ struct DEMCollaboration: CollaborationTheme {
         return CollaborationStatusDrawing(
             appearance: .dem, isStatic: true, summary: value, lastExchange: last,
             railAccessibilitySummary: railA11y,
-            drawRail: { out, _, ctx in
-                Self.drawRailDetent(&out, summary: value, last: last, contrast: ctx.contrast, still: true)
+            drawRail: { out, frame, ctx in
+                Self.drawPodDetent(&out, in: frame, summary: value, last: last, contrast: ctx.contrast, still: true)
             },
             drawRow: { out, frame, target, ctx in
                 guard let info = value.targetSummaries[target], info.peerCount > 0 || info.hasDrift || info.fault != nil else { return }
@@ -1243,38 +1237,24 @@ struct DEMCollaboration: CollaborationTheme {
         )
     }
 
-    /// Passive closed-rail MCP link hardware mounted on the two open sole-plate flanks above `AGENT`.
-    static func drawRailDetent(_ out: inout PrimitiveEmitter, summary: CollaborationLinkSummary,
-                               last: CollaborationExchangeSummary?, contrast: Bool, still: Bool) {
-        // Left flank: persistent horological link detent (pawl / raised shutter / split index / notched fault flag).
-        drawLinkHardware(&out, in: railLeftFlank, health: summary.overallHealth, hasDrift: false,
-                         peerCount: summary.activePeerCount, contrast: contrast)
-
-        // Right flank: drift vernier collar and/or static last-exchange escapement marks (or quiet ratchet housing).
-        let right = railRightFlank
-        let rim = contrast ? F.ivory : (summary.hasDrift ? F.amberWarm : F.brassDark)
-        out.chamferRect(right.expanded(0.35), cut: 0.9, fill: F.rivetShadow)
-        out.chamferRect(right, cut: 0.75, fill: F.rivetShadow, border: rim, borderWidth: 0.55)
-
-        if summary.hasDrift {
-            // Offset copper-amber vernier collar signaling CLI/installed build or path drift.
-            let upper = Rect2D(x: right.x + 1.6, y: right.y + 0.85, width: 6.2, height: 1.35)
-            let lower = Rect2D(x: right.x + 5.2, y: right.maxY - 2.2, width: 6.2, height: 1.35)
-            out.roundedRect(upper, fill: contrast ? F.ivory : F.amber, cornerRadius: 0.3)
-            out.roundedRect(lower, fill: contrast ? F.amber : F.copper, cornerRadius: 0.3)
-            out.line(from: Point2D(x: right.maxX - 3.6, y: right.y + 0.8),
-                     to: Point2D(x: right.maxX - 3.6, y: right.maxY - 0.8),
-                     color: contrast ? F.ivory : F.brassBright, width: 0.85, glow: 0)
-        } else if still, let last {
-            drawStaticExchangeDetent(&out, in: right.expanded(-0.9), exchange: last.exchange, contrast: contrast)
+    /// Passive closed-case MCP link hardware mounted inside the Right Flank `AGENT` Winding Crown & Clutch Pod.
+    /// Splits horizontally into persistent link detent hardware (left) and static last-exchange / drift vernier
+    /// escapement housing (right) when room allows, or renders unified hardware with drift notch in compact `320 pt` pods.
+    static func drawPodDetent(_ out: inout PrimitiveEmitter, in box: Rect2D, summary: CollaborationLinkSummary,
+                              last: CollaborationExchangeSummary?, contrast: Bool, still: Bool) {
+        if still, let last, box.width >= 20 {
+            let leftW = max(11, box.width * 0.60)
+            let leftBox = Rect2D(x: box.x, y: box.y, width: leftW, height: box.height)
+            let rightBox = Rect2D(x: leftBox.maxX + 1.4, y: box.y, width: max(6, box.maxX - leftBox.maxX - 1.4), height: box.height)
+            drawLinkHardware(&out, in: leftBox, health: summary.overallHealth, hasDrift: summary.hasDrift,
+                             peerCount: summary.activePeerCount, contrast: contrast)
+            out.chamferRect(rightBox.expanded(0.3), cut: 0.7, fill: F.rivetShadow)
+            out.chamferRect(rightBox, cut: 0.6, fill: F.rivetShadow,
+                            border: contrast ? F.ivory : (summary.hasDrift ? F.amberWarm : F.brassDark), borderWidth: 0.55)
+            drawStaticExchangeDetent(&out, in: rightBox.expanded(-0.9), exchange: last.exchange, contrast: contrast)
         } else {
-            // Machined ratchet teeth at rest inside the escapement housing.
-            let toothInk = contrast ? F.ivory.opacity(0.6) : F.brassDark.opacity(0.85)
-            for idx in 0..<4 {
-                let tx = right.x + 2.8 + Float(idx) * 4.0
-                out.line(from: Point2D(x: tx, y: right.y + 1.1), to: Point2D(x: tx + 1.2, y: right.maxY - 1.1),
-                         color: toothInk, width: 0.75, glow: 0)
-            }
+            drawLinkHardware(&out, in: box, health: summary.overallHealth, hasDrift: summary.hasDrift,
+                             peerCount: summary.activePeerCount, contrast: contrast)
         }
     }
 

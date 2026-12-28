@@ -14,20 +14,21 @@ extension SwiftalPanelState {
 }
 
 extension SwiftalMainPanelView {
-    /// DEM shows `B1` and `B2`, the keys under them, and the screen that a key has opened.
+    /// DEM shows `B1` and `B2`, the three sculptural outer watch-case appendages, and the unified `240 pt` bay
+    /// opened by either a B2 tile or an outer appendage (zero bottom key rail, pure `280 pt` closed watch height).
     func historyScreen(_ collaboration: CollaborationPresentation) -> AnySwiftalView {
         let size = Size2D(width: Float(state.size.width), height: Float(state.size.height))
+        let bayLeading = (size.width - HistoryPlinth.bayWidth) / 2
         return AnySwiftalView(ZStack(alignment: .topLeading) {
+            historyBoard(in: size)
+            if state.data.screen.sample != nil {
+                HistoryCasePodsView(panel: state, process: processes.state.value, collaboration: collaboration,
+                                    onSelect: actions.onTogglePlinth)
+            }
             if let plinth = state.historyPlinth {
                 HistoryPlinthView(panel: state, state: plinth, actions: actions, processes: processes,
                                   collaboration: collaboration)
-                    .padding(EdgeInsets(top: HistoryPlinth.top, leading: (size.width - HistoryPlinth.width(in: state.size.width)) / 2))
-            }
-            historyBoard(in: size)
-            if state.data.screen.sample != nil {
-                HistoryKeyRail(panel: state, process: processes.state.value, collaboration: collaboration,
-                               onSelect: actions.onTogglePlinth)
-                    .padding(EdgeInsets(top: HistoryPlinth.boardTop(state) + HistoryPlinth.railTop, leading: (size.width - HistoryPlinth.railWidth) / 2))
+                    .padding(EdgeInsets(top: HistoryPlinth.top, leading: bayLeading))
             }
             if state.data.screen.debugZoneLabelsEnabled { HistoryZoneDebugOverlay(state: state) }
         }.frame(width: size.width, height: size.height, alignment: .topLeading))

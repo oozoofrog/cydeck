@@ -106,15 +106,15 @@ enum HistoryProcessBayMechanisms {
     }
 
     /// Twin telescoping vertical brass rails + rotating power-transfer shaft from the touched B2 tile into the bay.
-    /// Horizontal rack-and-pinion traverse + bevel knee gears sit cleanly ABOVE `HistoryKeyRail` (`kneeY = 238.5`),
-    /// then route a centered shaft straight down through the sole-plate pass-through bushing into the bay header.
+    /// Horizontal rack-and-pinion traverse + bevel knee gears sit cleanly above `HistoryCaliber`'s curved `sole` bridge
+    /// (`kneeY = 236.5`), then route a centered shaft straight through a riveted bronze sole-bridge bearing collar
+    /// into the `240 pt` bay header (`bayTop = 247.0`, zero legacy key-rail gap).
     static func drawCouplingLink(_ out: inout PrimitiveEmitter, geometry: HistoryProcessBayGeometry,
                                  load: Double, still: Bool, contrast: Bool, lowPower: Bool = false) {
         let tile = geometry.tileRect
         let startY = tile.maxY - 2
-        let kneeY: Float = HistoryPlinth.railTop + 1.0 // 239.5: visible cleanly above the sole-plate escutcheon
+        let kneeY: Float = 236.5
         let bayEntryY = HistoryProcessBayGeometry.bayTop + 1.0
-        // Coaxial with HistoryKeyRail.drawBayPassThroughCollar (`boardWidth / 2 = 129`), strictly inside headerCenterRect [97...197].
         let targetX = HistoryBoard.size.width / 2
         let sx = tile.midX
         let shadows = !contrast && !lowPower
@@ -132,18 +132,29 @@ enum HistoryProcessBayMechanisms {
                           color: metal.opacity(0.9), diameter: 1.5, trail: 0.22)
         }
 
-        // Horizontal rack-and-pinion traverse rail cleanly above the sole-plate escutcheon (`sx -> targetX`).
+        // Horizontal rack-and-pinion traverse rail cleanly above the curved sole bridge (`sx -> targetX`).
         let leftX = min(sx, targetX) - 5, rightX = max(sx, targetX) + 5
         F.girder(&out, Point2D(x: leftX, y: kneeY), Point2D(x: rightX, y: kneeY), width: 3.2)
         out.line(from: Point2D(x: sx, y: kneeY), to: Point2D(x: targetX, y: kneeY),
                  color: metal, width: 1.1, glow: 0)
 
-        // Centered vertical twin telescoping rails + main drive shaft descending straight through the sole-plate
-        // pass-through collar (`HistoryKeyRail.drawBayPassThroughCollar`) into the master bay header gear.
+        // Centered vertical twin telescoping rails + main drive shaft descending through the curved sole bridge
+        // into the master bay header gear.
         for dx: Float in [-5.5, 5.5] {
             F.girder(&out, Point2D(x: targetX + dx, y: kneeY), Point2D(x: targetX + dx, y: bayEntryY), width: 2.2)
         }
         F.rod(&out, Point2D(x: targetX, y: kneeY), Point2D(x: targetX, y: bayEntryY), gauge: 2.8, shadows: shadows)
+
+        // Riveted bronze sole-bridge bearing collar clamping the shaft cleanly onto `HistoryCaliber`'s curved `sole`.
+        let collar = Rect2D(x: targetX - 11.5, y: 239.2, width: 23.0, height: 5.8)
+        out.chamferRect(collar.expanded(0.45), cut: 1.2, fill: F.rivetShadow)
+        out.chamferRect(collar, cut: 1.0, fill: contrast ? F.rivetShadow : F.castIron,
+                        border: contrast ? F.ivory : F.brassBright, borderWidth: 0.7,
+                        gradient: contrast ? nil : F.lit(F.castIron, 0.3, 0.45))
+        if !contrast {
+            F.rivet(&out, at: Point2D(x: targetX - 8.2, y: collar.midY), radius: 0.9, cap: F.brassBright)
+            F.rivet(&out, at: Point2D(x: targetX + 8.2, y: collar.midY), radius: 0.9, cap: F.brassBright)
+        }
 
         // Bevel knee gears cleanly visible above the sole bridge at both traverse elbows.
         drawMiniGear(&out, center: Point2D(x: sx, y: kneeY), radius: 4.3, teeth: 8, color: F.brass,
@@ -221,31 +232,7 @@ enum HistoryProcessBayMechanisms {
     }
 
     static func drawHeaderRight(_ out: inout PrimitiveEmitter, rect: Rect2D, focused: Bool, contrast: Bool) {
-        drawChassisPlate(&out, rect, rim: focused ? F.verdigrisBright : (contrast ? F.ivory : F.brass), contrast: contrast)
-        // Flush machined brass-and-copper spring-release retract catch matching HistoryPlinth's retract key.
-        let button = rect.expanded(-3.8)
-        let tone = F.machinedTone(for: F.copper, down: false, enabled: true)
-        out.chamferRect(button.expanded(0.45), cut: 2.2, fill: F.rivetShadow)
-        if contrast {
-            out.chamferRect(button, cut: 1.8, fill: F.rivetShadow,
-                            border: focused ? F.verdigrisBright : F.ivory, borderWidth: focused ? 1.5 : 0.9)
-            if focused {
-                out.chamferRect(button.expanded(-1.2), cut: 1.2, fill: .clear, border: F.amber, borderWidth: 0.8)
-            }
-        } else {
-            out.chamferRect(button, cut: 1.8, fill: tone.bottom,
-                            border: focused ? F.verdigrisBright : tone.rim, borderWidth: focused ? 1.3 : 0.85,
-                            gradient: LinearGradient(startColor: tone.top, endColor: tone.bottom, angleRadians: F.lightAngle))
-            out.line(from: Point2D(x: button.x + 2, y: button.y + 0.45), to: Point2D(x: button.maxX - 2, y: button.y + 0.45),
-                     color: tone.highlight, width: 0.55, glow: 0)
-            F.rivet(&out, at: Point2D(x: button.x + 4.2, y: button.midY), radius: 1.1, cap: F.brassBright)
-        }
-        let label = L10n.text("bay.stow")
-        let font = F.labelFont(7.4, weight: .bold)
-        let textBox = Rect2D(x: button.x + 7.5, y: button.y, width: button.width - 9.5, height: button.height)
-        out.emit(TextRun(text: fitText(label, font: font, maxWidth: textBox.width),
-                         frame: textBox, font: font,
-                         color: contrast ? (focused ? F.verdigrisBright : F.ivory) : tone.ink, alignment: .center, lineLimit: 1))
+        F.bayStowLatch(&out, rect: rect, focused: focused, contrast: contrast)
     }
 
     // MARK: - Process Row Leaves (Left Nameplate, Center Mechanism, Right Counter, Front Shutter)
@@ -255,13 +242,8 @@ enum HistoryProcessBayMechanisms {
         drawChassisPlate(&out, rect, rim: contrast ? F.ivory : F.brassDark, contrast: contrast)
         // Turned brass rank medallion (`1`...`5`) on far left.
         let badgeCenter = Point2D(x: rect.x + 10.5, y: rect.midY)
-        out.circle(.disk(badgeCenter, 6.2), fill: F.rivetShadow)
-        out.circle(.disk(badgeCenter, 5.4), fill: contrast ? F.sootCharcoal : F.castIron,
-                   gradient: contrast ? nil : F.lit(F.castIron, 0.25, 0.5))
-        out.circle(.disk(badgeCenter, 5.4), fill: rank == 0 && (row?.fraction ?? 0) >= 0.4 ? F.amber : (contrast ? F.ivory : F.brass), ringWidth: 0.95)
-        let rankFont = F.instrumentFont(6.5, weight: .bold)
-        out.emit(TextRun(text: "\(rank + 1)", frame: Rect2D(x: badgeCenter.x - 5, y: badgeCenter.y - 4.5, width: 10, height: 9),
-                         font: rankFont, color: F.ivory, alignment: .center, lineLimit: 1))
+        let accent = rank == 0 && (row?.fraction ?? 0) >= 0.4 ? F.amber : F.brass
+        F.bayRankMedallion(&out, center: badgeCenter, text: "\(rank + 1)", accent: accent, contrast: contrast)
 
         // Dark recessed soot nameplate plaque (`>= 11.9:1` contrast) for process name + PID.
         let plate = Rect2D(x: rect.x + 19, y: rect.y + 3.2, width: rect.width - 22.8, height: rect.height - 6.4)
@@ -286,42 +268,14 @@ enum HistoryProcessBayMechanisms {
     static func drawRowRight(_ out: inout PrimitiveEmitter, rect: Rect2D, zone: MetricID,
                              row: ZoneProcessRow?, isPrimed: Bool, contrast: Bool) {
         drawChassisPlate(&out, rect, rim: contrast ? F.ivory : F.brassDark, contrast: contrast)
-        // Recessed mechanical odometer drum window matching HistoryPlinth's plinthCounter & upper board registers.
-        let win = Rect2D(x: rect.x + 3.8, y: rect.y + 6.5, width: rect.width - 7.6, height: rect.height - 13.0)
-        out.roundedRect(win.expanded(1.1), fill: F.rivetShadow, cornerRadius: 2.0)
-        out.roundedRect(win.expanded(0.6), fill: contrast ? F.ivory : F.brass, cornerRadius: 1.6,
-                        gradient: contrast ? nil : F.lit(F.brass, 0.3, 0.45))
-        out.roundedRect(win, fill: F.rivetShadow, cornerRadius: 1.0)
-        if !contrast {
-            // Curved odometer drum top & bottom inner bevel shadows + flanking brass micro-rivets.
-            out.roundedRect(Rect2D(x: win.x + 0.4, y: win.y + 0.25, width: win.width - 0.8, height: 2.0),
-                            fill: ColorRGBA.black.opacity(0.68), cornerRadius: 0.5)
-            out.roundedRect(Rect2D(x: win.x + 0.4, y: win.maxY - 2.1, width: win.width - 0.8, height: 1.9),
-                            fill: ColorRGBA.black.opacity(0.58), cornerRadius: 0.5)
-            for rx: Float in [rect.x + 6.5, rect.maxX - 6.5] {
-                F.rivet(&out, at: Point2D(x: rx, y: rect.y + 3.4), radius: 0.7, cap: F.brassDark)
-                F.rivet(&out, at: Point2D(x: rx, y: rect.maxY - 3.4), radius: 0.7, cap: F.brassDark)
-            }
-        }
         let text: String
         if let row {
             text = (!isPrimed && zone != .memory && row.primaryValue == 0) ? "…" : formattedReading(row, for: zone)
         } else {
             text = "—"
         }
-        let font = F.instrumentFont(7.0, weight: .bold)
-        let fitted = fitText(text, font: font, maxWidth: win.width - 3.5)
-        let measured = CoreTextMeasurer.shared.measure(fitted, font: font).width
-        let left = win.midX - measured / 2, cell = measured / Float(max(1, fitted.count))
-        for (idx, ch) in fitted.enumerated().dropFirst() where ch.isNumber {
-            let dx = left + cell * Float(idx)
-            out.line(from: Point2D(x: dx, y: win.y + 1.2), to: Point2D(x: dx, y: win.maxY - 1.2),
-                     color: F.brassDark.opacity(0.45), width: 0.45, glow: 0)
-        }
         let hot = (row?.fraction ?? 0) >= 0.78
-        let ink = contrast ? F.ivory : (hot ? F.amber : F.ivory)
-        out.emit(TextRun(text: fitted, frame: Rect2D(x: win.x + 1.5, y: win.y, width: win.width - 3.0, height: win.height),
-                         font: font, color: ink, alignment: .center, lineLimit: 1))
+        F.bayOdometerWindow(&out, rect: rect, text: text, ink: hot ? F.amber : F.ivory, contrast: contrast)
     }
 
     /// Top-hinged brass inspection shutter that seals the Center Core window during telescoping and flips `+86°` open in Stage 4.
@@ -993,32 +947,11 @@ enum HistoryProcessBayMechanisms {
     // MARK: - Shared Brass Primitives
 
     private static func drawChassisPlate(_ out: inout PrimitiveEmitter, _ rect: Rect2D, rim: ColorRGBA, contrast: Bool) {
-        let base = contrast ? F.rivetShadow : F.castIron
-        out.chamferRect(rect.expanded(0.6), cut: 2.2, fill: F.rivetShadow)
-        out.chamferRect(rect, cut: 1.9, fill: base,
-                        border: contrast ? F.ivory : F.brassDark, borderWidth: 0.75,
-                        gradient: contrast ? nil : F.lit(base, 0.28, 0.50))
-        let inner = rect.expanded(-1.1)
-        out.chamferRect(inner, cut: 1.3, fill: contrast ? F.rivetShadow : F.sootCharcoal,
-                        border: rim, borderWidth: 0.8)
-        if !contrast {
-            out.line(from: Point2D(x: rect.x + 2.2, y: rect.y + 0.45), to: Point2D(x: rect.maxX - 2.2, y: rect.y + 0.45),
-                     color: F.brassBright.opacity(0.55), width: 0.55, glow: 0)
-        }
+        F.bayChassisPlate(&out, rect, rim: rim, contrast: contrast)
     }
 
     private static func drawHingeKnuckles(_ out: inout PrimitiveEmitter, x: Float, y: Float, height: Float, contrast: Bool) {
-        let half = height * 0.34
-        for dy in [-half, half] {
-            let barrel = Rect2D(x: x - 1.7, y: y + dy - 2.8, width: 3.4, height: 5.6)
-            out.roundedRect(barrel.expanded(0.45), fill: F.rivetShadow, cornerRadius: 1.1)
-            out.roundedRect(barrel, fill: contrast ? F.ivory : F.brass, cornerRadius: 0.85,
-                            gradient: contrast ? nil : F.lit(F.brass, 0.35, 0.45))
-            if !contrast {
-                out.line(from: Point2D(x: x - 1.2, y: y + dy), to: Point2D(x: x + 1.2, y: y + dy),
-                         color: F.rivetShadow.opacity(0.75), width: 0.6, glow: 0)
-            }
-        }
+        F.bayHingeKnuckles(&out, x: x, y: y, height: height, contrast: contrast)
     }
 
     private static func drawMiniGear(_ out: inout PrimitiveEmitter, center: Point2D, radius r: Float,

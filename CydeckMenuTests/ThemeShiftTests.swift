@@ -27,7 +27,10 @@ struct ThemeShiftTests {
             try await waitUntil { model.screen.sample != nil }
             host = DeckHost(model: model, theme: Theme(options: .init(reduceMotion: reduceMotion)), window: window)
             host.currentPointer = { CGPoint(x: -8000, y: -8000) }
-            guard open else { return }
+            guard open else {
+                host.restore()
+                return
+            }
             self.open()
             try #require(host.mode == .expanded && panel.isExposed)
         }

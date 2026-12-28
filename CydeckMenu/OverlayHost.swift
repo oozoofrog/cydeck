@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Darwin
 import Swiftal
 
 /// The ONE Cydeck window. A borderless, non-activating floating panel that is the compact HUD at
@@ -543,7 +544,15 @@ final class DeckHost: NSObject, NSWindowDelegate {
             if enabled {
                 expand(menuBarFallback: buttonFrame, screen: screen)
             } else {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
                 openFromMenuBar(under: buttonFrame ?? .zero, screen: screen)
+                if let next { destination = next }
+                if mode == .expanded { showDestination() }
+                CATransaction.commit()
+                awaitsPointer = true
+                cancelAutoCollapse()
+                return
             }
         case .collapsing:
             reopen = again { $0.open(next, statusItemFrame: buttonFrame, screen: screen) }
@@ -911,6 +920,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
     private func configurePanelSurface(_ host: SwiftalHostView?) {
         host?.updateClearColor(.clear)
         host?.layer?.cornerRadius = CydeckDeckPanel.cornerRadius
+        syncDrawableGravity(on: host, corner: .topLeft)
         window.setAccessibilityLabel(L10n.text("menu.popover"))
     }
 
@@ -1473,7 +1483,10 @@ final class DeckHost: NSObject, NSWindowDelegate {
     private func occlusionChanged() {
         switch mode {
         case .compact: sync()
-        case .expanded, .expanding, .collapsing: panel.reconcile()
+        case .expanded, .expanding, .collapsing:
+            let hadHost = panel.swiftalHostView != nil
+            panel.reconcile()
+            if !hadHost, mode == .expanded { configurePanelSurface(panel.swiftalHostView) }
         case .hidden: break
         }
     }
@@ -1537,22 +1550,53 @@ final class DeckHost: NSObject, NSWindowDelegate {
             return
         }
         let visible = screen.visibleFrame
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
-        syncDrawableGravity(on: host, corner: .topLeft)
         // A theme change that turned back gives the window the place that it had before.
         let top = old.maxY - panel.pointDrop
         let y = max(visible.minY, min(top - size.height, visible.maxY - size.height))
-        // Resize window, Metal layer drawableSize, and engine viewport BEFORE publishing the new root
-        // so Swiftal never lays out or renders a stale-viewport scene into the resized drawable.
-        setWindowFrame(CGRect(x: old.minX, y: y, width: size.width, height: size.height))
-        panel.syncSurface()
-        // A theme change shows only its point now, and waits for the new scene without the main thread.
+        let targetFrame = CGRect(x: old.minX, y: y, width: size.width, height: size.height)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        syncDrawableGravity(on: host, corner: .topLeft)
         if let host, panel.shift == nil {
+            let renderer = host.metalView.renderer
+            let layer = host.metalView.layer as? CAMetalLayer
+            let liveVisible = window.isVisible && layer.map { !$0.bounds.isEmpty } == true
+            // 1. Guard MetalFrameDriver during the resize (`viewport == .zero` skips drawing the stale-size
+            //    scene onto the newly resized drawable).
+            renderer.submit(scene: RenderScene(viewport: .zero, scale: 1))
+            // 2. Batch window resize, host frame, and new Swiftal root atomically so `setViewport` never
+            //    triggers a background layout pass with the stale root.
+            host.engine.withBatchedUpdates {
+                setWindowFrame(targetFrame)
+                host.frame = panel.controller.view.bounds
+                panel.syncSurface()
+            }
+            // 3. Synchronously lay out and submit the exact resized scene (starting GPU flights at `now`).
+            //    `submit(scene:)` wakes `MetalFrameDriver` at 120 Hz so the driver itself encodes the
+            //    resized frame at the monotonic `CADisplayLink.targetTimestamp` — never call
+            //    `renderer.render(to:)` with `GPUMotionClock.now()` on a live visible window, or it can
+            //    present ~16–33 ms backward in time relative to `targetTimestamp` (causing a 1-frame
+            //    ping-pong blink on newly launched GPU transitions).
+            let beforeLayoutFrames = renderer.metrics.layoutDrivenFrames
             _ = host.engine.buildSceneSync(viewport: Size2D(width: Float(size.width), height: Float(size.height)))
-            if let layer = host.metalView.layer as? CAMetalLayer { host.metalView.renderer.render(to: layer) }
+            if let layer {
+                if liveVisible {
+                    let deadline = GPUMotionClock.now() + 0.025
+                    while renderer.metrics.layoutDrivenFrames == beforeLayoutFrames,
+                          GPUMotionClock.now() < deadline {
+                        usleep(200)
+                    }
+                } else {
+                    _ = renderer.render(to: layer)
+                }
+            }
+        } else {
+            // A theme change shows only its point now, and waits for the new scene without the main thread.
+            setWindowFrame(targetFrame)
+            panel.syncSurface()
         }
+        CATransaction.commit()
         window.invalidateShadow()
         checkpoint()
     }

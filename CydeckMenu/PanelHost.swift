@@ -1168,6 +1168,11 @@ final class PanelHost {
             }
         }
         host.allowsKeyboardFocus = true
+        // Pin CAMetalLayer to top-left from creation so the very first resize (e.g. opening PROC/ALERT/AGENT
+        // right after opening the panel from the menu bar, before `configurePanelSurface` runs on occlusion)
+        // never squishes the resized drawable into the pre-commit window frame.
+        host.metalView.layer?.contentsGravity = .topLeft
+        host.metalView.layer?.masksToBounds = true
         if bezelless {
             host.allowsWindowDrag = standalone && embedded == nil && !updateOwnsInput
             host.acceptsFirstMouseClick = true
@@ -1453,14 +1458,17 @@ final class PanelHost {
         historyBay = HistoryBayState(zone: zone, phase: .open, generation: historyBayGeneration)
         viewModel.send(.inspectedZone(zone))
         playSound(.select)
-        if !instant, isExposed, let host = swiftalHostView {
+        let shouldQuicken = !instant && isExposed
+        if shouldQuicken, let host = swiftalHostView {
             let g = HistoryProcessBayGeometry(zone: zone, board: HistoryBoard(appliedData?.screen.sample))
             for part in HistoryProcessBayLayer.allCases {
                 host.setSpatialTransform(part.transform(in: g, open: false), forLayer: part.id)
             }
-            quicken(until: GPUMotionClock.now() + Double(HistoryProcessBayGeometry.unfoldDuration) + 0.05)
         }
         applyHistoryBaySize()
+        if shouldQuicken {
+            quicken(until: GPUMotionClock.now() + Double(HistoryProcessBayGeometry.unfoldDuration) + 0.05)
+        }
         render()
     }
 
@@ -1580,16 +1588,19 @@ final class PanelHost {
             if changes { playSound(.select) }
         }
         awaitsLeftovers = false
-        if changes, previous == nil || previous?.phase == .swapping,
-           !theme.options.reduceMotion, !lowPower, isExposed, let host = swiftalHostView {
+        let shouldAnimateOpen = changes && (previous == nil || previous?.phase == .swapping)
+            && !theme.options.reduceMotion && !lowPower && isExposed
+        if shouldAnimateOpen, let host = swiftalHostView {
             // Pre-seed stowed rigid poses BEFORE publishing the new scene so the interval between
             // `consumer.submit(scene:)` and `onScenePublished` can never flash the bay flat-open.
             for layer in HistoryPlinthLayer.allCases {
                 host.setSpatialTransform(layer.transform(screen: screen, open: false), forLayer: layer.id)
             }
-            quicken(until: GPUMotionClock.now() + Double(HistoryPlinth.openDuration) + 0.05)
         }
         applyHistoryBaySize()
+        if shouldAnimateOpen {
+            quicken(until: GPUMotionClock.now() + Double(HistoryPlinth.openDuration) + 0.05)
+        }
         render()
         if let focus = request.focus { focusAfterLayout(focus) }
     }
@@ -2052,7 +2063,12 @@ final class PanelHost {
             applyParallax(.zero, animated: point == nil && !theme.options.reduceMotion)
             return
         }
-        applyParallax(PanelSpatial.parallaxOffset(pointer: point, in: dimensions), animated: false)
+        // DEM's upper watch board stays locked at `HistoryBoard.panelHeight` when bays expand below it,
+        // so normalizing against `HistoryBoard.panelHeight` prevents a parallax snap on click/resize.
+        let parallaxSize = appearance == .dem
+            ? CGSize(width: dimensions.width, height: HistoryBoard.panelHeight)
+            : dimensions
+        applyParallax(PanelSpatial.parallaxOffset(pointer: point, in: parallaxSize), animated: false)
     }
 
     private func resumeCameras(on host: SwiftalHostView) {

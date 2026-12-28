@@ -26,7 +26,7 @@ import Swiftal
     let source = StudioPanelModel()
     private(set) var panel: PanelHost?
     private(set) var bayUnifyStore: DEMBayUnificationStore?
-    private(set) var bayUnifyHost: SwiftalHostView?
+    private(set) var bayUnifyHost: DEMBayUnificationHost?
     private(set) var mode = StudioSamples.Mode.lowLoad
     private(set) var activeTarget: DeusExPreviewTarget = .panel
     private(set) var compact = false
@@ -354,9 +354,9 @@ import Swiftal
         )
         if let bayUnifyHost, let bayUnifyStore {
             bayUnifyStore.update { $0.width = viewport.width }
-            let state = bayUnifyStore.signal.peek()
+            let state = bayUnifyStore.currentState
             let uSize = CGSize(width: state.width, height: state.totalHeight)
-            bayUnifyHost.frame = CGRect(
+            bayUnifyHost.view.frame = CGRect(
                 x: floor((view.bounds.width - uSize.width) / 2),
                 y: floor(safeBottom + max(0, (safeHeight - uSize.height) / 2)),
                 width: uSize.width,
@@ -440,20 +440,20 @@ import Swiftal
         let store = DEMBayUnificationStore(initial)
         store.onSizeChange = { [weak self] in self?.placeDeck() }
         do {
-            let host = try DEMBayUnificationHostFactory.makeLiveHost(store: store)
+            let host = try DEMBayUnificationHost(store: store)
             bayUnifyStore = store
             bayUnifyHost = host
             panel?.controller.view.isHidden = true
-            view.addSubview(host, positioned: .below, relativeTo: row1)
+            view.addSubview(host.view, positioned: .below, relativeTo: row1)
             placeDeck()
-            view.window?.makeFirstResponder(host.metalView)
+            view.window?.makeFirstResponder(host.focusView)
         } catch {
             caption.stringValue = error.localizedDescription
         }
     }
 
     private func detachBayUnifyHost() {
-        bayUnifyHost?.removeFromSuperview()
+        bayUnifyHost?.retireSurface()
         bayUnifyHost = nil
         bayUnifyStore = nil
         panel?.controller.view.isHidden = false
@@ -596,12 +596,13 @@ import Swiftal
         }
         if target == .demBayUnify {
             mountBayUnifyHost()
+            _ = bayUnifyHost?.buildSceneSync()
         } else {
             detachBayUnifyHost()
-        }
-        if let panel {
-            if target == .panel { panel.selectStratum(.system, animated: false) }
-            _ = panel.swiftalHostView?.engine.buildSceneSync()
+            if let panel {
+                if target == .panel { panel.selectStratum(.system, animated: false) }
+                _ = panel.swiftalHostView?.engine.buildSceneSync()
+            }
         }
         updateBar()
     }

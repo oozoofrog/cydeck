@@ -14,21 +14,11 @@ import UniformTypeIdentifiers
 @MainActor
 struct DEMBayUnificationPreviewTests {
     private static func renderMetal(_ state: DEMBayUnificationState) throws -> CGImage {
-        let root = DEMBayUnificationView(state: state)
-        let vp = Size2D(width: Float(state.width), height: Float(state.totalHeight))
-        return try SwiftalSnapshot.render(
-            root: root,
-            viewport: vp,
-            scale: 2,
-            clearColor: Ink.ground.rgba,
-            animationClock: 0.4
-        ).image
+        try DEMBayUnificationHostFactory.renderMetal(state)
     }
 
     private static func buildScene(_ state: DEMBayUnificationState) -> RenderScene {
-        let root = DEMBayUnificationView(state: state)
-        let vp = Size2D(width: Float(state.width), height: Float(state.totalHeight))
-        return SwiftalEngine(root: root, viewport: vp, scale: 2, clearColor: .clear).buildSceneSync()
+        DEMBayUnificationHostFactory.buildScene(state)
     }
 
     private static func savePNG(_ image: CGImage, to url: URL) throws {
@@ -108,39 +98,34 @@ struct DEMBayUnificationPreviewTests {
     @Test func interactiveTapsDriveDrillDownLeftoversAgentAndAlert() async throws {
         _ = NSApplication.shared
         let store = DEMBayUnificationStore()
-        let root = DEMBayUnificationView(store: store)
-        let host = try DEMBayUnificationHostFactory.makeLiveHost(store: store)
-        host.frame = NSRect(x: 0, y: 0, width: 360, height: 600)
+        let host = try DEMBayUnificationHost(store: store)
+        host.view.frame = NSRect(x: 0, y: 0, width: 360, height: 600)
+        defer { host.retireSurface() }
 
         func tap(_ id: String, until done: () -> Bool) async throws {
-            let state = store.signal.peek()
-            let vp = Size2D(width: Float(state.width), height: Float(state.totalHeight))
-            let scene = host.engine.buildSceneSync(viewport: vp, scale: 2)
-            let node = try #require(scene.accessibilityNodes.first { $0.identifier == id }, "missing control \(id)")
-            try #require(host.engine.handleTap(at: Point2D(x: node.frame.midX, y: node.frame.midY)))
+            #expect(host.tapAccessibilityControl(id: id), "missing or unhandled control \(id)")
             for _ in 0..<40 where !done() { try await Task.sleep(for: .milliseconds(15)) }
             #expect(done(), "tap \(id) did not update state")
         }
 
-        _ = root // verify direct init compiles cleanly
         // 1. Tap top-level group 2 (`에이전트`) -> drills down with Row 0 (`node`) selected
-        try await tap("unify.proc.group.2") { store.signal.peek().drilledGroup == "에이전트" && store.signal.peek().selectedChildPID == 4821 }
+        try await tap("unify.proc.group.2") { store.currentState.drilledGroup == "에이전트" && store.currentState.selectedChildPID == 4821 }
 
         // 2. Tap back-up latch `▴ 에이전트` -> returns to top-level 5 groups
-        try await tap("unify.proc.back") { store.signal.peek().drilledGroup == nil && store.signal.peek().selectedChildPID == nil }
+        try await tap("unify.proc.back") { store.currentState.drilledGroup == nil && store.currentState.selectedChildPID == nil }
 
         // 3. Tap `남은 2` drop-tray lever -> switches to Leftovers mode
-        try await tap("unify.proc.leftovers") { store.signal.peek().showLeftovers }
+        try await tap("unify.proc.leftovers") { store.currentState.showLeftovers }
 
         // 4. Switch to Proposed AGENT via in-surface mode bar and click Codex `복구`
-        try await tap("unify.mode.proposedAgent") { store.signal.peek().mode == .proposedAgent }
-        try await tap("unify.agent.row.1.action") { store.signal.peek().repairedCodex }
+        try await tap("unify.mode.proposedAgent") { store.currentState.mode == .proposedAgent }
+        try await tap("unify.agent.row.1.action") { store.currentState.repairedCodex }
 
         // 5. Switch to Proposed ALERT, toggle armed switch, and jump to PROC via exceeding row 0
-        try await tap("unify.mode.proposedAlert") { store.signal.peek().mode == .proposedAlert }
-        try await tap("unify.alert.toggle") { !store.signal.peek().alertArmed }
+        try await tap("unify.mode.proposedAlert") { store.currentState.mode == .proposedAlert }
+        try await tap("unify.alert.toggle") { !store.currentState.alertArmed }
         try await tap("unify.alert.row.0") {
-            let s = store.signal.peek()
+            let s = store.currentState
             return s.mode == .proposedProc && s.drilledGroup == "에이전트" && s.selectedChildPID == 4821
         }
     }
@@ -157,7 +142,7 @@ struct DEMBayUnificationPreviewTests {
         studio.applyPreviewTarget(.demBayUnify)
         #expect(studio.activeTarget == .demBayUnify)
         #expect(studio.bayUnifyHost != nil)
-        #expect(studio.bayUnifyHost?.superview === studio.view)
+        #expect(studio.bayUnifyHost?.view.superview === studio.view)
         #expect(studio.panel?.controller.view.isHidden == true)
 
         studio.applyPreviewTarget(.panel)

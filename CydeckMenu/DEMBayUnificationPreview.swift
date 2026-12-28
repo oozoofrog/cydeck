@@ -3,7 +3,6 @@ import CydeckCore
 import Foundation
 import Swiftal
 import SwiftUI
-@testable import CydeckMenu
 
 private typealias F = HistoryFoundry
 private typealias BayGeo = HistoryProcessBayGeometry
@@ -13,8 +12,8 @@ private typealias BayGeo = HistoryProcessBayGeometry
 /// Interactive state for the Item 767 Step 1 real Swiftal preview comparing
 /// Reference (`240 pt` B2 tile bays), Before (`328 pt` plinth dialogs), and
 /// Proposed (`240 pt` unified 3-split mechanical cartridge bays).
-public struct DEMBayUnificationState: Equatable, Sendable {
-    public enum Mode: String, CaseIterable, Sendable {
+struct DEMBayUnificationState: Equatable, Sendable {
+    enum Mode: String, CaseIterable, Sendable {
         case refCPU
         case refMEM
         case beforeProc
@@ -54,24 +53,24 @@ public struct DEMBayUnificationState: Equatable, Sendable {
         }
     }
 
-    public var mode: Mode = .proposedProc
-    public var metric: OriginMetric = .memory
-    public var drilledGroup: String? = nil
-    public var selectedChildPID: Int32? = nil
-    public var showLeftovers: Bool = false
-    public var terminatedOrphanPIDs: Set<Int32> = []
-    public var connectedPreviewTargets: Set<AgentTarget> = [.claudeCode]
-    public var repairedCodex: Bool = false
-    public var alertThreshold: Double = 85.0
-    public var alertArmed: Bool = true
-    public var showTicker: Bool = true
-    public var tickerIndex: Int = 0
-    public var language: L10n.Language = .ko
-    public var width: CGFloat = S.panelWidth
-    public var options: DisplayOptions = .init()
-    public var showModeBar: Bool = true
+    var mode: Mode = .proposedProc
+    var metric: OriginMetric = .memory
+    var drilledGroup: String? = nil
+    var selectedChildPID: Int32? = nil
+    var showLeftovers: Bool = false
+    var terminatedOrphanPIDs: Set<Int32> = []
+    var connectedPreviewTargets: Set<AgentTarget> = [.claudeCode]
+    var repairedCodex: Bool = false
+    var alertThreshold: Double = 85.0
+    var alertArmed: Bool = true
+    var showTicker: Bool = true
+    var tickerIndex: Int = 0
+    var language: L10n.Language = .ko
+    var width: CGFloat = S.panelWidth
+    var options: DisplayOptions = .init()
+    var showModeBar: Bool = true
 
-    public init() {}
+    init() {}
 
     /// Height of the inline inspection sub-strip tucked inside a selected child cartridge row.
     static let inlineTraceStripHeight: Float = 26
@@ -85,7 +84,7 @@ public struct DEMBayUnificationState: Equatable, Sendable {
     }
 
     /// Exact panel height matching `HistoryProcessBayGeometry.expandedPanelHeight` (`507 pt`) on 5-row views.
-    public var panelHeight: CGFloat {
+    var panelHeight: CGFloat {
         switch mode {
         case .refCPU, .refMEM:
             return BayGeo.expandedPanelHeight
@@ -103,22 +102,24 @@ public struct DEMBayUnificationState: Equatable, Sendable {
         }
     }
 
-    public var totalHeight: CGFloat {
+    var totalHeight: CGFloat {
         panelHeight + CGFloat(showModeBar ? Self.modeBarHeight : 0)
     }
 }
 
 /// Reactive signal holder driving the live interactive Swiftal preview with zero locks or Dispatch.
 @MainActor
-public final class DEMBayUnificationStore {
-    public let signal: Signal<DEMBayUnificationState>
-    public var onSizeChange: (() -> Void)?
+final class DEMBayUnificationStore {
+    let signal: Signal<DEMBayUnificationState>
+    var onSizeChange: (() -> Void)?
 
-    public init(_ initial: DEMBayUnificationState = .init()) {
+    init(_ initial: DEMBayUnificationState = .init()) {
         self.signal = Signal(initial)
     }
 
-    public func update(_ edit: (inout DEMBayUnificationState) -> Void) {
+    var currentState: DEMBayUnificationState { signal.peek() }
+
+    func update(_ edit: (inout DEMBayUnificationState) -> Void) {
         let old = signal.peek()
         var next = old
         edit(&next)
@@ -482,21 +483,21 @@ private enum UnifySampleData {
 /// - Reference `240 pt` B2 tile bays (`Ref CPU` / `Ref MEM`)
 /// - Current `328 pt` Plinth dialogs (`Before PROC` / `Before AGT` / `Before ALT`)
 /// - Proposed `240 pt` Unified Cartridge Bays (`240 PROC` / `240 AGT` / `240 ALT`)
-public struct DEMBayUnificationView: SwiftalView {
-    public let store: DEMBayUnificationStore?
+struct DEMBayUnificationView: SwiftalView {
+    let store: DEMBayUnificationStore?
     private let staticOverride: DEMBayUnificationState?
 
-    public init(store: DEMBayUnificationStore) {
+    init(store: DEMBayUnificationStore) {
         self.store = store
         self.staticOverride = nil
     }
 
-    public init(state: DEMBayUnificationState) {
+    init(state: DEMBayUnificationState) {
         self.store = nil
         self.staticOverride = state
     }
 
-    public var body: some SwiftalView {
+    var body: some SwiftalView {
         let preview = staticOverride ?? store?.signal.value ?? DEMBayUnificationState()
         let screen = DEMBayUnificationFixtures.screenSnapshot(for: preview.mode, language: preview.language)
         let panelState = DEMBayUnificationFixtures.panelState(for: preview, screen: screen)
@@ -1982,9 +1983,46 @@ public struct DEMBayUnificationView: SwiftalView {
 
 // MARK: - Live Studio Host & Xcode Canvas #Previews
 
+/// Owns the `SwiftalHostView` inside `CydeckMenu` so `CydeckPreview` never
+/// instantiates or drives `Swiftal` runtime objects across image boundaries.
 @MainActor
-public enum DEMBayUnificationHostFactory {
-    public static func makeLiveHost(store: DEMBayUnificationStore) throws -> SwiftalHostView {
+final class DEMBayUnificationHost {
+    private let host: SwiftalHostView
+    let store: DEMBayUnificationStore
+
+    init(store: DEMBayUnificationStore) throws {
+        self.store = store
+        self.host = try DEMBayUnificationHostFactory.makeLiveHost(store: store)
+    }
+
+    var view: NSView { host }
+    var focusView: NSView { host.metalView }
+
+    func retireSurface() {
+        host.removeFromSuperview()
+        host.retire()
+    }
+
+    @discardableResult
+    func buildSceneSync(viewport: Size2D? = nil, scale: Float = 2) -> RenderScene {
+        let state = store.currentState
+        let vp = viewport ?? Size2D(width: Float(state.width), height: Float(state.totalHeight))
+        return host.engine.buildSceneSync(viewport: vp, scale: scale)
+    }
+
+    @discardableResult
+    func tapAccessibilityControl(id: String) -> Bool {
+        let scene = buildSceneSync()
+        guard let node = scene.accessibilityNodes.first(where: { $0.identifier == id }) else {
+            return false
+        }
+        return host.engine.handleTap(at: Point2D(x: node.frame.midX, y: node.frame.midY))
+    }
+}
+
+@MainActor
+enum DEMBayUnificationHostFactory {
+    static func makeLiveHost(store: DEMBayUnificationStore) throws -> SwiftalHostView {
         let host = try SwiftalHostView(clearColor: Ink.ground.rgba, context: SwiftalMetalContext.shared()) {
             DEMBayUnificationView(store: store)
         }
@@ -1995,7 +2033,25 @@ public enum DEMBayUnificationHostFactory {
         return host
     }
 
-    public static func makePreviewNSView(configure: (inout DEMBayUnificationState) -> Void = { _ in }) -> NSView {
+    static func renderMetal(_ state: DEMBayUnificationState) throws -> CGImage {
+        let root = DEMBayUnificationView(state: state)
+        let vp = Size2D(width: Float(state.width), height: Float(state.totalHeight))
+        return try SwiftalSnapshot.render(
+            root: root,
+            viewport: vp,
+            scale: 2,
+            clearColor: Ink.ground.rgba,
+            animationClock: 0.4
+        ).image
+    }
+
+    static func buildScene(_ state: DEMBayUnificationState) -> RenderScene {
+        let root = DEMBayUnificationView(state: state)
+        let vp = Size2D(width: Float(state.width), height: Float(state.totalHeight))
+        return SwiftalEngine(root: root, viewport: vp, scale: 2, clearColor: .clear).buildSceneSync()
+    }
+
+    static func makePreviewNSView(configure: (inout DEMBayUnificationState) -> Void = { _ in }) -> NSView {
         var initial = DEMBayUnificationState()
         configure(&initial)
         let store = DEMBayUnificationStore(initial)

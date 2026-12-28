@@ -12,7 +12,8 @@ struct ThemeHostFixture {
     let model: AppModel
 
     init(_ appearance: PanelAppearance, hud: Bool = false, registration: AppModel.RegistrationOperations? = nil,
-         launchAtLogin: LaunchAtLoginOperations = .live) throws {
+         launchAtLogin: LaunchAtLoginOperations = .init(status: { .notRegistered }, setEnabled: { _ in }, openSettings: {}),
+         ticks: Bool = false) throws {
         _ = NSApplication.shared
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -21,11 +22,18 @@ struct ThemeHostFixture {
         defaults.set(appearance.rawValue, forKey: "panelAppearance")
         OverlayHUDOptions(isEnabled: hud, style: .xray).save(to: defaults)
         let sample = try #require(try PanelFixtures.screen().sample)
-        model = AppModel(directory: directory, registration: registration, launchAtLogin: launchAtLogin, defaults: defaults,
-                         lanes: .init(fast: { sample }, processes: { _ in .init() }))
+        let devices = PanelFixtures.fixtureExternalDevices(at: sample.timestamp)
+        model = AppModel(directory: directory,
+                         registration: registration ?? fixtureRegistration(directory),
+                         launchAtLogin: launchAtLogin,
+                         defaults: defaults,
+                         lanes: .init(fast: { sample }, processes: { _ in .init() }, externalDevices: { devices }),
+                         activityLease: ActivityLease(acquire: { NSObject() }, release: { _ in }),
+                         ticks: ticks)
     }
 
     func tearDown() {
+        model.shutdown()
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: directory)
     }

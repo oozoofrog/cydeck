@@ -139,6 +139,7 @@ struct ThemeShiftTests {
         #expect(deck.panel.shift?.phase == .leaving && engine.layoutPassCount == leaving)
         try await waitUntil { deck.panel.shift?.phase == .entering }
         try await waitUntil { deck.panel.shift?.isWaiting == false }
+        await engine.waitUntilIdle()
         let entering = engine.layoutPassCount
         #expect(entering - leaving <= 2, "the new theme and the new size of the window share a pass")
         try await Task.sleep(for: .milliseconds(250))

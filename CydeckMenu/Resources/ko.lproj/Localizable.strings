@@ -12,6 +12,10 @@
 "agent.checkFailed" = "확인 실패";
 "agent.checking" = "확인 중…";
 "agent.command" = "확인에 사용한 명령: %@";
+"agent.actionsMenu" = "동작";
+"agent.conflictShort" = "항목 충돌";
+"agent.reconnectShort" = "다시 연결";
+"agent.retryShort" = "다시 확인";
 "agent.conflict" = "다른 cydeck 항목이 있어 바꾸지 않았습니다";
 "agent.connect" = "연결";
 "agent.connecting" = "연결하는 중…";

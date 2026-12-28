@@ -94,8 +94,12 @@ struct SwiftalProcessPanelState: Equatable, Sendable {
     var offerSettings = false
     /// Page of a list that is longer than its place on a DEM screen.
     var page = 0
-    /// Drilled-down top-level origin group ID in DEM 240 pt `PROC` cartridge mode (`nil` = top-level 5-group view).
+    /// Drilled-down expandable group ID in DEM 240 pt `PROC` cartridge mode (`nil` = top-level origin groups).
     var drilledGroupID: String? = nil
+    /// Distinct gone identity retained when an explicit DEM trace fails token validation or vanishes (`nil` = active).
+    var goneTarget: String? = nil
+    /// Pre-drag threshold value held during a live `ALERT` lead-screw scrub so `.cancelled` restores cleanly.
+    var scrubOrigin: Double? = nil
 
     var threshold: Double { ThresholdStepper.clamp(thresholds[metric] ?? metric.defaultThreshold, metric) }
 

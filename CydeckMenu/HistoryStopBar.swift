@@ -97,9 +97,10 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
         let tC = HistoryPlinth.rowCenterRect(y: tRowY)
         let tR = HistoryPlinth.rowRightRect(y: tRowY)
 
-        // Exact shared X coordinate linking Row 1's lead-screw vernier nut and Rows 2–6's continuous vertical wire (±0 px!)
-        let scaleLeft = tC.x + 8.5
-        let scaleRight = tC.maxX - 8.5
+        // Exact shared X coordinate linking Row 1's lead-screw vernier nut and Rows 2–6's continuous vertical wire (±0 px!).
+        // Disjoint layout inside `tC` (`[88, 188]`): left thumbwheel step `[90, 102]`, scrub track `[103, 173]`, right step `[174, 186]`.
+        let scaleLeft = tC.x + 15.0
+        let scaleRight = tC.maxX - 15.0
         let scaleSpan = scaleRight - scaleLeft
         let thresholdFrac = HistoryStopBar.place(stop.threshold, metric)
         let thresholdX = scaleLeft + thresholdFrac * scaleSpan
@@ -228,11 +229,6 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
                                  color: F.rivetShadow.opacity(0.65), width: 0.5, glow: 0)
                     }
                 }
-                if still {
-                    Self.drawThresholdAssembly(&out, atX: thresholdX, screwY: screwY, firstStrikerY: firstStrikerY,
-                                               lastStrikerBottom: lastStrikerBottom, armed: armed,
-                                               wireColor: wireColor, contrast: contrast)
-                }
 
                 // Row 1 Right: Top threshold odometer + Bottom `O | I` armed toggle switch
                 let odoBox = Rect2D(x: tR.x + 3.8, y: tR.y + 2.8, width: tR.width - 7.6, height: 11.5)
@@ -282,56 +278,73 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
                                        size: 5.8, least: 5.0, contrast ? F.ivory : (owned ? F.verdigrisBright : F.parchment))
 
                         // Center 100 pt: Pneumatic spring-loaded cylindrical brass striker plunger mechanism (ZERO flat bars!)
-                        let reach = HistoryStopBar.place(rod.value, metric) * scaleSpan
-                        let tipX = min(scaleRight, max(scaleLeft + 7.5, scaleLeft + reach))
+                        let place = HistoryStopBar.place(rod.value, metric)
+                        let reach = place * scaleSpan
                         let rodCol = contrast ? F.ivory : (isOver ? F.rustBright : HistoryPlinthLoad.metal(heat, contrast: false))
                         let steel = F.mix(F.parchment, F.castIron, 0.35)
 
                         // 1. Top & bottom engraved brass guide rails inside striker trough
                         if !contrast {
                             for gy in [chamber.y + 3.0, chamber.maxY - 3.0] {
-                                out.line(from: Point2D(x: scaleLeft + 4.0, y: gy), to: Point2D(x: scaleRight, y: gy),
+                                out.line(from: Point2D(x: scaleLeft, y: gy), to: Point2D(x: scaleRight, y: gy),
                                          color: F.brassDark.opacity(0.55), width: 0.6, glow: 0)
                             }
                         }
 
-                        // 2. Left bolted cast-iron pneumatic cylinder head & brass gland nut
+                        // 2. Left bolted cast-iron pneumatic cylinder head & brass gland nut (strictly left of `scaleLeft = 103`)
                         let cyl = Rect2D(x: chamber.x + 2.0, y: chamber.midY - 6.2, width: 6.2, height: 12.4)
                         out.chamferRect(cyl.expanded(0.35), cut: 1.0, fill: F.rivetShadow)
                         out.chamferRect(cyl, cut: 0.9, fill: contrast ? F.sootCharcoal : F.castIron,
                                         border: contrast ? F.ivory : F.brass, borderWidth: 0.55)
-                        out.roundedRect(Rect2D(x: cyl.maxX - 0.5, y: chamber.midY - 3.6, width: 2.4, height: 7.2),
+                        out.roundedRect(Rect2D(x: cyl.maxX - 0.5, y: chamber.midY - 3.6, width: 2.2, height: 7.2),
                                         fill: contrast ? F.ivory : F.brass, cornerRadius: 0.5,
                                         border: F.rivetShadow, borderWidth: 0.4)
 
-                        // 3. Turned cylindrical brass striker plunger shaft extending from gland nut to hammer tip
-                        let shaftStart = cyl.maxX + 1.5
-                        out.line(from: Point2D(x: shaftStart, y: chamber.midY), to: Point2D(x: tipX - 3.5, y: chamber.midY),
-                                 color: F.rivetShadow, width: 4.8, glow: 0)
-                        out.line(from: Point2D(x: shaftStart, y: chamber.midY), to: Point2D(x: tipX - 3.5, y: chamber.midY),
-                                 color: rodCol, width: 3.2, glow: 0)
-                        if !contrast {
-                            out.line(from: Point2D(x: shaftStart, y: chamber.midY - 0.8), to: Point2D(x: tipX - 3.5, y: chamber.midY - 0.8),
-                                     color: F.ivory.opacity(0.55), width: 0.75, glow: 0)
-                        }
+                        let shaftStart = cyl.maxX + 1.2
+                        if place <= 0.001 {
+                            // Resting stub strictly left of minimum threshold (`scaleLeft = 103.0`) so sub-minimum readings never protrude past the wire!
+                            let stub = Rect2D(x: shaftStart, y: chamber.midY - 3.2, width: max(1.4, scaleLeft - shaftStart - 1.2), height: 6.4)
+                            out.chamferRect(stub.expanded(0.3), cut: 0.7, fill: F.rivetShadow)
+                            out.chamferRect(stub, cut: 0.6, fill: contrast ? F.ivory : F.brassDark,
+                                            border: F.rivetShadow, borderWidth: 0.35)
+                        } else {
+                            // Leading face of striker hammer lands at exact calibrated log-scale `tipX = scaleLeft + reach`!
+                            let tipX = min(scaleRight, scaleLeft + reach)
+                            let tipW: Float = min(5.0, max(2.8, tipX - shaftStart))
+                            let tipLeft = tipX - tipW
 
-                        // 4. Coiled helical steel return spring wrapped around plunger base
-                        let springEnd = min(tipX - 5.5, shaftStart + max(8.0, (tipX - shaftStart) * 0.45))
-                        if springEnd > shaftStart + 4.0 {
-                            F.bayHelicalSpring(&out, from: shaftStart + 0.5, to: springEnd, y: chamber.midY,
-                                               radius: 3.4, coils: max(3, Int((springEnd - shaftStart) / 3.8)),
-                                               color: steel, contrast: contrast)
-                        }
+                            // 3. Turned cylindrical brass striker plunger shaft extending from gland nut to hammer head
+                            if tipLeft > shaftStart + 1.0 {
+                                out.line(from: Point2D(x: shaftStart, y: chamber.midY), to: Point2D(x: tipLeft, y: chamber.midY),
+                                         color: F.rivetShadow, width: 4.8, glow: 0)
+                                out.line(from: Point2D(x: shaftStart, y: chamber.midY), to: Point2D(x: tipLeft, y: chamber.midY),
+                                         color: rodCol, width: 3.2, glow: 0)
+                                if !contrast {
+                                    out.line(from: Point2D(x: shaftStart, y: chamber.midY - 0.8), to: Point2D(x: tipLeft, y: chamber.midY - 0.8),
+                                             color: F.ivory.opacity(0.55), width: 0.75, glow: 0)
+                                }
+                            }
 
-                        // 5. Machined collar ring + beveled brass striker hammer head at tip
-                        let collar = Rect2D(x: tipX - 6.0, y: chamber.midY - 4.0, width: 2.2, height: 8.0)
-                        out.roundedRect(collar, fill: contrast ? F.ivory : F.brassDark, cornerRadius: 0.4,
-                                        border: F.rivetShadow, borderWidth: 0.35)
-                        let tip = Rect2D(x: tipX - 3.6, y: chamber.midY - 5.2, width: 5.2, height: 10.4)
-                        out.chamferRect(tip.expanded(0.45), cut: 1.3, fill: F.rivetShadow)
-                        out.chamferRect(tip, cut: 1.1, fill: contrast ? F.ivory : (isOver ? F.rustBright : F.brassBright),
-                                        border: contrast ? F.rivetShadow : F.ivory, borderWidth: 0.5,
-                                        gradient: contrast ? nil : F.lit(isOver ? F.rustBright : F.brassBright, 0.35, 0.45))
+                            // 4. Coiled helical steel return spring wrapped around plunger base
+                            let springEnd = min(tipLeft - 2.0, shaftStart + max(6.0, (tipLeft - shaftStart) * 0.5))
+                            if springEnd > shaftStart + 3.5 {
+                                F.bayHelicalSpring(&out, from: shaftStart + 0.4, to: springEnd, y: chamber.midY,
+                                                   radius: 3.4, coils: max(3, Int((springEnd - shaftStart) / 3.8)),
+                                                   color: steel, contrast: contrast)
+                            }
+
+                            // 5. Machined collar ring + beveled brass striker hammer head ending at exact `tipX`
+                            if tipLeft > shaftStart + 2.4 {
+                                let collar = Rect2D(x: tipLeft - 2.2, y: chamber.midY - 4.0, width: 2.0, height: 8.0)
+                                out.roundedRect(collar, fill: contrast ? F.ivory : F.brassDark, cornerRadius: 0.4,
+                                                border: F.rivetShadow, borderWidth: 0.35)
+                            }
+                            let tip = Rect2D(x: tipLeft, y: chamber.midY - 5.2, width: tipW, height: 10.4)
+                            out.chamferRect(tip.expanded(0.4), cut: 1.2, fill: F.rivetShadow)
+                            out.chamferRect(tip, cut: 1.0, fill: contrast ? F.ivory : (isOver ? F.rustBright : F.brassBright),
+                                            border: contrast ? F.rivetShadow : F.ivory, borderWidth: 0.5,
+                                            gradient: contrast ? nil : F.lit(isOver ? F.rustBright : F.brassBright, 0.35, 0.45))
+                        }
 
                         // 6. Hinged red-enamel semaphore trip flag pivoting on a riveted brass fulcrum pin when tripped
                         if isOver {
@@ -373,6 +386,14 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
                                            focused: panel.focusedID == "process.settings", contrast: contrast, fontSize: 6.2)
                     }
                 }
+
+                // Stationary path (Reduce Motion / Low Power): emit threshold nut, vertical wire, anchor pins & unarmed clamp LAST
+                // so they composite cleanly ON TOP of all 5 opaque striker row wells, matching the animated `Surface3D` path!
+                if still {
+                    Self.drawThresholdAssembly(&out, atX: thresholdX, screwY: screwY, firstStrikerY: firstStrikerY,
+                                               lastStrikerBottom: lastStrikerBottom, armed: armed,
+                                               wireColor: wireColor, contrast: contrast)
+                }
             }
 
             // GPU-only sliding vernier nut + continuous vertical golden threshold wire (`HistoryGlideDrive`)
@@ -403,18 +424,15 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
 
             stowHitZone(onClose: onClose)
 
-            // Row 1 Center: Interactive drag/scrub + keyboard slider along the lead-screw
-            let scrubRect = Rect2D(x: tC.x + 4, y: tC.y + 4, width: tC.width - 8, height: tC.height - 8)
+            // Row 1 Center: Strictly disjoint hit zones (`[90, 102]` decrease | `[103, 173]` scrub track | `[174, 186]` increase).
+            // Uses region-local `event.localLocation.x`, handles click & drag via `.onDrag` alone, and restores on `.cancelled`.
+            let scrubRect = Rect2D(x: scaleLeft, y: tC.y + 4, width: scaleSpan, height: tC.height - 8)
             Canvas(size: Size2D(width: scrubRect.width, height: scrubRect.height)) { _, _ in }
                 .frame(width: scrubRect.width, height: scrubRect.height)
                 .onDrag { event in
-                    let localX = event.location.x
-                    let frac = (localX - 4.5) / max(1, scrubRect.width - 9.0)
-                    controller.setThreshold(HistoryStopBar.value(at: frac, metric))
-                }
-                .onTap {
-                    // Clicking right half steps up, left half steps down — keyboard arrow slider handles exact steps too
-                    controller.adjust(1)
+                    let span = event.nodeSize.width > 0 ? event.nodeSize.width : scrubRect.width
+                    let frac = event.localLocation.x / max(1, span)
+                    controller.scrubThreshold(phase: event.phase, fraction: frac, metric: metric)
                 }
                 .focusable(id: "process.threshold", onAdjust: { controller.adjust($0) })
                 .cursor(.pointingHand)
@@ -424,14 +442,14 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
                                role: .slider)
                 .padding(EdgeInsets(top: scrubRect.y, leading: scrubRect.x))
 
-            // Explicit left/right step hit zones on the left/right edges of the lead-screw for crisp single-click stepping
+            // Disjoint left/right knurled thumbwheel step buttons (0 pt overlap with scrub track)
             hitZone(id: "process.decrease", label: "− " + thresholdLabel,
-                    rect: Rect2D(x: tC.x + 2, y: tC.y + 4, width: 18, height: tC.height - 8),
+                    rect: Rect2D(x: tC.x + 2, y: tC.y + 4, width: 12, height: tC.height - 8),
                     isEnabled: stop.threshold > range.lowerBound) {
                 controller.adjust(-1)
             }
             hitZone(id: "process.increase", label: "+ " + thresholdLabel,
-                    rect: Rect2D(x: tC.maxX - 20, y: tC.y + 4, width: 18, height: tC.height - 8),
+                    rect: Rect2D(x: tC.maxX - 14, y: tC.y + 4, width: 12, height: tC.height - 8),
                     isEnabled: stop.threshold < range.upperBound) {
                 controller.adjust(1)
             }

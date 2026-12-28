@@ -113,18 +113,18 @@ enum HistoryPlinth {
 
     /// Base 5-row height (`201 pt`) matching `HistoryProcessBayGeometry.bayHeight`.
     static let baseBayHeight: Float = BayGeo.bayHeight
-    /// Default 5-row expanded panel height (`490 pt`), matching `HistoryProcessBayGeometry.expandedPanelHeight`.
-    static let panelHeight: CGFloat = BayGeo.expandedPanelHeight
 
     /// Exact bay content height for a given screen, process state, and live snapshot.
+    /// Derives `PROC` inline-strip expansion from the exact same normalized `HistoryProcDrilldown` model rendered on screen.
     static func bayHeight(screen: HistoryPlinthScreen, process: SwiftalProcessPanelState, data: PanelData?) -> Float {
         switch screen {
         case .trace:
             if process.tab == .orphan {
                 return baseBayHeight + rowGap + orphanFooterHeight
             }
-            let hasInline = process.drilledGroupID != nil && process.selected != nil
-                && data?.screen.tree != nil
+            let hasInline = data?.screen.tree.flatMap {
+                HistoryProcDrilldown(tree: $0, state: process).selectedEntryIndex
+            } != nil
             return baseBayHeight + (hasInline ? inlineTraceStripHeight : 0)
         case .agents:
             let hasTape = agentShowsTape(data: data)
@@ -282,10 +282,10 @@ struct HistoryCasePodsLayout: Equatable, Sendable {
         self.boardLeading = boardLeading
         self.bayLeading = (panelWidth - HistoryPlinth.bayWidth) / 2
         self.bayTopY = boardTop + BayGeo.bayTop
-        let compact = panelWidth < 350
+        let compact = panelWidth < 356
         self.compact = compact
 
-        // At 320 pt: boardLeading = 31, MEM left = 50.3, SSD right = 269.7, E-dial right = 272.1.
+        // At 320 pt: boardLeading = 31, MEM left = 50.26, SSD right = 269.74, E-dial right = 272.10.
         // Compact pods sit cleanly in [3...37] (left) and [281...317] (right) — zero B1/B2 overlap, zero edge clipping!
         let sideW: Float = compact ? 34 : 46
         let sideH: Float = compact ? 66 : 74
@@ -319,12 +319,15 @@ struct HistoryCasePodsLayout: Equatable, Sendable {
         }
     }
 
-    var leftCaseSeamX: Float { boardLeading + 18 }
-    var rightCaseSeamX: Float { boardLeading + HistoryBoard.size.width - 18 }
+    /// Intended outer watch-case socket seams, strictly outside MEM (`L+19.26`), SSD (`L+238.74`), and E-cluster (`L+241.10`).
+    var leftCaseSeamX: Float { boardLeading + 18.8 }
+    var rightCaseSeamX: Float { boardLeading + 239.3 }
+    var alertHornSeamX: Float { boardLeading + 244.6 }
 
-    /// External brass drive linkage path from the active outer pod into the `240 pt` bay shoulder.
-    /// On `360/380 pt`, `ALERT` routes cleanly outboard of `AGENT`'s fluted crown; on compact `320 pt`,
-    /// `ALERT` routes cleanly inboard through the gap between `SSD`/`PWR` and `AGENT` (`x = agentPod.x - 5.5`) so zero pixels clip!
+    /// External cylindrical brass drive linkage path from the active outer pod into the `240 pt` bay shoulder.
+    /// - Wide (`>= 356 pt`): `ALERT` routes outboard of `AGENT`'s crown, keeping full bearing radius (`4.1 pt`) inside `[2, panelWidth - 2]`.
+    /// - Compact (`320..<356 pt`): `ALERT` routes through a reserved inboard lane (`x = min(agentPod.x - 6.5, bayRight - 4.0)`)
+    ///   strictly clearing `SSD`, `PWR`, `AGENT`, and the `ALERT` nameplate bezel, docking vertically into the bay's right shoulder.
     func linkagePoints(for screen: HistoryPlinthScreen) -> [Point2D] {
         let bayRight = bayLeading + HistoryPlinth.bayWidth
         let entryY = bayTopY + 12
@@ -344,15 +347,17 @@ struct HistoryCasePodsLayout: Equatable, Sendable {
             ]
         case .alerts:
             if compact {
-                let clearInboardX = max(bayRight + 1.5, agentPod.x - 4.5)
+                let laneX = min(agentPod.x - 6.5, bayRight - 4.0)
+                let exitY = alertPod.maxY - 17.0 // Strictly above `ALERT` nameplate bezel (`alertPod.maxY - 12.4`)
                 return [
-                    Point2D(x: alertPod.x + 4, y: alertPod.maxY - 6),
-                    Point2D(x: clearInboardX, y: alertPod.maxY - 6),
-                    Point2D(x: clearInboardX, y: entryY),
-                    Point2D(x: bayRight - 1.5, y: entryY)
+                    Point2D(x: alertPod.x + 2.5, y: exitY),
+                    Point2D(x: laneX, y: exitY),
+                    Point2D(x: laneX, y: bayTopY + 1.5)
                 ]
             } else {
-                let clearOutboardX = min(panelWidth - 3.5, max(alertPod.maxX, agentPod.maxX) + 4.5)
+                // Keep outer clevis bearing radius (`4.1 pt`) strictly inside `panelWidth - 2.0` at every width >= 356 pt.
+                let maxBearingCenterX = panelWidth - 6.1
+                let clearOutboardX = min(maxBearingCenterX, max(alertPod.maxX, agentPod.maxX) + 4.5)
                 return [
                     Point2D(x: alertPod.maxX - 4, y: alertPod.maxY - 9),
                     Point2D(x: clearOutboardX, y: alertPod.maxY - 9),
@@ -364,7 +369,7 @@ struct HistoryCasePodsLayout: Equatable, Sendable {
     }
 }
 
-/// Option 2 outer watch-case physical appendages replacing `HistoryKeyRail`.
+/// Option 2 outer watch-case physical appendages bolted to the DEM board perimeter.
 /// Mounts Left Flank `PROC` plumb-scale pod, Right Flank `AGENT` winding crown & clutch pod (with live
 /// `DEMCollaboration` hardware + 600 ms GPU impulses), and Upper-Right ~2 o'clock `ALERT` minute-repeater bell turret.
 struct HistoryCasePodsView: SwiftalView {
@@ -399,18 +404,32 @@ struct HistoryCasePodsView: SwiftalView {
         let activeSessions = collab.summary.activePeerCount
         let hasDrift = collab.summary.hasDrift
 
+        let alertMode: AlertPodMode = {
+            if stopBar.isRinging { return .ringing }
+            if process.alertMessage != nil { return .warning }
+            return stopBar.armed ? .armedQuiet : .off
+        }()
+        let orphanCount = panel.data.screen.orphans?.matched ?? panel.data.screen.orphans?.processes.count ?? 0
+
         var camera = PanelSpatial.nestedCamera(size, distance: PanelSpatial.distance(panelHeight: Float(S.panelHeight)))
         camera.orthographic = true
 
         return L10n.withLocale(panel.language.rawValue) {
             let agentCollabA11y = collab.status.railAccessibilitySummary
+            let procA11yValue = orphanDanger ? L10n.text("orphan.count", orphanCount) : L10n.text("bay.topProcesses")
+            let alertA11yValue: String = switch alertMode {
+            case .off: L10n.text("alerts.off", process.metric.label)
+            case .armedQuiet: L10n.text("plinth.noneOver")
+            case .warning: process.alertMessage.map { L10n.text($0) } ?? L10n.text("fault.warn")
+            case .ringing: L10n.text("alerts.count", process.metric.label, stopBar.over)
+            }
             return Viewport3D(id: "history.rail", camera: camera, depthBuffer: .automatic) {
                 Surface3D(id: panel.assembly == nil ? "history.height.keys" : HistoryAssembly.keys,
                           transform: HistoryAssembly.keysPose(stands: stands)) {
                     ZStack(alignment: .topLeading) {
                         Canvas(size: size) { f, out in
                             var local = PrimitiveEmitter(bounds: Rect2D(width: width, height: height))
-                            if let open {
+                            if let open, !(layout.compact && open == .alerts) {
                                 Self.drawBayLinkage(&local, layout: layout, screen: open, contrast: contrast, lowPower: lowPower)
                             }
                             Self.drawProcPod(&local, layout: layout, selected: open == .trace,
@@ -421,11 +440,16 @@ struct HistoryCasePodsView: SwiftalView {
                                               focused: panel.focusedID == "history.key.agents",
                                               signal: agentSignal, activeSessions: activeSessions,
                                               hasDrift: hasDrift, collaboration: collab, collabCtx: collabCtx,
+                                              bridgedForAlert: layout.compact && open == .alerts,
                                               contrast: contrast, lowPower: lowPower)
                             Self.drawAlertPod(&local, layout: layout, selected: open == .alerts,
                                               focused: panel.focusedID == "history.key.alerts",
-                                              signal: alertSignal, ringing: stopBar.isRinging,
-                                              armed: stopBar.armed, contrast: contrast, lowPower: lowPower)
+                                              mode: alertMode, contrast: contrast, lowPower: lowPower)
+                            // On compact widths (`< 356 pt`), route the inboard ALERT shaft cleanly ABOVE AGENT's split mounting bridge
+                            // through a framed brass pass-through bushing so the shaft is never occluded!
+                            if layout.compact, open == .alerts {
+                                Self.drawBayLinkage(&local, layout: layout, screen: .alerts, contrast: contrast, lowPower: lowPower)
+                            }
                             out.emitTranslated(local, dx: f.x, dy: f.y)
                         }.frame(width: width, height: height)
 
@@ -438,7 +462,11 @@ struct HistoryCasePodsView: SwiftalView {
                             let id = "history.key." + screen.rawValue
                             let flag = screen.wantsAttention(panel.data, process)
                             let label = flag ? screen.title + ", " + L10n.text("fault.warn") : screen.title
-                            let value = screen == .agents ? agentCollabA11y : nil
+                            let value: String? = switch screen {
+                            case .trace: procA11yValue
+                            case .agents: agentCollabA11y
+                            case .alerts: alertA11yValue
+                            }
                             return Canvas(size: Size2D(width: rect.width, height: rect.height)) { _, _ in }
                                 .frame(width: rect.width, height: rect.height)
                                 .onTap { onSelect(screen) }
@@ -453,6 +481,10 @@ struct HistoryCasePodsView: SwiftalView {
                 }
             }.frame(width: width, height: height)
         }
+    }
+
+    enum AlertPodMode: Equatable, Sendable {
+        case off, armedQuiet, warning, ringing
     }
 
     // MARK: - Sole-Bridge Yoke & External Drive Linkage Rod
@@ -496,15 +528,16 @@ struct HistoryCasePodsView: SwiftalView {
             : selected ? F.amberWarm
             : isWarn ? F.rustBright : F.brass
 
-        // Twin cast-iron mounting brackets clamping rightward onto the watch case perimeter + meshed transfer pinion.
-        let lugSpan = max(8, layout.leftCaseSeamX - rect.maxX + 4)
+        // Twin cast-iron mounting brackets terminating strictly outside MEM (`L + 18.8 < L + 19.26`).
+        let lugLeft = rect.maxX - 2.0
+        let lugRight = max(lugLeft + 6.0, layout.leftCaseSeamX)
         for by in [rect.y + 11.0, rect.maxY - 17.0] {
-            let lug = Rect2D(x: rect.maxX - 2.5, y: by, width: lugSpan, height: 5.8)
+            let lug = Rect2D(x: lugLeft, y: by, width: lugRight - lugLeft, height: 5.8)
             out.chamferRect(lug.expanded(0.4), cut: 1.0, fill: F.rivetShadow)
             out.chamferRect(lug, cut: 0.8, fill: contrast ? F.rivetShadow : F.castIron,
                             border: contrast ? F.ivory : F.brassDark, borderWidth: 0.65)
             if !contrast {
-                F.rivet(&out, at: Point2D(x: lug.maxX - 3.0, y: lug.midY), radius: 0.95, cap: F.brass)
+                F.rivet(&out, at: Point2D(x: lug.maxX - 2.6, y: lug.midY), radius: 0.9, cap: F.brass)
             }
         }
         F.bayMiniGear(&out, center: Point2D(x: rect.maxX + 1.2, y: rect.midY),
@@ -594,6 +627,7 @@ struct HistoryCasePodsView: SwiftalView {
                                      selected: Bool, focused: Bool, signal: HistoryPlinthScreen.PodSignal,
                                      activeSessions: Int, hasDrift: Bool,
                                      collaboration: CollaborationPresentation, collabCtx: CollaborationDrawContext,
+                                     bridgedForAlert: Bool = false,
                                      contrast: Bool, lowPower: Bool) {
         let rect = layout.agentPod
         let compact = layout.compact
@@ -604,15 +638,27 @@ struct HistoryCasePodsView: SwiftalView {
             : selected ? F.verdigrisBright
             : isWarn ? F.amberWarm : F.brass
 
-        // Left riveted brass stem collar clamping leftward into the watch case perimeter beside SSD / PWR.
-        let collarW = max(8, rect.x - layout.rightCaseSeamX + 4)
-        let collar = Rect2D(x: rect.x - collarW + 2.5, y: rect.midY - 10.5, width: collarW, height: 21.0)
-        out.chamferRect(collar.expanded(0.45), cut: 1.2, fill: F.rivetShadow)
-        out.chamferRect(collar, cut: 1.0, fill: contrast ? F.rivetShadow : F.castIron,
-                        border: contrast ? F.ivory : F.brass, borderWidth: 0.7)
-        if !contrast {
-            F.rivet(&out, at: Point2D(x: collar.x + 3.0, y: collar.y + 4.2), radius: 0.95, cap: F.brass)
-            F.rivet(&out, at: Point2D(x: collar.x + 3.0, y: collar.maxY - 4.2), radius: 0.95, cap: F.brass)
+        // Left riveted brass stem collar terminating strictly outside SSD (`L + 239.3 > L + 238.74`).
+        let collarLeft = layout.rightCaseSeamX
+        let collarRight = rect.x + 2.0
+        let collarW = max(6.0, collarRight - collarLeft)
+        if bridgedForAlert {
+            // Split upper/lower mounting bridge leaving a clean open pass-through channel for the compact ALERT shaft!
+            for by in [rect.midY - 11.5, rect.midY + 6.5] {
+                let strut = Rect2D(x: collarLeft, y: by, width: collarW, height: 5.0)
+                out.chamferRect(strut.expanded(0.4), cut: 0.9, fill: F.rivetShadow)
+                out.chamferRect(strut, cut: 0.8, fill: contrast ? F.rivetShadow : F.castIron,
+                                border: contrast ? F.ivory : F.brass, borderWidth: 0.65)
+            }
+        } else {
+            let collar = Rect2D(x: collarLeft, y: rect.midY - 10.5, width: collarW, height: 21.0)
+            out.chamferRect(collar.expanded(0.45), cut: 1.2, fill: F.rivetShadow)
+            out.chamferRect(collar, cut: 1.0, fill: contrast ? F.rivetShadow : F.castIron,
+                            border: contrast ? F.ivory : F.brass, borderWidth: 0.7)
+            if !contrast {
+                F.rivet(&out, at: Point2D(x: collar.x + 2.8, y: collar.y + 4.2), radius: 0.9, cap: F.brass)
+                F.rivet(&out, at: Point2D(x: collar.x + 2.8, y: collar.maxY - 4.2), radius: 0.9, cap: F.brass)
+            }
         }
 
         let body = Rect2D(x: rect.x, y: rect.y, width: rect.width - crownW + 1.5, height: rect.height)
@@ -668,30 +714,33 @@ struct HistoryCasePodsView: SwiftalView {
     // MARK: - Upper-Right ~2 O'Clock: ALERT External Minute-Repeater Bell Turret
 
     private static func drawAlertPod(_ out: inout PrimitiveEmitter, layout: HistoryCasePodsLayout,
-                                     selected: Bool, focused: Bool, signal: HistoryPlinthScreen.PodSignal,
-                                     ringing: Bool, armed: Bool, contrast: Bool, lowPower: Bool) {
+                                     selected: Bool, focused: Bool, mode: AlertPodMode,
+                                     contrast: Bool, lowPower: Bool) {
         let rect = layout.alertPod
         let compact = layout.compact
-        let isWarn: Bool = if case .warning = signal { true } else { false }
+        let ringing = mode == .ringing
+        let isWarn = mode == .warning
+        let armed = mode == .armedQuiet || mode == .ringing
         let hot = ringing || isWarn
         let rim: ColorRGBA = focused ? F.verdigrisBright
             : contrast ? F.ivory
-            : hot ? F.rustBright
+            : ringing ? F.rustBright
+            : isWarn ? F.amberWarm
             : selected ? F.amberWarm : F.brass
 
-        // Curved cast-iron & brass minute-repeater mounting horn bolting onto the upper-right watch rim.
-        let seamX = layout.rightCaseSeamX
+        // Curved cast-iron & brass minute-repeater mounting horn terminating strictly outside E-cluster (`L+241.10`) & SSD (`L+238.74`).
+        let hornX = layout.alertHornSeamX
         let horn = [
-            Point2D(x: seamX - 4, y: rect.y + 20),
+            Point2D(x: hornX, y: rect.y + 20),
             Point2D(x: rect.x + 6, y: rect.y + 17),
             Point2D(x: rect.x + 8, y: rect.maxY - 13),
-            Point2D(x: seamX - 2, y: rect.maxY - 8)
+            Point2D(x: hornX, y: rect.maxY - 8)
         ]
-        out.path(horn, color: F.rivetShadow, width: 5.8)
-        out.path(horn, color: contrast ? F.rivetShadow : F.castIron, width: 4.0)
+        out.path(horn, color: F.rivetShadow, width: 5.4)
+        out.path(horn, color: contrast ? F.rivetShadow : F.castIron, width: 3.6)
         if !contrast {
-            F.rivet(&out, at: Point2D(x: seamX - 2, y: rect.y + 19.5), radius: 1.0, cap: F.brass)
-            F.rivet(&out, at: Point2D(x: seamX - 1, y: rect.maxY - 9.5), radius: 1.0, cap: F.brass)
+            F.rivet(&out, at: Point2D(x: hornX + 1.5, y: rect.y + 19.5), radius: 0.95, cap: F.brass)
+            F.rivet(&out, at: Point2D(x: hornX + 1.5, y: rect.maxY - 9.5), radius: 0.95, cap: F.brass)
         }
 
         // Sculptural bell turret: proud circular brass dome crown above a compact lower escutcheon skirt.
@@ -716,7 +765,6 @@ struct HistoryCasePodsView: SwiftalView {
             out.circle(.disk(escCenter, escR + 1.0), fill: F.rivetShadow)
             out.circle(.disk(escCenter, escR), fill: contrast ? F.ivory.opacity(0.28) : F.castIron)
             out.circle(.disk(escCenter, escR), fill: contrast ? F.ivory : F.brassDark, ringWidth: 0.6)
-            // Coiled hairspring spiral inside ratchet drum
             var coil: [Point2D] = []
             for k in 0...14 {
                 let t = Float(k) / 14.0
@@ -726,23 +774,21 @@ struct HistoryCasePodsView: SwiftalView {
             }
             out.path(coil, color: contrast ? F.ivory : (hot ? F.amberWarm : F.brass), width: 0.65)
             out.circle(.disk(escCenter, 1.1), fill: contrast ? F.ivory : F.brassBright)
-            // Escapement link rod from striker stud into ratchet drum
             out.line(from: Point2D(x: skirt.x + 6.5, y: skirt.y + 6.5),
                      to: Point2D(x: escCenter.x - escR + 0.5, y: escCenter.y),
                      color: contrast ? F.ivory : F.brass, width: 0.85, glow: 0)
-            // Corner twin calibration screws
             if !contrast {
                 F.rivet(&out, at: Point2D(x: skirt.maxX - 4.2, y: skirt.y + 4.8), radius: 0.85, cap: F.brass)
                 F.rivet(&out, at: Point2D(x: skirt.x + 4.2, y: skirt.maxY - 13.0), radius: 0.85, cap: F.brass)
             }
         }
 
-        if hot && !lowPower && !contrast {
+        if ringing && !lowPower && !contrast {
             out.circle(.disk(bellCenter, bellR + 3.2), fill: F.amberWarm.opacity(0.22))
         }
         out.circle(.disk(bellCenter, bellR + 0.85), fill: F.rivetShadow)
         out.circle(.disk(bellCenter, bellR + 0.25), fill: contrast ? F.ivory : F.brassBright)
-        let domeCol: ColorRGBA = contrast ? F.ivory : (hot ? F.amberWarm : (armed ? F.brass : F.mix(F.brass, F.castIron, 0.45)))
+        let domeCol: ColorRGBA = contrast ? F.ivory : (ringing ? F.amberWarm : (armed ? F.brass : F.mix(F.brass, F.castIron, 0.45)))
         out.circle(.disk(bellCenter, bellR - 0.65), fill: domeCol,
                    gradient: contrast ? nil : F.lit(domeCol, 0.45, 0.55))
         if !contrast {
@@ -754,19 +800,46 @@ struct HistoryCasePodsView: SwiftalView {
         out.circle(.disk(bellCenter, 1.85), fill: F.rivetShadow)
         out.circle(.disk(bellCenter, 1.0), fill: F.ivory)
 
-        // Articulated external brass striker hammer pivoting from lower-left skirt stud.
+        // Four non-color-distinct mechanical states (distinguishable even in monochrome Increase Contrast):
+        // - `.off`: horizontal cast-iron safety lock bar & cross-bolt clamping striker down
+        // - `.armedQuiet`: hammer cocked upward at 10 o'clock against a raised brass cocking catch pin
+        // - `.warning`: hammer half-cocked + chamfered warning detent wedge on upper-right rim
+        // - `.ringing`: hammer struck into bell rim + dual acoustic arcs + raised rectangular semaphore trip flag
         let stud = Point2D(x: skirt.x + 5.8, y: skirt.y + 6.5)
-        let strike = hot
-            ? Point2D(x: bellCenter.x - bellR + 0.8, y: bellCenter.y + 4.2)
-            : Point2D(x: skirt.x + 4.2, y: bellCenter.y + 8.0)
+        let strike: Point2D = switch mode {
+        case .off: Point2D(x: skirt.x + 4.2, y: skirt.y + 1.5)
+        case .armedQuiet: Point2D(x: max(rect.x + 2.8, bellCenter.x - bellR - 2.4), y: bellCenter.y - 3.2)
+        case .warning: Point2D(x: max(rect.x + 3.0, bellCenter.x - bellR - 1.2), y: bellCenter.y + 1.2)
+        case .ringing: Point2D(x: bellCenter.x - bellR + 0.8, y: bellCenter.y + 4.2)
+        }
         out.line(from: stud, to: strike, color: contrast ? F.ivory : F.brassBright, width: 1.5, glow: 0)
         out.circle(.disk(stud, 2.1), fill: contrast ? F.ivory : F.brass)
         out.circle(.disk(stud, 1.4), fill: F.rivetShadow)
         out.circle(.disk(strike, 2.6), fill: contrast ? F.rivetShadow : F.brassBright)
-        out.circle(.disk(strike, 2.0), fill: contrast ? F.ivory : (hot ? F.rustBright : (armed ? F.copper : F.castIron)))
+        out.circle(.disk(strike, 2.0), fill: contrast ? F.ivory : (ringing ? F.rustBright : (armed ? F.copper : F.castIron)))
 
-        // Concentric acoustic ringing arcs + raised red trip flag when threshold exceeded.
-        if hot {
+        switch mode {
+        case .off:
+            // Mechanical cast-iron safety lock-bar clamping across the striker pivot (matches open `O` clamp!)
+            let lockBar = Rect2D(x: skirt.x + 2.2, y: skirt.y + 1.8, width: 11.2, height: 3.4)
+            out.chamferRect(lockBar.expanded(0.4), cut: 0.7, fill: F.rivetShadow)
+            out.chamferRect(lockBar, cut: 0.6, fill: contrast ? F.rivetShadow : F.castIron,
+                            border: contrast ? F.ivory : F.brass, borderWidth: 0.7)
+            out.line(from: Point2D(x: lockBar.midX, y: lockBar.y + 0.5), to: Point2D(x: lockBar.midX, y: lockBar.maxY - 0.5),
+                     color: contrast ? F.ivory : F.brassBright, width: 0.9, glow: 0)
+        case .armedQuiet:
+            // Raised brass cocking-catch detent pin visibly holding the poised hammer ready to strike
+            let catchPin = Rect2D(x: max(rect.x + 1.5, strike.x - 1.8), y: strike.y + 2.4, width: 3.6, height: 4.4)
+            out.chamferRect(catchPin, cut: 0.6, fill: contrast ? F.ivory : F.verdigrisBright,
+                            border: F.rivetShadow, borderWidth: 0.45)
+        case .warning:
+            // Distinct warning detent chevron wedge on upper-right rim (no acoustic ringing arcs)
+            let wedge = Rect2D(x: rect.maxX - 9.0, y: rect.y + 5.5, width: 6.8, height: 6.8)
+            out.chamferRect(wedge, cut: 2.2, fill: contrast ? F.ivory : F.amber,
+                            border: contrast ? F.rivetShadow : F.brassBright, borderWidth: 0.6)
+            out.circle(.disk(Point2D(x: wedge.midX, y: wedge.midY), 1.2), fill: F.rivetShadow)
+        case .ringing:
+            // Concentric acoustic ringing arcs + raised rectangular semaphore trip flag
             for rOff: Float in [3.8, 6.4] {
                 var pts: [Point2D] = []
                 for s in 0...6 {
@@ -785,7 +858,7 @@ struct HistoryCasePodsView: SwiftalView {
         let tag = Rect2D(x: skirt.x + 2.4, y: skirt.maxY - 10.4, width: skirt.width - 4.8, height: 8.6)
         F.ironPlate(&out, [tag], contrast: contrast, shadows: !lowPower && !contrast)
         F.foundryNameplate(&out, "ALERT", tag, alignment: .center,
-                           metal: contrast ? F.ivory : (hot ? F.rustBright : (selected ? F.amberWarm : F.brassBright)),
+                           metal: contrast ? F.ivory : (ringing ? F.rustBright : (isWarn ? F.amber : (selected ? F.amberWarm : F.brassBright))),
                            contrast: contrast, lowPower: lowPower)
 
         if focused {

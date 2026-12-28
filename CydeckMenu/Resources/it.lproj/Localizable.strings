@@ -12,6 +12,10 @@
 "agent.checkFailed" = "Errore verifica";
 "agent.checking" = "Verifica…";
 "agent.command" = "Comando usato: %@";
+"agent.actionsMenu" = "Azioni";
+"agent.conflictShort" = "Conflitto";
+"agent.reconnectShort" = "Riconnetti";
+"agent.retryShort" = "Riprova";
 "agent.conflict" = "Esiste un’altra voce cydeck. Nessuna modifica.";
 "agent.connect" = "Connetti";
 "agent.connecting" = "Connessione…";

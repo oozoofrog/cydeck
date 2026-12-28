@@ -140,12 +140,14 @@ struct CollaborationThemeTests {
     @Test func demRunawayInLowPowerStillRoutesCollaborationToStatic() throws {
         var screen = try PanelFixtures.cyberpsychosisScreen()
         screen.panelAppearance = .dem
+        // M8: Real 100% core-cluster runaway under Low Power Mode (NOT stasis-clamped 98/80!).
+        screen.sample?.cpu.pCorePercent = 100
+        screen.sample?.cpu.eCorePercent = 100
         let peer = makePeer(clientName: "claude-code", target: .claudeCode, phase: .connected, evidence: .healthy)
         screen.collaboration = makeSnapshot(peers: [peer])
         let cue = CollaborationCue(peerID: peer.peerID, target: .claudeCode, exchange: .mutualHealthCheck,
                                    count: 1, startTime: 5.0)
-        var options = DisplayOptions(lowPower: true)
-        options.load = .stasis
+        let options = DisplayOptions(lowPower: true)
         let panelData = PanelData(screen)
         let agentHeight = HistoryPlinth.panelHeight(screen: .agents, process: .init(), data: panelData)
         var state = SwiftalPanelState(
@@ -155,6 +157,7 @@ struct CollaborationThemeTests {
             pinnedPhase: nil,
             language: .en
         )
+        #expect(HistoryPace(state).rear == .runaway, "M8: test must actually exercise DEM 100% core-cluster runaway")
         state.historyPlinth = HistoryPlinthState(screen: .agents)
         state.collaborationCues = CollaborationCueBatch(
             railCue: cue, rowCues: [.claudeCode: cue], peerCues: [peer.peerID: cue],
@@ -164,6 +167,13 @@ struct CollaborationThemeTests {
             root: SwiftalMainPanelView(state: state, streams: .init(screen)),
             viewport: .init(width: 380, height: Float(agentHeight))
         ).buildSceneSync()
+        // Zero animated collab.* layers during Low Power runaway.
+        #expect(!scene.spatialLayers.contains { $0.id.hasPrefix("collab.") })
+        // Check BOTH outer AGENT pod AND 240 pt bay for zero shadow / zero glow / zero GPU effects.
+        let agentPod = HistoryCasePodsLayout(panelWidth: 380, boardTop: HistoryPlinth.boardTop).agentPod
+        let podPrims = scene.primitives.filter { $0.frame.midX >= agentPod.x && $0.frame.midX <= agentPod.maxX && $0.frame.midY >= agentPod.y && $0.frame.midY <= agentPod.maxY }
+        #expect(!podPrims.isEmpty)
+        #expect(!podPrims.contains { $0.kind == .shadow || $0.glowRadius > 0 || $0.effect != nil })
         let plinthPrims = scene.primitives.filter { $0.frame.y >= HistoryPlinth.top - 1 }
         #expect(!plinthPrims.isEmpty)
         #expect(!plinthPrims.contains { $0.kind == .shadow })
@@ -1324,6 +1334,33 @@ struct CollaborationThemeTests {
             #expect(openMounted.contains(tr.id), "open DEM transition '\(tr.id)' must exist in mounted spatialLayers")
             #expect(tr.timeline.duration == 0.6 && tr.from.opacity == 1 && tr.to.opacity == 0)
         }
+
+        // M5: Absent tape (0 calls, no error, no unknown clients, no detail badges) MUST NOT target unmounted `collab.tape.*`!
+        var noTapeScreen = demFresh2
+        noTapeScreen.recentCalls = []
+        noTapeScreen.recordingError = nil
+        noTapeScreen.collaboration = makeSnapshot(
+            peers: [claude], activePeerCount: 1,
+            impulses: [CollaborationImpulse(peerID: claudeID, sequence: 4, uptimeNS: Proc.nowNs() - 50_000_000, exchange: .degradedFault(.outputFailed))]
+        )
+        #expect(!HistoryPlinth.agentShowsTape(data: PanelData(noTapeScreen)))
+        source.send(noTapeScreen)
+        await view.engine.waitUntilIdle()
+        let noTapeMounted = Set(view.engine.buildSceneSync().spatialLayers.map(\.id))
+        #expect(!noTapeMounted.contains { $0.hasPrefix("collab.tape.") })
+        #expect(host.lastPlayedCollaborationTransitions.contains { $0.id == CollaborationMotionSlot.chamber.layerID(.fault) })
+        #expect(!host.lastPlayedCollaborationTransitions.contains { $0.id.hasPrefix("collab.tape.") },
+                "M5: absent tape must never emit orphan collab.tape.* transitions")
+
+        // M5: Single shared trailing teleprinter layout separates text | stampBox | arrowRect by >= 2 pt for 1 call and 2+ calls.
+        let tapeRect = Rect2D(x: 0, y: 204, width: HistoryPlinth.bayWidth, height: HistoryPlinth.agentTapeHeight)
+        let singleLayout = HistoryClutchView.teleprinterLayout(in: tapeRect, hasMore: false)
+        #expect(singleLayout.arrowRect == nil)
+        #expect(singleLayout.stampBox.x - singleLayout.textRect.maxX >= 2.0)
+        let multiLayout = HistoryClutchView.teleprinterLayout(in: tapeRect, hasMore: true)
+        let arrowRect = try #require(multiLayout.arrowRect)
+        #expect(multiLayout.stampBox.x - multiLayout.textRect.maxX >= 2.0)
+        #expect(arrowRect.x - multiLayout.stampBox.maxX >= 2.0, "M5: stampBox must clear multi-call arrow by >= 2 pt")
     }
 
     @Test func r2TrackerNeverReplaysOmittedSeventeenthPeerInsideFourSecondWindow() {

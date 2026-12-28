@@ -483,4 +483,30 @@ import Testing
         #expect(panel.controller.view.frame.maxY <= studio.view.bounds.height - CydeckStudioController.topClearance)
         #expect(panel.controller.view.frame.minY >= CydeckStudioController.bottomClearance)
     }
+
+    @Test func m9SwitchingToDemBayUnifyRetiresPanelHostAndResumeMountsOnlyActiveTarget() throws {
+        _ = NSApplication.shared
+        let studio = CydeckStudioController()
+        studio.view.frame = NSRect(x: 0, y: 0, width: 820, height: 844)
+        studio.view.layoutSubtreeIfNeeded()
+        defer { studio.suspend() }
+
+        // Start on normal panel -> panel mounted, bayUnifyHost absent.
+        studio.applyPreviewTarget(.panel)
+        #expect(studio.panel != nil && studio.bayUnifyHost == nil)
+
+        // Switch to demBayUnify -> panel retired to nil (0 bytes GPU retained), only bayUnifyHost mounted!
+        studio.applyPreviewTarget(.demBayUnify)
+        #expect(studio.panel == nil && studio.bayUnifyHost != nil)
+
+        // Suspend and resume while activeTarget == .demBayUnify -> mounts ONLY bayUnifyHost, never hidden panel!
+        studio.suspend()
+        #expect(studio.panel == nil && studio.bayUnifyHost == nil)
+        studio.resume()
+        #expect(studio.panel == nil && studio.bayUnifyHost != nil)
+
+        // Switch back to panel -> bayUnifyHost retired, panel re-mounted cleanly.
+        studio.applyPreviewTarget(.panel)
+        #expect(studio.panel != nil && studio.bayUnifyHost == nil)
+    }
 }

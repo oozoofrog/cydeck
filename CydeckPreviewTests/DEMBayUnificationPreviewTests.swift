@@ -83,6 +83,16 @@ struct DEMBayUnificationPreviewTests {
                 state.options = opts
                 state.showModeBar = false
                 let scene = Self.buildScene(state)
+                // M8: Validate each outer watch-case pod individually (non-empty!) AND the bay below.
+                let layout = HistoryCasePodsLayout(panelWidth: Float(state.width), boardTop: HistoryPlinth.boardTop)
+                for (podName, r) in [("proc", layout.procPod), ("agent", layout.agentPod), ("alert", layout.alertPod)] {
+                    let podPrims = scene.primitives.filter { p in
+                        p.frame.midX >= r.x && p.frame.midX <= r.maxX && p.frame.midY >= r.y && p.frame.midY <= r.maxY
+                    }
+                    #expect(!podPrims.isEmpty, "\(tag) \(mode) \(podName) emitted 0 primitives")
+                    #expect(!podPrims.contains { $0.kind == .shadow }, "\(tag) \(mode) \(podName) emitted drop shadow")
+                    #expect(!podPrims.contains { $0.glowRadius > 0 }, "\(tag) \(mode) \(podName) emitted positive glowRadius")
+                }
                 let belowBoard = scene.primitives.filter { $0.frame.y >= HistoryPlinth.top - 1 }
                 if mode != .closed {
                     #expect(!belowBoard.isEmpty, "\(tag) \(mode) emitted no bay primitives")
@@ -113,10 +123,13 @@ struct DEMBayUnificationPreviewTests {
             Issue.record("state did not update after tapping \(id)")
         }
 
+        // Click non-CPU/MEM B2 tile (GPU) -> opens real GPU bay!
+        try await tap("history.b2.gpu") { store.currentState.activeZone == .gpu }
         // Click outer watch-case PROC pod -> opens 240 pt PROC bay
-        try await tap("history.key.trace") { store.currentState.mode == .proc }
-        // Click outer watch-case AGENT pod -> opens 240 pt AGENT bay
+        try await tap("history.key.trace") { store.currentState.mode == .proc && store.currentState.activeZone == nil }
+        // Click outer watch-case AGENT pod -> opens 240 pt AGENT bay & tap connected row info plaque to witness context menu
         try await tap("history.key.agents") { store.currentState.mode == .agent }
+        try await tap(PanelFocus.row(.claudeCode).id) { store.lastContextMenuTarget == .claudeCode }
         // Click outer watch-case ALERT pod -> opens 240 pt ALERT bay
         try await tap("history.key.alerts") { store.currentState.mode == .alert }
         // Click stow latch -> closes cleanly back to 280 pt board
@@ -222,9 +235,11 @@ struct DEMBayUnificationPreviewTests {
         var procDrill = procTop
         procDrill.drilledGroupID = "agents"
         if let tree = DEMBayUnificationFixtures.screenSnapshot(for: DEMBayUnificationState()).tree,
-           let pid = ProcessTreeRows.leader(tree, metric: .cpu) {
+           let pid = ProcessTreeRows.leader(tree, metric: .cpu),
+           let path = ProcessTreeRows.reveal(pid, in: tree, metric: .cpu) {
             procDrill.reveal(pid, token: tree.nodes[pid]?.startToken, in: tree)
-            procDrill.drilledGroupID = HistoryScales.topGroupID(for: pid, in: tree, metric: .cpu)
+            procDrill.drilledGroupID = path.expand.last
+            procDrill.expanded.formUnion(path.expand)
         }
         try renderPanel("09_proc_drill_380_ko.png", state: try makePanel(screen: .trace, width: 380, language: .ko, process: procDrill), process: procDrill)
         try renderPanel("10_proc_drill_320_ko.png", state: try makePanel(screen: .trace, width: 320, language: .ko, process: procDrill), process: procDrill)
@@ -255,5 +270,8 @@ struct DEMBayUnificationPreviewTests {
         try renderPanel("18_alert_ringing_320_ko.png", state: try makePanel(screen: .alerts, width: 320, language: .ko, process: alertRing), process: alertRing)
         try renderPanel("19_alert_quiet_380_ko.png", state: try makePanel(screen: .alerts, width: 380, language: .ko, process: alertQuiet), process: alertQuiet)
         try renderPanel("20_alert_unarmed_380_ko.png", state: try makePanel(screen: .alerts, width: 380, language: .ko, process: alertUnarmed), process: alertUnarmed)
+        // 6. Repair Pass 1 visual proofs: stationary Low Power ALERT (wire on top of opaque wells!) & closed unarmed ALERT pod in IC
+        try renderPanel("21_alert_ringing_lowpower_380_ko.png", state: try makePanel(screen: .alerts, width: 380, language: .ko, options: .init(lowPower: true), process: alertRing), process: alertRing)
+        try renderPanel("22_closed_alert_unarmed_ic_380_ko.png", state: try makePanel(width: 380, language: .ko, options: .init(increaseContrast: true), process: alertUnarmed), process: alertUnarmed)
     }
 }

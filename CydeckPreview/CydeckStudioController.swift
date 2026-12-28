@@ -336,22 +336,23 @@ import Swiftal
     }
 
     private func placeDeck() {
-        guard let panel else { return }
-        var size = viewport
-        if compact, flight == nil, let hud = panel.deck.hud {
-            size = .init(width: max(EmbeddedBar.minimumWidth, CGFloat(hud.viewport.width)),
-                         height: CGFloat(hud.viewport.height))
-        }
-        // The in-view menu sits under the deck, inside the same surface.
-        let bar = panel.embeddedBar?.height ?? 0
         let safeBottom = Self.bottomClearance
         let safeHeight = max(1, view.bounds.height - Self.topClearance - safeBottom)
-        panel.controller.view.frame = CGRect(
-            x: floor((view.bounds.width - size.width) / 2),
-            y: floor(safeBottom + (safeHeight - size.height - bar) / 2),
-            width: size.width,
-            height: size.height + bar
-        )
+        if let panel {
+            var size = viewport
+            if compact, flight == nil, let hud = panel.deck.hud {
+                size = .init(width: max(EmbeddedBar.minimumWidth, CGFloat(hud.viewport.width)),
+                             height: CGFloat(hud.viewport.height))
+            }
+            // The in-view menu sits under the deck, inside the same surface.
+            let bar = panel.embeddedBar?.height ?? 0
+            panel.controller.view.frame = CGRect(
+                x: floor((view.bounds.width - size.width) / 2),
+                y: floor(safeBottom + (safeHeight - size.height - bar) / 2),
+                width: size.width,
+                height: size.height + bar
+            )
+        }
         if let bayUnifyHost, let bayUnifyStore {
             bayUnifyStore.update { $0.width = viewport.width }
             let state = bayUnifyStore.currentState
@@ -387,10 +388,24 @@ import Swiftal
             // The panel draws the sample after this sink returns. Read its pace for the caption after that.
             Task { @MainActor [weak self] in self?.syncBar() }
         }
-        mount()
+        syncActiveSurface()
     }
 
-    private func mount() {
+    /// Mounts strictly ONE live Swiftal host matching `activeTarget` and retires the inactive host to 0 bytes GPU retention.
+    private func syncActiveSurface() {
+        guard running else { return }
+        if activeTarget == .demBayUnify {
+            retirePanelHost()
+            mountBayUnifyHost()
+        } else {
+            detachBayUnifyHost()
+            if panel == nil { mountPanelHost() }
+            placeDeck()
+        }
+        updateBar()
+    }
+
+    private func mountPanelHost() {
         let actions = PanelHost.EmbeddedActions(collapse: { [weak self] in self?.toggleFold() },
                                                 unavailable: { [weak self] in self?.blocked() })
         let panel = PanelHost(id: "studio", model: source, theme: theme, embedded: actions, standalone: true,
@@ -414,7 +429,7 @@ import Swiftal
         updateBar()
     }
 
-    private func unmount() {
+    private func retirePanelHost() {
         flight?.invalidate()
         flight = nil
         cancelUpdateTasks()
@@ -423,11 +438,15 @@ import Swiftal
         isScrubbingTransition = false
         scrubTargets = nil
         source.stop()
-        detachBayUnifyHost()
         panel?.retireSurface()
         panel?.controller.view.removeFromSuperview()
         panel?.controller.removeFromParent()
         panel = nil
+    }
+
+    private func unmount() {
+        detachBayUnifyHost()
+        retirePanelHost()
     }
 
     private func mountBayUnifyHost() {
@@ -443,7 +462,6 @@ import Swiftal
             let host = try DEMBayUnificationHost(store: store)
             bayUnifyStore = store
             bayUnifyHost = host
-            panel?.controller.view.isHidden = true
             view.addSubview(host.view, positioned: .below, relativeTo: row1)
             placeDeck()
             view.window?.makeFirstResponder(host.focusView)
@@ -456,7 +474,6 @@ import Swiftal
         bayUnifyHost?.retireSurface()
         bayUnifyHost = nil
         bayUnifyStore = nil
-        panel?.controller.view.isHidden = false
     }
 
     func suspend() {
@@ -587,18 +604,20 @@ import Swiftal
         if selectedScenario != .off { selectUpdateScenario(.off) }
         activeTarget = target
         view.window?.title = target.targetName
-        if !running { resume() }
-
-        if compact { setCompact(false, animated: false) }
-        if target != .panel {
-            switchSource(.recorded)
-            setAppearance(.dem)
+        if !running {
+            resume()
+        } else {
+            syncActiveSurface()
         }
+
         if target == .demBayUnify {
-            mountBayUnifyHost()
             _ = bayUnifyHost?.buildSceneSync()
         } else {
-            detachBayUnifyHost()
+            if compact { setCompact(false, animated: false) }
+            if target != .panel {
+                switchSource(.recorded)
+                setAppearance(.dem)
+            }
             if let panel {
                 if target == .panel { panel.selectStratum(.system, animated: false) }
                 _ = panel.swiftalHostView?.engine.buildSceneSync()

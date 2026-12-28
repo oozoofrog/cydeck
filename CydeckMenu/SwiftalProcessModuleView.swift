@@ -69,7 +69,48 @@ final class SwiftalProcessController: @unchecked Sendable {
 
     func setThreshold(_ value: Double) {
         update(focus: "process.threshold") {
+            $0.scrubOrigin = nil
             $0.thresholds[$0.metric] = ThresholdStepper.clamp(value, $0.metric)
+        }
+    }
+
+    /// Handles a region-local pointer scrub along the DEM `ALERT` lead-screw track.
+    /// Live-updates on `.began`/`.changed`, commits & persists on `.ended`, and restores the pre-drag threshold on `.cancelled`.
+    func scrubThreshold(phase: PointerPhase, fraction: Float, metric: OriginMetric) {
+        let clampedFrac = fraction.isFinite ? min(1, max(0, fraction)) : 0
+        let mapped = ThresholdStepper.clamp(HistoryStopBar.value(at: clampedFrac, metric), metric)
+        let old = state.peek()
+        var next = old
+        switch phase {
+        case .began:
+            if next.scrubOrigin == nil { next.scrubOrigin = next.threshold }
+            next.thresholds[metric] = mapped
+        case .changed:
+            if next.scrubOrigin == nil { next.scrubOrigin = next.threshold }
+            next.thresholds[metric] = mapped
+        case .ended:
+            next.scrubOrigin = nil
+            next.thresholds[metric] = mapped
+            if let defaults {
+                defaults.set(mapped, forKey: ThresholdStepper.key(metric))
+            }
+        case .cancelled:
+            if let origin = next.scrubOrigin {
+                next.thresholds[metric] = ThresholdStepper.clamp(origin, metric)
+                next.scrubOrigin = nil
+            }
+        }
+        if next != old {
+            state.value = next
+            changed(next)
+            onChange?(next)
+        }
+        if phase == .ended {
+            Task { @MainActor [weak self] in
+                guard let host = self?.host else { return }
+                await host.engine.waitUntilIdle()
+                host.setFocus(id: "process.threshold")
+            }
         }
     }
 
@@ -128,8 +169,61 @@ final class SwiftalProcessController: @unchecked Sendable {
                   (123...126).contains(event.keyCode), let tree = tree() else { return fallback?(event) ?? false }
             let value = state.peek()
             if hangs() {
-                let scales = HistoryScales(tree, value)
-                if let next = scales.neighbour(of: String(id.dropFirst("process.tree.".count)), keyCode: event.keyCode) { hang(next, tree: tree, follows: false) }
+                // DEM 240 pt drill-down navigation shares the exact visible hierarchy rendered by `HistoryProcDrilldown`.
+                let model = HistoryProcDrilldown(tree: tree, state: value)
+                let key = String(id.dropFirst(id.hasPrefix("process.tree.") ? "process.tree.".count : "process.disclose.".count))
+                guard let index = model.entries.firstIndex(where: { $0.id == key }) else { return true }
+                let entry = model.entries[index]
+                switch event.keyCode {
+                case 125: // Down: next visible row in the 5-row cartridge rack
+                    let nextIdx = min(index + 1, model.entries.count - 1)
+                    let target = model.entries[nextIdx]
+                    let targetFocus = target.isOverflow ? "history.proc.more" : "process.tree." + target.id
+                    update(focus: targetFocus) {
+                        $0.goneTarget = nil
+                        if !target.isGroup && !target.isOverflow { $0.selected = target.id }
+                    }
+                case 126: // Up: previous visible row in the 5-row cartridge rack
+                    let prevIdx = max(index - 1, 0)
+                    let target = model.entries[prevIdx]
+                    let targetFocus = target.isOverflow ? "history.proc.more" : "process.tree." + target.id
+                    update(focus: targetFocus) {
+                        $0.goneTarget = nil
+                        if !target.isGroup && !target.isOverflow { $0.selected = target.id }
+                    }
+                case 124: // Right: drill into an expandable group or parent process
+                    if entry.canDrill && !entry.isOverflow {
+                        let drillID = entry.id
+                        var probe = value
+                        probe.drilledGroupID = drillID
+                        probe.selected = nil
+                        probe.page = 0
+                        probe.expanded.insert(drillID)
+                        let childModel = HistoryProcDrilldown(tree: tree, state: probe)
+                        let firstFocus = childModel.entries.first.map {
+                            $0.isOverflow ? "history.proc.more" : "process.tree." + $0.id
+                        } ?? "history.proc.back"
+                        update(focus: firstFocus) {
+                            $0.drilledGroupID = drillID
+                            $0.selected = nil
+                            $0.goneTarget = nil
+                            $0.page = 0
+                            $0.expanded.insert(drillID)
+                        }
+                    }
+                case 123: // Left: step up one drill level cleanly (never selecting invisible children)
+                    if let currentGroup = model.drilledGroupID {
+                        let parentID = model.drilledParentID
+                        update(focus: "process.tree." + currentGroup) {
+                            $0.drilledGroupID = parentID
+                            $0.selected = nil
+                            $0.goneTarget = nil
+                            $0.page = 0
+                        }
+                    }
+                default:
+                    break
+                }
                 return true
             }
             let rows = ProcessTreeRows(tree: tree, metric: value.metric, scale: .init(),

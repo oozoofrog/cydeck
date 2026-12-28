@@ -12,6 +12,10 @@
 "agent.checkFailed" = "檢查失敗";
 "agent.checking" = "正在檢查…";
 "agent.command" = "檢查所用的指令：%@";
+"agent.actionsMenu" = "操作";
+"agent.conflictShort" = "衝突";
+"agent.reconnectShort" = "重連";
+"agent.retryShort" = "重試";
 "agent.conflict" = "已有另一個 cydeck 項目，未做任何變更。";
 "agent.connect" = "連線";
 "agent.connecting" = "正在連線…";

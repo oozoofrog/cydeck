@@ -94,27 +94,16 @@ struct HistoryScales: Sendable {
 
     func reading(_ item: TreeItem, _ tree: ProcessTree) -> TreeMetrics { tree.weight(Self.pids(item, tree), bearers: bearers) }
 
-    /// Resolves the top-level origin group ID (`agents`, `hosts`, `unknown`, etc.) owning a given process PID.
-    static func topGroupID(for pid: Int32, in tree: ProcessTree, metric: OriginMetric) -> String? {
-        if tree.agents.contains(pid) { return "agents" }
-        if tree.hosts[pid] != nil { return "hosts" }
-        var cur = pid
-        var seen: Set<Int32> = [cur]
-        while let parent = tree.nodes[cur]?.parent, seen.insert(parent).inserted {
-            if tree.agents.contains(parent) { return "agents" }
-            if tree.hosts[parent] != nil { return "hosts" }
-            cur = parent
-        }
-        let rows = ProcessTreeRows(tree: tree, metric: metric, scale: .init(), filter: "all", expanded: origins)
+    /// Resolves the immediate expandable parent group ID owning a given process PID so `pid` appears as a direct child.
+    static func immediateGroupID(for pid: Int32, in tree: ProcessTree, metric: OriginMetric) -> String? {
         if let reveal = ProcessTreeRows.reveal(pid, in: tree, metric: metric),
-           let root = reveal.expand.first,
-           rows.items.contains(where: { $0.id == root && $0.parent == nil }) {
-            return root
+           let parent = reveal.expand.last {
+            return parent
         }
-        return rows.items.first(where: { $0.parent == nil && $0.expandable })?.id ?? "unknown"
+        return nil
     }
 
-    private static func place(of id: String, _ tree: ProcessTree, _ metric: OriginMetric) -> (expand: [String], select: String)? {
+    static func place(of id: String, _ tree: ProcessTree, _ metric: OriginMetric) -> (expand: [String], select: String)? {
         let link = id.range(of: "/link/", options: .backwards), group = link == nil ? id.range(of: "/group/", options: .backwards) : nil
         let identity = link.map { String(id[$0.upperBound...]) } ?? group.map { String(id[..<$0.lowerBound]) } ?? id
         return tree.nodes.values.first { $0.identity == identity }.flatMap { ProcessTreeRows.reveal($0.pid, in: tree, metric: metric) }
@@ -153,7 +142,8 @@ struct HistoryScales: Sendable {
     }
 }
 
-/// Pure 5-row drill-down model for DEM's unified `240 pt` `PROC` cartridge rack.
+/// Pure 5-row multi-level drill-down model for DEM's unified `240 pt` `PROC` cartridge rack.
+/// Drives mouse clicks, keyboard arrows, hang/trace reveal, AX disclosure, and `HistoryPlinth.bayHeight` from ONE visible hierarchy.
 struct HistoryProcDrilldown: Sendable {
     struct Entry: Sendable {
         let id: String
@@ -164,7 +154,10 @@ struct HistoryProcDrilldown: Sendable {
         let share: Float
         let heat: Double
         let accent: ColorRGBA
+        /// Pure container/section row (`agents`, `hosts`, `unknown`, `other`, `/group/…`) where clicking drills directly in.
         let isGroup: Bool
+        /// True when this row has child rows in the live tree that can be drilled into (sections AND expandable parent processes).
+        let canDrill: Bool
         let isOverflow: Bool
         let isFault: Bool
         let isAgent: Bool
@@ -174,24 +167,100 @@ struct HistoryProcDrilldown: Sendable {
     }
 
     static let rowLimit = HistoryProcessBayGeometry.rowCount // 5
+    private static let origins: Set<String> = ["agents", "hosts", "unknown"]
 
     let metric: OriginMetric
     let drilledGroupID: String?
+    let drilledParentID: String?
     let drilledGroupTitle: String?
     let entries: [Entry]
+    /// Ordered IDs of every candidate at the current drill level across all pages.
+    let allCandidateIDs: [String]
     let totalPages: Int
     let currentPage: Int
     let selectedEntryIndex: Int?
 
-    init(tree: ProcessTree, state: SwiftalProcessPanelState, scale: ProcessScale, strain: SystemStrain) {
+    /// Shared normalization path run on tree replacement, metric switches, tab toggles, and plinth close/stow.
+    /// Guarantees selection, page, drilled group, visible rows, and `HistoryPlinth.bayHeight` never diverge.
+    static func normalize(_ state: inout SwiftalProcessPanelState, in tree: ProcessTree?) {
+        guard let tree else {
+            state.drilledGroupID = nil
+            state.selected = nil
+            state.page = 0
+            return
+        }
+        // Clear `goneTarget` only if the exact same `(pid, started)` identity reappeared in the live tree.
+        if let gone = state.goneTarget,
+           tree.nodes.values.contains(where: { $0.identity == gone }) {
+            state.goneTarget = nil
+        }
+        var model = HistoryProcDrilldown(tree: tree, state: state)
+        if state.drilledGroupID != nil && model.drilledGroupID == nil {
+            if let prevSel = state.selected, state.goneTarget == nil {
+                state.goneTarget = prevSel
+            }
+            state.drilledGroupID = nil
+            state.selected = nil
+            state.page = 0
+            model = HistoryProcDrilldown(tree: tree, state: state)
+        }
+        state.page = model.currentPage
+        if let sel = state.selected {
+            if !model.allCandidateIDs.contains(sel) {
+                if state.goneTarget == nil {
+                    state.goneTarget = sel
+                }
+                state.selected = nil
+            } else if model.selectedEntryIndex == nil {
+                // Keep selection and visible page in lockstep (zero phantom `+30 pt` strip when sorted off-page).
+                state.selected = nil
+            }
+        }
+    }
+
+    /// Computes the exact ancestor chain expanded to reach `groupID` so AX disclosure matches visible rows 1:1.
+    private static func resolveExpansion(for groupID: String?, in tree: ProcessTree,
+                                         metric: OriginMetric, scale: ProcessScale,
+                                         seededExpanded: Set<String>) -> (rows: ProcessTreeRows, group: TreeItem?, ancestors: Set<String>) {
+        guard let groupID else {
+            let rows = ProcessTreeRows(tree: tree, metric: metric, scale: scale, filter: "all", expanded: origins)
+            return (rows, nil, [])
+        }
+        var expanded = origins.union(seededExpanded)
+        expanded.insert(groupID)
+        if groupID == "other" { expanded.insert("unknown") }
+        if let place = HistoryScales.place(of: groupID, tree, metric) {
+            expanded.formUnion(place.expand)
+            expanded.insert(place.select)
+        }
+        let full = ProcessTreeRows(tree: tree, metric: metric, scale: scale, filter: "all", expanded: expanded)
+        guard let group = full.items.first(where: { $0.id == groupID && $0.expandable && !$0.link }) else {
+            let rows = ProcessTreeRows(tree: tree, metric: metric, scale: scale, filter: "all", expanded: origins)
+            return (rows, nil, [])
+        }
+        let byID = Dictionary(full.items.map { ($0.id, $0) }) { first, _ in first }
+        var chain: Set<String> = [group.id]
+        var cursor = group.parent
+        var guardCount = 0
+        while let parent = cursor, guardCount < 80 {
+            chain.insert(parent)
+            cursor = byID[parent]?.parent
+            guardCount += 1
+        }
+        // Build the rows with ONLY the active ancestor chain expanded so child rows report collapsed in AX.
+        let visible = ProcessTreeRows(tree: tree, metric: metric, scale: scale, filter: "all", expanded: chain)
+        let resolvedGroup = visible.items.first(where: { $0.id == groupID }) ?? group
+        return (visible, resolvedGroup, chain)
+    }
+
+    init(tree: ProcessTree, state: SwiftalProcessPanelState, scale: ProcessScale = .init(), strain: SystemStrain = SystemStrain(nil)) {
         let metric = state.metric
         self.metric = metric
         let bearers = tree.hostBearers
         let leaders = ProcessTreeRows.leaders(tree)
-        let origins: Set<String> = ["agents", "hosts", "unknown"]
-        let allRows = ProcessTreeRows(tree: tree, metric: metric, scale: scale, filter: "all",
-                                      expanded: origins.union(state.expanded).union(state.drilledGroupID.map { [$0] } ?? []))
-        let topSections = allRows.items.filter { $0.parent == nil && (!$0.section || $0.expandable) }
+        let resolved = Self.resolveExpansion(for: state.drilledGroupID, in: tree, metric: metric,
+                                             scale: scale, seededExpanded: state.expanded)
+        let allRows = resolved.rows
         let byParent = Dictionary(grouping: allRows.items) { $0.parent ?? "" }
 
         func weightOf(_ item: TreeItem) -> TreeMetrics {
@@ -200,64 +269,58 @@ struct HistoryProcDrilldown: Sendable {
         func numericWeight(_ item: TreeItem) -> Double {
             weightOf(item).value(metric) ?? 0
         }
-        func shortOriginTitle(_ item: TreeItem) -> String {
-            let parts = item.title.components(separatedBy: " · ")
+        func shortTitle(_ item: TreeItem) -> String {
             if item.id == "agents" { return PanelStratum.agents.title }
+            if let node = item.pids.first.flatMap({ tree.nodes[$0] }), !item.section, item.pids.count == 1 {
+                return node.name
+            }
+            let parts = item.title.components(separatedBy: " · ")
             return parts.first ?? item.title
         }
 
-        // Resolve drilled group if requested and still present in the live tree.
-        if let groupID = state.drilledGroupID,
-           let group = topSections.first(where: { $0.id == groupID }) {
+        // Drilled-down level (supports top-level sections AND nested expandable groups/processes cleanly).
+        if let group = resolved.group {
+            let groupID = group.id
             self.drilledGroupID = groupID
-            self.drilledGroupTitle = shortOriginTitle(group)
+            self.drilledParentID = group.parent
+            self.drilledGroupTitle = shortTitle(group)
 
-            // Collect direct children + leaf processes in this group sorted by active metric.
-            let rawChildren = (byParent[groupID] ?? []).filter { !$0.link }
-            var candidates: [TreeItem] = []
-            if !rawChildren.isEmpty {
-                candidates = rawChildren
-                // Also pull direct heaviest descendants when a single host wraps children so drill-down is rich.
-                if candidates.count == 1, let only = candidates.first,
-                   let grand = byParent[only.id]?.filter({ !$0.link }), !grand.isEmpty {
-                    candidates = [only] + grand
-                }
-            }
-            // If `selected` points to a deeper descendant inside this group, ensure it is visible on page 0.
-            let selectedID = state.selected
-            if let selectedID, !candidates.contains(where: { $0.id == selectedID }),
-               let match = allRows.items.first(where: { $0.id == selectedID }) {
-                candidates.insert(match, at: 0)
-            }
-            candidates.sort { (numericWeight($0), $1.id) > (numericWeight($1), $0.id) }
+            let candidates = (byParent[groupID] ?? [])
+                .filter { !$0.link && (!$0.section || $0.expandable) }
+                .sorted { (numericWeight($0), $1.id) > (numericWeight($1), $0.id) }
+            self.allCandidateIDs = candidates.map(\.id)
 
             let totalP = max(1, (candidates.count + Self.rowLimit - 1) / Self.rowLimit)
-            let page: Int
-            if let selectedID, let selIdx = candidates.firstIndex(where: { $0.id == selectedID }) {
-                page = selIdx / Self.rowLimit
-            } else {
-                page = state.page % totalP
-            }
+            let page = min(max(0, state.page), totalP - 1)
             self.totalPages = totalP
             self.currentPage = page
 
             let slice = Array(candidates.dropFirst(page * Self.rowLimit).prefix(Self.rowLimit))
             let maxVal = max(0.001, candidates.map(numericWeight).max() ?? 1)
+            let selectedID = state.selected
             var selRowIdx: Int?
             self.entries = slice.enumerated().map { idx, item in
                 let reading = weightOf(item)
                 let val = reading.value(metric) ?? 0
                 let share = Float(min(1, max(0.04, val / maxVal)))
                 let heat = HistoryPlinthLoad.heat(val, metric)
-                let node = item.pids.first.flatMap { tree.nodes[$0] }
+                let isPureGroup = item.section || item.pids.count > 1
+                let node = isPureGroup ? nil : item.pids.first.flatMap { tree.nodes[$0] }
                 let fault: ComponentFault = node.map { ProcessTreeRows.fault($0, leaders: leaders, strain: strain) } ?? .none
                 let isAgent = node.map { tree.agents.contains($0.pid) } ?? (groupID == "agents")
-                let name = node?.name ?? item.title
+                let name = isPureGroup ? shortTitle(item) : (node?.name ?? item.title)
                 let tag = ProcessHeat.tagText(fault)
-                let subParts = [node.map { "PID \($0.pid)" }, tag].compactMap { $0 }
-                let subtitle = subParts.isEmpty ? (item.pids.count > 1 ? L10n.text("orphan.badge", item.pids.count) : "") : subParts.joined(separator: " · ")
+                let subtitle: String
+                if isPureGroup {
+                    let count = HistoryScales.pids(item, tree).count
+                    let parts = item.title.components(separatedBy: " · ")
+                    subtitle = parts.count > 1 ? parts.dropFirst().joined(separator: " · ") : L10n.text("orphan.badge", count)
+                } else {
+                    let subParts = [node.map { "PID \($0.pid)" }, tag].compactMap { $0 }
+                    subtitle = subParts.isEmpty ? "" : subParts.joined(separator: " · ")
+                }
                 let accent: ColorRGBA = fault != .none ? F.rustBright : (isAgent ? F.verdigrisBright : (heat >= 0.6 ? F.amberWarm : F.brass))
-                if item.id == selectedID { selRowIdx = idx }
+                if item.id == selectedID && !isPureGroup { selRowIdx = idx }
                 return Entry(
                     id: item.id,
                     item: item,
@@ -267,7 +330,8 @@ struct HistoryProcDrilldown: Sendable {
                     share: share,
                     heat: heat,
                     accent: accent,
-                    isGroup: false,
+                    isGroup: isPureGroup,
+                    canDrill: item.expandable && !item.link,
                     isOverflow: false,
                     isFault: fault != .none,
                     isAgent: isAgent,
@@ -280,12 +344,17 @@ struct HistoryProcDrilldown: Sendable {
             return
         }
 
-        // Top-level 5 origin groups sorted by active metric weight.
+        // Top-level origin groups (`parent == nil`) sorted by active metric weight.
+        // AX rows have empty expanded set at top level so every top group accurately reports collapsed.
+        let topAXRows = ProcessTreeRows(tree: tree, metric: metric, scale: scale, filter: "all", expanded: [])
+        let topSections = allRows.items.filter { $0.parent == nil && (!$0.section || $0.expandable) }
         self.drilledGroupID = nil
+        self.drilledParentID = nil
         self.drilledGroupTitle = nil
         self.selectedEntryIndex = nil
 
         let sortedGroups = topSections.sorted { (numericWeight($0), $1.id) > (numericWeight($1), $0.id) }
+        self.allCandidateIDs = sortedGroups.map(\.id)
         let maxVal = max(0.001, sortedGroups.map(numericWeight).max() ?? 1)
 
         if sortedGroups.count <= Self.rowLimit {
@@ -305,26 +374,26 @@ struct HistoryProcDrilldown: Sendable {
                 return Entry(
                     id: item.id,
                     item: item,
-                    title: shortOriginTitle(item),
+                    title: shortTitle(item),
                     subtitle: sub,
                     valueText: reading.display(metric, total: true),
                     share: share,
                     heat: heat,
                     accent: accent,
                     isGroup: true,
+                    canDrill: item.expandable,
                     isOverflow: false,
                     isFault: false,
                     isAgent: isAgent,
                     node: nil,
                     reading: reading,
-                    label: allRows.accessibilityLabel(item, leaders: leaders, total: reading)
+                    label: topAXRows.accessibilityLabel(item, leaders: leaders, total: reading)
                 )
             }
         } else {
-            // > 5 top-level groups: show 4 groups + Row 5 `+N` overflow paging cartridge.
             let pageSize = Self.rowLimit - 1
             let pages = max(1, (sortedGroups.count + pageSize - 1) / pageSize)
-            let page = state.page % pages
+            let page = min(max(0, state.page), pages - 1)
             self.totalPages = pages
             self.currentPage = page
             let shown = Array(sortedGroups.dropFirst(page * pageSize).prefix(pageSize))
@@ -341,19 +410,20 @@ struct HistoryProcDrilldown: Sendable {
                 return Entry(
                     id: item.id,
                     item: item,
-                    title: shortOriginTitle(item),
+                    title: shortTitle(item),
                     subtitle: L10n.text("orphan.badge", count),
                     valueText: reading.display(metric, total: true),
                     share: share,
                     heat: heat,
                     accent: accent,
                     isGroup: true,
+                    canDrill: item.expandable,
                     isOverflow: false,
                     isFault: false,
                     isAgent: isAgent,
                     node: nil,
                     reading: reading,
-                    label: allRows.accessibilityLabel(item, leaders: leaders, total: reading)
+                    label: topAXRows.accessibilityLabel(item, leaders: leaders, total: reading)
                 )
             }
             let restReading = tree.weight(rest.flatMap { HistoryScales.pids($0, tree) }, bearers: bearers)
@@ -368,6 +438,7 @@ struct HistoryProcDrilldown: Sendable {
                 heat: HistoryPlinthLoad.heat(restVal, metric),
                 accent: F.brass,
                 isGroup: true,
+                canDrill: false,
                 isOverflow: true,
                 isFault: false,
                 isAgent: false,
@@ -442,6 +513,8 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
         let selectedOrigin = selectedNode.flatMap { node in tree.map { ProcessOrigin(tree: $0, node: node) } }
         let selectedAgent = selectedOrigin?.agentTarget
 
+        let isGone = tree != nil && (process.goneTarget != nil || (process.selected != nil && model?.allCandidateIDs.contains(process.selected!) != true))
+
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             picture { out in
                 // Vertical guide rails linking the 5 cartridges into one rigid 240 pt rack
@@ -465,11 +538,13 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
                     F.bayMachinedLever(&out, title: "▴ " + drilledTitle, rect: backRect, metal: F.amberWarm,
                                        down: false, focused: panel.focusedID == "history.proc.back",
                                        contrast: contrast, fontSize: 6.4)
-                    let subText = (model?.totalPages ?? 1) > 1
-                        ? "\(metric.tag) · \((model?.currentPage ?? 0) + 1)/\(model?.totalPages ?? 1)"
-                        : L10n.text("bay.topProcesses")
-                    out.plinthText(subText, Rect2D(x: hC.x + 23, y: hC.y + 18.0, width: hC.width - ((model?.totalPages ?? 1) > 1 ? 49 : 26), height: 9.0),
-                                   size: 5.8, contrast ? F.ivory : F.parchment)
+                    let subText = isGone
+                        ? L10n.text("plinth.gone")
+                        : ((model?.totalPages ?? 1) > 1
+                           ? "\(metric.tag) · \((model?.currentPage ?? 0) + 1)/\(model?.totalPages ?? 1)"
+                           : L10n.text("bay.topProcesses"))
+                    out.plinthText(subText, Rect2D(x: hC.x + 21, y: hC.y + 18.0, width: hC.width - ((model?.totalPages ?? 1) > 1 && !isGone ? 47 : 23), height: 9.0),
+                                   size: 5.8, least: 4.8, isGone ? (contrast ? F.ivory : F.amber) : (contrast ? F.ivory : F.parchment))
                     if (model?.totalPages ?? 1) > 1 {
                         F.bayMachinedLever(&out, title: "▸", rect: pageRect, metal: F.brass,
                                            focused: panel.focusedID == "history.page", contrast: contrast, fontSize: 6.2)
@@ -483,10 +558,9 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
                                        metal: orphanCount > 0 ? F.rustBright : F.brass,
                                        down: false, focused: panel.focusedID == "history.leftovers",
                                        contrast: contrast, fontSize: 5.8)
-        let isGone = tree.map { process.selected != nil && !HistoryScales($0, process).isChosen } ?? false
-        let sub = isGone ? L10n.text("plinth.gone") : "\(metric.tag) · " + L10n.text("bay.topProcesses")
-        out.plinthText(sub, Rect2D(x: hC.x + 23, y: hC.y + 17.5, width: hC.width - 26, height: 9.0),
-                       size: 5.8, isGone ? (contrast ? F.ivory : F.amber) : (contrast ? F.ivory : F.parchment))
+                    let sub = isGone ? L10n.text("plinth.gone") : "\(metric.tag) · " + L10n.text("bay.topProcesses")
+                    out.plinthText(sub, Rect2D(x: hC.x + 21, y: hC.y + 17.5, width: hC.width - 23, height: 9.0),
+                                   size: 5.8, least: 4.8, isGone ? (contrast ? F.ivory : F.amber) : (contrast ? F.ivory : F.parchment))
                 }
 
                 // Header Right: flush copper `수납` release latch
@@ -524,20 +598,28 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
                         let plate = Rect2D(x: rL.x + 19, y: rL.y + 3.2, width: rL.width - 22.8, height: baseH - 6.4)
                         out.roundedRect(plate, fill: F.rivetShadow, cornerRadius: 1.8,
                                         border: contrast ? F.ivory.opacity(0.8) : (isSelected ? F.amberWarm : F.brassDark), borderWidth: 0.7)
-                        let titleRoom = plate.width - (entry.isGroup ? 11.5 : 5.5)
+                        let showChevron = entry.isGroup || entry.canDrill
+                        let titleRoom = plate.width - (showChevron ? 12.5 : 5.5)
                         out.plinthText(entry.title, Rect2D(x: plate.x + 3.0, y: plate.y + 1.5, width: titleRoom, height: 11.0),
                                        size: 7.1, least: 5.6, F.ivory, bold: true)
                         if !entry.subtitle.isEmpty {
                             let subInk: ColorRGBA = contrast ? F.ivory
                                 : entry.isFault ? F.rustBright
                                 : entry.isAgent ? F.verdigrisBright : F.parchment
-                            out.plinthText(entry.subtitle, Rect2D(x: plate.x + 3.0, y: plate.y + 13.0, width: plate.width - 6.0, height: 8.8),
+                            out.plinthText(entry.subtitle, Rect2D(x: plate.x + 3.0, y: plate.y + 13.0, width: plate.width - (showChevron && !entry.isGroup ? 13.0 : 6.0), height: 8.8),
                                            size: 5.8, least: 5.2, subInk)
                         }
-                        if entry.isGroup {
-                            out.emit(TextRun(text: "▸", frame: Rect2D(x: plate.maxX - 9.0, y: plate.y + 2.0, width: 7.5, height: 10.0),
+                        if showChevron {
+                            let chevronFrame = Rect2D(x: plate.maxX - 10.5, y: plate.y + 2.0, width: 9.0, height: plate.height - 4.0)
+                            if !entry.isGroup && panel.focusedID == "process.disclose." + entry.id {
+                                out.roundedRect(chevronFrame, fill: contrast ? F.ivory : F.amberWarm, cornerRadius: 1.2)
+                            }
+                            out.emit(TextRun(text: "▸", frame: chevronFrame,
                                              font: F.instrumentFont(6.5, weight: .bold),
-                                             color: contrast ? F.ivory : F.brassBright, alignment: .center, lineLimit: 1))
+                                             color: (!entry.isGroup && panel.focusedID == "process.disclose." + entry.id)
+                                                ? F.rivetShadow
+                                                : (contrast ? F.ivory : F.brassBright),
+                                             alignment: .center, lineLimit: 1))
                         }
 
                         // Center 100 pt: Horizontal brass beam-scale & hanging counterweight gauge
@@ -584,48 +666,69 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
                                label: L10n.text("process.sort") + ", " + m.label,
                                rect: Rect2D(x: kx, y: hL.y + 4, width: keyW, height: hL.height - 8),
                                role: .radioButton, isSelected: m == metric,
-                               onAdjust: { delta in selectMetric(metric, delta) }) {
-                    controller.update(focus: "process.sort." + m.rawValue) { $0.metric = m; $0.page = 0 }
+                               onAdjust: { delta in selectMetric(metric, delta, tree: tree) }) {
+                    controller.update(focus: "process.sort." + m.rawValue) {
+                        $0.metric = m
+                        $0.page = 0
+                        $0.goneTarget = nil
+                        HistoryProcDrilldown.normalize(&$0, in: tree)
+                    }
                 }
             }
 
             // Header Center: Back-up latch OR `남은 N` leftovers toggle
             if let drilledTitle {
+                let parentID = model?.drilledParentID
+                let nextFocus = parentID != nil ? "history.proc.back" : "history.key.trace"
                 hitZone(id: "history.proc.back", label: drilledTitle, rect: backRect) {
-                    controller.update(focus: "history.key.trace") {
-                        $0.drilledGroupID = nil
+                    controller.update(focus: nextFocus) {
+                        $0.drilledGroupID = parentID
                         $0.selected = nil
+                        $0.goneTarget = nil
                         $0.page = 0
                     }
                 }
                 if (model?.totalPages ?? 1) > 1 {
                     let pages = model?.totalPages ?? 1
                     hitZone(id: "history.page", label: L10n.text("plinth.next"), rect: pageRect) {
-                        controller.update(focus: "history.page") { $0.page = ($0.page + 1) % pages }
+                        controller.update(focus: "history.page") {
+                            $0.page = ($0.page + 1) % pages
+                            $0.selected = nil
+                            $0.goneTarget = nil
+                        }
                     }
                 }
             } else {
                 hitZone(id: "history.leftovers", label: L10n.text("orphan.count", orphanCount),
                         rect: leftoverRect, help: L10n.text("orphan.title"), role: .checkBox, isSelected: false) {
-                    controller.update(focus: "history.leftovers") { $0.tab = .orphan; $0.page = 0 }
+                    controller.update(focus: "history.leftovers") {
+                        $0.tab = .orphan
+                        $0.drilledGroupID = nil
+                        $0.selected = nil
+                        $0.goneTarget = nil
+                        $0.page = 0
+                    }
                 }
             }
 
             // Header Right: `수납`
             stowHitZone(onClose: onClose)
 
-            // Loading / gone accessibility markers
+            // Loading / gone accessibility markers (synchronized across both top-level and drilled views)
             if tree == nil {
                 spoken("process.loading", L10n.text("origin.loading"), Rect2D(x: HistoryPlinth.leftWidth, y: HistoryPlinth.firstRowY, width: HistoryPlinth.centerWidth, height: HistoryPlinth.rowHeight))
-            } else if let tree, process.selected != nil, !HistoryScales(tree, process).isChosen {
+            } else if isGone {
                 spoken("process.gone", L10n.text("plinth.gone"), Rect2D(x: hC.x + 23, y: hC.y + 17.5, width: hC.width - 26, height: 9.0))
             }
 
-            // Interactive row hit zones + inline trace accessibility / agent jump
+            // Interactive row hit zones + nested branch drill chevron + inline trace accessibility / agent jump
             (0..<HistoryProcDrilldown.rowLimit).map { i -> AnySwiftalView in
                 guard let model, i < model.entries.count else { return AnySwiftalView(EmptyView()) }
                 let entry = model.entries[i]
                 let y = ys[i], baseH = HistoryPlinth.rowHeight
+                let rL = HistoryPlinth.rowLeftRect(y: y, height: baseH)
+                let plate = Rect2D(x: rL.x + 19, y: rL.y + 3.2, width: rL.width - 22.8, height: baseH - 6.4)
+                let drillChevronRect = Rect2D(x: plate.maxX - 13.0, y: rL.y + 2.0, width: 15.0, height: baseH - 4.0)
                 let rowRect = Rect2D(x: 0, y: y, width: HistoryPlinth.bayWidth, height: baseH)
                 let id = entry.isOverflow ? "history.proc.more" : "process.tree." + entry.id
                 let isSelected = selectedIdx == i
@@ -634,17 +737,38 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
                             isSelected: isSelected) {
                         if entry.isOverflow {
                             let pages = model.totalPages
-                            controller.update(focus: id) { $0.page = ($0.page + 1) % max(1, pages) }
+                            controller.update(focus: id) {
+                                $0.page = ($0.page + 1) % max(1, pages)
+                                $0.selected = nil
+                                $0.goneTarget = nil
+                            }
                         } else if entry.isGroup {
                             controller.update(focus: "history.proc.back") {
                                 $0.drilledGroupID = entry.id
                                 $0.selected = nil
+                                $0.goneTarget = nil
                                 $0.page = 0
                                 $0.expanded.insert(entry.id)
                             }
                         } else {
                             controller.update(focus: id) {
+                                $0.goneTarget = nil
                                 $0.selected = ($0.selected == entry.id) ? nil : entry.id
+                            }
+                        }
+                    }
+
+                    // Dedicated nested drill detent on expandable non-section process rows (e.g., claude, Xcode, swift-build)
+                    if entry.canDrill && !entry.isGroup && !entry.isOverflow {
+                        hitZone(id: "process.disclose." + entry.id,
+                                label: entry.title + ", " + L10n.text("tree.collapsed"),
+                                rect: drillChevronRect) {
+                            controller.update(focus: "history.proc.back") {
+                                $0.drilledGroupID = entry.id
+                                $0.selected = nil
+                                $0.goneTarget = nil
+                                $0.page = 0
+                                $0.expanded.insert(entry.id)
                             }
                         }
                     }
@@ -672,10 +796,15 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
         }.frame(width: size.width, height: size.height, alignment: .topLeading))
     }
 
-    private func selectMetric(_ current: OriginMetric, _ delta: Int) {
+    private func selectMetric(_ current: OriginMetric, _ delta: Int, tree: ProcessTree?) {
         let all = OriginMetric.allCases, idx = (all.firstIndex(of: current) ?? 0) + delta
         guard all.indices.contains(idx) else { return }
-        controller.update(focus: "process.sort." + all[idx].rawValue) { $0.metric = all[idx]; $0.page = 0 }
+        controller.update(focus: "process.sort." + all[idx].rawValue) {
+            $0.metric = all[idx]
+            $0.page = 0
+            $0.goneTarget = nil
+            HistoryProcDrilldown.normalize(&$0, in: tree)
+        }
     }
 
     /// Physical steelyard balance-beam & fulcrum counterweight mechanism encoding group/process load share inside `100 × 31 pt`.
@@ -898,19 +1027,30 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthDrawing {
         result.isPending ? F.amber : result.isError ? F.rustBright : F.verdigrisBright
     }
 
+    private enum LeftoverSlot: Sendable {
+        case live(OrphanReport.Row, AppModel.TerminationResult?)
+        case unmatched(AppModel.TerminationResult)
+    }
+
     private var machine: AnySwiftalView {
         let contrast = contrast, metric = process.metric
         let hL = HistoryPlinth.headerLeftRect
         let hC = HistoryPlinth.headerCenterRect
         let hR = HistoryPlinth.headerRightRect
         let report = panel.data.screen.orphans
-        let results = OrphanDangerCard.partition(rows: report?.processes ?? [], results: Array(panel.data.screen.terminations.prefix(3)))
-        let all = report?.processes ?? []
+        let liveAll = report?.processes ?? []
+        let results = OrphanDangerCard.partition(rows: liveAll, results: Array(panel.data.screen.terminations.prefix(3)))
+        // Compose live orphan rows and unmatched termination results into ONE unified list BEFORE paging
+        // so unmatched outcomes never vanish at 0/4/5/6+ live rows and never repeat across pages.
+        var unified: [LeftoverSlot] = liveAll.map { item in
+            .live(item, results.byRow["\(item.pid)/\(item.name)"])
+        }
+        unified.append(contentsOf: results.unmatched.map { .unmatched($0) })
         let perPage = HistoryProcDrilldown.rowLimit
-        let pages = max(1, (all.count + perPage - 1) / perPage)
-        let page = process.page % pages
-        let rows = Array(all.dropFirst(page * perPage).prefix(perPage))
-        let count = report?.matched ?? all.count
+        let pages = max(1, (unified.count + perPage - 1) / perPage)
+        let page = min(max(0, process.page), pages - 1)
+        let pageSlots = Array(unified.dropFirst(page * perPage).prefix(perPage))
+        let count = report?.matched ?? liveAll.count
         let danger = OrphanDangerCard.isDanger(report)
         let recordLabel = L10n.text("orphan.record")
         let coverage = report.map(OrphanCoverage.text)
@@ -956,20 +1096,35 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthDrawing {
                     let rL = HistoryPlinth.rowLeftRect(y: y)
                     let rC = HistoryPlinth.rowCenterRect(y: y)
                     let rR = HistoryPlinth.rowRightRect(y: y)
-                    let item = i < rows.count ? rows[i] : nil
-                    let rim: ColorRGBA = contrast ? F.ivory : (item != nil ? F.rustRed : F.brassDark)
+                    let slot: LeftoverSlot? = i < pageSlots.count ? pageSlots[i] : nil
+                    let rim: ColorRGBA = {
+                        guard !contrast else { return F.ivory }
+                        switch slot {
+                        case .live?: return F.rustRed
+                        case .unmatched(let res)?: return Self.ink(res)
+                        case nil: return F.brassDark
+                        }
+                    }()
+                    let centerRim: ColorRGBA = {
+                        guard !contrast else { return F.ivory }
+                        switch slot {
+                        case .live?: return F.rustBright
+                        case .unmatched(let res)?: return Self.ink(res)
+                        case nil: return F.brass
+                        }
+                    }()
                     F.bayChassisPlate(&out, rL, rim: rim, contrast: contrast)
-                    F.bayChassisPlate(&out, rC, rim: contrast ? F.ivory : (item != nil ? F.rustBright : F.brass), contrast: contrast)
+                    F.bayChassisPlate(&out, rC, rim: centerRim, contrast: contrast)
                     F.bayChassisPlate(&out, rR, rim: rim, contrast: contrast)
                     F.bayHingeKnuckles(&out, x: rC.x, y: rC.midY, height: HistoryPlinth.rowHeight - 8, contrast: contrast)
                     F.bayHingeKnuckles(&out, x: rC.maxX, y: rC.midY, height: HistoryPlinth.rowHeight - 8, contrast: contrast)
 
                     let chamber = Rect2D(x: rC.x + 3.5, y: rC.y + 3.0, width: rC.width - 7.0, height: rC.height - 6.0)
                     out.roundedRect(chamber, fill: F.rivetShadow, cornerRadius: 1.8,
-                                    border: contrast ? F.ivory : (item != nil ? F.rustRed : F.brassDark), borderWidth: 0.7)
+                                    border: contrast ? F.ivory : (slot != nil ? rim : F.brassDark), borderWidth: 0.7)
 
-                    if let item {
-                        let res = results.byRow["\(item.pid)/\(item.name)"]
+                    switch slot {
+                    case .live(let item, let res)?:
                         F.bayRankMedallion(&out, center: Point2D(x: rL.x + 10.5, y: rL.midY),
                                            text: "!", accent: F.rustBright, contrast: contrast)
                         let plate = Rect2D(x: rL.x + 19, y: rL.y + 3.2, width: rL.width - 22.8, height: rL.height - 6.4)
@@ -990,18 +1145,36 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthDrawing {
                         F.bayMachinedLever(&out, title: L10n.text("termination.action"), rect: btn,
                                            metal: F.rustBright, focused: panel.focusedID == item.terminationFocusID,
                                            contrast: contrast, fontSize: 6.8)
-                    } else if i == 0 && rows.isEmpty {
-                        out.plinthText(titleText, chamber.expanded(-2), size: 6.2,
-                                       contrast ? F.ivory : F.verdigrisBright, alignment: .center)
-                        F.bayOdometerWindow(&out, rect: rR, text: "—", ink: F.parchment, contrast: contrast)
-                    } else if let unmatched = results.unmatched.dropFirst(max(0, i - rows.count)).first {
-                        let text = "\(unmatched.name): \(unmatched.message)"
-                        out.roundedRect(chamber.expanded(-1), fill: F.rivetShadow, cornerRadius: 1.2)
-                        out.plinthText(text, chamber.expanded(-2), size: 5.8, Self.ink(unmatched), alignment: .center)
-                        F.bayOdometerWindow(&out, rect: rR, text: "PID \(unmatched.pid)", ink: Self.ink(unmatched), contrast: contrast)
-                    } else {
-                        F.bayBlankingSlot(&out, chamber: chamber, contrast: contrast)
-                        F.bayOdometerWindow(&out, rect: rR, text: "—", ink: F.parchment, contrast: contrast)
+                    case .unmatched(let res)?:
+                        let ink = Self.ink(res)
+                        F.bayRankMedallion(&out, center: Point2D(x: rL.x + 10.5, y: rL.midY),
+                                           text: res.isError ? "!" : (res.isPending ? "…" : "✓"),
+                                           accent: ink, contrast: contrast)
+                        let plate = Rect2D(x: rL.x + 19, y: rL.y + 3.2, width: rL.width - 22.8, height: rL.height - 6.4)
+                        out.roundedRect(plate, fill: F.rivetShadow, cornerRadius: 1.8,
+                                        border: contrast ? F.ivory : ink, borderWidth: 0.7)
+                        out.plinthText(res.name, Rect2D(x: plate.x + 3, y: plate.y + 1.5, width: plate.width - 6, height: 11),
+                                       size: 7.0, least: 5.6, F.ivory, bold: true)
+                        out.plinthText("PID \(res.pid)",
+                                       Rect2D(x: plate.x + 3, y: plate.y + 13, width: plate.width - 6, height: 8.8),
+                                       size: 5.6, least: 5.0, contrast ? F.ivory : ink)
+                        // Center 100 pt: riveted brass result plaque carrying full termination message
+                        let plaque = chamber.expanded(-2.0)
+                        out.roundedRect(plaque, fill: F.sootCharcoal, cornerRadius: 1.2,
+                                        border: contrast ? F.ivory.opacity(0.6) : ink.opacity(0.75), borderWidth: 0.55)
+                        out.plinthText(res.message, plaque.expanded(-2.0), size: 5.8, least: 5.0,
+                                       contrast ? F.ivory : ink, alignment: .leading)
+                        F.bayOdometerWindow(&out, rect: rR, text: "PID \(res.pid)",
+                                            ink: contrast ? F.ivory : ink, contrast: contrast)
+                    case nil:
+                        if i == 0 && unified.isEmpty {
+                            out.plinthText(titleText, chamber.expanded(-2), size: 6.2,
+                                           contrast ? F.ivory : F.verdigrisBright, alignment: .center)
+                            F.bayOdometerWindow(&out, rect: rR, text: "—", ink: F.parchment, contrast: contrast)
+                        } else {
+                            F.bayBlankingSlot(&out, chamber: chamber, contrast: contrast)
+                            F.bayOdometerWindow(&out, rect: rR, text: "—", ink: F.parchment, contrast: contrast)
+                        }
                     }
                 }
 
@@ -1029,7 +1202,13 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthDrawing {
             // Header Center: toggle back to PROC tree
             hitZone(id: "history.leftovers", label: L10n.text("orphan.count", count),
                     rect: leftoverRect, help: L10n.text("orphan.title"), role: .checkBox, isSelected: true) {
-                controller.update(focus: "history.leftovers") { $0.tab = .trace; $0.page = 0 }
+                controller.update(focus: "history.leftovers") {
+                    $0.tab = .trace
+                    $0.drilledGroupID = nil
+                    $0.selected = nil
+                    $0.goneTarget = nil
+                    $0.page = 0
+                }
             }
             if pages > 1 {
                 hitZone(id: "history.page", label: L10n.text("plinth.next"), rect: pageRect) {
@@ -1043,20 +1222,30 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthDrawing {
                 spoken("orphan.coverage", coverage, Rect2D(x: 6, y: footerY + 13, width: HistoryPlinth.bayWidth - 46, height: 9))
             }
 
-            // Row termination levers & details
-            rows.enumerated().map { i, item in
+            // Unified page slots: live termination levers + individual `orphan.result.*` AX nodes for matched AND unmatched results
+            pageSlots.enumerated().map { i, slot -> AnySwiftalView in
                 let y = HistoryPlinth.firstRowY + Float(i) * HistoryPlinth.rowPitch
+                let rL = HistoryPlinth.rowLeftRect(y: y)
+                let rC = HistoryPlinth.rowCenterRect(y: y)
                 let rR = HistoryPlinth.rowRightRect(y: y)
-                let whole = item.summary(at: report?.observedAt ?? .now)
-                return AnySwiftalView(ZStack(alignment: .topLeading) {
-                    spoken(item.terminationFocusID + ".details", whole, HistoryPlinth.rowLeftRect(y: y),
-                           help: item.endedAt == nil ? L10n.text("orphan.estimate") : nil)
-                    hitZone(id: item.terminationFocusID,
-                            label: L10n.text("termination.label", item.name, item.pid),
-                            rect: rR.expanded(-3.5)) {
-                        terminate(item)
-                    }
-                })
+                switch slot {
+                case .live(let item, let res):
+                    let whole = item.summary(at: report?.observedAt ?? .now)
+                    return AnySwiftalView(ZStack(alignment: .topLeading) {
+                        spoken(item.terminationFocusID + ".details", whole, rL,
+                               help: item.endedAt == nil ? L10n.text("orphan.estimate") : nil)
+                        if let res {
+                            spoken("orphan.result.\(res.pid)", "\(res.name): \(res.message)", rC)
+                        }
+                        hitZone(id: item.terminationFocusID,
+                                label: L10n.text("termination.label", item.name, item.pid),
+                                rect: rR.expanded(-3.5)) {
+                            terminate(item)
+                        }
+                    })
+                case .unmatched(let res):
+                    return AnySwiftalView(spoken("orphan.result.\(res.pid)", "\(res.name): \(res.message)", rC))
+                }
             }
 
             // Orphan recording switch (`orphan.record`)

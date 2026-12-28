@@ -12,6 +12,10 @@
 "agent.checkFailed" = "检查失败";
 "agent.checking" = "正在检查…";
 "agent.command" = "检查所用命令：%@";
+"agent.actionsMenu" = "操作";
+"agent.conflictShort" = "冲突";
+"agent.reconnectShort" = "重连";
+"agent.retryShort" = "重试";
 "agent.conflict" = "已存在另一个 cydeck 条目，未做更改。";
 "agent.connect" = "连接";
 "agent.connecting" = "正在连接…";

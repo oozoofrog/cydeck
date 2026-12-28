@@ -33,6 +33,8 @@ struct DEMBayUnificationState: Equatable, Sendable {
     }
 
     var mode: Mode = .closed
+    /// Exact B2 tile zone opened when tapping any of the 6 hardware tiles (CPU/MEM/GPU/SSD/NET/PWR).
+    var selectedZone: MetricID? = nil
     var process = SwiftalProcessPanelState()
     var language: L10n.Language = .ko
     var width: CGFloat = S.panelWidth
@@ -50,7 +52,19 @@ struct DEMBayUnificationState: Equatable, Sendable {
     /// Height of the compact studio quick-bar mounted above the real DEM panel.
     static let modeBarHeight: Float = 28
 
+    var activeZone: MetricID? {
+        if let selectedZone { return selectedZone }
+        switch mode {
+        case .refCPU: return .cpu
+        case .refMEM: return .memory
+        default: return nil
+        }
+    }
+
     func panelHeight(for data: PanelData) -> CGFloat {
+        if activeZone != nil {
+            return HistoryProcessBayGeometry.expandedPanelHeight
+        }
         switch mode {
         case .closed:
             return HistoryBoard.panelHeight
@@ -75,12 +89,18 @@ struct DEMBayUnificationState: Equatable, Sendable {
 final class DEMBayUnificationStore {
     let signal: Signal<DEMBayUnificationState>
     var onSizeChange: (@MainActor () -> Void)?
+    /// Diagnostic witness capturing `AGENT` context-menu triggers inside the live preview.
+    private(set) var lastContextMenuTarget: AgentTarget?
 
     init(_ initial: DEMBayUnificationState = .init()) {
         self.signal = Signal(initial)
     }
 
     var currentState: DEMBayUnificationState { signal.peek() }
+
+    func recordContextMenu(_ target: AgentTarget) {
+        lastContextMenuTarget = target
+    }
 
     func update(_ edit: (inout DEMBayUnificationState) -> Void) {
         let old = signal.peek()
@@ -116,7 +136,29 @@ enum DEMBayUnificationFixtures {
             ZoneProcessRow(pid: 173, name: "WindowServer", fraction: 0.14, primaryValue: 1_127_428_915),
             ZoneProcessRow(pid: 65512, name: "CydeckMenu", fraction: 0.04, primaryValue: 168_820_736)
         ]
-        return ZoneProcessSnapshot(observedAt: now, rows: [.cpu: cpu, .memory: mem], isPrimed: true)
+        let gpu = [
+            ZoneProcessRow(pid: 173, name: "WindowServer", fraction: 0.62, primaryValue: 62.0),
+            ZoneProcessRow(pid: 65512, name: "CydeckMenu", fraction: 0.28, primaryValue: 28.0),
+            ZoneProcessRow(pid: 8821, name: "Google Chrome", fraction: 0.10, primaryValue: 10.0)
+        ]
+        let disk = [
+            ZoneProcessRow(pid: 4120, name: "swift-frontend", fraction: 0.78, primaryValue: 38_400_000),
+            ZoneProcessRow(pid: 4821, name: "node", fraction: 0.22, primaryValue: 10_800_000)
+        ]
+        let net = [
+            ZoneProcessRow(pid: 8821, name: "Google Chrome", fraction: 0.70, primaryValue: 12_400_000),
+            ZoneProcessRow(pid: 4821, name: "node", fraction: 0.30, primaryValue: 5_200_000)
+        ]
+        let pwr = [
+            ZoneProcessRow(pid: 4120, name: "swift-frontend", fraction: 0.66, primaryValue: 34.0),
+            ZoneProcessRow(pid: 173, name: "WindowServer", fraction: 0.24, primaryValue: 12.0),
+            ZoneProcessRow(pid: 65512, name: "CydeckMenu", fraction: 0.10, primaryValue: 5.0)
+        ]
+        return ZoneProcessSnapshot(
+            observedAt: now,
+            rows: [.cpu: cpu, .memory: mem, .gpu: gpu, .disk: disk, .network: net, .battery: pwr],
+            isPrimed: true
+        )
     }
 
     static func collaborationSnapshot(includeUnknown: Bool = false) -> CollaborationSnapshot {
@@ -251,19 +293,23 @@ enum DEMBayUnificationFixtures {
         )
         state.processState = preview.process
         state.collaborationCues = collaborationCues()
-        switch preview.mode {
-        case .closed:
-            break
-        case .refCPU:
-            state.historyBay = HistoryBayState(zone: .cpu, phase: .open, generation: 1)
-        case .refMEM:
-            state.historyBay = HistoryBayState(zone: .memory, phase: .open, generation: 1)
-        case .proc:
-            state.historyPlinth = HistoryPlinthState(screen: .trace, phase: .open)
-        case .agent:
-            state.historyPlinth = HistoryPlinthState(screen: .agents, phase: .open)
-        case .alert:
-            state.historyPlinth = HistoryPlinthState(screen: .alerts, phase: .open)
+        if let zone = preview.activeZone {
+            state.historyBay = HistoryBayState(zone: zone, phase: .open, generation: 1)
+        } else {
+            switch preview.mode {
+            case .closed:
+                break
+            case .refCPU:
+                state.historyBay = HistoryBayState(zone: .cpu, phase: .open, generation: 1)
+            case .refMEM:
+                state.historyBay = HistoryBayState(zone: .memory, phase: .open, generation: 1)
+            case .proc:
+                state.historyPlinth = HistoryPlinthState(screen: .trace, phase: .open)
+            case .agent:
+                state.historyPlinth = HistoryPlinthState(screen: .agents, phase: .open)
+            case .alert:
+                state.historyPlinth = HistoryPlinthState(screen: .alerts, phase: .open)
+            }
         }
         return state
     }
@@ -300,15 +346,27 @@ struct DEMBayUnificationView: SwiftalView {
                     storeRef?.update { s in
                         if let metric { s.process.metric = metric }
                         s.process.reveal(pid, token: token, in: screen.tree)
-                        s.process.drilledGroupID = screen.tree.flatMap {
-                            HistoryScales.topGroupID(for: pid, in: $0, metric: s.process.metric)
+                        if let selectedID = s.process.selected, let tree = screen.tree,
+                           let path = ProcessTreeRows.reveal(pid, in: tree, metric: s.process.metric) {
+                            s.process.goneTarget = nil
+                            s.process.drilledGroupID = path.expand.last
+                            s.process.expanded.formUnion(path.expand)
+                            let probe = HistoryProcDrilldown(tree: tree, state: s.process)
+                            s.process.page = (probe.allCandidateIDs.firstIndex(of: selectedID) ?? 0) / HistoryProcDrilldown.rowLimit
+                            HistoryProcDrilldown.normalize(&s.process, in: tree)
+                        } else {
+                            s.process.drilledGroupID = nil
+                            s.process.selected = nil
+                            s.process.page = 0
+                            s.process.goneTarget = screen.tree != nil ? "pid:\(pid)/\(token ?? "")" : nil
                         }
+                        s.selectedZone = nil
                         s.mode = .proc
                     }
                 }
             },
             onJumpToAgent: { _ in
-                Task { @MainActor in storeRef?.update { $0.mode = .agent } }
+                Task { @MainActor in storeRef?.update { $0.selectedZone = nil; $0.mode = .agent } }
             },
             onTraceAgent: { target in
                 Task { @MainActor in
@@ -316,7 +374,13 @@ struct DEMBayUnificationView: SwiftalView {
                           let pid = ProcessTreeRows.sessions(of: target, in: tree).first?.agentPid else { return }
                     storeRef?.update { s in
                         s.process.reveal(pid, token: tree.nodes[pid]?.startToken, in: tree)
-                        s.process.drilledGroupID = HistoryScales.topGroupID(for: pid, in: tree, metric: s.process.metric)
+                        if let path = ProcessTreeRows.reveal(pid, in: tree, metric: s.process.metric) {
+                            s.process.drilledGroupID = path.expand.last
+                            s.process.expanded.formUnion(path.expand)
+                        }
+                        s.process.goneTarget = nil
+                        HistoryProcDrilldown.normalize(&s.process, in: tree)
+                        s.selectedZone = nil
                         s.mode = .proc
                     }
                 }
@@ -324,17 +388,23 @@ struct DEMBayUnificationView: SwiftalView {
             onToggleHistoryZone: { zone in
                 Task { @MainActor in
                     storeRef?.update { s in
-                        let next: DEMBayUnificationState.Mode = zone == .memory ? .refMEM : .refCPU
-                        s.mode = s.mode == next ? .closed : next
+                        if s.activeZone == zone {
+                            s.selectedZone = nil
+                            s.mode = .closed
+                        } else {
+                            s.selectedZone = zone
+                            s.mode = zone == .memory ? .refMEM : .refCPU
+                        }
                     }
                 }
             },
             onCloseHistoryBay: {
-                Task { @MainActor in storeRef?.update { $0.mode = .closed } }
+                Task { @MainActor in storeRef?.update { $0.selectedZone = nil; $0.mode = .closed } }
             },
             onTogglePlinth: { target in
                 Task { @MainActor in
                     storeRef?.update { s in
+                        s.selectedZone = nil
                         let next: DEMBayUnificationState.Mode = switch target {
                         case .trace: .proc
                         case .agents: .agent
@@ -343,14 +413,22 @@ struct DEMBayUnificationView: SwiftalView {
                         if s.mode == next {
                             s.mode = .closed
                         } else {
-                            if target == .trace { s.process.drilledGroupID = nil; s.process.tab = .trace }
+                            if target == .trace {
+                                s.process.drilledGroupID = nil
+                                s.process.selected = nil
+                                s.process.goneTarget = nil
+                                s.process.tab = .trace
+                            }
                             s.mode = next
                         }
                     }
                 }
             },
             onClosePlinth: {
-                Task { @MainActor in storeRef?.update { $0.mode = .closed } }
+                Task { @MainActor in storeRef?.update { $0.selectedZone = nil; $0.mode = .closed } }
+            },
+            onShowAgentContextMenu: { target, _ in
+                Task { @MainActor in storeRef?.recordContextMenu(target) }
             }
         )
 
@@ -408,7 +486,13 @@ struct DEMBayUnificationView: SwiftalView {
                     .onTap {
                         Task { @MainActor in
                             storeRef?.update { s in
-                                if m == .proc { s.process.drilledGroupID = nil; s.process.tab = .trace }
+                                s.selectedZone = (m == .refCPU ? .cpu : (m == .refMEM ? .memory : nil))
+                                if m == .proc {
+                                    s.process.drilledGroupID = nil
+                                    s.process.selected = nil
+                                    s.process.goneTarget = nil
+                                    s.process.tab = .trace
+                                }
                                 s.mode = m
                             }
                         }
@@ -502,7 +586,7 @@ enum DEMBayUnificationHostFactory {
 }
 
 #if DEBUG
-#Preview("DEM Option 2 · Interactive Studio", traits: .fixedLayout(width: 360, height: 530)) {
+#Preview("DEM Option 2 · Interactive Studio", traits: .fixedLayout(width: 360, height: 570)) {
     DEMBayUnificationHostFactory.makePreviewNSView { s in
         s.mode = .proc
         s.showModeBar = true
@@ -516,7 +600,7 @@ enum DEMBayUnificationHostFactory {
     }
 }
 
-#Preview("DEM Option 2 · ALERT (240 pt)", traits: .fixedLayout(width: 360, height: 505)) {
+#Preview("DEM Option 2 · ALERT (240 pt)", traits: .fixedLayout(width: 360, height: 524)) {
     DEMBayUnificationHostFactory.makePreviewNSView { s in
         s.mode = .alert
         s.showModeBar = false

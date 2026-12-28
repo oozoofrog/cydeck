@@ -12,6 +12,10 @@
 "agent.checkFailed" = "Błąd kontroli";
 "agent.checking" = "Sprawdzanie…";
 "agent.command" = "Użyte polecenie: %@";
+"agent.actionsMenu" = "Akcje";
+"agent.conflictShort" = "Konflikt";
+"agent.reconnectShort" = "Połącz";
+"agent.retryShort" = "Ponów";
 "agent.conflict" = "Istnieje inny wpis cydeck. Nic nie zmieniono.";
 "agent.connect" = "Połącz";
 "agent.connecting" = "Łączenie…";

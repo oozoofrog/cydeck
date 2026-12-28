@@ -298,209 +298,6 @@ enum HistoryFoundry {
         return MachinedTone(top: top, bottom: bottom, rim: rim, highlight: highlight, ink: ink, accent: accent)
     }
 
-    /// Heavy cast-iron and double-beveled oxidized-brass chamber casing matching the upper DEM clockwork board.
-    static func chamberChassis(
-        _ out: inout PrimitiveEmitter,
-        _ rect: Rect2D,
-        cut: Float = 5.0,
-        contrast: Bool,
-        lowPower: Bool,
-        screws: Bool = true,
-        sideLugs: Bool = true
-    ) {
-        guard rect.width >= 16, rect.height >= 16 else { return }
-        if !contrast && !lowPower {
-            cast(&out, rect, cornerRadius: cut, height: 2.8, 0.72)
-        }
-        // Optional cast-iron & brass structural clamping ears flanking the main chamber wall.
-        if sideLugs && rect.height >= 80 {
-            let lugH: Float = 24
-            for isRight in [false, true] {
-                let lx = isRight ? rect.maxX - 2.2 : rect.x - 0.6
-                let ear = Rect2D(x: lx, y: rect.midY - lugH / 2, width: 2.8, height: lugH)
-                out.roundedRect(ear.expanded(0.45), fill: rivetShadow, cornerRadius: 0.9)
-                out.roundedRect(ear, fill: contrast ? ivory : castIron, cornerRadius: 0.7,
-                                border: contrast ? ivory : brassDark, borderWidth: 0.55,
-                                gradient: contrast ? nil : lit(castIron, 0.32, 0.48))
-                if !contrast {
-                    for dy: Float in [-6.5, 6.5] {
-                        rivet(&out, at: Point2D(x: ear.midX, y: ear.midY + dy), radius: 0.8, cap: brass)
-                    }
-                }
-            }
-        }
-        // Heavy dark ink outer contour & beveled cast-iron main flange.
-        out.chamferRect(rect.expanded(0.9), cut: cut + 0.7, fill: rivetShadow)
-        out.chamferRect(rect, cut: cut, fill: contrast ? rivetShadow : castIron,
-                        border: contrast ? ivory : brassDark, borderWidth: contrast ? 1.1 : 0.85,
-                        gradient: contrast ? nil : lit(castIron, 0.30, 0.52))
-        // Stepped double-beveled oxidized-brass inner molding.
-        let brassBevel = rect.expanded(-1.4)
-        out.chamferRect(brassBevel, cut: max(1.5, cut - 1.1), fill: contrast ? rivetShadow : sootCharcoal,
-                        border: contrast ? ivory : brass, borderWidth: 1.05)
-        // Recessed dark cast-iron inner chamber well.
-        let innerWell = rect.expanded(-3.0)
-        if innerWell.width > 8 && innerWell.height > 8 {
-            out.chamferRect(innerWell, cut: max(1.0, cut - 2.2),
-                            fill: contrast ? rivetShadow : sootCharcoal,
-                            border: contrast ? ivory.opacity(0.45) : brassDark.opacity(0.68),
-                            borderWidth: 0.65,
-                            gradient: contrast ? nil : hollow(sootCharcoal, 0.14))
-        }
-        // Upper brushed-brass specular bevel & lower oxidized bronze lip.
-        if !contrast {
-            out.line(from: Point2D(x: rect.x + cut + 2, y: rect.y + 0.55),
-                     to: Point2D(x: rect.maxX - cut - 2, y: rect.y + 0.55),
-                     color: brassBright.opacity(0.62), width: 0.75, glow: 0)
-            out.line(from: Point2D(x: rect.x + cut + 2, y: rect.maxY - 0.55),
-                     to: Point2D(x: rect.maxX - cut - 2, y: rect.maxY - 0.55),
-                     color: brassDark.opacity(0.75), width: 0.65, glow: 0)
-        }
-        // Four blued-steel slotted corner screws anchored cleanly inside the outer cast-iron flange.
-        if screws && rect.width >= 40 && rect.height >= 20 {
-            let insetX: Float = 4.6
-            let insetY: Float = min(4.6, rect.height * 0.20)
-            let corners: [(Point2D, Float)] = [
-                (Point2D(x: rect.x + insetX, y: rect.y + insetY), 0.48),
-                (Point2D(x: rect.maxX - insetX, y: rect.y + insetY), 2.18),
-                (Point2D(x: rect.x + insetX, y: rect.maxY - insetY), 1.32),
-                (Point2D(x: rect.maxX - insetX, y: rect.maxY - insetY), 2.74)
-            ]
-            for (pt, angle) in corners {
-                if contrast {
-                    out.circle(.disk(pt, 1.35), fill: ivory)
-                } else {
-                    screw(&out, at: pt, slot: angle)
-                }
-            }
-        }
-    }
-
-    /// Riveted brass-and-iron knuckle hinge strap coupling the plinth key rail into the unfolded chamber.
-    static func hingeStrap(
-        _ out: inout PrimitiveEmitter,
-        x: Float,
-        topY: Float,
-        bottomY: Float,
-        pivotY: Float,
-        width: Float = 6.4,
-        contrast: Bool
-    ) {
-        let strap = Rect2D(x: x - width / 2, y: topY, width: width, height: bottomY - topY)
-        out.roundedRect(strap.expanded(0.65), fill: rivetShadow, cornerRadius: 1.2)
-        out.roundedRect(strap, fill: contrast ? rivetShadow : castIron, cornerRadius: 0.9,
-                        border: contrast ? ivory : brass, borderWidth: 0.75,
-                        gradient: contrast ? nil : lit(castIron, 0.34, 0.45))
-        if !contrast {
-            out.line(from: Point2D(x: x - width * 0.16, y: topY + 0.8),
-                     to: Point2D(x: x - width * 0.16, y: bottomY - 0.8),
-                     color: brassBright.opacity(0.65), width: 0.75, glow: 0)
-        }
-        // Horizontal turned-brass hinge knuckle barrel at the folding axis.
-        let barrel = Rect2D(x: x - width / 2 - 1.4, y: pivotY - 1.65, width: width + 2.8, height: 3.3)
-        out.roundedRect(barrel.expanded(0.55), fill: rivetShadow, cornerRadius: 1.4)
-        out.roundedRect(barrel, fill: contrast ? ivory : brass, cornerRadius: 1.1,
-                        gradient: contrast ? nil : LinearGradient(startColor: mix(brassBright, ivory, 0.45),
-                                                                  endColor: brassDark, angleRadians: .pi / 2))
-        if !contrast {
-            out.line(from: Point2D(x: barrel.x + 1.4, y: barrel.y + 0.85),
-                     to: Point2D(x: barrel.maxX - 1.4, y: barrel.y + 0.85),
-                     color: ivory.opacity(0.68), width: 0.55, glow: 0)
-            // Micro mounting rivet on the lower strap flange.
-            if bottomY - pivotY >= 3.6 {
-                rivet(&out, at: Point2D(x: x, y: bottomY - 2.0), radius: 0.9, cap: brassBright)
-            }
-        }
-    }
-
-    /// Heavy cast-iron and oxidized-brass lower instrument deck for inspector / alert status plates.
-    static func machinedDeck(
-        _ out: inout PrimitiveEmitter,
-        _ rect: Rect2D,
-        contrast: Bool,
-        lowPower: Bool,
-        rivets: Bool = true
-    ) {
-        if !contrast && !lowPower {
-            cast(&out, rect, cornerRadius: 2.6, height: 1.8, 0.65)
-        }
-        out.chamferRect(rect.expanded(0.7), cut: 3.2, fill: rivetShadow)
-        out.chamferRect(rect, cut: 2.6, fill: contrast ? rivetShadow : castIron,
-                        border: contrast ? ivory : brass, borderWidth: 0.95,
-                        gradient: contrast ? nil : lit(castIron, 0.24, 0.52))
-        let inner = rect.expanded(-1.4)
-        let deckFace = mix(castIron, sootCharcoal, 0.52)
-        out.chamferRect(inner, cut: 1.8, fill: contrast ? rivetShadow : deckFace,
-                        border: contrast ? ivory.opacity(0.5) : brassDark.opacity(0.75), borderWidth: 0.6,
-                        gradient: contrast ? nil : hollow(deckFace, 0.18))
-        if !contrast {
-            out.line(from: Point2D(x: rect.x + 3.2, y: rect.y + 0.45),
-                     to: Point2D(x: rect.maxX - 3.2, y: rect.y + 0.45),
-                     color: brassBright.opacity(0.55), width: 0.6, glow: 0)
-        }
-        if rivets && rect.width >= 36 && rect.height >= 18 {
-            let rx: Float = 3.2, ry: Float = 3.2
-            for sx: Float in [rect.x + rx, rect.maxX - rx] {
-                for sy: Float in [rect.y + ry, rect.maxY - ry] {
-                    if contrast {
-                        out.circle(.disk(Point2D(x: sx, y: sy), 0.9), fill: ivory)
-                    } else {
-                        rivet(&out, at: Point2D(x: sx, y: sy), radius: 0.95, cap: brass)
-                    }
-                }
-            }
-        }
-    }
-
-    /// Recessed slotted brass gauge track with ruler ticks and a sliding machined pip (echoing NET/CPU tracks above).
-    static func slottedGauge(
-        _ out: inout PrimitiveEmitter,
-        _ track: Rect2D,
-        fraction: Float,
-        fill: ColorRGBA,
-        contrast: Bool,
-        ticks: Int = 5
-    ) {
-        let clamped = min(1, max(0, fraction))
-        out.roundedRect(track.expanded(0.85), fill: rivetShadow, cornerRadius: 1.5)
-        out.roundedRect(track.expanded(0.45), fill: contrast ? ivory : brassDark, cornerRadius: 1.2)
-        out.roundedRect(track, fill: rivetShadow, cornerRadius: 0.9)
-        // Recessed dark channel with warm bronze center guide rail so the full scale reads cleanly like NET's ruler.
-        if !contrast {
-            out.line(from: Point2D(x: track.x + 1.0, y: track.midY),
-                     to: Point2D(x: track.maxX - 1.0, y: track.midY),
-                     color: castIron, width: 1.0, glow: 0)
-            out.line(from: Point2D(x: track.x + 0.6, y: track.y + 0.45),
-                     to: Point2D(x: track.maxX - 0.6, y: track.y + 0.45),
-                     color: ColorRGBA.black.opacity(0.65), width: 0.6, glow: 0)
-        }
-        // Crisp engraved brass/parchment calibration ticks along the upper edge of the channel.
-        if ticks >= 2 && track.width >= 10 {
-            for i in 0..<ticks {
-                let tx = track.x + 1.2 + (track.width - 2.4) * Float(i) / Float(ticks - 1)
-                let isMajor = i == 0 || i == ticks - 1 || i == ticks / 2
-                out.line(from: Point2D(x: tx, y: track.y - 0.3),
-                         to: Point2D(x: tx, y: track.y + (isMajor ? 1.8 : 1.1)),
-                         color: contrast ? ivory.opacity(0.85) : (isMajor ? parchment.opacity(0.75) : brass.opacity(0.65)),
-                         width: isMajor ? 0.55 : 0.45, glow: 0)
-            }
-        }
-        if clamped > 0 {
-            let fillW = max(1.6, (track.width - 1.0) * clamped)
-            let bar = Rect2D(x: track.x + 0.5, y: track.y + 0.7, width: fillW, height: max(1.2, track.height - 1.4))
-            out.roundedRect(bar, fill: contrast ? ivory : fill, cornerRadius: 0.6,
-                            gradient: contrast ? nil : LinearGradient(startColor: mix(fill, ivory, 0.35),
-                                                                      endColor: mix(fill, rivetShadow, 0.4), angleRadians: .pi / 2))
-            // Physical sliding brass/metal indicator rider pip matching HistoryPost.drawRider.
-            let pipX = min(track.maxX - 1.7, max(track.x + 1.7, track.x + 0.5 + fillW))
-            let pip = Rect2D(x: pipX - 1.45, y: track.y - 1.0, width: 2.9, height: track.height + 2.0)
-            out.roundedRect(pip.expanded(0.45), fill: rivetShadow, cornerRadius: 0.9)
-            out.roundedRect(pip, fill: contrast ? ivory : mix(fill, amber, 0.45), cornerRadius: 0.65)
-            out.line(from: Point2D(x: pipX, y: pip.y + 0.8), to: Point2D(x: pipX, y: pip.maxY - 0.8),
-                     color: rivetShadow, width: 0.6, glow: 0)
-        }
-    }
-
     // MARK: - Shared 240 pt Unified Bay Foundry Primitives
 
     /// Visually identical to `nameplate`, while omitting the drop shadow when `lowPower || contrast`.
@@ -585,11 +382,27 @@ enum HistoryFoundry {
                             gradient: LinearGradient(startColor: tone.top, endColor: tone.bottom, angleRadians: lightAngle))
             out.line(from: Point2D(x: button.x + 2, y: button.y + 0.45), to: Point2D(x: button.maxX - 2, y: button.y + 0.45),
                      color: tone.highlight, width: 0.55, glow: 0)
-            rivet(&out, at: Point2D(x: button.x + 4.2, y: button.midY), radius: 1.1, cap: brassBright)
         }
         let label = L10n.text("bay.stow")
-        let font = labelFont(7.4, weight: .bold)
-        let textBox = Rect2D(x: button.x + 7.5, y: button.y, width: button.width - 9.5, height: button.height)
+        // Adaptive font down to 5.4 pt so longer locales (`RECOLHER`, `VERSTAUEN`) fit cleanly without ellipsis.
+        var font = labelFont(7.4, weight: .bold)
+        let pinClearX: Float = button.x + 6.8
+        let fullRoom = max(8, button.width - 4.0)
+        let pinnedRoom = max(8, button.maxX - pinClearX - 2.0)
+        while font.size > 5.4, CoreTextMeasurer.shared.measure(label, font: font).width > pinnedRoom {
+            font.size -= 0.25
+        }
+        let showPin = !contrast && CoreTextMeasurer.shared.measure(label, font: font).width <= pinnedRoom
+        if showPin {
+            rivet(&out, at: Point2D(x: button.x + 3.8, y: button.midY), radius: 1.05, cap: brassBright)
+        } else {
+            while font.size > 5.2, CoreTextMeasurer.shared.measure(label, font: font).width > fullRoom {
+                font.size -= 0.25
+            }
+        }
+        let textBox = showPin
+            ? Rect2D(x: pinClearX, y: button.y, width: pinnedRoom, height: button.height)
+            : Rect2D(x: button.x + 2.0, y: button.y, width: fullRoom, height: button.height)
         out.emit(TextRun(text: HistoryProcessBayMechanisms.fitText(label, font: font, maxWidth: textBox.width),
                          frame: textBox, font: font,
                          color: contrast ? (focused ? verdigrisBright : ivory) : tone.ink, alignment: .center, lineLimit: 1))
@@ -735,22 +548,25 @@ enum HistoryFoundry {
                 out.line(from: Point2D(x: face.x + 1.8, y: face.y + 0.5), to: Point2D(x: face.maxX - 1.8, y: face.y + 0.5),
                          color: tone.highlight, width: 0.6, glow: 0)
             }
-            // Twin micro-rivet pins on full-height machined push-key plungers (`width >= 40, height >= 16`)
-            if face.width >= 40 && face.height >= 16 {
-                rivet(&out, at: Point2D(x: face.x + 2.4, y: face.midY), radius: 0.65, cap: tone.rim)
-                rivet(&out, at: Point2D(x: face.maxX - 2.4, y: face.midY), radius: 0.65, cap: tone.rim)
-            }
         }
+        // Measure text first; draw decorative side micro-rivets ONLY when >= 2.5 pt clearance beyond rivet outline (3.55 pt) holds.
+        let rivetReserve: Float = 2 * (3.55 + 2.5) // 12.1 pt total reserved for both side rivets + clearance
         var font = labelFont(fontSize, weight: .bold)
-        let hasRivets = !contrast && rect.width >= 40 && rect.height >= 16
-        let pad: Float = hasRivets ? 6.8 : 3.0
-        let room = max(4, rect.width - pad)
-        while font.size > 5.3, CoreTextMeasurer.shared.measure(title, font: font).width > room {
+        let baseRoom = max(4, rect.width - 3.6)
+        while font.size > 5.0, CoreTextMeasurer.shared.measure(title, font: font).width > baseRoom {
             font.size -= 0.25
         }
+        let advance = CoreTextMeasurer.shared.measure(title, font: font).width
+        let showRivets = !contrast && rect.width >= 40 && rect.height >= 16 && advance <= rect.width - rivetReserve
+        if showRivets {
+            let midY = down ? (rect.y + 0.5 + (rect.height - 0.5) * 0.5) : (rect.y + (rect.height - 0.8) * 0.5)
+            rivet(&out, at: Point2D(x: rect.x + 2.4, y: midY), radius: 0.65, cap: tone.rim)
+            rivet(&out, at: Point2D(x: rect.maxX - 2.4, y: midY), radius: 0.65, cap: tone.rim)
+        }
+        let room = showRivets ? max(4, rect.width - rivetReserve) : baseRoom
         let fitted = HistoryProcessBayMechanisms.fitText(title, font: font, maxWidth: room)
         let ink = contrast ? (down ? rivetShadow : ivory) : tone.ink
-        out.emit(TextRun(text: fitted, frame: Rect2D(x: rect.x + pad * 0.5, y: rect.y, width: room, height: rect.height),
+        out.emit(TextRun(text: fitted, frame: Rect2D(x: rect.x + (rect.width - room) * 0.5, y: rect.y, width: room, height: rect.height),
                          font: font, color: ink, alignment: .center, lineLimit: 1))
     }
 

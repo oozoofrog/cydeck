@@ -117,7 +117,8 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
         }
         let callPages = max(1, callLines.count)
         let shownCall = callLines.isEmpty ? nil : callLines[page % callPages]
-        let stampBox = Rect2D(x: tapeRect.maxX - 30, y: tapeRect.y + 6.5, width: 12, height: 9.0)
+        let tapeLayout = Self.teleprinterLayout(in: tapeRect, hasMore: callPages > 1)
+        let stampBox = tapeLayout.stampBox
         let noteText = buildFooterNote(collab: collab)
 
         return AnySwiftalView(ZStack(alignment: .topLeading) {
@@ -198,8 +199,9 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
 
                 // Bottom conditional slim aged-paper teleprinter tape cartridge (`240 × 22 pt`)
                 if showsTape {
-                    Self.drawTeleprinterCartridge(&out, rect: tapeRect, callText: shownCall ?? L10n.text("plinth.noCalls"),
-                                                  hasMore: callPages > 1, contrast: contrast)
+                    Self.drawTeleprinterCartridge(&out, rect: tapeRect, layout: tapeLayout,
+                                                  callText: shownCall ?? L10n.text("plinth.noCalls"),
+                                                  contrast: contrast)
                 }
                 if showsNote && !noteText.isEmpty {
                     let noteInk: ColorRGBA = contrast ? F.ivory
@@ -313,8 +315,8 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
                     : L10n.text("agent.registered")
             case .offset: compact = L10n.text("agent.pathChanged")
             case .open: compact = L10n.text("agent.offline")
-            case .blocked: compact = PrimitiveEmitter.plinthFit([L10n.text("agent.otherEntry"), L10n.text("fault.warn")], 68, least: 5.2)
-            case .covered: compact = PrimitiveEmitter.plinthFit([L10n.text("agent.retry"), L10n.text("fault.warn")], 68, least: 5.2)
+            case .blocked: compact = L10n.text("agent.conflictShort")
+            case .covered: compact = L10n.text("agent.retryShort")
             case .absent: compact = L10n.text("agent.notInstalled")
             case .checking: compact = L10n.text("bay.sampling")
             }
@@ -345,32 +347,59 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
         let rR = HistoryPlinth.rowRightRect(y: row.y)
         let target = row.target
         let actions = self.actions
+        let bayOriginX = (Float(panel.size.width) - HistoryPlinth.width) / 2
         let supportsContextMenu: Bool = {
+            guard !row.state.busy else { return false }
             switch row.state.state {
-            case .installed?, .pathUpdateNeeded?: true
-            default: false
+            case .installed?, .pathUpdateNeeded?: return true
+            default: return false
             }
         }()
-        let contextMenuHandler: (@Sendable (Point2D, KeyModifiers) -> Void)?
+        let infoRect = Rect2D(x: rL.x, y: rL.y, width: rL.width + rC.width, height: rL.height)
+        let openContextMenuFromInfo: @Sendable () -> Void = {
+            let panelPoint = Point2D(x: bayOriginX + rL.midX, y: HistoryPlinth.top + rL.midY)
+            actions.onShowAgentContextMenu(target, panelPoint)
+        }
+        let infoRightClick: (@Sendable (Point2D, KeyModifiers) -> Void)?
+        let rightRightClick: (@Sendable (Point2D, KeyModifiers) -> Void)?
         if supportsContextMenu {
-            contextMenuHandler = { (pt: Point2D, _: KeyModifiers) in
+            infoRightClick = { (pt: Point2D, _: KeyModifiers) in
+                actions.onShowAgentContextMenu(target, pt)
+            }
+            rightRightClick = { (pt: Point2D, _: KeyModifiers) in
                 actions.onShowAgentContextMenu(target, pt)
             }
         } else {
-            contextMenuHandler = nil
+            infoRightClick = nil
+            rightRightClick = nil
         }
 
-        // Row identity & right-click context menu region spanning Left + Center wings
-        let infoRect = Rect2D(x: rL.x, y: rL.y, width: rL.width + rC.width, height: rL.height)
-        let rowGroupBase = Canvas(size: Size2D(width: infoRect.width, height: infoRect.height)) { _, _ in }
-            .frame(width: infoRect.width, height: infoRect.height)
-            .focusable(id: row.id)
-            .accessibility(identifier: row.id, label: row.name, value: row.spokenStatus, help: row.help, role: .group)
+        // Row identity & accessible actions menu trigger spanning Left + Center wings.
+        // On connected and path-drift rows (when not busy), keyboard Press / AXPress / click opens the native
+        // NSMenu containing Disconnect (and Trace when active), keeping the 52 pt right slot single-control.
         let rowGroup: AnySwiftalView
-        if let contextMenuHandler {
-            rowGroup = AnySwiftalView(rowGroupBase.onRightClick(contextMenuHandler).padding(EdgeInsets(top: infoRect.y, leading: infoRect.x)))
+        if let infoRightClick {
+            let menuLabel = [row.name, row.spokenStatus, L10n.text("agent.actionsMenu")]
+                .filter { !$0.isEmpty }
+                .joined(separator: ", ")
+            rowGroup = AnySwiftalView(
+                Canvas(size: Size2D(width: infoRect.width, height: infoRect.height)) { _, _ in }
+                    .frame(width: infoRect.width, height: infoRect.height)
+                    .focusable(id: row.id, action: openContextMenuFromInfo)
+                    .accessibility(identifier: row.id, label: menuLabel, value: row.spokenStatus,
+                                   help: L10n.text("agent.disconnect"), role: .button)
+                    .onTap(openContextMenuFromInfo)
+                    .onRightClick(infoRightClick)
+                    .padding(EdgeInsets(top: infoRect.y, leading: infoRect.x))
+            )
         } else {
-            rowGroup = AnySwiftalView(rowGroupBase.padding(EdgeInsets(top: infoRect.y, leading: infoRect.x)))
+            rowGroup = AnySwiftalView(
+                Canvas(size: Size2D(width: infoRect.width, height: infoRect.height)) { _, _ in }
+                    .frame(width: infoRect.width, height: infoRect.height)
+                    .focusable(id: row.id)
+                    .accessibility(identifier: row.id, label: row.name, value: row.spokenStatus, help: row.help, role: .group)
+                    .padding(EdgeInsets(top: infoRect.y, leading: infoRect.x))
+            )
         }
 
         // Single right-hand control or clickable load odometer inside `52 pt` wing
@@ -385,19 +414,19 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
                 let label = row.state.share.map {
                     L10n.text("plinth.traceAgent", target.displayName, value, $0.sessions)
                 } ?? (row.name + ", " + L10n.text("agent.disconnect"))
+                let helpText = row.state.share != nil ? L10n.text("scan.hint") : L10n.text("agent.disconnect")
                 rightControl = hitZone(
                     id: id,
                     label: label,
                     rect: rR.expanded(-2.5),
-                    help: L10n.text("agent.disconnect"),
-                    onRightClick: contextMenuHandler
+                    help: helpText,
+                    onRightClick: rightRightClick
                 ) {
                     if row.state.share != nil {
                         actions.onTraceAgent(target)
                     } else {
-                        let panelX = (Float(panel.size.width) - HistoryPlinth.width) / 2 + rR.midX
-                        let panelY = HistoryPlinth.top + rR.midY
-                        actions.onShowAgentContextMenu(target, Point2D(x: panelX, y: panelY))
+                        let panelPoint = Point2D(x: bayOriginX + rR.midX, y: HistoryPlinth.top + rR.midY)
+                        actions.onShowAgentContextMenu(target, panelPoint)
                     }
                 }
             case .notInstalled?:
@@ -411,7 +440,7 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
                 rightControl = hitZone(id: PanelFocus.action(target, title).id,
                                        label: row.name + ", " + title, rect: rR.expanded(-3.0),
                                        help: L10n.text("agent.pathHelp"),
-                                       onRightClick: contextMenuHandler) {
+                                       onRightClick: rightRightClick) {
                     actions.perform(.connect, target)
                 }
             case .nameConflict?:
@@ -624,29 +653,57 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
                                focused: focusedID == PanelFocus.action(row.target, title).id,
                                contrast: contrast, fontSize: 6.8)
         case .pathUpdateNeeded?:
-            let title = L10n.text("agent.reconnect")
-            F.bayMachinedLever(&out, title: title, rect: btn, metal: F.verdigrisBright,
-                               focused: focusedID == PanelFocus.action(row.target, title).id,
-                               contrast: contrast, fontSize: 6.4)
+            let focusTitle = L10n.text("agent.reconnect")
+            let shortTitle = L10n.text("agent.reconnectShort")
+            F.bayMachinedLever(&out, title: shortTitle, rect: btn, metal: F.verdigrisBright,
+                               focused: focusedID == PanelFocus.action(row.target, focusTitle).id,
+                               contrast: contrast, fontSize: 6.2)
         case .nameConflict?:
             let title = L10n.text("agent.replace")
             F.bayMachinedLever(&out, title: title, rect: btn, metal: F.amberWarm,
                                focused: focusedID == PanelFocus.action(row.target, title).id,
                                contrast: contrast, fontSize: 6.4)
         case .checkFailed?:
-            let title = L10n.text("agent.retry")
-            F.bayMachinedLever(&out, title: title, rect: btn, metal: F.brassBright,
-                               focused: focusedID == PanelFocus.action(row.target, title).id,
-                               contrast: contrast, fontSize: 6.4)
+            let focusTitle = L10n.text("agent.retry")
+            let shortTitle = L10n.text("agent.retryShort")
+            F.bayMachinedLever(&out, title: shortTitle, rect: btn, metal: F.brassBright,
+                               focused: focusedID == PanelFocus.action(row.target, focusTitle).id,
+                               contrast: contrast, fontSize: 6.2)
         default:
             F.bayOdometerWindow(&out, rect: rect, text: "—", ink: F.parchment, contrast: contrast)
         }
     }
 
-    private static func drawTeleprinterCartridge(_ out: inout PrimitiveEmitter, rect: Rect2D,
-                                                 callText: String, hasMore: Bool, contrast: Bool) {
-        F.bayChassisPlate(&out, rect, rim: contrast ? F.ivory : F.brass, contrast: contrast)
+    struct TeleprinterLayout: Equatable, Sendable {
+        let paper: Rect2D
+        let textRect: Rect2D
+        let stampBox: Rect2D
+        let arrowRect: Rect2D?
+    }
+
+    /// Single shared trailing layout for the teleprinter tape (`text | stampBox | nextCallArrow`),
+    /// guaranteeing `>= 2.5 pt` separation between call text, GPU collaboration stamp, and multi-call arrow.
+    static func teleprinterLayout(in rect: Rect2D, hasMore: Bool) -> TeleprinterLayout {
         let paper = Rect2D(x: rect.x + 15.0, y: rect.y + 3.5, width: rect.width - 30.0, height: rect.height - 7.0)
+        if hasMore {
+            let arrowRect = Rect2D(x: paper.maxX - 9.5, y: paper.y, width: 8.5, height: paper.height)
+            let stampBox = Rect2D(x: arrowRect.x - 14.5, y: rect.y + 6.5, width: 12.0, height: 9.0)
+            let textX = paper.x + 4.0
+            let textRect = Rect2D(x: textX, y: paper.y, width: max(12, stampBox.x - textX - 2.5), height: paper.height)
+            return TeleprinterLayout(paper: paper, textRect: textRect, stampBox: stampBox, arrowRect: arrowRect)
+        } else {
+            let stampBox = Rect2D(x: paper.maxX - 14.5, y: rect.y + 6.5, width: 12.0, height: 9.0)
+            let textX = paper.x + 4.0
+            let textRect = Rect2D(x: textX, y: paper.y, width: max(12, stampBox.x - textX - 2.5), height: paper.height)
+            return TeleprinterLayout(paper: paper, textRect: textRect, stampBox: stampBox, arrowRect: nil)
+        }
+    }
+
+    private static func drawTeleprinterCartridge(_ out: inout PrimitiveEmitter, rect: Rect2D,
+                                                 layout: TeleprinterLayout,
+                                                 callText: String, contrast: Bool) {
+        F.bayChassisPlate(&out, rect, rim: contrast ? F.ivory : F.brass, contrast: contrast)
+        let paper = layout.paper
         out.roundedRect(paper.expanded(0.4), fill: F.rivetShadow, cornerRadius: 0.9)
         out.roundedRect(paper, fill: contrast ? F.ivory : Self.agedTapeTop, cornerRadius: 0.6,
                         gradient: contrast ? nil : LinearGradient(startColor: Self.agedTapeTop, endColor: Self.agedTapeBottom, angleRadians: .pi / 2))
@@ -658,11 +715,9 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
                        gradient: contrast ? nil : F.lit(F.copper, 0.32, 0.45))
             out.circle(.disk(c, 1.8), fill: F.rivetShadow)
         }
-        let textW = paper.width - (hasMore ? 28 : 22)
-        out.plinthText(callText, Rect2D(x: paper.x + 4.0, y: paper.y, width: textW, height: paper.height),
-                       size: 6.4, least: 5.4, F.rivetShadow, bold: true)
-        if hasMore {
-            out.emit(TextRun(text: "▸", frame: Rect2D(x: paper.maxX - 10, y: paper.y, width: 8, height: paper.height),
+        out.plinthText(callText, layout.textRect, size: 6.4, least: 5.4, F.rivetShadow, bold: true)
+        if let arrowRect = layout.arrowRect {
+            out.emit(TextRun(text: "▸", frame: arrowRect,
                              font: F.instrumentFont(6.5, weight: .bold), color: F.rivetShadow, alignment: .center, lineLimit: 1))
         }
     }

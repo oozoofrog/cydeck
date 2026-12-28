@@ -12,6 +12,10 @@
 "agent.checkFailed" = "確認失敗";
 "agent.checking" = "確認中…";
 "agent.command" = "確認に使ったコマンド: %@";
+"agent.actionsMenu" = "操作";
+"agent.conflictShort" = "競合";
+"agent.reconnectShort" = "再接続";
+"agent.retryShort" = "再確認";
 "agent.conflict" = "別の cydeck エントリがあるため、変更していません。";
 "agent.connect" = "接続";
 "agent.connecting" = "接続中…";

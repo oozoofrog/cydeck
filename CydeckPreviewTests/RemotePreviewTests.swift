@@ -167,13 +167,18 @@ struct RemotePreviewTests {
         window.contentView?.layoutSubtreeIfNeeded()
         defer { window.close(); studio.suspend() }
 
-        // Verify direct routing for every Deus Ex Machina detail panel.
+        // Verify direct routing for every Deus Ex Machina detail panel (strictly one live host at a time).
         for target in DeusExPreviewTarget.allCases {
             studio.applyPreviewTarget(target)
             #expect(studio.activeTarget == target)
             #expect(!studio.compact)
-            let panel = try #require(studio.panel)
-            if target != .panel { #expect(panel.appearance == .dem) }
+            if target == .demBayUnify {
+                #expect(studio.panel == nil && studio.bayUnifyHost != nil)
+            } else {
+                let panel = try #require(studio.panel)
+                #expect(studio.bayUnifyHost == nil)
+                if target != .panel { #expect(panel.appearance == .dem) }
+            }
         }
         studio.applyPreviewTarget(.panel)
 

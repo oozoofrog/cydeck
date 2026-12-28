@@ -180,7 +180,7 @@ enum HistoryProcessBayMechanisms {
                                  hasBattery: Bool, load: Double, isPrimed: Bool,
                                  still: Bool, contrast: Bool, lowPower: Bool = false) {
         drawChassisPlate(&out, rect, rim: contrast ? F.ivory : F.brassBright, contrast: contrast)
-        // Top intake flange coaxial with HistoryKeyRail's central pass-through collar (`x = boardWidth / 2 = 129`).
+        // Top intake flange coaxial with the curved sole-bridge bearing collar (`x = boardWidth / 2 = 129`).
         let intakeX = HistoryBoard.size.width / 2
         let flange = Rect2D(x: intakeX - 7.5, y: rect.y - 1.2, width: 15.0, height: 2.6)
         out.roundedRect(flange.expanded(0.35), fill: F.rivetShadow, cornerRadius: 0.7)

@@ -742,33 +742,40 @@ enum CollaborationMotionSlot: Sendable, Hashable {
     }
 
     /// Exact collaboration `Surface3D` slots mounted by the active scene so emitted transitions maintain 1:1 parity
-    /// (including omitting DEM `HistoryKeyRail` before the first sample arrives) and regular CYDECK stays strictly
-    /// within Swiftal's 51-entry (`4080 <= 4096` byte) inline spatial table limit.
-    static func mountedSlots(appearance: PanelAppearance, demChamberOpen: Bool, hasSample: Bool = true) -> [Self] {
+    /// (omitting DEM's outer `AGENT` pod before the first sample arrives and omitting `.tape` whenever the `AGENT`
+    /// bay's conditional teleprinter cartridge is not mounted), while keeping regular CYDECK strictly within
+    /// Swiftal's 51-entry (`4080 <= 4096` byte) inline spatial table limit.
+    static func mountedSlots(appearance: PanelAppearance, demChamberOpen: Bool, hasSample: Bool = true,
+                             demTapeMounted: Bool = true) -> [Self] {
         switch appearance {
         case .cydeck:
             return [.rail]
         case .dem:
             var slots: [Self] = hasSample ? [.rail] : []
             if demChamberOpen {
-                slots.append(contentsOf: [.chamber, .tape])
+                slots.append(.chamber)
+                if demTapeMounted { slots.append(.tape) }
                 slots.append(contentsOf: AgentTarget.allCases.map(Self.row))
             }
             return slots
         }
     }
 
-    static func mountedLayerIDs(appearance: PanelAppearance, demChamberOpen: Bool, hasSample: Bool = true) -> [String] {
-        mountedSlots(appearance: appearance, demChamberOpen: demChamberOpen, hasSample: hasSample)
+    static func mountedLayerIDs(appearance: PanelAppearance, demChamberOpen: Bool, hasSample: Bool = true,
+                                demTapeMounted: Bool = true) -> [String] {
+        mountedSlots(appearance: appearance, demChamberOpen: demChamberOpen, hasSample: hasSample,
+                     demTapeMounted: demTapeMounted)
             .flatMap { slot in CollaborationMotionChannel.allCases.map { slot.layerID($0) } }
     }
 
     /// Builds exact linear `1 -> 0` GPU opacity `SpatialTransition`s strictly for the slots mounted in the active scene
     /// (`weight = max(0, 1 - elapsed / 0.6)`), guaranteeing 1:1 mounted layer parity.
     static func transitions(for batch: CollaborationCueBatch, appearance: PanelAppearance,
-                            demChamberOpen: Bool, hasSample: Bool = true) -> [SpatialTransition] {
+                            demChamberOpen: Bool, hasSample: Bool = true,
+                            demTapeMounted: Bool = true) -> [SpatialTransition] {
         var result: [SpatialTransition] = []
-        let mounted = Set(mountedSlots(appearance: appearance, demChamberOpen: demChamberOpen, hasSample: hasSample))
+        let mounted = Set(mountedSlots(appearance: appearance, demChamberOpen: demChamberOpen, hasSample: hasSample,
+                                       demTapeMounted: demTapeMounted))
         guard !mounted.isEmpty else { return [] }
         func append(_ cue: CollaborationCue, slots: [Self]) {
             let timeline = GPUTimeline(startTime: cue.startTime, duration: cue.duration, curve: .linear)

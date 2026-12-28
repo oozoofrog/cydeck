@@ -12,6 +12,10 @@
 "agent.checkFailed" = "Falló revisión";
 "agent.checking" = "Revisando…";
 "agent.command" = "Comando usado: %@";
+"agent.actionsMenu" = "Acciones";
+"agent.conflictShort" = "Conflicto";
+"agent.reconnectShort" = "Reconectar";
+"agent.retryShort" = "Reintentar";
 "agent.conflict" = "Ya existe otra entrada de cydeck. No se hicieron cambios.";
 "agent.connect" = "Conectar";
 "agent.connecting" = "Conectando…";

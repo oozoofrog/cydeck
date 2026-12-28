@@ -416,16 +416,30 @@ struct HistoryProcessBayTests {
             ("increaseContrast", .init(increaseContrast: true)),
             ("lowPower+IC", .init(increaseContrast: true, lowPower: true))
         ]
-        let bayTopY = HistoryPlinth.boardTop + HistoryProcessBayGeometry.bayTop
         #expect(HistoryProcessBayGeometry.bayTop == 247.0, "bayTop tightened directly below HistoryCaliber sole bridge")
         for (modeName, options) in modes {
             for (label, zone, ff) in zones {
                 let s = try bayState(zone: zone, formFactor: ff, options: options, language: .ko, width: 380)
-                let built = scene(s)
-                let bayPrims = built.primitives.filter { $0.frame.y >= bayTopY - 12 }
-                #expect(!bayPrims.isEmpty, "\(modeName) \(label) emitted no bay primitives")
-                #expect(!bayPrims.contains { $0.kind == .shadow }, "\(modeName) \(label) emitted drop shadow")
-                #expect(!bayPrims.contains { $0.glowRadius > 0 }, "\(modeName) \(label) emitted positive glowRadius")
+                // M8: Inspect HistoryProcessBayView directly across its FULL stage (including upper hatch & linkage shafts above bayTop!).
+                let bay = try #require(s.historyBay)
+                let view = HistoryProcessBayView(
+                    bay: bay,
+                    board: HistoryBoard(s.data.screen.sample),
+                    readings: s.readings,
+                    snapshot: s.data.screen.zoneProcesses,
+                    pressure: s.data.screen.sample?.memory.pressure == "critical" ? 0.9 : 0.4,
+                    options: s.theme.options,
+                    focusedID: s.focusedID,
+                    language: s.language,
+                    onClose: {}
+                )
+                let stage = HistoryProcessBayGeometry.expandedStageSize
+                let built = SwiftalEngine(root: view, viewport: stage, scale: 2, clearColor: .clear).buildSceneSync()
+                #expect(!built.primitives.isEmpty, "\(modeName) \(label) emitted no bay primitives")
+                let upperLinkage = built.primitives.filter { $0.frame.y < HistoryProcessBayGeometry.bayTop }
+                #expect(!upperLinkage.isEmpty, "M8: \(modeName) \(label) must also validate upper bay hatch/linkage primitives")
+                #expect(!built.primitives.contains { $0.kind == .shadow }, "\(modeName) \(label) emitted drop shadow")
+                #expect(!built.primitives.contains { $0.glowRadius > 0 }, "\(modeName) \(label) emitted positive glowRadius")
             }
         }
     }

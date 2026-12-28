@@ -12,6 +12,10 @@
 "agent.checkFailed" = "Vérif. échouée";
 "agent.checking" = "Vérification…";
 "agent.command" = "Commande utilisée : %@";
+"agent.actionsMenu" = "Menu d’actions";
+"agent.conflictShort" = "Conflit";
+"agent.reconnectShort" = "Relier";
+"agent.retryShort" = "Vérifier";
 "agent.conflict" = "Une autre entrée cydeck existe. Aucune modification.";
 "agent.connect" = "Connecter";
 "agent.connecting" = "Connexion…";

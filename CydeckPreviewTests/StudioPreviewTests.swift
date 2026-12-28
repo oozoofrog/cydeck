@@ -508,5 +508,26 @@ import Testing
         // Switch back to panel -> bayUnifyHost retired, panel re-mounted cleanly.
         studio.applyPreviewTarget(.panel)
         #expect(studio.panel != nil && studio.bayUnifyHost == nil)
+
+        // M9 follow-up: Entering .demBayUnify DIRECTLY from a folded CYDECK panel resets compact state
+        // and disables all CYDECK HUD/transition/update controls (also after suspend -> resume).
+        studio.setAppearance(.cydeck)
+        studio.setCompact(true, animated: false)
+        #expect(studio.compact)
+        studio.applyPreviewTarget(.demBayUnify)
+        #expect(!studio.compact && studio.panel == nil && studio.bayUnifyHost != nil)
+        let cydeckOnlyIDs: Set<String> = ["studio.speed", "studio.scrub", "studio.update", "studio.update.percent", "studio.update.offline"]
+        let allControls = studio.view.subviews.compactMap { $0 as? NSStackView }.flatMap(\.arrangedSubviews).compactMap { $0 as? NSControl }
+        let matchedControls = allControls.filter { cydeckOnlyIDs.contains($0.accessibilityIdentifier()) }
+        #expect(matchedControls.count == cydeckOnlyIDs.count)
+        for control in matchedControls {
+            #expect(!control.isEnabled, "M9: \(control.accessibilityIdentifier()) must be disabled on demBayUnify")
+        }
+        studio.suspend()
+        studio.resume()
+        #expect(!studio.compact && studio.panel == nil && studio.bayUnifyHost != nil)
+        for control in matchedControls {
+            #expect(!control.isEnabled, "M9: \(control.accessibilityIdentifier()) must stay disabled after resume on demBayUnify")
+        }
     }
 }

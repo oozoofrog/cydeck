@@ -314,8 +314,8 @@ import Swiftal
         updateViewport()
     }
 
-    /// DEM has neither a HUD nor update art, so the fold and update controls act on CYDECK alone.
-    private var hasHUD: Bool { source.screen.panelAppearance.allowsHUD }
+    /// DEM and the standalone `dem-bay-unify` fixture have neither a HUD nor update art, so fold/update controls act on CYDECK alone.
+    private var hasHUD: Bool { activeTarget != .demBayUnify && source.screen.panelAppearance.allowsHUD }
 
     private func updateViewport() {
         let bounds = view.bounds
@@ -604,6 +604,12 @@ import Swiftal
         if selectedScenario != .off { selectUpdateScenario(.off) }
         activeTarget = target
         view.window?.title = target.targetName
+        if target == .demBayUnify {
+            compact = false
+            lastScrubExpansion = 1
+            scrubSlider.doubleValue = 100
+            scrubLabel.stringValue = "100%"
+        }
         if !running {
             resume()
         } else {

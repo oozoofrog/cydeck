@@ -123,8 +123,11 @@ struct DEMBayUnificationPreviewTests {
             Issue.record("state did not update after tapping \(id)")
         }
 
-        // Click non-CPU/MEM B2 tile (GPU) -> opens real GPU bay!
+        // Click non-CPU/MEM B2 tile (GPU) -> opens real GPU bay without falsely highlighting CPU radio button!
         try await tap("history.b2.gpu") { store.currentState.activeZone == .gpu }
+        let gpuScene = host.buildSceneSync()
+        let cpuRadio = try #require(gpuScene.accessibilityNodes.first { $0.identifier == "unify.mode.refCPU" })
+        #expect(!cpuRadio.isSelected, "L1: GPU bay must NOT highlight CPU radio button")
         // Click outer watch-case PROC pod -> opens 240 pt PROC bay
         try await tap("history.key.trace") { store.currentState.mode == .proc && store.currentState.activeZone == nil }
         // Click outer watch-case AGENT pod -> opens 240 pt AGENT bay & tap connected row info plaque to witness context menu

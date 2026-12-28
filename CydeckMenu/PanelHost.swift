@@ -599,6 +599,7 @@ final class PanelHost {
     /// panel closed.
     func retireSurface() {
         cancelAgentContextMenu()
+        processes.abortScrub()
         if shown { close() }
         guard let host = swiftalHostView else { return }
         focusInstallTarget(false, animated: false)
@@ -1281,10 +1282,15 @@ final class PanelHost {
         @objc func invoke(_ sender: Any?) { action() }
     }
 
+    /// True only while the `AGENT` plinth is fully open and settled (never during `.closing` or screen swaps).
+    private var canPresentAgentContextMenu: Bool {
+        isExposed && historyPlinth?.screen == .agents && historyPlinth?.phase == .open && nextPlinth == nil
+    }
+
     /// Presents a native AppKit context menu for a DEM `AGENT` 240 pt cartridge row (`Trace` + `Disconnect`).
-    /// Revalidates exposure, `!busy`, and current registration state at invocation time; cancels tracking on close/detach.
+    /// Revalidates open settled phase, exposure, `!busy`, and current registration state at invocation time; cancels on close/swap/detach.
     func showAgentContextMenu(_ target: AgentTarget, at point: Point2D) {
-        guard isExposed, historyPlinth?.screen == .agents, let data = appliedData else { return }
+        guard canPresentAgentContextMenu, let data = appliedData else { return }
         let presentation = data.agentPresentation(target)
         guard !presentation.busy else { return }
         let regState = presentation.state
@@ -1303,9 +1309,8 @@ final class PanelHost {
 
         if hasSessions {
             let bridge = AgentContextMenuTarget { [weak self, weak menu] in
-                guard let self, self.activeAgentMenu === menu, self.isExposed,
-                      self.historyPlinth?.screen == .agents, let current = self.appliedData,
-                      !current.agentPresentation(target).busy,
+                guard let self, self.activeAgentMenu === menu, self.canPresentAgentContextMenu,
+                      let current = self.appliedData, !current.agentPresentation(target).busy,
                       let tree = current.screen.tree, !ProcessTreeRows.sessions(of: target, in: tree).isEmpty else { return }
                 self.traceAgent(target)
             }
@@ -1317,8 +1322,8 @@ final class PanelHost {
         }
         if canDisconnect {
             let bridge = AgentContextMenuTarget { [weak self, weak menu] in
-                guard let self, self.activeAgentMenu === menu, self.isExposed,
-                      self.historyPlinth?.screen == .agents, let current = self.appliedData else { return }
+                guard let self, self.activeAgentMenu === menu, self.canPresentAgentContextMenu,
+                      let current = self.appliedData else { return }
                 let live = current.agentPresentation(target)
                 let stillCanDisconnect: Bool = {
                     switch live.state {
@@ -1360,7 +1365,7 @@ final class PanelHost {
             anchor = NSPoint(x: CGFloat(point.x), y: y)
         }
         menu.popUp(positioning: nil, at: anchor, in: host)
-        if isExposed, historyPlinth?.screen == .agents {
+        if canPresentAgentContextMenu {
             setFocus(PanelFocus.row(target).id)
         }
     }
@@ -1465,7 +1470,16 @@ final class PanelHost {
 
     /// A review item leads to this list. Returns the screen that has to open for it, or nil if the panel shows the list where it stands.
     func reviewProcesses(_ tab: ProcessTab) -> PanelStratum? {
-        processes.update { $0.tab = tab }
+        processes.abortScrub()
+        processes.update {
+            $0.tab = tab
+            if appearance == .dem {
+                $0.drilledGroupID = nil
+                $0.selected = nil
+                $0.goneTarget = nil
+                $0.page = 0
+            }
+        }
         guard appearance == .dem else { return nil }
         awaitsLeftovers = tab == .orphan
         return .processes
@@ -1481,6 +1495,10 @@ final class PanelHost {
     func openPlinth(_ screen: HistoryPlinthScreen, focus: String? = nil, traced: Bool = false) {
         settleTheme()
         guard appearance == .dem else { return }
+        if historyPlinth?.screen != screen {
+            cancelAgentContextMenu()
+            processes.abortScrub()
+        }
         plinthTask?.cancel()
         (plinthTask, nextPlinth) = (nil, nil)
         // Before the bay lets go of the processes, so that the tree stays.
@@ -1515,9 +1533,10 @@ final class PanelHost {
     private func showPlinth(_ request: PlinthRequest) {
         let screen = request.screen, next = HistoryPlinthState(screen: screen), changes = historyPlinth != next
         if historyPlinth?.screen == .agents && screen != .agents { cancelAgentContextMenu() }
+        if historyPlinth?.screen == .alerts && screen != .alerts { processes.abortScrub() }
         (historyPlinth, nextPlinth) = (next, nil)
-        if changes {
-            let leftovers = awaitsLeftovers
+        let leftovers = awaitsLeftovers
+        if changes || (screen == .trace && !request.traced && leftovers) {
             processes.update {
                 if screen == .trace, !request.traced {
                     $0.page = 0
@@ -1529,7 +1548,7 @@ final class PanelHost {
                     $0.page = 0
                 }
             }
-            playSound(.select)
+            if changes { playSound(.select) }
         }
         awaitsLeftovers = false
         applyHistoryBaySize()
@@ -1540,6 +1559,7 @@ final class PanelHost {
     /// Folds the open screen behind the board.
     func closePlinth() {
         cancelAgentContextMenu()
+        processes.abortScrub()
         guard let open = historyPlinth else { return }
         plinthTask?.cancel()
         (plinthTask, nextPlinth) = (nil, nil)
@@ -1562,6 +1582,7 @@ final class PanelHost {
 
     private func forgetPlinth() {
         cancelAgentContextMenu()
+        processes.abortScrub()
         plinthTask?.cancel()
         (plinthTask, nextPlinth, awaitsLeftovers) = (nil, nil, false)
         guard historyPlinth != nil else { return }
@@ -2120,6 +2141,7 @@ final class PanelHost {
     /// `Esc` folds what is open under the DEM board first, then closes the panel.
     func handleEscape() {
         guard !updateOwnsInput else { return }
+        processes.abortScrub()
         if appearance == .dem, let plinth = historyPlinth, plinth.phase != .closing { closePlinth() }
         else if appearance == .dem, historyBay != nil { closeHistoryBay() }
         else { dismissPanel() }
@@ -2352,7 +2374,16 @@ final class PanelHost {
 
     func chooseOriginMetric(_ metric: OriginMetric) {
         viewModel.keepOriginMetric(metric)
-        processes.update { $0.metric = metric }
+        processes.abortScrub()
+        let tree = appliedData?.screen.tree
+        processes.update {
+            $0.metric = metric
+            $0.page = 0
+            $0.goneTarget = nil
+            if appearance == .dem {
+                HistoryProcDrilldown.normalize(&$0, in: tree)
+            }
+        }
     }
 
     /// Manual section selection starts a new causal chain.
@@ -2417,12 +2448,12 @@ final class PanelHost {
                 }
                 HistoryProcDrilldown.normalize(&next, in: tree)
             } else {
-                // Failed reveal (absent PID or startToken mismatch on PID reuse): retain a distinct gone identity
-                // rather than matching a reused PID or substituting an unrelated root group.
+                // Failed reveal (absent PID or startToken mismatch on PID reuse): retain a typed token identity
+                // so a same-token recovery clears cleanly while a different-token PID reuse remains ended.
                 next.drilledGroupID = nil
                 next.selected = nil
                 next.page = 0
-                next.goneTarget = tree != nil ? "pid:\(pid)/\(token ?? "")" : nil
+                next.goneTarget = tree != nil ? .token(pid: pid, startToken: token) : nil
             }
             processes.update { $0 = next }
             return openPlinth(.trace, focus: next.selected.map { "process.tree." + $0 },
@@ -2613,13 +2644,15 @@ final class PanelHost {
         case "[" where strata: goBack()
         case "[" where appearance == .dem && historyPlinth?.screen == .trace && processes.state.peek().drilledGroupID != nil:
             let cur = processes.state.peek()
-            let parentID = appliedData?.screen.tree.flatMap { HistoryProcDrilldown(tree: $0, state: cur).drilledParentID }
-            let nextFocus = parentID != nil ? "history.proc.back" : "history.key.trace"
+            let up = appliedData?.screen.tree.map { HistoryProcDrilldown.stepUp(from: cur, in: $0) }
+            let parentID = up?.parentID
+            let parentPage = up?.page ?? 0
+            let nextFocus = up?.focusID ?? (parentID != nil ? "history.proc.back" : "history.key.trace")
             processes.update(focus: nextFocus) {
                 $0.drilledGroupID = parentID
                 $0.selected = nil
                 $0.goneTarget = nil
-                $0.page = 0
+                $0.page = parentPage
             }
         default: return false
         }
@@ -2669,6 +2702,7 @@ final class PanelHost {
         }
         updateState()
         cancelAgentContextMenu()
+        processes.abortScrub()
         guard closing || wasExposed else { return }
         layoutFocusTask?.cancel()
         quickTask?.cancel()

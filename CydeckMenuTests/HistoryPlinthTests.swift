@@ -61,7 +61,7 @@ struct HistoryPlinthTests {
             crowded.orphans = try crowd(full)
             let trace = heaviest(full.tree)
             var gone = SwiftalProcessPanelState()
-            gone.goneTarget = "pid:4000/stale"
+            gone.goneTarget = .token(pid: 4000, startToken: "stale")
             var orphan = trace, alarm = trace, denied = trace, quiet = trace, memory = heaviest(full.tree, metric: .memory)
             orphan.tab = .orphan
             alarm.alerts = true
@@ -353,6 +353,17 @@ struct HistoryPlinthTests {
                 && $0.frame.x >= bayX + rC.x + 8 && $0.frame.maxX > scaleLeft
         }
         #expect(protrudingRods.isEmpty, "M4: sub-minimum reading must never protrude a plunger rod past min threshold wire")
+
+        // Verify scale endpoint labels (min & max, e.g., 5 and 1600 on CPU) are NEVER dropped on the 70 pt track.
+        for metric in OriginMetric.allCases {
+            var mState = ringing
+            mState.metric = metric
+            let mScene = Self.scene(try Self.state(.alerts, snapshot: full, process: mState, language: .ko, width: 320), mState)
+            let marks = HistoryStopBar.marks(metric)
+            let texts = Set(mScene.textRuns.map(\.text))
+            #expect(texts.contains(try #require(marks.first?.text)), "scale min endpoint missing for \(metric)")
+            #expect(texts.contains(try #require(marks.last?.text)), "scale max endpoint missing for \(metric)")
+        }
 
         // Verify inverse log-scale round-trip for drag/tap threshold dial.
         for metric in OriginMetric.allCases {
@@ -842,26 +853,34 @@ struct HistoryPlinthTests {
     }
 
     @Test func agentContextMenuPresentsDisconnectAndTraceViaKeyboardPressAndCancelsOnClose() async throws {
-        let live = try await Live()
+        let live = try await Live(reduceMotion: false)
         defer { live.close() }
         live.panel.togglePlinth(.agents)
-        try await waitUntil { live.panel.appliedData?.screen.tree != nil }
+        try await waitUntil { live.panel.appliedData?.screen.tree != nil && live.panel.activeHistoryPlinth?.phase == .open }
         let host = try #require(live.panel.swiftalHostView)
         await host.engine.waitUntilIdle()
 
-        // H2: Keyboard / AXPress on BOTH installed-with-share (Claude Code) AND path-drift (Codex) opens the real NSMenu with Disconnect!
+        // H2: Real keyboard focus + Return/AXPress on BOTH installed-with-share (Claude Code) AND path-drift (Codex)
+        // opens the native NSMenu containing explicit Disconnect (and Trace on installed-with-share)!
         for target in [AgentTarget.claudeCode, .codex] {
             var capturedTarget: AgentTarget?
             var capturedMenu: NSMenu?
+            var menuOpenCount = 0
             live.panel.onAgentContextMenu = { t, menu in
+                menuOpenCount += 1
                 capturedTarget = t
                 capturedMenu = menu
                 return true
             }
             let scene = host.engine.buildSceneSync()
-            let rowNode = try #require(scene.accessibilityNodes.first { $0.identifier == PanelFocus.row(target).id })
-            #expect(rowNode.role == .button, "H2: \(target) row info plaque must expose keyboard-pressable actions menu button")
-            #expect(host.engine.handleTap(at: Point2D(x: rowNode.frame.midX, y: rowNode.frame.midY)))
+            let rowID = PanelFocus.row(target).id
+            let rowNode = try #require(scene.accessibilityNodes.first { $0.identifier == rowID })
+            #expect(rowNode.role == .button && rowNode.focusID == rowID,
+                    "H2: \(target) row info plaque must expose focusable button")
+
+            // 1) Activate via real keyboard focus (`setFocus` + `activateFocus`, same path as Return/Space).
+            host.setFocus(id: rowID)
+            #expect(host.engine.activateFocus(), "H2: keyboard activateFocus must fire non-nil press action for \(target)")
             try await waitUntil { capturedMenu != nil }
             #expect(capturedTarget == target)
             let menu = try #require(capturedMenu)
@@ -870,19 +889,53 @@ struct HistoryPlinthTests {
             if target == .claudeCode {
                 #expect(tags.contains("trace"), "H2: installed-with-share Claude Code menu must also include Trace")
             }
-            // M2: Closing the plinth cancels active menu tracking and rejects stale retained item invocation.
-            #expect(live.panel.activeAgentMenu === menu)
-            let disconnectItem = try #require(menu.items.first { ($0.representedObject as? String) == "disconnect" })
+
+            // 2) Activate separately via real AppKit NSAccessibilityElement.accessibilityPerformPress() (AXPress).
+            capturedMenu = nil
+            let axChildren = try #require(host.metalView.accessibilityChildren() as? [NSAccessibilityElement])
+            let axRow = try #require(axChildren.first { $0.accessibilityIdentifier() == rowID }, "missing AX element \(rowID)")
+            #expect(axRow.accessibilityPerformPress(), "H2: AXPress must trigger menu for \(target)")
+            try await waitUntil { capturedMenu != nil }
+            let axMenu = try #require(capturedMenu)
+
+            // 3) M2: Retain menu item + target across closePlinth(); closing cancels tracking, rejects stale invocation (0 side effects),
+            // AND rejects any queued open arriving during `.closing`!
+            let disconnectItem = try #require(axMenu.items.first { ($0.representedObject as? String) == "disconnect" })
+            let retainedTarget = try #require(disconnectItem.target as AnyObject?)
+            let beforeBusy = live.model.screen.registrations[target]?.busy ?? false
+            let beforeOpens = menuOpenCount
             live.panel.closePlinth()
-            #expect(live.panel.activeAgentMenu == nil, "M2: closePlinth must cancel activeAgentMenu")
+            #expect(live.panel.activeHistoryPlinth?.phase == .closing)
+            #expect(live.panel.activeAgentMenu == nil, "M2: closePlinth must cancel activeAgentMenu immediately")
+            // Queued open during .closing must be rejected!
+            live.panel.showAgentContextMenu(target, at: Point2D(x: 160, y: 310))
+            #expect(menuOpenCount == beforeOpens && live.panel.activeAgentMenu == nil,
+                    "M2: queued menu open during .closing must produce zero menu")
+            // Invoking retained stale target after close must trigger zero disconnect side effects!
             if let action = disconnectItem.action {
-                _ = disconnectItem.target?.perform(action, with: disconnectItem)
+                _ = retainedTarget.perform(action, with: disconnectItem)
             }
-            // Re-open for next target
+            try await Task.sleep(for: .milliseconds(30))
+            #expect((live.model.screen.registrations[target]?.busy ?? false) == beforeBusy)
+
+            // Wait for close settle, then re-open settled .agents for next target (also test swap cancellation).
+            live.panel.settings(Theme(options: .init(reduceMotion: true)))
+            live.panel.settings(Theme(options: .init(reduceMotion: false)))
             live.panel.togglePlinth(.agents)
-            try await waitUntil { live.panel.appliedData?.screen.tree != nil }
+            try await waitUntil { live.panel.activeHistoryPlinth == HistoryPlinthState(screen: .agents, phase: .open) }
             await host.engine.waitUntilIdle()
         }
+
+        // 4) M2: Swap initiation cancels activeAgentMenu and rejects queued open during .swapping.
+        var swapMenuCount = 0
+        live.panel.onAgentContextMenu = { _, _ in swapMenuCount += 1; return true }
+        live.panel.showAgentContextMenu(.claudeCode, at: Point2D(x: 160, y: 310))
+        #expect(swapMenuCount == 1 && live.panel.activeAgentMenu != nil)
+        live.panel.togglePlinth(.trace) // enters .swapping
+        #expect(live.panel.activeHistoryPlinth?.phase == .swapping)
+        #expect(live.panel.activeAgentMenu == nil, "M2: swap initiation must cancel activeAgentMenu")
+        live.panel.showAgentContextMenu(.claudeCode, at: Point2D(x: 160, y: 310))
+        #expect(swapMenuCount == 1 && live.panel.activeAgentMenu == nil, "M2: queued open during swap must be rejected")
     }
 
     @Test func theProcessKeyShowsTheScalesAndAReviewItemShowsTheLeftovers() async throws {
@@ -999,20 +1052,26 @@ struct HistoryPlinthTests {
 
     @Test func h1AlertPointerScrubAndStepButtonsWorkAcrossWidthAndMetricMatrix() async throws {
         let full = try PanelFixtures.processScreen()
+        // Independent analytical geometric-mean midpoint & endpoint oracles (NOT calling HistoryStopBar.value!).
+        let oracles: [OriginMetric: (min: Double, mid: Double, max: Double)] = [
+            .cpu: (5.0, sqrt(5.0 * 1600.0), 1600.0),
+            .memory: (256.0, sqrt(256.0 * 65536.0), 65536.0),
+            .disk: (1.0, sqrt(1.0 * 1024.0), 1024.0)
+        ]
         for width: CGFloat in [320, 360, 380] {
             for metric in OriginMetric.allCases {
                 let suite = "cydeck.h1.\(UUID().uuidString)"
                 let defaults = try #require(UserDefaults(suiteName: suite))
                 defer { defaults.removePersistentDomain(forName: suite) }
 
-                let midVal = ThresholdStepper.clamp(HistoryStopBar.value(at: 0.5, metric), metric)
+                let oracle = try #require(oracles[metric])
                 defaults.set(metric.rawValue, forKey: "originMetric")
                 defaults.set(true, forKey: "originAlerts")
-                defaults.set(midVal, forKey: ThresholdStepper.key(metric))
+                defaults.set(oracle.mid, forKey: ThresholdStepper.key(metric))
                 var initial = SwiftalProcessPanelState()
                 initial.metric = metric
                 initial.alerts = true
-                initial.thresholds[metric] = midVal
+                initial.thresholds[metric] = oracle.mid
                 let controller = SwiftalProcessController(initial, defaults: defaults)
                 let state = try Self.state(.alerts, snapshot: full, process: initial, options: .init(reduceMotion: true), language: .ko, width: width)
                 let root = SwiftalMainPanelView(state: state, streams: .init(state.data.screen), processes: controller)
@@ -1026,28 +1085,33 @@ struct HistoryPlinthTests {
                 #expect(dec.frame.maxX <= track.frame.x + 0.01, "H1: decrease overlaps scrub track at \(width) \(metric)")
                 #expect(track.frame.maxX <= inc.frame.x + 0.01, "H1: increase overlaps scrub track at \(width) \(metric)")
 
-                // Drag to left edge (0.0), center (0.5), and right edge (1.0) using real view-space PointerEvents routed to region-local coordinates.
-                for frac: Float in [0.0, 0.5, 1.0] {
-                    let px = track.frame.x + max(0.5, min(track.frame.width - 0.5, frac * track.frame.width))
-                    let pt = Point2D(x: px, y: track.frame.midY)
-                    #expect(engine.handlePointer(PointerEvent(phase: .began, location: pt)))
-                    #expect(engine.handlePointer(PointerEvent(phase: .changed, location: pt)))
-                    #expect(engine.handlePointer(PointerEvent(phase: .ended, location: pt)))
-                    let expected = ThresholdStepper.clamp(HistoryStopBar.value(at: (px - track.frame.x) / track.frame.width, metric), metric)
-                    #expect(abs(controller.state.peek().threshold - expected) <= max(1.0, expected * 0.02),
-                            "H1: scrub frac \(frac) @ \(width) \(metric) got \(controller.state.peek().threshold), expected \(expected)")
-                    let persisted = (defaults.object(forKey: ThresholdStepper.key(metric)) as? NSNumber)?.doubleValue
-                    #expect(persisted == controller.state.peek().threshold, "H1: scrub end must persist to defaults")
-                }
+                // 1) Real cross-track drag: began(left) -> changed(center) -> ended(right) against independent oracles!
+                let leftPt = Point2D(x: track.frame.x + 0.01, y: track.frame.midY)
+                let midPt = Point2D(x: track.frame.x + track.frame.width * 0.5, y: track.frame.midY)
+                let rightPt = Point2D(x: track.frame.maxX - 0.01, y: track.frame.midY)
+                #expect(engine.handlePointer(PointerEvent(phase: .began, location: leftPt)))
+                #expect(abs(controller.state.peek().threshold - oracle.min) <= max(0.5, oracle.min * 0.01))
+                // Defaults MUST NOT change mid-drag before .ended!
+                #expect((defaults.object(forKey: ThresholdStepper.key(metric)) as? NSNumber)?.doubleValue == oracle.mid)
+                #expect(engine.handlePointer(PointerEvent(phase: .changed, location: midPt)))
+                #expect(abs(controller.state.peek().threshold - oracle.mid) <= max(1.0, oracle.mid * 0.01))
+                #expect(engine.handlePointer(PointerEvent(phase: .ended, location: rightPt)))
+                #expect(abs(controller.state.peek().threshold - oracle.max) <= max(1.0, oracle.max * 0.01))
+                #expect((defaults.object(forKey: ThresholdStepper.key(metric)) as? NSNumber)?.doubleValue == controller.state.peek().threshold)
 
-                // Cancelled drag reverts cleanly to pre-drag value and ignores cancel coordinates.
+                // 2) Cancelled cross-track drag restores exact pre-drag value and leaves defaults untouched.
                 let beforeCancel = controller.state.peek().threshold
-                #expect(engine.handlePointer(PointerEvent(phase: .began, location: Point2D(x: track.frame.x + 2, y: track.frame.midY))))
+                #expect(engine.handlePointer(PointerEvent(phase: .began, location: midPt)))
                 #expect(controller.state.peek().threshold != beforeCancel)
-                #expect(engine.handlePointer(PointerEvent(phase: .cancelled, location: Point2D(x: track.frame.maxX - 2, y: track.frame.midY))))
+                #expect(engine.handlePointer(PointerEvent(phase: .cancelled, location: leftPt)))
                 #expect(controller.state.peek().threshold == beforeCancel, "H1: cancelled scrub must restore origin")
+                #expect((defaults.object(forKey: ThresholdStepper.key(metric)) as? NSNumber)?.doubleValue == beforeCancel)
 
-                // Tap step buttons cleanly adjust threshold without hitting scrub track.
+                // 3) Stale .ended with no active transaction is rejected!
+                controller.scrubThreshold(phase: .ended, fraction: 0.0, metric: metric)
+                #expect(controller.state.peek().threshold == beforeCancel)
+
+                // 4) Tap step buttons cleanly adjust threshold without hitting scrub track.
                 let beforeDec = controller.state.peek().threshold
                 #expect(engine.handleTap(at: Point2D(x: dec.frame.midX, y: dec.frame.midY)))
                 #expect(controller.state.peek().threshold == ThresholdStepper.stepped(beforeDec, metric, by: -1))
@@ -1056,6 +1120,33 @@ struct HistoryPlinthTests {
                 #expect(controller.state.peek().threshold == ThresholdStepper.stepped(afterDec, metric, by: 1))
             }
         }
+
+        // 5) Mounted Live host teardown rollback: Escape mid-drag & detach mid-drag abort cleanly without persisting or leaking to another metric!
+        let live = try await Live()
+        defer { live.close() }
+        live.panel.togglePlinth(.alerts)
+        try await waitUntil { live.panel.appliedData?.screen.tree != nil }
+        let host = try #require(live.panel.swiftalHostView)
+        await host.engine.waitUntilIdle()
+        let startThreshold = live.panel.processController.state.peek().threshold
+        let liveScene = host.engine.buildSceneSync()
+        let liveTrack = try Self.node("process.threshold", liveScene)
+        // Begin scrub, drag to 0.1, then hit Escape (no mouse-up!) -> rolls back and rejects late .ended!
+        #expect(host.engine.handlePointer(PointerEvent(phase: .began, location: Point2D(x: liveTrack.frame.x + liveTrack.frame.width * 0.1, y: liveTrack.frame.midY))))
+        #expect(live.panel.processController.state.peek().threshold != startThreshold)
+        live.panel.handleEscape()
+        #expect(live.panel.processController.state.peek().threshold == startThreshold, "H1: Escape mid-drag must abort & roll back scrub")
+        #expect(live.panel.processController.state.peek().scrubTransaction == nil)
+        // Late .ended after Escape rollback must NOT commit!
+        live.panel.processController.scrubThreshold(phase: .ended, fraction: 0.1, metric: .cpu)
+        #expect(live.panel.processController.state.peek().threshold == startThreshold)
+        // Re-open, begin scrub on CPU, switch metric to MEM -> CPU rolls back cleanly and MEM scrub does not inherit CPU origin!
+        live.panel.togglePlinth(.alerts)
+        live.panel.processController.scrubThreshold(phase: .began, fraction: 0.2, metric: .cpu)
+        #expect(live.panel.processController.state.peek().threshold != startThreshold)
+        live.panel.chooseOriginMetric(.memory)
+        #expect(live.panel.processController.state.peek().thresholds[.cpu] == startThreshold, "H1: switching metric mid-scrub must roll back CPU")
+        #expect(live.panel.processController.state.peek().scrubTransaction == nil)
     }
 
     @Test(arguments: [0, 4, 5, 6])
@@ -1104,11 +1195,25 @@ struct HistoryPlinthTests {
         // Both unmatched results must appear ONCE across all pages (never dropped and never duplicated across pages!).
         #expect(seenUnmatched.sorted() == ["orphan.result.9901", "orphan.result.9902"],
                 "H3 (liveCount=\(liveCount)): seenUnmatched=\(seenUnmatched)")
+
+        // Same-PID name collision disambiguates AX identifiers cleanly.
+        if liveCount == 0 {
+            var collideSnap = snap
+            collideSnap.terminations = [
+                .init(pid: 9901, name: "alpha", message: "Exited", isError: false),
+                .init(pid: 9901, name: "beta", message: "Still running", isError: true)
+            ]
+            var p = SwiftalProcessPanelState()
+            p.tab = .orphan
+            let cScene = Self.scene(try Self.state(.trace, snapshot: collideSnap, process: p, language: .en, width: 380), p)
+            let cIDs = Set(Self.identifiers(cScene))
+            #expect(cIDs.contains("orphan.result.9901.alpha") && cIDs.contains("orphan.result.9901.beta"))
+        }
     }
 
-    @Test func h4AndM1DrilldownMultiLevelNavigationNormalizationAndPage2WorkCleanly() throws {
-        let now = Date(timeIntervalSince1970: 650_000_000)
+    @Test func h4AndM1DrilldownMultiLevelNavigationNormalizationAndPage2WorkCleanly() async throws {
         let full = try PanelFixtures.processScreen()
+        let now = full.sample?.timestamp ?? Date(timeIntervalSinceReferenceDate: 650_000_000)
         let tree = try #require(full.tree)
 
         // 1) M1: Multi-sibling root (`unknown` containing `Xcode` + nested synthetic `other` -> `Slack`)
@@ -1121,76 +1226,166 @@ struct HistoryPlinthTests {
         #expect(otherModel.drilledParentID == "unknown")
         #expect(otherModel.entries.map(\.title) == ["Slack"])
 
-        // 2) H4: Disappear -> phantom height drops to baseBayHeight + goneTarget set; PID reuse stays gone; exact identity reappear clears gone.
+        // 2) H4: Two-to-one leaf regrouping (`swift-frontend` 5101/5102 -> single 5101): MUST re-reveal live 5101, NEVER mark ended!
+        var groupedSel = SwiftalProcessPanelState()
+        let path5101 = try #require(ProcessTreeRows.reveal(5101, in: tree, metric: .cpu))
+        groupedSel.reveal(5101, token: tree.nodes[5101]?.startToken, in: tree)
+        groupedSel.drilledGroupID = path5101.expand.last // grouped synthetic parent `5100/group/swift-frontend`
+        groupedSel.expanded.formUnion(path5101.expand)
+        #expect(groupedSel.drilledGroupID?.contains("/group/") == true)
+        let singleFrontendTree = ProcessTree(fixture: [
+            ProcessTree.FixtureProcess(pid: 500, ppid: 1, name: "codex", started: now.addingTimeInterval(-6000), cpuPercent: 3.0, memoryBytes: 260 << 20),
+            ProcessTree.FixtureProcess(pid: 501, ppid: 500, name: "cydeck", started: now.addingTimeInterval(-5900), cpuPercent: 0.2, memoryBytes: 17 << 20),
+            ProcessTree.FixtureProcess(pid: 5100, ppid: 500, name: "swift-build", started: now.addingTimeInterval(-900), cpuPercent: 4.0, memoryBytes: 140 << 20),
+            ProcessTree.FixtureProcess(pid: 5101, ppid: 5100, name: "swift-frontend", started: now.addingTimeInterval(-400), cpuPercent: 41.0, memoryBytes: 512 << 20)
+        ], sessions: [(serverPid: 501, agentPid: 500, name: "codex")], at: now)
+        HistoryProcDrilldown.normalize(&groupedSel, in: singleFrontendTree)
+        #expect(groupedSel.goneTarget == nil, "H4: two-to-one regrouping must NOT declare live 5101 ended")
+        #expect(groupedSel.selected == singleFrontendTree.nodes[5101]?.identity)
+        #expect(groupedSel.drilledGroupID == singleFrontendTree.nodes[5100]?.identity)
+
+        // 3) H4: Disappear -> phantom height drops + goneTarget set; different-token PID reuse stays gone; same-token recovery clears gone!
         var sel = Self.heaviest(tree, metric: .cpu) // node (4821) under claude (400)
         let nodeID = try #require(sel.selected)
+        let origToken = try #require(tree.nodes[4821]?.startToken)
         let withInlineHeight = HistoryPlinth.bayHeight(screen: .trace, process: sel, data: PanelData(full))
         #expect(withInlineHeight == HistoryPlinth.baseBayHeight + HistoryPlinth.inlineTraceStripHeight)
 
-        // Remove 4821 from tree -> normalize clears selected, sets goneTarget, removes +30 pt phantom strip!
         let reducedTree = ProcessTree(fixture: [
             ProcessTree.FixtureProcess(pid: 400, ppid: 1, name: "claude", started: now.addingTimeInterval(-7000), cpuPercent: 9.4, memoryBytes: 420 << 20),
             ProcessTree.FixtureProcess(pid: 401, ppid: 400, name: "cydeck", started: now.addingTimeInterval(-6900), cpuPercent: 0.4, memoryBytes: 18 << 20)
         ], sessions: [(serverPid: 401, agentPid: 400, name: "claude-code")], at: now)
         HistoryProcDrilldown.normalize(&sel, in: reducedTree)
-        #expect(sel.selected == nil && sel.goneTarget == nodeID)
+        #expect(sel.selected == nil && sel.goneTarget == .row(nodeID))
         var reducedSnap = full
         reducedSnap.tree = reducedTree
         #expect(HistoryPlinth.bayHeight(screen: .trace, process: sel, data: PanelData(reducedSnap)) == HistoryPlinth.baseBayHeight)
-        // Verify gone message & AX appear in drilled view too!
-        let drilledGoneScene = Self.scene(try Self.state(.trace, snapshot: reducedSnap, process: sel, language: .en), sel)
-        #expect(drilledGoneScene.accessibilityNodes.contains { $0.identifier == "process.gone" })
-        #expect(drilledGoneScene.textRuns.contains { $0.text == L10n.withLocale("en") { L10n.text("plinth.gone") } })
 
-        // PID reuse with a DIFFERENT start time -> goneTarget must NOT clear!
+        // Token-based goneTarget recovery: different token stays gone; exact same startToken clears goneTarget!
+        var tokenGone = SwiftalProcessPanelState()
+        tokenGone.goneTarget = .token(pid: 4821, startToken: origToken)
         let reusedTree = ProcessTree(fixture: [
             ProcessTree.FixtureProcess(pid: 400, ppid: 1, name: "claude", started: now.addingTimeInterval(-7000), cpuPercent: 9.4, memoryBytes: 420 << 20),
             ProcessTree.FixtureProcess(pid: 401, ppid: 400, name: "cydeck", started: now.addingTimeInterval(-6900), cpuPercent: 0.4, memoryBytes: 18 << 20),
             ProcessTree.FixtureProcess(pid: 4821, ppid: 400, name: "reused-worker", started: now.addingTimeInterval(-10), cpuPercent: 20, memoryBytes: 50 << 20)
         ], sessions: [(serverPid: 401, agentPid: 400, name: "claude-code")], at: now)
         HistoryProcDrilldown.normalize(&sel, in: reusedTree)
-        #expect(sel.goneTarget == nodeID && sel.selected == nil, "H4: PID reuse with different start time must stay gone")
-
-        // Original exact identity reappears -> goneTarget clears cleanly!
+        #expect(sel.goneTarget == .row(nodeID) && sel.selected == nil, "H4: PID reuse with different start time must stay gone")
+        HistoryProcDrilldown.normalize(&tokenGone, in: reusedTree)
+        #expect(tokenGone.goneTarget == .token(pid: 4821, startToken: origToken), "H4: different-token PID reuse must stay gone")
         HistoryProcDrilldown.normalize(&sel, in: tree)
         #expect(sel.goneTarget == nil)
+        HistoryProcDrilldown.normalize(&tokenGone, in: tree)
+        #expect(tokenGone.goneTarget == nil, "H4: same-token return must clear token goneTarget")
 
-        // 3) H4: Page 2 trap with 8 children + prior selection on page 0 -> explicit Next moves cleanly to page 1.
-        let manyTree = ProcessTree(fixture: [
+        // 4) H4: 7->6 child exit keeps Next button AND reserves subtitle rect strictly left of Next (zero overlap!).
+        let sevenTree = ProcessTree(fixture: [
             ProcessTree.FixtureProcess(pid: 10, ppid: 1, name: "claude", started: now, cpuPercent: 1, memoryBytes: 10 << 20)
-        ] + (0..<8).map { i in
+        ] + (0..<7).map { i in
             ProcessTree.FixtureProcess(pid: Int32(100 + i), ppid: 10, name: "job\(i)", started: now, cpuPercent: Double(90 - i * 8), memoryBytes: 10 << 20)
-        }, sessions: [(serverPid: 107, agentPid: 10, name: "claude-code")], at: now)
+        } + [
+            ProcessTree.FixtureProcess(pid: 205, ppid: 105, name: "sub5", started: now, cpuPercent: 2, memoryBytes: 5 << 20)
+        ], sessions: [(serverPid: 106, agentPid: 10, name: "claude-code")], at: now)
+        let sixTree = ProcessTree(fixture: [
+            ProcessTree.FixtureProcess(pid: 10, ppid: 1, name: "claude", started: now, cpuPercent: 1, memoryBytes: 10 << 20)
+        ] + (0..<6).map { i in
+            ProcessTree.FixtureProcess(pid: Int32(100 + i), ppid: 10, name: "job\(i)", started: now, cpuPercent: Double(90 - i * 8), memoryBytes: 10 << 20)
+        } + [
+            ProcessTree.FixtureProcess(pid: 205, ppid: 105, name: "sub5", started: now, cpuPercent: 2, memoryBytes: 5 << 20)
+        ], sessions: [(serverPid: 105, agentPid: 10, name: "claude-code")], at: now)
         var paged = SwiftalProcessPanelState()
-        paged.drilledGroupID = try #require(manyTree.nodes[10]?.identity)
-        paged.selected = manyTree.nodes[100]?.identity
-        paged.page = 1 // Explicit page 2 must NOT snap back to page 0 even if selected was on page 0!
-        let page2Model = HistoryProcDrilldown(tree: manyTree, state: paged)
-        #expect(page2Model.currentPage == 1 && page2Model.entries.count == 3 && page2Model.selectedEntryIndex == nil)
-        HistoryProcDrilldown.normalize(&paged, in: manyTree)
-        #expect(paged.page == 1 && paged.selected == nil)
+        paged.drilledGroupID = try #require(sevenTree.nodes[10]?.identity)
+        paged.selected = sevenTree.nodes[106]?.identity
+        HistoryProcDrilldown.normalize(&paged, in: sixTree)
+        #expect(paged.goneTarget != nil && paged.selected == nil)
+        var sixSnap = full
+        sixSnap.tree = sixTree
+        let pagedGoneScene = Self.scene(try Self.state(.trace, snapshot: sixSnap, process: paged, language: .en, width: 380), paged)
+        let nextBtn = try Self.node("history.page", pagedGoneScene)
+        let goneAX = try Self.node("process.gone", pagedGoneScene)
+        #expect(goneAX.frame.maxX <= nextBtn.frame.x - 1.5,
+                "H4: paged gone subtitle (\(goneAX.frame.maxX)) must stay strictly left of Next button (\(nextBtn.frame.x))")
+
+        // 5) M1: Mounted-host Next -> Right drill into 6th child on page 2 -> Left arrow restores page 2 AND focus!
+        let controller = SwiftalProcessController()
+        let parentID = try #require(sixTree.nodes[10]?.identity)
+        let child5ID = try #require(sixTree.nodes[105]?.identity)
+        controller.update {
+            $0.drilledGroupID = parentID
+            $0.page = 0
+            $0.expanded.insert(parentID)
+        }
+        let panelState0 = try Self.state(.trace, snapshot: sixSnap, process: controller.state.peek(), language: .en, width: 380)
+        let host = try SwiftalHostView(clearColor: .clear, context: SwiftalMetalContext.shared()) {
+            SwiftalMainPanelView(state: panelState0, streams: .init(sixSnap), processes: controller)
+        }
+        defer { host.retire() }
+        controller.attach(to: host, hangs: { true }, tree: { sixTree })
+        let page0Scene = host.engine.buildSceneSync(viewport: Size2D(width: 380, height: Float(panelState0.size.height)), scale: 2)
+        // Click real Next button -> moves cleanly to page 1!
+        let pageBtn = try Self.node("history.page", page0Scene)
+        #expect(host.engine.handleTap(at: Point2D(x: pageBtn.frame.midX, y: pageBtn.frame.midY)))
+        #expect(controller.state.peek().page == 1 && controller.state.peek().selected == nil)
+
+        // Focus child #6 (`job5`, PID 105, expandable -> `sub5`) on page 2, press Right arrow (124) -> drills into child #6!
+        let page1State = try Self.state(.trace, snapshot: sixSnap, process: controller.state.peek(), language: .en, width: 380)
+        let host2 = try SwiftalHostView(clearColor: .clear, context: SwiftalMetalContext.shared()) {
+            SwiftalMainPanelView(state: page1State, streams: .init(sixSnap), processes: controller)
+        }
+        defer { host2.retire() }
+        controller.attach(to: host2, hangs: { true }, tree: { sixTree })
+        _ = host2.engine.buildSceneSync(viewport: Size2D(width: 380, height: Float(page1State.size.height)), scale: 2)
+        host2.setFocus(id: "process.tree." + child5ID)
+        let rightEvent = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 124))
+        #expect(host2.onKeyDown?(rightEvent) == true)
+        #expect(controller.state.peek().drilledGroupID == child5ID && controller.state.peek().page == 0)
+
+        // Now press Left arrow (123) from inside `sub5` -> MUST restore parent page == 1 AND focus `"process.tree." + child5ID`!
+        let drilledState = try Self.state(.trace, snapshot: sixSnap, process: controller.state.peek(), language: .en, width: 380)
+        let host3 = try SwiftalHostView(clearColor: .clear, context: SwiftalMetalContext.shared()) {
+            SwiftalMainPanelView(state: drilledState, streams: .init(sixSnap), processes: controller)
+        }
+        defer { host3.retire() }
+        controller.attach(to: host3, hangs: { true }, tree: { sixTree })
+        _ = host3.engine.buildSceneSync(viewport: Size2D(width: 380, height: Float(drilledState.size.height)), scale: 2)
+        let sub5ID = try #require(sixTree.nodes[205]?.identity)
+        host3.setFocus(id: "process.tree." + sub5ID)
+        let leftEvent = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 123))
+        #expect(host3.onKeyDown?(leftEvent) == true)
+        #expect(controller.state.peek().drilledGroupID == parentID)
+        #expect(controller.state.peek().page == 1, "M1: Left arrow from page-2 child must restore parent page 1")
+        let stepUp = HistoryProcDrilldown.stepUp(from: drilledState.processState, in: sixTree)
+        #expect(stepUp.parentID == parentID && stepUp.page == 1 && stepUp.focusID == "process.tree." + child5ID)
     }
 
-    @Test(arguments: [Float(320), 350, 360, 380])
-    func m3OuterPodMountSeamsAndAlertShaftClearanceStayStrictlyInBounds(width: Float) {
-        let layout = HistoryCasePodsLayout(panelWidth: width, boardTop: HistoryPlinth.boardTop)
-        let L = layout.boardLeading
-        // Mount seams stay strictly outside MEM (L+19.26), SSD (L+238.74), and E-cluster (L+241.10).
-        #expect(layout.leftCaseSeamX < L + 19.26)
-        #expect(layout.rightCaseSeamX > L + 238.74)
-        #expect(layout.alertHornSeamX - 2.7 > L + 241.10)
+    @Test func m3OuterPodMountSeamsAndAlertShaftClearanceStayStrictlyInBoundsAcrossAllWidths() {
+        for intW in 320...380 {
+            let width = Float(intW)
+            let layout = HistoryCasePodsLayout(panelWidth: width, boardTop: HistoryPlinth.boardTop)
+            let L = layout.boardLeading
+            // Mount seams stay strictly outside MEM (L+19.26), SSD (L+238.74), and E-cluster (L+241.10).
+            #expect(layout.leftCaseSeamX < L + 19.26, "w=\(intW)")
+            #expect(layout.rightCaseSeamX > L + 238.74, "w=\(intW)")
+            #expect(layout.alertHornSeamX - 2.7 > L + 241.10, "w=\(intW)")
 
-        // ALERT shaft bearings (outer radius 4.1 pt) stay strictly inside [2, width - 2] at every width including W = 350!
-        let pts = layout.linkagePoints(for: .alerts)
-        for pt in pts {
-            #expect(pt.x - 4.1 >= 2.0 && pt.x + 4.1 <= width - 2.0, "M3: ALERT bearing at x=\(pt.x) overflows width \(width)")
-        }
-        if layout.compact {
-            // Compact 320/350 pt inboard lane clears SSD, AGENT outer plate, and ALERT nameplate bezel.
-            let laneX = pts[1].x
-            #expect(laneX - 4.1 > L + 238.74, "M3: compact ALERT lane (\(laneX)) overlaps SSD (\(L + 238.74))")
-            #expect(laneX + 4.1 < layout.agentPod.x + 0.5, "M3: compact ALERT lane (\(laneX)) underlaps AGENT pod (\(layout.agentPod.x))")
-            #expect(pts[0].y < layout.alertPod.maxY - 12.4, "M3: compact ALERT exit (\(pts[0].y)) overlaps ALERT nameplate bezel")
+            // ALERT shaft bearings (outer radius 4.1 pt) stay strictly inside [2, width - 2] at EVERY integer width 320...380!
+            let pts = layout.linkagePoints(for: .alerts)
+            for pt in pts {
+                #expect(pt.x - 4.1 >= 2.0 && pt.x + 4.1 <= width - 2.0, "M3: ALERT bearing at x=\(pt.x) overflows width \(intW)")
+            }
+            if layout.compact {
+                // Compact (320...359) inboard lane clears E-cluster rect (L+241.10), SSD (L+238.74), AGENT outer plate, and ALERT bezel.
+                let laneX = pts[1].x
+                #expect(laneX - 4.1 > L + 241.10, "M3: compact ALERT elbow (\(laneX - 4.1)) enters E-cluster (\(L + 241.10)) at w=\(intW)")
+                #expect(laneX - 4.1 > L + 238.74, "M3: compact ALERT lane (\(laneX)) overlaps SSD at w=\(intW)")
+                #expect(laneX + 4.1 < layout.agentPod.x - 0.5, "M3: compact ALERT lane (\(laneX)) underlaps AGENT pod at w=\(intW)")
+                #expect(pts[0].y < layout.alertPod.maxY - 12.4, "M3: compact ALERT exit overlaps ALERT nameplate bezel at w=\(intW)")
+            } else {
+                // Wide (360...380) outboard shaft clears AGENT's protruding fluted winding crown (`agentCrownRight`)!
+                let outboardX = pts[1].x
+                #expect(outboardX - 2.3 > layout.agentCrownRight,
+                        "M3: wide ALERT shaft (\(outboardX - 2.3)) crosses AGENT crown (\(layout.agentCrownRight)) at w=\(intW)")
+            }
         }
     }
 
@@ -1201,21 +1396,30 @@ struct HistoryPlinthTests {
             var stowOut = PrimitiveEmitter(bounds: Rect2D(width: 60, height: 32))
             HistoryFoundry.bayStowLatch(&stowOut, rect: Rect2D(x: 0, y: 0, width: 52, height: 30), focused: false, contrast: false)
             let stowRun = try #require(stowOut.textRuns.first)
-            #expect(!stowRun.text.contains("…"), "M6: stow latch truncated in \(language): \(stowRun.text)")
+            #expect(stowRun.text == L10n.text("bay.stow"), "M6: stow latch truncated in \(language): \(stowRun.text)")
             let stowW = CoreTextMeasurer.shared.measure(stowRun.text, font: stowRun.font).width
             #expect(stowW <= stowRun.frame.width + 0.6)
 
-            // 2) Machined lever omits side rivets whenever clearance would drop below 2.5 pt.
+            // 2) Machined lever renders exact localized title and omits rivets whenever clearance would drop below 2.5 pt.
             let leverRect = Rect2D(x: 0, y: 0, width: 44, height: 23)
             for key in ["agent.connect", "agent.reconnectShort", "agent.replace", "agent.retryShort"] {
+                let expectedTitle = L10n.text(key)
                 var out = PrimitiveEmitter(bounds: Rect2D(width: 50, height: 30))
-                HistoryFoundry.bayMachinedLever(&out, title: L10n.text(key), rect: leverRect, metal: HistoryFoundry.verdigrisBright, contrast: false, fontSize: 6.2)
+                HistoryFoundry.bayMachinedLever(&out, title: expectedTitle, rect: leverRect, metal: HistoryFoundry.verdigrisBright, contrast: false, fontSize: 6.2)
                 let run = try #require(out.textRuns.first)
+                #expect(run.text == expectedTitle, "M6: lever truncated in \(language) \(key): '\(run.text)' != '\(expectedTitle)'")
                 let textW = CoreTextMeasurer.shared.measure(run.text, font: run.font).width
                 let rivets = out.primitives.filter { $0.kind == .circle }
                 if !rivets.isEmpty {
                     let leftClear = (leverRect.midX - textW / 2) - (leverRect.x + 3.55)
                     #expect(leftClear >= 2.45, "M6: rivet collision in \(language) \(key) ('\(run.text)'): clearance \(leftClear)")
+                }
+                // Explicit known pinned (Retry) and unpinned (Reconnect) cases in English.
+                if language == .en && key == "agent.retryShort" {
+                    #expect(!rivets.isEmpty, "M8: EN Retry must keep decorative rivets")
+                }
+                if language == .en && key == "agent.reconnectShort" {
+                    #expect(rivets.isEmpty, "M8: EN Reconnect must omit rivets for text clearance")
                 }
             }
 
@@ -1247,14 +1451,30 @@ struct HistoryPlinthTests {
         #expect(off != armedQuiet, "M7: off vs armed-quiet ALERT pod must differ geometrically in Increase Contrast")
         #expect(off != warning && armedQuiet != warning && ringing != armedQuiet && ringing != warning && ringing != off)
 
-        // All 3 closed pods expose localized AX `.value`.
+        // M7: All 3 closed pods expose non-nil localized AX `.value` across active, idle (0 peers, complete scan), AND incomplete scan!
         var armed = SwiftalProcessPanelState()
         armed.alerts = true
-        let closedScene = Self.scene(try Self.state(nil, snapshot: full, process: armed, language: .ko, width: 380), armed)
+        let activeScene = Self.scene(try Self.state(nil, snapshot: full, process: armed, language: .ko, width: 380), armed)
         for screen in HistoryPlinthScreen.allCases {
-            let pod = try Self.node("history.key." + screen.rawValue, closedScene)
-            #expect(pod.value?.isEmpty == false, "M7: closed \(screen) pod must expose localized AX value")
+            let pod = try Self.node("history.key." + screen.rawValue, activeScene)
+            #expect(pod.value?.isEmpty == false, "M7: active closed \(screen) pod must expose localized AX value")
         }
+
+        var idleSnap = try PanelFixtures.screen()
+        idleSnap.agents = []
+        idleSnap.collaboration = CollaborationSnapshot(bootID: "idle-m7", peers: [], activePeerCount: 0, omittedPeers: 0,
+                                                       impulses: [], omittedImpulses: 0, targets: [], registryAvailable: true, scanComplete: true)
+        let idleScene = Self.scene(try Self.state(nil, snapshot: idleSnap, process: .init(), language: .ko, width: 380), .init())
+        let idleAgentPod = try Self.node("history.key.agents", idleScene)
+        #expect(idleAgentPod.value == L10n.withLocale("ko") { L10n.text("agent.idle") },
+                "M7: idle closed AGENT pod must expose localized agent.idle fallback, got \(idleAgentPod.value ?? "nil")")
+
+        var incompleteSnap = idleSnap
+        incompleteSnap.collaboration = CollaborationSnapshot(bootID: "inc-m7", peers: [], activePeerCount: 0, omittedPeers: 0,
+                                                             impulses: [], omittedImpulses: 0, targets: [], registryAvailable: true, scanComplete: false)
+        let incScene = Self.scene(try Self.state(nil, snapshot: incompleteSnap, process: .init(), language: .ko, width: 380), .init())
+        let incAgentPod = try Self.node("history.key.agents", incScene)
+        #expect(incAgentPod.value?.isEmpty == false, "M7: incomplete-scan closed AGENT pod must expose non-empty localized AX value")
     }
 
     @Test func aScanThatEndsAfterTheScreenLeavesNoList() async throws {

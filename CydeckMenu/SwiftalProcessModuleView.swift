@@ -63,49 +63,87 @@ final class SwiftalProcessController: @unchecked Sendable {
 
     func adjust(_ steps: Int) {
         update(focus: "process.threshold") {
+            if let tx = $0.scrubTransaction {
+                $0.scrubTransaction = nil
+                $0.scrubGeneration &+= 1
+                _ = tx
+            }
             $0.thresholds[$0.metric] = ThresholdStepper.stepped($0.threshold, $0.metric, by: steps)
         }
     }
 
     func setThreshold(_ value: Double) {
         update(focus: "process.threshold") {
-            $0.scrubOrigin = nil
+            if $0.scrubTransaction != nil {
+                $0.scrubTransaction = nil
+                $0.scrubGeneration &+= 1
+            }
             $0.thresholds[$0.metric] = ThresholdStepper.clamp(value, $0.metric)
         }
     }
 
+    /// Aborts any in-flight `ALERT` lead-screw scrub (e.g., on Escape, leaving `ALERT`, metric switch, or host teardown),
+    /// restoring the exact pre-drag threshold without persisting to `defaults` and bumping generation to reject late phases.
+    func abortScrub() {
+        let old = state.peek()
+        guard let tx = old.scrubTransaction else { return }
+        var next = old
+        next.thresholds[tx.metric] = ThresholdStepper.clamp(tx.origin, tx.metric)
+        next.scrubTransaction = nil
+        next.scrubGeneration &+= 1
+        state.value = next
+        changed(next)
+        onChange?(next)
+    }
+
     /// Handles a region-local pointer scrub along the DEM `ALERT` lead-screw track.
-    /// Live-updates on `.began`/`.changed`, commits & persists on `.ended`, and restores the pre-drag threshold on `.cancelled`.
+    /// Keyed by `(metric, generation)`: `.began` opens a transaction, `.changed`/`.ended` require the matching active
+    /// transaction (rejecting stale/orphaned phases), `.ended` persists to `defaults`, and `.cancelled` rolls back.
     func scrubThreshold(phase: PointerPhase, fraction: Float, metric: OriginMetric) {
         let clampedFrac = fraction.isFinite ? min(1, max(0, fraction)) : 0
         let mapped = ThresholdStepper.clamp(HistoryStopBar.value(at: clampedFrac, metric), metric)
         let old = state.peek()
         var next = old
+        var didCommitEnd = false
         switch phase {
         case .began:
-            if next.scrubOrigin == nil { next.scrubOrigin = next.threshold }
+            if let prior = next.scrubTransaction, prior.metric != metric {
+                next.thresholds[prior.metric] = ThresholdStepper.clamp(prior.origin, prior.metric)
+            }
+            next.scrubGeneration &+= 1
+            let origin = ThresholdStepper.clamp(next.thresholds[metric] ?? metric.defaultThreshold, metric)
+            next.scrubTransaction = .init(metric: metric, origin: origin, generation: next.scrubGeneration)
             next.thresholds[metric] = mapped
         case .changed:
-            if next.scrubOrigin == nil { next.scrubOrigin = next.threshold }
+            guard let tx = next.scrubTransaction, tx.metric == metric, tx.generation == next.scrubGeneration else {
+                return
+            }
             next.thresholds[metric] = mapped
         case .ended:
-            next.scrubOrigin = nil
+            guard let tx = next.scrubTransaction, tx.metric == metric, tx.generation == next.scrubGeneration else {
+                return
+            }
+            next.scrubTransaction = nil
+            next.scrubGeneration &+= 1
             next.thresholds[metric] = mapped
+            didCommitEnd = true
             if let defaults {
                 defaults.set(mapped, forKey: ThresholdStepper.key(metric))
             }
         case .cancelled:
-            if let origin = next.scrubOrigin {
-                next.thresholds[metric] = ThresholdStepper.clamp(origin, metric)
-                next.scrubOrigin = nil
+            guard let tx = next.scrubTransaction, tx.metric == metric, tx.generation == next.scrubGeneration else {
+                return
             }
+            next.thresholds[tx.metric] = ThresholdStepper.clamp(tx.origin, tx.metric)
+            next.scrubTransaction = nil
+            next.scrubGeneration &+= 1
         }
         if next != old {
             state.value = next
             changed(next)
             onChange?(next)
         }
-        if phase == .ended {
+        if didCommitEnd {
             Task { @MainActor [weak self] in
                 guard let host = self?.host else { return }
                 await host.engine.waitUntilIdle()
@@ -211,14 +249,14 @@ final class SwiftalProcessController: @unchecked Sendable {
                             $0.expanded.insert(drillID)
                         }
                     }
-                case 123: // Left: step up one drill level cleanly (never selecting invisible children)
-                    if let currentGroup = model.drilledGroupID {
-                        let parentID = model.drilledParentID
-                        update(focus: "process.tree." + currentGroup) {
-                            $0.drilledGroupID = parentID
+                case 123: // Left: step up one drill level cleanly, restoring the parent's page & visible focus
+                    if model.drilledGroupID != nil {
+                        let up = HistoryProcDrilldown.stepUp(from: value, in: tree)
+                        update(focus: up.focusID) {
+                            $0.drilledGroupID = up.parentID
                             $0.selected = nil
                             $0.goneTarget = nil
-                            $0.page = 0
+                            $0.page = up.page
                         }
                     }
                 default:

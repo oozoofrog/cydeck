@@ -94,15 +94,6 @@ struct HistoryScales: Sendable {
 
     func reading(_ item: TreeItem, _ tree: ProcessTree) -> TreeMetrics { tree.weight(Self.pids(item, tree), bearers: bearers) }
 
-    /// Resolves the immediate expandable parent group ID owning a given process PID so `pid` appears as a direct child.
-    static func immediateGroupID(for pid: Int32, in tree: ProcessTree, metric: OriginMetric) -> String? {
-        if let reveal = ProcessTreeRows.reveal(pid, in: tree, metric: metric),
-           let parent = reveal.expand.last {
-            return parent
-        }
-        return nil
-    }
-
     static func place(of id: String, _ tree: ProcessTree, _ metric: OriginMetric) -> (expand: [String], select: String)? {
         let link = id.range(of: "/link/", options: .backwards), group = link == nil ? id.range(of: "/group/", options: .backwards) : nil
         let identity = link.map { String(id[$0.upperBound...]) } ?? group.map { String(id[..<$0.lowerBound]) } ?? id
@@ -180,8 +171,9 @@ struct HistoryProcDrilldown: Sendable {
     let currentPage: Int
     let selectedEntryIndex: Int?
 
-    /// Shared normalization path run on tree replacement, metric switches, tab toggles, and plinth close/stow.
-    /// Guarantees selection, page, drilled group, visible rows, and `HistoryPlinth.bayHeight` never diverge.
+    /// Shared normalization path run on tree replacement, metric switches, tab toggles, settings/review changes, and stow.
+    /// Resolves process liveness across the full tree BEFORE checking parent membership so two-to-one leaf regrouping
+    /// or reparenting re-reveals the still-live process instead of falsely marking it ended.
     static func normalize(_ state: inout SwiftalProcessPanelState, in tree: ProcessTree?) {
         guard let tree else {
             state.drilledGroupID = nil
@@ -189,15 +181,37 @@ struct HistoryProcDrilldown: Sendable {
             state.page = 0
             return
         }
-        // Clear `goneTarget` only if the exact same `(pid, started)` identity reappeared in the live tree.
+        // Clear typed `goneTarget` whenever the exact validated `(pid, startToken)` or live row identity returns.
         if let gone = state.goneTarget,
-           tree.nodes.values.contains(where: { $0.identity == gone }) {
+           tree.nodes.values.contains(where: { gone.matches($0) }) {
             state.goneTarget = nil
         }
+
+        // Resolve live selected process across the full tree BEFORE checking parent membership.
+        if let sel = state.selected,
+           let liveNode = tree.nodes.values.first(where: { $0.identity == sel }) {
+            let probe = HistoryProcDrilldown(tree: tree, state: state)
+            if state.drilledGroupID != nil && probe.drilledGroupID == nil || !probe.allCandidateIDs.contains(sel) {
+                if let path = ProcessTreeRows.reveal(liveNode.pid, in: tree, metric: state.metric) {
+                    state.goneTarget = nil
+                    state.drilledGroupID = path.expand.last
+                    state.expanded.formUnion(path.expand)
+                    state.selected = path.select
+                    let refreshed = HistoryProcDrilldown(tree: tree, state: state)
+                    if let idx = refreshed.allCandidateIDs.firstIndex(of: path.select) {
+                        state.page = idx / Self.rowLimit
+                    } else {
+                        state.page = 0
+                    }
+                    return
+                }
+            }
+        }
+
         var model = HistoryProcDrilldown(tree: tree, state: state)
         if state.drilledGroupID != nil && model.drilledGroupID == nil {
             if let prevSel = state.selected, state.goneTarget == nil {
-                state.goneTarget = prevSel
+                state.goneTarget = .row(prevSel)
             }
             state.drilledGroupID = nil
             state.selected = nil
@@ -208,7 +222,7 @@ struct HistoryProcDrilldown: Sendable {
         if let sel = state.selected {
             if !model.allCandidateIDs.contains(sel) {
                 if state.goneTarget == nil {
-                    state.goneTarget = sel
+                    state.goneTarget = .row(sel)
                 }
                 state.selected = nil
             } else if model.selectedEntryIndex == nil {
@@ -216,6 +230,32 @@ struct HistoryProcDrilldown: Sendable {
                 state.selected = nil
             }
         }
+    }
+
+    /// Computes the exact parent level, restored parent page index, and visible focus ID when stepping up from a drilled group.
+    static func stepUp(from state: SwiftalProcessPanelState, in tree: ProcessTree)
+        -> (parentID: String?, page: Int, focusID: String) {
+        let current = HistoryProcDrilldown(tree: tree, state: state)
+        guard let returningID = current.drilledGroupID else {
+            return (nil, 0, "history.key.trace")
+        }
+        let parentID = current.drilledParentID
+        var probe = state
+        probe.drilledGroupID = parentID
+        probe.selected = nil
+        probe.page = 0
+        let parentModel = HistoryProcDrilldown(tree: tree, state: probe)
+        let perPage = (parentID == nil && parentModel.allCandidateIDs.count > Self.rowLimit)
+            ? (Self.rowLimit - 1)
+            : Self.rowLimit
+        if let idx = parentModel.allCandidateIDs.firstIndex(of: returningID) {
+            let targetPage = idx / max(1, perPage)
+            return (parentID, targetPage, "process.tree." + returningID)
+        }
+        let fallback = parentModel.entries.first.map {
+            $0.isOverflow ? "history.proc.more" : "process.tree." + $0.id
+        } ?? (parentID != nil ? "history.proc.back" : "history.key.trace")
+        return (parentID, 0, fallback)
     }
 
     /// Computes the exact ancestor chain expanded to reach `groupID` so AX disclosure matches visible rows 1:1.
@@ -514,6 +554,11 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
         let selectedAgent = selectedOrigin?.agentTarget
 
         let isGone = tree != nil && (process.goneTarget != nil || (process.selected != nil && model?.allCandidateIDs.contains(process.selected!) != true))
+        let hasDrilledNext = drilledTitle != nil && (model?.totalPages ?? 1) > 1
+        // Always reserve `pageRect` width whenever the Next button is drawn so `Next` NEVER overpaints the gone subtitle.
+        let drilledSubWidth: Float = hasDrilledNext ? (pageRect.x - (hC.x + 21) - 2.5) : (hC.width - 23)
+        let drilledSubRect = Rect2D(x: hC.x + 21, y: hC.y + 18.0, width: drilledSubWidth, height: 9.0)
+        let topSubRect = Rect2D(x: hC.x + 21, y: hC.y + 17.5, width: hC.width - 23, height: 9.0)
 
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             picture { out in
@@ -540,12 +585,12 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
                                        contrast: contrast, fontSize: 6.4)
                     let subText = isGone
                         ? L10n.text("plinth.gone")
-                        : ((model?.totalPages ?? 1) > 1
+                        : (hasDrilledNext
                            ? "\(metric.tag) · \((model?.currentPage ?? 0) + 1)/\(model?.totalPages ?? 1)"
                            : L10n.text("bay.topProcesses"))
-                    out.plinthText(subText, Rect2D(x: hC.x + 21, y: hC.y + 18.0, width: hC.width - ((model?.totalPages ?? 1) > 1 && !isGone ? 47 : 23), height: 9.0),
+                    out.plinthText(subText, drilledSubRect,
                                    size: 5.8, least: 4.8, isGone ? (contrast ? F.ivory : F.amber) : (contrast ? F.ivory : F.parchment))
-                    if (model?.totalPages ?? 1) > 1 {
+                    if hasDrilledNext {
                         F.bayMachinedLever(&out, title: "▸", rect: pageRect, metal: F.brass,
                                            focused: panel.focusedID == "history.page", contrast: contrast, fontSize: 6.2)
                     }
@@ -559,7 +604,7 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
                                        down: false, focused: panel.focusedID == "history.leftovers",
                                        contrast: contrast, fontSize: 5.8)
                     let sub = isGone ? L10n.text("plinth.gone") : "\(metric.tag) · " + L10n.text("bay.topProcesses")
-                    out.plinthText(sub, Rect2D(x: hC.x + 21, y: hC.y + 17.5, width: hC.width - 23, height: 9.0),
+                    out.plinthText(sub, topSubRect,
                                    size: 5.8, least: 4.8, isGone ? (contrast ? F.ivory : F.amber) : (contrast ? F.ivory : F.parchment))
                 }
 
@@ -678,14 +723,16 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
 
             // Header Center: Back-up latch OR `남은 N` leftovers toggle
             if let drilledTitle {
-                let parentID = model?.drilledParentID
-                let nextFocus = parentID != nil ? "history.proc.back" : "history.key.trace"
+                let up = tree.map { HistoryProcDrilldown.stepUp(from: process, in: $0) }
+                let parentID = up?.parentID ?? model?.drilledParentID
+                let parentPage = up?.page ?? 0
+                let nextFocus = up?.focusID ?? (parentID != nil ? "history.proc.back" : "history.key.trace")
                 hitZone(id: "history.proc.back", label: drilledTitle, rect: backRect) {
                     controller.update(focus: nextFocus) {
                         $0.drilledGroupID = parentID
                         $0.selected = nil
                         $0.goneTarget = nil
-                        $0.page = 0
+                        $0.page = parentPage
                     }
                 }
                 if (model?.totalPages ?? 1) > 1 {
@@ -718,7 +765,7 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
             if tree == nil {
                 spoken("process.loading", L10n.text("origin.loading"), Rect2D(x: HistoryPlinth.leftWidth, y: HistoryPlinth.firstRowY, width: HistoryPlinth.centerWidth, height: HistoryPlinth.rowHeight))
             } else if isGone {
-                spoken("process.gone", L10n.text("plinth.gone"), Rect2D(x: hC.x + 23, y: hC.y + 17.5, width: hC.width - 26, height: 9.0))
+                spoken("process.gone", L10n.text("plinth.gone"), drilledTitle != nil ? drilledSubRect : topSubRect)
             }
 
             // Interactive row hit zones + nested branch drill chevron + inline trace accessibility / agent jump
@@ -1222,12 +1269,22 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthDrawing {
                 spoken("orphan.coverage", coverage, Rect2D(x: 6, y: footerY + 13, width: HistoryPlinth.bayWidth - 46, height: 9))
             }
 
-            // Unified page slots: live termination levers + individual `orphan.result.*` AX nodes for matched AND unmatched results
+            // Unified page slots: live termination levers + individual `orphan.result.*` AX nodes (disambiguated on same-PID name collision)
+            let resultPIDCounts: [Int32: Int] = pageSlots.reduce(into: [:]) { counts, slot in
+                switch slot {
+                case .live(_, let res?): counts[res.pid, default: 0] += 1
+                case .unmatched(let res): counts[res.pid, default: 0] += 1
+                case .live(_, nil): break
+                }
+            }
             pageSlots.enumerated().map { i, slot -> AnySwiftalView in
                 let y = HistoryPlinth.firstRowY + Float(i) * HistoryPlinth.rowPitch
                 let rL = HistoryPlinth.rowLeftRect(y: y)
                 let rC = HistoryPlinth.rowCenterRect(y: y)
                 let rR = HistoryPlinth.rowRightRect(y: y)
+                func resultID(_ res: AppModel.TerminationResult) -> String {
+                    (resultPIDCounts[res.pid] ?? 0) > 1 ? "orphan.result.\(res.pid).\(res.name)" : "orphan.result.\(res.pid)"
+                }
                 switch slot {
                 case .live(let item, let res):
                     let whole = item.summary(at: report?.observedAt ?? .now)
@@ -1235,7 +1292,7 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthDrawing {
                         spoken(item.terminationFocusID + ".details", whole, rL,
                                help: item.endedAt == nil ? L10n.text("orphan.estimate") : nil)
                         if let res {
-                            spoken("orphan.result.\(res.pid)", "\(res.name): \(res.message)", rC)
+                            spoken(resultID(res), "\(res.name): \(res.message)", rC)
                         }
                         hitZone(id: item.terminationFocusID,
                                 label: L10n.text("termination.label", item.name, item.pid),
@@ -1244,7 +1301,7 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthDrawing {
                         }
                     })
                 case .unmatched(let res):
-                    return AnySwiftalView(spoken("orphan.result.\(res.pid)", "\(res.name): \(res.message)", rC))
+                    return AnySwiftalView(spoken(resultID(res), "\(res.name): \(res.message)", rC))
                 }
             }
 

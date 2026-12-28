@@ -358,7 +358,7 @@ struct DEMBayUnificationView: SwiftalView {
                             s.process.drilledGroupID = nil
                             s.process.selected = nil
                             s.process.page = 0
-                            s.process.goneTarget = screen.tree != nil ? "pid:\(pid)/\(token ?? "")" : nil
+                            s.process.goneTarget = screen.tree != nil ? .token(pid: pid, startToken: token) : nil
                         }
                         s.selectedZone = nil
                         s.mode = .proc
@@ -393,7 +393,7 @@ struct DEMBayUnificationView: SwiftalView {
                             s.mode = .closed
                         } else {
                             s.selectedZone = zone
-                            s.mode = zone == .memory ? .refMEM : .refCPU
+                            s.mode = zone == .cpu ? .refCPU : (zone == .memory ? .refMEM : .closed)
                         }
                     }
                 }
@@ -455,6 +455,15 @@ struct DEMBayUnificationView: SwiftalView {
         let btnW = (width - pad * 2 - gap * (count - 1)) / count
         let storeRef = store
 
+        func isActive(_ m: DEMBayUnificationState.Mode) -> Bool {
+            switch m {
+            case .closed: return preview.mode == .closed && preview.activeZone == nil
+            case .refCPU: return preview.activeZone == .cpu
+            case .refMEM: return preview.activeZone == .memory
+            case .proc, .agent, .alert: return preview.activeZone == nil && preview.mode == m
+            }
+        }
+
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             Canvas(size: Size2D(width: width, height: barH)) { f, out in
                 out.roundedRect(f, fill: F.castIron, cornerRadius: 0)
@@ -463,7 +472,7 @@ struct DEMBayUnificationView: SwiftalView {
                 for (i, m) in modes.enumerated() {
                     let bx = pad + Float(i) * (btnW + gap)
                     let r = Rect2D(x: bx, y: 4, width: btnW, height: barH - 8)
-                    let active = preview.mode == m
+                    let active = isActive(m)
                     let tone = F.machinedTone(for: active ? F.brassBright : F.castIron, down: active, enabled: true)
                     out.chamferRect(r, cut: 2.0, fill: contrast ? (active ? F.ivory : F.rivetShadow) : tone.bottom,
                                     border: contrast ? F.ivory : (active ? F.brassBright : F.brassDark.opacity(0.75)),
@@ -482,7 +491,7 @@ struct DEMBayUnificationView: SwiftalView {
                     .frame(width: btnW, height: barH - 8)
                     .focusable(id: "unify.mode.\(m.rawValue)")
                     .accessibility(identifier: "unify.mode.\(m.rawValue)", label: m.title(korean: korean),
-                                   role: .radioButton, isSelected: preview.mode == m)
+                                   role: .radioButton, isSelected: isActive(m))
                     .onTap {
                         Task { @MainActor in
                             storeRef?.update { s in
@@ -586,7 +595,7 @@ enum DEMBayUnificationHostFactory {
 }
 
 #if DEBUG
-#Preview("DEM Option 2 · Interactive Studio", traits: .fixedLayout(width: 360, height: 570)) {
+#Preview("DEM Option 2 · Interactive Studio", traits: .fixedLayout(width: 360, height: 582)) {
     DEMBayUnificationHostFactory.makePreviewNSView { s in
         s.mode = .proc
         s.showModeBar = true

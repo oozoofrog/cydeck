@@ -92,14 +92,38 @@ struct SwiftalProcessPanelState: Equatable, Sendable {
     var requesting = false
     var alertMessage: String?
     var offerSettings = false
+    /// Typed gone identity distinguishing a validated `(pid, startToken)` failure from a vanished live row identity.
+    enum GoneTarget: Equatable, Sendable {
+        case token(pid: Int32, startToken: String?)
+        case row(String)
+
+        func matches(_ node: ProcessTree.Node) -> Bool {
+            switch self {
+            case .token(let pid, let token):
+                return node.pid == pid && token != nil && node.startToken == token
+            case .row(let id):
+                return node.identity == id
+            }
+        }
+    }
+
+    /// Keyed lead-screw scrub transaction so teardown/Escape/metric-switch rollbacks never leak across metrics.
+    struct ScrubTransaction: Equatable, Sendable {
+        let metric: OriginMetric
+        let origin: Double
+        let generation: UInt64
+    }
+
     /// Page of a list that is longer than its place on a DEM screen.
     var page = 0
     /// Drilled-down expandable group ID in DEM 240 pt `PROC` cartridge mode (`nil` = top-level origin groups).
     var drilledGroupID: String? = nil
     /// Distinct gone identity retained when an explicit DEM trace fails token validation or vanishes (`nil` = active).
-    var goneTarget: String? = nil
-    /// Pre-drag threshold value held during a live `ALERT` lead-screw scrub so `.cancelled` restores cleanly.
-    var scrubOrigin: Double? = nil
+    var goneTarget: GoneTarget? = nil
+    /// Active `ALERT` lead-screw scrub transaction keyed by metric & generation (`nil` when idle).
+    var scrubTransaction: ScrubTransaction? = nil
+    /// Monotonic generation bumped on every scrub start, cancel, or teardown abort to reject late pointer phases.
+    var scrubGeneration: UInt64 = 0
 
     var threshold: Double { ThresholdStepper.clamp(thresholds[metric] ?? metric.defaultThreshold, metric) }
 

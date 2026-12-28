@@ -19,15 +19,6 @@ enum HistoryPlinthScreen: String, CaseIterable, Sendable {
         }
     }
 
-    /// Diegetic English hardware engraving stamped on the outer watch-case lug plates, matching `CPU`/`MEM`/`GPU`/`SSD`/`NET`/`PWR`.
-    var engraving: String {
-        switch self {
-        case .trace: "PROC"
-        case .agents: "AGENT"
-        case .alerts: "ALERT"
-        }
-    }
-
     init?(_ stratum: PanelStratum) {
         switch stratum {
         case .system: return nil
@@ -282,7 +273,9 @@ struct HistoryCasePodsLayout: Equatable, Sendable {
         self.boardLeading = boardLeading
         self.bayLeading = (panelWidth - HistoryPlinth.bayWidth) / 2
         self.bayTopY = boardTop + BayGeo.bayTop
-        let compact = panelWidth < 356
+        // Keep compact inboard routing for every width < 360 pt so the wide outboard ALERT shaft always clears
+        // AGENT's protruding fluted winding crown (`agentPod.maxX + 1.95`) AND stays inside `[2, panelWidth - 2]`.
+        let compact = panelWidth < 360
         self.compact = compact
 
         // At 320 pt: boardLeading = 31, MEM left = 50.26, SSD right = 269.74, E-dial right = 272.10.
@@ -324,10 +317,15 @@ struct HistoryCasePodsLayout: Equatable, Sendable {
     var rightCaseSeamX: Float { boardLeading + 239.3 }
     var alertHornSeamX: Float { boardLeading + 244.6 }
 
+    /// Rightmost outer extent of the `AGENT` pod's protruding fluted winding crown (including `0.45 pt` rim).
+    var agentCrownRight: Float { agentPod.maxX + 1.95 }
+
     /// External cylindrical brass drive linkage path from the active outer pod into the `240 pt` bay shoulder.
-    /// - Wide (`>= 356 pt`): `ALERT` routes outboard of `AGENT`'s crown, keeping full bearing radius (`4.1 pt`) inside `[2, panelWidth - 2]`.
-    /// - Compact (`320..<356 pt`): `ALERT` routes through a reserved inboard lane (`x = min(agentPod.x - 6.5, bayRight - 4.0)`)
-    ///   strictly clearing `SSD`, `PWR`, `AGENT`, and the `ALERT` nameplate bezel, docking vertically into the bay's right shoulder.
+    /// - Wide (`>= 360 pt`): `ALERT` routes outboard of `AGENT`'s fluted crown, keeping shaft outline clear of
+    ///   `agentCrownRight` and outer clevis bearing radius (`4.1 pt`) strictly inside `[2, panelWidth - 2]`.
+    /// - Compact (`320..<360 pt`): `ALERT` routes through a reserved inboard lane (`x = min(agentPod.x - 6.2, bayRight - 3.5)`)
+    ///   whose outer elbow (`laneX - 4.1 >= L + 241.40`) strictly clears `E`-cluster (`L + 241.10`), `SSD` (`L + 238.74`),
+    ///   `PWR`, `AGENT`, and the `ALERT` nameplate bezel, docking vertically into the bay's right shoulder.
     func linkagePoints(for screen: HistoryPlinthScreen) -> [Point2D] {
         let bayRight = bayLeading + HistoryPlinth.bayWidth
         let entryY = bayTopY + 12
@@ -347,7 +345,7 @@ struct HistoryCasePodsLayout: Equatable, Sendable {
             ]
         case .alerts:
             if compact {
-                let laneX = min(agentPod.x - 6.5, bayRight - 4.0)
+                let laneX = min(agentPod.x - 6.2, bayRight - 3.5)
                 let exitY = alertPod.maxY - 17.0 // Strictly above `ALERT` nameplate bezel (`alertPod.maxY - 12.4`)
                 return [
                     Point2D(x: alertPod.x + 2.5, y: exitY),
@@ -355,9 +353,9 @@ struct HistoryCasePodsLayout: Equatable, Sendable {
                     Point2D(x: laneX, y: bayTopY + 1.5)
                 ]
             } else {
-                // Keep outer clevis bearing radius (`4.1 pt`) strictly inside `panelWidth - 2.0` at every width >= 356 pt.
+                // Keep shaft strictly clear of `agentCrownRight` AND outer clevis bearing (`4.1 pt`) inside `panelWidth - 2.0`.
                 let maxBearingCenterX = panelWidth - 6.1
-                let clearOutboardX = min(maxBearingCenterX, max(alertPod.maxX, agentPod.maxX) + 4.5)
+                let clearOutboardX = min(maxBearingCenterX, max(agentCrownRight + 3.1, max(alertPod.maxX, agentPod.maxX) + 4.5))
                 return [
                     Point2D(x: alertPod.maxX - 4, y: alertPod.maxY - 9),
                     Point2D(x: clearOutboardX, y: alertPod.maxY - 9),
@@ -398,7 +396,6 @@ struct HistoryCasePodsView: SwiftalView {
         )
         let procSignal = HistoryPlinthScreen.trace.podSignal(panel.data, process)
         let agentSignal = HistoryPlinthScreen.agents.podSignal(panel.data, process)
-        let alertSignal = HistoryPlinthScreen.alerts.podSignal(panel.data, process)
         let orphanDanger = OrphanDangerCard.isDanger(panel.data.screen.orphans)
         let stopBar = HistoryStopBar(panel.data.screen.tree, process)
         let activeSessions = collab.summary.activePeerCount
@@ -415,7 +412,7 @@ struct HistoryCasePodsView: SwiftalView {
         camera.orthographic = true
 
         return L10n.withLocale(panel.language.rawValue) {
-            let agentCollabA11y = collab.status.railAccessibilitySummary
+            let agentCollabA11y = collab.status.railAccessibilitySummary ?? L10n.text("agent.idle")
             let procA11yValue = orphanDanger ? L10n.text("orphan.count", orphanCount) : L10n.text("bay.topProcesses")
             let alertA11yValue: String = switch alertMode {
             case .off: L10n.text("alerts.off", process.metric.label)
@@ -1124,19 +1121,5 @@ extension PrimitiveEmitter {
                  color: HistoryFoundry.brassDark.opacity(0.48), width: 0.45, glow: 0)
         }
         emit(TextRun(text: shown, frame: Rect2D(x: left, y: window.y, width: measured + 0.2, height: window.height), font: font, color: ink, lineLimit: 1))
-    }
-
-    /// Recessed cast-iron trough framed in oxidized brass and dark ink.
-    mutating func plinthWell(_ box: Rect2D, contrast: Bool) {
-        roundedRect(box.expanded(0.65), fill: HistoryFoundry.rivetShadow, cornerRadius: 2.8)
-        roundedRect(box, fill: HistoryFoundry.rivetShadow, cornerRadius: 2.2,
-                    border: contrast ? HistoryFoundry.ivory : HistoryFoundry.brassDark, borderWidth: 0.85,
-                    gradient: contrast ? nil : HistoryFoundry.hollow(HistoryFoundry.sootCharcoal, 0.28))
-        if !contrast {
-            line(from: Point2D(x: box.x + 2.2, y: box.y + 0.7), to: Point2D(x: box.maxX - 2.2, y: box.y + 0.7),
-                 color: ColorRGBA.black.opacity(0.75), width: 0.7, glow: 0)
-            line(from: Point2D(x: box.x + 2.2, y: box.maxY - 0.45), to: Point2D(x: box.maxX - 2.2, y: box.maxY - 0.45),
-                 color: HistoryFoundry.brass.opacity(0.38), width: 0.5, glow: 0)
-        }
     }
 }

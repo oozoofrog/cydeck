@@ -190,24 +190,44 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
                 let screwChamber = Rect2D(x: tC.x + 3.5, y: tC.y + 3.0, width: tC.width - 7.0, height: tC.height - 6.0)
                 out.roundedRect(screwChamber, fill: F.rivetShadow, cornerRadius: 1.8,
                                 border: contrast ? F.ivory : (armed ? F.amber : F.brassDark), borderWidth: 0.75)
-                // Log scale ticks & labels
+                // Log scale ticks & endpoint-prioritized measured labels (never drop min/max endpoints like `5` or `1600`!).
                 for step in 0...12 {
                     let tx = scaleLeft + scaleSpan * Float(step) / 12.0
                     out.line(from: Point2D(x: tx, y: screwY - 4.2), to: Point2D(x: tx, y: screwY - 6.0),
                              color: F.brassDark.opacity(0.7), width: 0.45, glow: 0)
                 }
-                var lastLabelRight: Float = -1e9
-                for mark in HistoryStopBar.marks(metric) {
+                let marks = HistoryStopBar.marks(metric)
+                let markFont = F.instrumentFont(5.0, weight: .bold)
+                var placedMarks: [(index: Int, text: String, box: Rect2D)] = []
+                func makeMarkBox(index: Int) -> Rect2D {
+                    let mark = marks[index]
+                    let mx = scaleLeft + HistoryStopBar.place(mark.value, metric) * scaleSpan
+                    let w = max(6.0, CoreTextMeasurer.shared.measure(mark.text, font: markFont).width + 1.6)
+                    let clampedX = max(screwChamber.x + 1.0, min(screwChamber.maxX - 1.0 - w, mx - w * 0.5))
+                    return Rect2D(x: clampedX, y: screwChamber.y + 1.0, width: w, height: 7.5)
+                }
+                for mark in marks {
                     let mx = scaleLeft + HistoryStopBar.place(mark.value, metric) * scaleSpan
                     out.line(from: Point2D(x: mx, y: screwY - 4.0), to: Point2D(x: mx, y: screwY - 7.2),
                              color: contrast ? F.ivory : F.parchment, width: 0.65, glow: 0)
-                    let mBox = Rect2D(x: max(screwChamber.x + 1, min(screwChamber.maxX - 18, mx - 9)),
-                                      y: screwChamber.y + 1.0, width: 18, height: 7.5)
-                    if mBox.x >= lastLabelRight - 0.5 {
-                        out.emit(TextRun(text: mark.text, frame: mBox, font: F.instrumentFont(5.1, weight: .bold),
-                                         color: contrast ? F.ivory : F.parchment, alignment: .center, lineLimit: 1))
-                        lastLabelRight = mBox.maxX
+                }
+                // Place endpoints first (min & max), then interior ticks that clear all placed labels by >= 1.4 pt.
+                var priorityOrder: [Int] = []
+                if !marks.isEmpty { priorityOrder.append(0) }
+                if marks.count > 1 { priorityOrder.append(marks.count - 1) }
+                if marks.count > 2 { priorityOrder.append(contentsOf: 1..<(marks.count - 1)) }
+                for idx in priorityOrder {
+                    let box = makeMarkBox(index: idx)
+                    let collides = placedMarks.contains { existing in
+                        box.x < existing.box.maxX + 1.4 && box.maxX + 1.4 > existing.box.x
                     }
+                    if !collides || idx == 0 || idx == marks.count - 1 {
+                        placedMarks.append((idx, marks[idx].text, box))
+                    }
+                }
+                for entry in placedMarks.sorted(by: { $0.index < $1.index }) {
+                    out.emit(TextRun(text: entry.text, frame: entry.box, font: markFont,
+                                     color: contrast ? F.ivory : F.parchment, alignment: .center, lineLimit: 1))
                 }
                 // Threaded brass micrometer lead-screw bar anchored by twin knurled thumbwheels & cast-iron end bearings
                 F.rod(&out, Point2D(x: scaleLeft - 2.5, y: screwY), Point2D(x: scaleRight + 2.5, y: screwY),
@@ -418,6 +438,7 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
                                help: L10n.text("alerts.metricHelp"),
                                role: .radioButton, isSelected: m == metric,
                                onAdjust: { delta in selectMetric(metric, delta) }) {
+                    controller.abortScrub()
                     controller.update(focus: "process.sort." + m.rawValue) { $0.metric = m }
                 }
             }
@@ -493,6 +514,7 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
     private func selectMetric(_ current: OriginMetric, _ delta: Int) {
         let all = OriginMetric.allCases, idx = (all.firstIndex(of: current) ?? 0) + delta
         guard all.indices.contains(idx) else { return }
+        controller.abortScrub()
         controller.update(focus: "process.sort." + all[idx].rawValue) { $0.metric = all[idx] }
     }
 

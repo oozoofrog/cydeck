@@ -69,7 +69,7 @@ final class AppModel {
     nonisolated static let visibleCallLimit = 6
 
     private(set) var screen = ScreenSnapshot()
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     var menuBarOptions: MenuBarOptions { screen.menuBarOptions }
     var overlayOptions: OverlayHUDOptions { screen.overlayOptions }
     var crtEffectEnabled: Bool { screen.crtEffectEnabled }

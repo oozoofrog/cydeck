@@ -446,15 +446,12 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
             stowHitZone(onClose: onClose)
 
             // Row 1 Center: Strictly disjoint hit zones (`[90, 102]` decrease | `[103, 173]` scrub track | `[174, 186]` increase).
-            // Uses region-local `event.localLocation.x`, handles click & drag via `.onDrag` alone, and restores on `.cancelled`.
+            // Binds a unique per-capture `gestureID` on `.began` via `makeScrubHandler` so stale or overlapping captures never leak.
             let scrubRect = Rect2D(x: scaleLeft, y: tC.y + 4, width: scaleSpan, height: tC.height - 8)
+            let onScrub = controller.makeScrubHandler(metric: metric, fallbackWidth: scrubRect.width)
             Canvas(size: Size2D(width: scrubRect.width, height: scrubRect.height)) { _, _ in }
                 .frame(width: scrubRect.width, height: scrubRect.height)
-                .onDrag { event in
-                    let span = event.nodeSize.width > 0 ? event.nodeSize.width : scrubRect.width
-                    let frac = event.localLocation.x / max(1, span)
-                    controller.scrubThreshold(phase: event.phase, fraction: frac, metric: metric)
-                }
+                .onDrag(onScrub)
                 .focusable(id: "process.threshold", onAdjust: { controller.adjust($0) })
                 .cursor(.pointingHand)
                 .accessibility(identifier: "process.threshold", label: thresholdLabel,

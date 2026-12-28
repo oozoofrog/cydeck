@@ -107,11 +107,11 @@ struct SwiftalProcessPanelState: Equatable, Sendable {
         }
     }
 
-    /// Keyed lead-screw scrub transaction so teardown/Escape/metric-switch rollbacks never leak across metrics.
+    /// Keyed lead-screw scrub transaction bound to a unique per-capture `gestureID` so stale or overlapping captures never leak.
     struct ScrubTransaction: Equatable, Sendable {
         let metric: OriginMetric
         let origin: Double
-        let generation: UInt64
+        let gestureID: UInt64
     }
 
     /// Page of a list that is longer than its place on a DEM screen.
@@ -120,9 +120,9 @@ struct SwiftalProcessPanelState: Equatable, Sendable {
     var drilledGroupID: String? = nil
     /// Distinct gone identity retained when an explicit DEM trace fails token validation or vanishes (`nil` = active).
     var goneTarget: GoneTarget? = nil
-    /// Active `ALERT` lead-screw scrub transaction keyed by metric & generation (`nil` when idle).
+    /// Active `ALERT` lead-screw scrub transaction keyed by `(metric, gestureID)` (`nil` when idle).
     var scrubTransaction: ScrubTransaction? = nil
-    /// Monotonic generation bumped on every scrub start, cancel, or teardown abort to reject late pointer phases.
+    /// Monotonic counter issuing unique per-capture `gestureID`s and bumped on teardown/abort.
     var scrubGeneration: UInt64 = 0
 
     var threshold: Double { ThresholdStepper.clamp(thresholds[metric] ?? metric.defaultThreshold, metric) }

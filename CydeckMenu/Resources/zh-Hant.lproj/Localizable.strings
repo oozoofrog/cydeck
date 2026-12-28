@@ -439,6 +439,7 @@
 "plinth.noCalls" = "尚無呼叫";
 "plinth.next" = "顯示後續項目";
 "plinth.gone" = "所追蹤的處理程序已結束";
+"plinth.goneShort" = "已結束";
 "calls.processTree" = "處理程序樹";
 "calls.simulatorUsage" = "模擬器用量";
 "calls.developerStorage" = "開發者儲存空間";

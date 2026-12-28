@@ -439,6 +439,7 @@
 "plinth.noCalls" = "尚无调用";
 "plinth.next" = "显示后续项目";
 "plinth.gone" = "所追踪的进程已结束";
+"plinth.goneShort" = "已结束";
 "calls.processTree" = "进程树";
 "calls.simulatorUsage" = "模拟器用量";
 "calls.developerStorage" = "开发者存储空间";

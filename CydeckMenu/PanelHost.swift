@@ -453,6 +453,7 @@ final class PanelHost {
          openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
          starRepository: @escaping (@escaping @MainActor @Sendable (GitHubStarOutcome) -> Void) -> Void = { GitHubStarService.live.star(completion: $0) },
          starDefaults: UserDefaults = .standard,
+         processDefaults: UserDefaults? = nil,
          clock: @escaping () -> Double = { GPUMotionClock.now() },
          environment: [String: String] = ProcessInfo.processInfo.environment,
          context: SwiftalMetalContext? = nil,
@@ -466,7 +467,7 @@ final class PanelHost {
         self.bezelless = standalone || bezelless
         viewModel = PanelViewModel(model: model)
         self.embedded = embedded
-        processes = SwiftalProcessController(defaults: embedded == nil ? .standard : nil)
+        processes = SwiftalProcessController(defaults: embedded == nil ? (processDefaults ?? .standard) : nil)
         let crt = crt ?? CRTController()
         self.crt = crt
         self.theme = theme

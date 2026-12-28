@@ -439,6 +439,7 @@
 "plinth.noCalls" = "아직 받은 호출이 없습니다";
 "plinth.next" = "다음 항목 보기";
 "plinth.gone" = "추적하던 프로세스가 이미 종료되었습니다";
+"plinth.goneShort" = "종료됨";
 "calls.processTree" = "프로세스 계보";
 "calls.simulatorUsage" = "시뮬레이터 사용량";
 "calls.developerStorage" = "개발자 저장 공간";

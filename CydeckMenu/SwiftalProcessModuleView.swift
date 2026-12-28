@@ -96,10 +96,46 @@ final class SwiftalProcessController: @unchecked Sendable {
         onChange?(next)
     }
 
+    private final class ScrubCaptureBox: @unchecked Sendable {
+        var gestureID: UInt64?
+    }
+
+    /// Returns a per-drag-capture `.onDrag` handler that binds a unique `gestureID` at `.began` and forwards
+    /// that exact ID into subsequent `.changed`, `.ended`, and `.cancelled` callbacks from the same capture.
+    func makeScrubHandler(metric: OriginMetric, fallbackWidth: Float) -> @Sendable (PointerEvent) -> Void {
+        let box = ScrubCaptureBox()
+        return { [weak self] event in
+            guard let self else { return }
+            let span = event.nodeSize.width > 0 ? event.nodeSize.width : fallbackWidth
+            let frac = event.localLocation.x / max(1, span)
+            switch event.phase {
+            case .began:
+                let gid = self.beginScrub(fraction: frac, metric: metric)
+                box.gestureID = gid
+            case .changed:
+                guard let gid = box.gestureID else { return }
+                self.scrubThreshold(phase: .changed, fraction: frac, metric: metric, gestureID: gid)
+            case .ended, .cancelled:
+                guard let gid = box.gestureID else { return }
+                box.gestureID = nil
+                self.scrubThreshold(phase: event.phase, fraction: frac, metric: metric, gestureID: gid)
+            }
+        }
+    }
+
+    /// Allocates a fresh unique `gestureID` and starts a new lead-screw scrub transaction.
+    @discardableResult
+    func beginScrub(fraction: Float, metric: OriginMetric) -> UInt64 {
+        let nextID = state.peek().scrubGeneration &+ 1
+        scrubThreshold(phase: .began, fraction: fraction, metric: metric, gestureID: nextID)
+        return nextID
+    }
+
     /// Handles a region-local pointer scrub along the DEM `ALERT` lead-screw track.
-    /// Keyed by `(metric, generation)`: `.began` opens a transaction, `.changed`/`.ended` require the matching active
-    /// transaction (rejecting stale/orphaned phases), `.ended` persists to `defaults`, and `.cancelled` rolls back.
-    func scrubThreshold(phase: PointerPhase, fraction: Float, metric: OriginMetric) {
+    /// Keyed by `(metric, gestureID)`: `.began` aborts & restores any prior transaction's true origin first (even for
+    /// the same metric) before opening the fresh capture; `.changed`/`.ended`/`.cancelled` require the exact matching
+    /// active `gestureID`, rejecting late callbacks from superseded or aborted captures.
+    func scrubThreshold(phase: PointerPhase, fraction: Float, metric: OriginMetric, gestureID: UInt64) {
         let clampedFrac = fraction.isFinite ? min(1, max(0, fraction)) : 0
         let mapped = ThresholdStepper.clamp(HistoryStopBar.value(at: clampedFrac, metric), metric)
         let old = state.peek()
@@ -107,20 +143,20 @@ final class SwiftalProcessController: @unchecked Sendable {
         var didCommitEnd = false
         switch phase {
         case .began:
-            if let prior = next.scrubTransaction, prior.metric != metric {
+            if let prior = next.scrubTransaction {
                 next.thresholds[prior.metric] = ThresholdStepper.clamp(prior.origin, prior.metric)
             }
-            next.scrubGeneration &+= 1
+            next.scrubGeneration = max(next.scrubGeneration &+ 1, gestureID)
             let origin = ThresholdStepper.clamp(next.thresholds[metric] ?? metric.defaultThreshold, metric)
-            next.scrubTransaction = .init(metric: metric, origin: origin, generation: next.scrubGeneration)
+            next.scrubTransaction = .init(metric: metric, origin: origin, gestureID: gestureID)
             next.thresholds[metric] = mapped
         case .changed:
-            guard let tx = next.scrubTransaction, tx.metric == metric, tx.generation == next.scrubGeneration else {
+            guard let tx = next.scrubTransaction, tx.metric == metric, tx.gestureID == gestureID else {
                 return
             }
             next.thresholds[metric] = mapped
         case .ended:
-            guard let tx = next.scrubTransaction, tx.metric == metric, tx.generation == next.scrubGeneration else {
+            guard let tx = next.scrubTransaction, tx.metric == metric, tx.gestureID == gestureID else {
                 return
             }
             next.scrubTransaction = nil
@@ -131,7 +167,7 @@ final class SwiftalProcessController: @unchecked Sendable {
                 defaults.set(mapped, forKey: ThresholdStepper.key(metric))
             }
         case .cancelled:
-            guard let tx = next.scrubTransaction, tx.metric == metric, tx.generation == next.scrubGeneration else {
+            guard let tx = next.scrubTransaction, tx.metric == metric, tx.gestureID == gestureID else {
                 return
             }
             next.thresholds[tx.metric] = ThresholdStepper.clamp(tx.origin, tx.metric)

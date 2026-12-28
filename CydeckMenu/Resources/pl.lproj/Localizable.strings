@@ -439,6 +439,7 @@
 "plinth.noCalls" = "Brak wywołań";
 "plinth.next" = "Pokaż następne elementy";
 "plinth.gone" = "Śledzony proces już się zakończył";
+"plinth.goneShort" = "Zakończono";
 "calls.processTree" = "Drzewo procesów";
 "calls.simulatorUsage" = "Użycie symulatorów";
 "calls.developerStorage" = "Dysk deweloperski";

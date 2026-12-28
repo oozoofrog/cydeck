@@ -439,6 +439,7 @@
 "plinth.noCalls" = "No calls yet";
 "plinth.next" = "Show the next items";
 "plinth.gone" = "The traced process has ended";
+"plinth.goneShort" = "Ended";
 "calls.processTree" = "Process tree";
 "calls.simulatorUsage" = "Simulator usage";
 "calls.developerStorage" = "Developer storage";

@@ -514,6 +514,12 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
 
     var size: Size2D { Size2D(width: HistoryPlinth.bayWidth, height: bayHeight) }
 
+    /// Returns the full localized ended status when it fits without ellipsis, otherwise the concise `plinth.goneShort`
+    /// label so the outcome never disappears in narrow or paged header subtitle slots (full text remains in AX).
+    static func visibleGoneText(forWidth width: Float) -> String {
+        PrimitiveEmitter.plinthFit([L10n.text("plinth.gone"), L10n.text("plinth.goneShort")], width, least: 4.8)
+    }
+
     var body: some SwiftalView {
         L10n.withLocale(panel.language.rawValue) { machine }
     }
@@ -584,7 +590,7 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
                                        down: false, focused: panel.focusedID == "history.proc.back",
                                        contrast: contrast, fontSize: 6.4)
                     let subText = isGone
-                        ? L10n.text("plinth.gone")
+                        ? Self.visibleGoneText(forWidth: drilledSubRect.width)
                         : (hasDrilledNext
                            ? "\(metric.tag) · \((model?.currentPage ?? 0) + 1)/\(model?.totalPages ?? 1)"
                            : L10n.text("bay.topProcesses"))
@@ -603,7 +609,7 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
                                        metal: orphanCount > 0 ? F.rustBright : F.brass,
                                        down: false, focused: panel.focusedID == "history.leftovers",
                                        contrast: contrast, fontSize: 5.8)
-                    let sub = isGone ? L10n.text("plinth.gone") : "\(metric.tag) · " + L10n.text("bay.topProcesses")
+                    let sub = isGone ? Self.visibleGoneText(forWidth: topSubRect.width) : "\(metric.tag) · " + L10n.text("bay.topProcesses")
                     out.plinthText(sub, topSubRect,
                                    size: 5.8, least: 4.8, isGone ? (contrast ? F.ivory : F.amber) : (contrast ? F.ivory : F.parchment))
                 }

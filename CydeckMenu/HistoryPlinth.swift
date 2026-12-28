@@ -442,7 +442,7 @@ struct HistoryCasePodsView: SwiftalView {
                             Self.drawAlertPod(&local, layout: layout, selected: open == .alerts,
                                               focused: panel.focusedID == "history.key.alerts",
                                               mode: alertMode, contrast: contrast, lowPower: lowPower)
-                            // On compact widths (`< 356 pt`), route the inboard ALERT shaft cleanly ABOVE AGENT's split mounting bridge
+                            // On compact widths (`< 360 pt`), route the inboard ALERT shaft cleanly ABOVE AGENT's split mounting bridge
                             // through a framed brass pass-through bushing so the shaft is never occluded!
                             if layout.compact, open == .alerts {
                                 Self.drawBayLinkage(&local, layout: layout, screen: .alerts, contrast: contrast, lowPower: lowPower)

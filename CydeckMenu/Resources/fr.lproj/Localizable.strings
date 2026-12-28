@@ -439,6 +439,7 @@
 "plinth.noCalls" = "Aucun appel pour l’instant";
 "plinth.next" = "Afficher les éléments suivants";
 "plinth.gone" = "Le processus suivi est terminé";
+"plinth.goneShort" = "Terminé";
 "calls.processTree" = "Arbre des processus";
 "calls.simulatorUsage" = "Utilisation des simulateurs";
 "calls.developerStorage" = "Stockage développeur";

@@ -439,6 +439,7 @@
 "plinth.noCalls" = "呼び出しはまだありません";
 "plinth.next" = "次の項目を表示";
 "plinth.gone" = "追跡したプロセスはすでに終了しています";
+"plinth.goneShort" = "終了";
 "calls.processTree" = "プロセスツリー";
 "calls.simulatorUsage" = "シミュレータ使用状況";
 "calls.developerStorage" = "開発者ストレージ";

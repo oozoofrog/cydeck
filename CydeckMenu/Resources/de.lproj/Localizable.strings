@@ -439,6 +439,7 @@
 "plinth.noCalls" = "Noch keine Aufrufe";
 "plinth.next" = "Nächste Einträge zeigen";
 "plinth.gone" = "Der verfolgte Prozess ist beendet";
+"plinth.goneShort" = "Beendet";
 "calls.processTree" = "Prozessbaum";
 "calls.simulatorUsage" = "Simulator-Auslastung";
 "calls.developerStorage" = "Entwicklerspeicher";

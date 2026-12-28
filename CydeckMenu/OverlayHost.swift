@@ -246,7 +246,9 @@ final class DeckHost: NSObject, NSWindowDelegate {
         self.theme = theme
         self.lastSurfaceLock = model.overlayOptions.surfaceLock
         self.window = window ?? CydeckDeckPanel()
-        self.panel = panel ?? PanelHost(id: "deck", model: model, theme: theme, standalone: true, confirm: { _, _ in })
+        self.panel = panel ?? PanelHost(id: "deck", model: model, theme: theme, standalone: true,
+                                        starDefaults: model.defaults, processDefaults: model.defaults,
+                                        confirm: { _, _ in })
         super.init()
         self.window.delegate = self
         container.frame = CGRect(x: 0, y: 0, width: 1, height: 1)

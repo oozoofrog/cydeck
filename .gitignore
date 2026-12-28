@@ -4,6 +4,7 @@ dist/
 .swiftpm/
 xcuserdata/
 .design-env/
+.dual-brain/
 _context/
 
 # SwiftPM editable Swiftal checkout

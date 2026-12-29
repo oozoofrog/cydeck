@@ -86,18 +86,22 @@ enum HistoryProcessBayMechanisms {
         return String(chars.first.map(String.init) ?? "")
     }
 
-    // MARK: - Tile Bay Hatch & Power-Transfer Linkage
+    // MARK: - Corner Guide Pillar Collars & Bayonet Locks
 
-    /// Riveted brass release latch on the bottom rim of the touched B2 tile (swings outward `+84°` in Stage 1).
+    /// Four machined brass Z-elevator guide pillar collars & bayonet lock pins seated at the 4 corners of the
+    /// full-caliber mainplate (Stage 1 unlocks vertically along Z without flipping).
     static func drawTileHatch(_ out: inout PrimitiveEmitter, geometry: HistoryProcessBayGeometry, contrast: Bool) {
-        let r = geometry.tileHatchRect
+        let r = HistoryCaliberMachines.frame
         let rim = contrast ? F.ivory : F.brassBright
-        out.chamferRect(r.expanded(0.45), cut: 1.0, fill: F.rivetShadow)
-        out.chamferRect(r, cut: 0.8, fill: contrast ? F.sootCharcoal : F.brass,
-                        border: rim, borderWidth: 0.65,
-                        gradient: contrast ? nil : F.lit(F.brass, 0.35, 0.30))
-        for x in [r.x + 5, r.midX, r.maxX - 5] {
-            F.rivet(&out, at: Point2D(x: x, y: r.midY), radius: 0.9, cap: F.copper)
+        for (px, py) in [(r.x + 8, r.y + 8), (r.maxX - 8, r.y + 8), (r.x + 8, r.maxY - 8), (r.maxX - 8, r.maxY - 8)] {
+            let p = Point2D(x: px, y: py)
+            out.circle(.disk(p, 3.8), fill: F.rivetShadow)
+            out.circle(.disk(p, 2.9), fill: contrast ? F.sootCharcoal : F.castIron)
+            out.circle(.disk(p, 2.9), fill: rim, ringWidth: 0.7)
+            out.circle(.disk(p, 1.3), fill: contrast ? F.ivory : F.copper)
+            // Slotted screw groove
+            out.line(from: Point2D(x: px - 1.7, y: py - 1.2), to: Point2D(x: px + 1.7, y: py + 1.2),
+                     color: F.rivetShadow, width: 0.65, glow: 0)
         }
     }
 

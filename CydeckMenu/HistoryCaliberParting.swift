@@ -109,63 +109,31 @@ enum HistoryCaliberParting {
         case .tile(let id):
             let rect = board.packages[id].map(Rect2D.init) ?? Rect2D(x: 80, y: 120, width: 96, height: 44)
             let isSelected: Bool = if case .zone(id) = target { true } else { false }
-            let a: SIMD3<Float> = switch id {
-            case .memory: anchor(rect.x, rect.midY)
-            case .disk: anchor(rect.maxX, rect.midY)
-            case .cpu, .gpu, .network, .battery: anchor(rect.midX, rect.midY)
-            }
-            guard parted else { return Transform3D(anchor: isSelected ? anchor(rect.midX, rect.midY) : a) }
+            let a = anchor(rect.midX, rect.midY)
+            guard parted else { return Transform3D(anchor: a) }
             if isSelected {
-                // Selected tile glides straight into the transformed full-caliber machine center & tucks behind z = 0.
-                let destX = HistoryCaliberMachines.frame.midX
-                let destY = HistoryCaliberMachines.frame.midY
+                // Selected tile retracts straight down into the rear cavity (`-Z`), clearing the shaft for the deep deck.
                 return Transform3D(
-                    translation: SIMD3(destX - rect.midX, destY - rect.midY, -38),
-                    anchor: anchor(rect.midX, rect.midY),
-                    depthBrightness: 0.65
+                    translation: SIMD3(0, 0, -38),
+                    anchor: a,
+                    depthBrightness: 0.38
                 )
             }
-            // Non-selected tiles part strictly in -Z (never swinging vertices into +Z over the foreground workbench):
-            // Swiftal ry*(dx,0,0) = (dx*cos(y), 0, -dx*sin(y)): MEM (dx>0) folds into -Z at +yaw; SSD (dx<0) at -yaw.
+            // Non-selected tiles glide strictly within the watch bezel into perimeter brass tracks (zero rotation,
+            // zero overhang past [0, 258] × [0, 248], zero +Z poke-through).
             switch id {
             case .memory:
-                return Transform3D(
-                    translation: SIMD3(-22, 0, -34),
-                    rotationEuler: SIMD3(0, 74 * .pi / 180, 0),
-                    anchor: a,
-                    depthBrightness: 0.36
-                )
+                return Transform3D(translation: SIMD3(-10, 0, -36), anchor: a, depthBrightness: 0.30)
             case .disk:
-                return Transform3D(
-                    translation: SIMD3(22, 0, -34),
-                    rotationEuler: SIMD3(0, -74 * .pi / 180, 0),
-                    anchor: a,
-                    depthBrightness: 0.36
-                )
+                return Transform3D(translation: SIMD3(10, 0, -36), anchor: a, depthBrightness: 0.30)
             case .cpu:
-                return Transform3D(
-                    translation: SIMD3(0, -18, -40),
-                    anchor: a,
-                    depthBrightness: 0.32
-                )
+                return Transform3D(translation: SIMD3(0, -8, -40), anchor: a, depthBrightness: 0.28)
             case .gpu:
-                return Transform3D(
-                    translation: SIMD3(0, 6, -40),
-                    anchor: a,
-                    depthBrightness: 0.30
-                )
+                return Transform3D(translation: SIMD3(0, 4, -40), anchor: a, depthBrightness: 0.26)
             case .network:
-                return Transform3D(
-                    translation: SIMD3(-16, 16, -38),
-                    anchor: a,
-                    depthBrightness: 0.36
-                )
+                return Transform3D(translation: SIMD3(-8, 8, -38), anchor: a, depthBrightness: 0.30)
             case .battery:
-                return Transform3D(
-                    translation: SIMD3(16, 16, -38),
-                    anchor: a,
-                    depthBrightness: 0.36
-                )
+                return Transform3D(translation: SIMD3(8, 8, -38), anchor: a, depthBrightness: 0.30)
             }
         case .pod:
             return .identity

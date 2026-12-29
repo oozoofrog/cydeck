@@ -134,8 +134,8 @@ struct HistoryCaliberMorphTests {
         }
         let cpuTile = try #require(cpuFlights.first { $0.id == HistoryPartingLayer.tile(.cpu).id })
         let memTile = try #require(cpuFlights.first { $0.id == HistoryPartingLayer.tile(.memory).id })
-        #expect(cpuTile.to.translation.z <= -30, "selected CPU tile hands off strictly behind z = 0 header core")
-        #expect(memTile.to.translation.x < -15 && memTile.to.rotationEuler.y > 1.0, "MEM parts leftward into -Z")
+        #expect(cpuTile.to.translation.z <= -30 && cpuTile.to.rotationEuler == .zero, "selected CPU tile retracts cleanly along -Z")
+        #expect(memTile.to.translation.x < 0 && memTile.to.translation.x >= -12 && memTile.to.rotationEuler == .zero, "MEM glides strictly inside bezel along -Z without rotation")
 
         // Selecting PROC pod keeps the PROC pod anchored under the cursor (`translation == .zero`, 0-pt click-close!)
         // while parting all 8 board parts cleanly behind the workbench.

@@ -791,7 +791,7 @@ struct HistoryPlinthTests {
         #expect(headL.timeline.startTime < headR.timeline.startTime)
         #expect(headL.timeline.startTime < row0L.timeline.startTime)
         #expect(row0L.timeline.startTime < row4L.timeline.startTime)
-        #expect(abs(body.transform(at: 10).translation.x) > 80 && body.transform(at: 12).translation == .zero)
+        #expect(body.transform(at: 10).translation.z <= -20 && body.transform(at: 10).translation.x == 0 && body.transform(at: 12).translation == .zero)
         #expect(headL.transform(at: 10).rotationEuler.y < -3.0 && headL.transform(at: 12).rotationEuler.y == 0)
         #expect(headR.transform(at: 10).rotationEuler.y > 3.0 && headR.transform(at: 12).rotationEuler.y == 0)
 
@@ -814,12 +814,12 @@ struct HistoryPlinthTests {
 
         // Turned back half way, every part reverses seamlessly from its exact live on-screen pose.
         let sampleTime = 16.32
-        let midBodyX = foldBody.transform(at: sampleTime).translation.x
+        let midBodyZ = foldBody.transform(at: sampleTime).translation.z
         let midHeadYaw = foldHeadL.transform(at: sampleTime).rotationEuler.y
-        #expect(midBodyX > 1 && midBodyX < 101)
+        #expect(midBodyZ < -1 && midBodyZ > -25)
         #expect(midHeadYaw < -0.05 && midHeadYaw > HistoryProcessBayGeometry.leftWingFoldedYaw + 0.05)
         let back = Dictionary(uniqueKeysWithValues: try fly(.agents, at: sampleTime).map { ($0.id, $0) })
-        #expect(abs((back[HistoryPlinthLayer.body.id]?.transform(at: sampleTime).translation.x ?? 0) - midBodyX) < 0.01)
+        #expect(abs((back[HistoryPlinthLayer.body.id]?.transform(at: sampleTime).translation.z ?? 0) - midBodyZ) < 0.01)
         #expect(abs((back[HistoryPlinthLayer.headLeft.id]?.transform(at: sampleTime).rotationEuler.y ?? 0) - midHeadYaw) < 0.01)
 
         #expect(try fly(nil, at: 18).isEmpty)
@@ -876,9 +876,10 @@ struct HistoryPlinthTests {
         let scene = try #require(host.engine.latestScene)
         #expect(abs(CGFloat(scene.viewport.height) - live.window.frame.height) < 0.5,
                 "\(screen): scene viewport \(scene.viewport.height) must match resized window \(live.window.frame.height)")
-        // At t ≈ 0, the core spine starts stowed directly at the selected outer pod (never flat-open at translation == .zero).
+        // At t ≈ 0, the core spine starts recessed on the vertical Z-elevator strictly inside the watch bezel (`x == 0, z <= -20`).
         let liveBody = try #require(host.spatialTransform(forLayer: HistoryPlinthLayer.body.id))
-        #expect(abs(liveBody.translation.x) > 80, "\(screen): body must start stowed at outer pod, got x=\(liveBody.translation.x)")
+        #expect(liveBody.translation.z <= -20 && liveBody.translation.x == 0,
+                "\(screen): body must start stowed on Z-elevator inside bezel, got \(liveBody.translation)")
         let liveLeft = try #require(host.spatialTransform(forLayer: HistoryPlinthLayer.headLeft.id))
         #expect(liveLeft.rotationEuler.y < -2.5, "\(screen): headLeft wing must start folded behind core, got yaw=\(liveLeft.rotationEuler.y)")
         #expect(host.metalView.layerContentsPlacement == .topLeft,

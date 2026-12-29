@@ -150,48 +150,53 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
         SIMD3(x / stageSize.width, y / stageSize.height, 0)
     }
 
-    // MARK: - Rigid Stowed & Settled Poses (Guaranteed `scale == .one`, `opacity == 1`)
+    // MARK: - Rigid Stowed & Settled Poses (Pure In-Case Axial Z-Elevator, `scale == .one`, `opacity == 1`)
 
     func hatchTransform(open: Bool) -> Transform3D {
-        let h = tileHatchRect
+        let c = HistoryCaliberMachines.frame
         return Transform3D(
-            translation: SIMD3(0, 0, 2.0),
-            rotationEuler: SIMD3(open ? Self.tileHatchOpenPitch : 0, 0, 0),
-            anchor: anchor(h.midX, h.y)
+            translation: SIMD3(0, 0, open ? 1.2 : -6.0),
+            anchor: anchor(c.midX, c.midY),
+            depthBrightness: open ? 1.0 : 0.45
         )
     }
 
     func linkTransform(extended: Bool) -> Transform3D {
-        Transform3D(
+        let c = HistoryCaliberMachines.frame
+        return Transform3D(
             translation: extended ? SIMD3(0, 0, -2.0) : SIMD3(0, 0, Self.stowedZ),
-            rotationEuler: SIMD3(extended ? 0 : 88 * .pi / 180, 0, 0),
-            anchor: anchor(HistoryCaliberMachines.frame.midX, HistoryCaliberMachines.frame.midY)
+            anchor: anchor(c.midX, c.midY),
+            depthBrightness: extended ? 1.0 : 0.40
         )
     }
 
     func dropTransform(extended: Bool) -> Transform3D {
         let c = HistoryCaliberMachines.frame
+        // Pure vertical Z-elevator along the 4 corner brass guide pillars (strictly inside watch bezel, zero flip).
         return Transform3D(
-            translation: extended ? .zero : SIMD3(0, stowedDropY, -4.0),
-            rotationEuler: SIMD3(extended ? 0 : -86 * .pi / 180, 0, 0),
-            anchor: anchor(c.midX, c.midY)
+            translation: extended ? .zero : SIMD3(0, 5.0, Self.stowedZ),
+            anchor: anchor(c.midX, c.midY),
+            depthBrightness: extended ? 1.0 : 0.38
         )
     }
 
     func slideTransform(centered: Bool) -> Transform3D {
         let c = HistoryCaliberMachines.frame
+        // Subtle 4 pt lateral engagement toward the clicked tile side while staying 100% inside the watch bezel.
+        let nudgeX = max(-4.0, min(4.0, stowedSlideX * 0.06))
         return Transform3D(
-            translation: centered ? .zero : SIMD3(stowedSlideX, 0, 0),
+            translation: centered ? .zero : SIMD3(nudgeX, 0, 0),
             anchor: anchor(c.midX, c.midY)
         )
     }
 
     func crownTransform(open: Bool) -> Transform3D {
         let c = HistoryCaliberMachines.crownRect
+        // Axial dovetail engagement (zero pitch flip — title text stays readable right-side up at every frame).
         return Transform3D(
-            translation: SIMD3(0, 0, open ? 0.6 : -2.0),
-            rotationEuler: SIMD3(open ? 0 : -84 * .pi / 180, 0, 0),
-            anchor: anchor(c.midX, c.y)
+            translation: SIMD3(0, open ? 0 : -4.0, open ? 0.6 : -6.0),
+            anchor: anchor(c.midX, c.y),
+            depthBrightness: open ? 1.0 : 0.48
         )
     }
 

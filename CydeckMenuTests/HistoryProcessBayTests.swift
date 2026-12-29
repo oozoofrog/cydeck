@@ -158,12 +158,13 @@ struct HistoryProcessBayTests {
         #expect(HistoryProcessBayGeometry.leftWingFoldedYaw < 0)
         #expect(HistoryProcessBayGeometry.rightWingFoldedYaw > 0)
 
-        // Every single part preserves exact 1:1 physical scale and full opacity in both stowed and open poses.
+        // Every single part preserves exact 1:1 physical scale, full opacity, and zero flip rotation in both stowed and open poses.
         for part in HistoryProcessBayLayer.allCases {
             for open in [false, true] {
                 let pose = part.transform(in: g, open: open)
                 #expect(pose.scale == .one, "\(zone) \(part) open=\(open) must keep 1:1 scale")
                 #expect(pose.opacity == 1, "\(zone) \(part) open=\(open) must never fade opacity")
+                #expect(pose.rotationEuler == .zero, "\(zone) \(part) open=\(open) must stay axially aligned (no flipped text)")
             }
         }
     }
@@ -287,10 +288,10 @@ struct HistoryProcessBayTests {
         }
         #expect(jackBezels.count == 50, "P2-M1: expected 50 socket jack bezels across all 5 rows, got \(jackBezels.count)")
         // Placeholder (nil) rows must emit zero lit jack cores (`diameter 2.6`, steamBright).
-        let tankY = HistoryCaliberMachines.frame.y + 35
-        let slotH = (HistoryCaliberMachines.frame.height - 43 - 12.0) / 5.0
+        let tankY = HistoryCaliberMachines.frame.y + 37.0 + 4.0
+        let slotH = (HistoryCaliberMachines.frame.height - 49.0 - 8.0) / 5.0
         for idx in rowCount..<HistoryProcessBayGeometry.rowCount {
-            let rowY0 = tankY + Float(idx) * (slotH + 3.0)
+            let rowY0 = tankY + Float(idx) * slotH
             let rowY1 = rowY0 + slotH
             let litInPlaceholder = built.primitives.filter {
                 $0.kind == .circle && abs($0.frame.width - 2.6) < 0.15 && $0.fill == HistoryFoundry.steamBright

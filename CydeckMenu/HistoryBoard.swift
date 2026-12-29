@@ -554,16 +554,27 @@ struct HistoryBoardView: SwiftalView {
 
     // MARK: - Drive rods
 
-    /// Brass and verdigris rods from the P and E movements into the CPU tile.
+    /// Brass and verdigris summing rods from P and E `third` arbors into bell-crank yokes on the CPU upper rail.
     private func traces(_ out: inout PrimitiveEmitter) {
         guard let cpu = board.packages[.cpu] else { return }
+        let leftYoke = Point2D(x: Float(cpu.minX + 13), y: Float(cpu.minY))
+        let rightYoke = Point2D(x: Float(cpu.maxX - 13), y: Float(cpu.minY))
+        // Summing tie-bar linking the P and E bell-cranks along the CPU upper rail (drives the sliding pinion carriage).
+        if cores.count == 2 {
+            HistoryFoundry.rod(&out, leftYoke, rightYoke, gauge: 2.2)
+            out.line(from: leftYoke, to: rightYoke, color: HistoryFoundry.brassDark, width: 0.9, glow: 0)
+        }
         for core in cores {
             let a = core.outlet
-            let c = Point2D(x: Float(core.isP ? cpu.minX + 6 : cpu.maxX - 6), y: Float(cpu.minY))
+            let c = core.isP ? leftYoke : rightYoke
             let metal = core.isP ? HistoryFoundry.brass : HistoryFoundry.verdigrisBright
             HistoryFoundry.rod(&out, a, c, gauge: 3)
             out.line(from: a, to: c, color: metal, width: 1, glow: 0)
-            HistoryFoundry.rivet(&out, at: c, radius: 2, cap: metal)
+            // Machined bell-crank collar seated directly on the CPU upper frame aligned with the drum/pinion axis.
+            let collar = Rect2D(x: c.x - 3.2, y: c.y - 2.2, width: 6.4, height: 4.4)
+            out.chamferRect(collar.expanded(0.35), cut: 0.9, fill: HistoryFoundry.rivetShadow)
+            out.chamferRect(collar, cut: 0.8, fill: HistoryFoundry.castIron, border: metal, borderWidth: 0.65)
+            HistoryFoundry.rivet(&out, at: c, radius: 1.5, cap: metal)
         }
     }
 }

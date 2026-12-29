@@ -334,6 +334,82 @@ struct HistoryMovementTests {
         #expect(try sparkCounts(100, Self.low).flows > 0 && sparkCounts(100, Self.low).embers > 0)
     }
 
+    @Test(arguments: 0...3) func rearCaliberAndInnerTileTrainsObeyPlanarMeshingAndBridgeSupport(_ fans: Int) throws {
+        let board = HistoryBoard(try state(fans: fans).data.screen.sample)
+        let caliber = HistoryCaliber(board)
+        // 1. Every same-plane gear pair either meshes at exact pitch tangency with opposite spin, or stays clear.
+        for i in caliber.wheels.indices {
+            let a = caliber.wheels[i]
+            #expect(HistoryTrains.teeth.contains(a.teeth), "fans=\(fans) wheel \(i) teeth=\(a.teeth)")
+            for j in (i + 1)..<caliber.wheels.count {
+                let b = caliber.wheels[j]
+                guard a.plane == b.plane else { continue }
+                let gap = hypot(b.x - a.x, b.y - a.y) - (a.r + b.r)
+                if gap < 0.7 {
+                    #expect((-0.6...0.6).contains(gap), "fans=\(fans) same-plane rim collision: \(i)<->\(j) gap=\(gap)")
+                    #expect(a.forward != b.forward, "fans=\(fans) same-plane spin clash: \(i)<->\(j) gap=\(gap)")
+                }
+            }
+        }
+        // 2. Every mid-plane hub rests on a bridge (<= 1.5 pt from a bridge segment).
+        func segDist(_ p: Point2D, _ a: Point2D, _ b: Point2D) -> Float {
+            let dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy
+            guard l2 > 1e-6 else { return hypot(p.x - a.x, p.y - a.y) }
+            let t = max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2))
+            return hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
+        }
+        for hub in caliber.hubs {
+            let supported = caliber.bridges.contains { bridge in
+                zip(bridge.points, bridge.points.dropFirst()).contains { segDist(hub.center, $0, $1) <= 1.5 }
+            }
+            #expect(supported, "fans=\(fans) mid-plane hub at \(hub.center) floats without a supporting bridge")
+        }
+        // 3. Visible meshes exist for every fan configuration (including 3-fan bank).
+        #expect(!caliber.meshPoints(in: board).isEmpty, "fans=\(fans) must expose coplanar opposing rear meshes")
+        // 4. Open-worked tile inner trains obey exact planar tangency and opposing spin.
+        for id in MetricID.allCases {
+            let rect = Rect2D(try #require(board.packages[id]))
+            let inner = HistoryCaliber.inner(id, rect)
+            for i in inner.indices {
+                for j in (i + 1)..<inner.count {
+                    let a = inner[i], b = inner[j]
+                    let gap = hypot(b.x - a.x, b.y - a.y) - (a.r + b.r)
+                    if gap < 0.7 {
+                        #expect((-0.6...0.6).contains(gap), "tile \(id) inner overlap \(i)<->\(j) gap=\(gap)")
+                        #expect(a.forward != b.forward, "tile \(id) inner spin clash \(i)<->\(j)")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test(arguments: 0...2) func coreMovementSparksStayOnZZeroAndForkReachesImpulseRoller(_ fans: Int) throws {
+        let view = HistoryBoardView(state: try state(p: 65, e: 65, fans: fans))
+        for core in view.cores {
+            // Fork lever ends on the central impulse roller (within 0.25 * balance.r of balance staff), not at the outer rim.
+            let d = hypot(core.balance.x - core.fork.x, core.balance.y - core.fork.y)
+            #expect(abs((d - core.forkLeverLength) - core.balance.r * 0.20) < 0.05)
+            #expect(core.pose(.fork).shift.z > core.pose(.escape).shift.z && core.pose(.fork).shift.z < core.pose(.balance).shift.z)
+            // Every core mesh spark lies on z=0 between actual work-train wheels (never on elevated tens ring or escape wheel).
+            #expect(!core.meshPoints.isEmpty)
+            for m in core.meshPoints {
+                let dEscape = hypot(m.point.x - core.escape.x, m.point.y - core.escape.y)
+                #expect(dEscape > core.escape.r + 0.5, "sparks must not emit against constant-beat escape wheel")
+            }
+            // Barrel outer teeth rotate even below 100 % load (no stationary barrel gear grinding against moving train).
+            var out = PrimitiveEmitter(bounds: Rect2D(width: HistoryBoard.size.width, height: HistoryBoard.size.height))
+            core.drawTrain(&out)
+            let bx = core.barrel.x, by = core.barrel.y, targetR = core.barrel.r * 0.91
+            let animatedBarrelTeeth = out.primitives.filter { prim in
+                guard prim.kind == .lineSegment, prim.motion.isAnimated else { return false }
+                let pivotDist = hypot(prim.motion.pivot.x - bx, prim.motion.pivot.y - by)
+                let r = hypot(prim.frame.midX - bx, prim.frame.midY - by)
+                return pivotDist < 0.2 && abs(r - targetR) < 1.2
+            }
+            #expect(animatedBarrelTeeth.count >= 20, "barrel outer teeth must rotate with the core train below 100 %")
+        }
+    }
+
     @Test func aFullCoreRunsAwayAndIsCaughtAtItsNextReading() throws {
         let drive = HistoryMovementDrive()
         let calm = try flights(drive, 97, at: 0)

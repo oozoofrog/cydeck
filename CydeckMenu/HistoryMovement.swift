@@ -38,11 +38,11 @@ struct HistoryMovement: Equatable, Sendable {
             // Without fans the movement lies beside the dial.
             (barrel, balance, escape) = (at(-35.5, 3, 13.5), at(-76, -2, 12.5), at(-53, -9.5, 7.5))
             (fork, fourth, third) = (at(-60.5, -3.2, 1.6), at(-52, 13, 6), at(24.5, 17, 7))
-            extras = [at(-69, 15, 7), at(-27, -15.5, 6.5), at(19, -21, 7)]
+            extras = [at(-64.52, 15.66, 6.8), at(-27, -15.5, 6.5), at(19, -21, 7)]
         } else {
             (barrel, balance, escape) = (at(-22, 25.5, 13), at(-23, -27.5, 12.5), at(3.5, -31.5, 8))
             (fork, fourth, third) = (at(-5.2, -36, 1.6), at(-29.5, -1, 7), at(11, 29, 8.6))
-            extras = [at(17.5, -25.5, 7), at(-5, 32.5, 7), at(-31.2, 10.5, 5), at(-31.2, -12, 5)]
+            extras = [at(17.5, -25.5, 7), at(-3.73, 32.32, 6.5), at(-32.23, 10.69, 5), at(-31.58, -12.82, 5)]
         }
     }
 
@@ -90,9 +90,10 @@ struct HistoryMovement: Equatable, Sendable {
         case .balance: return Pose(id: id, pivot: point(balance), shift: SIMD3(0, 0, 3))
         case .escape: return Pose(id: id, pivot: point(escape), shift: SIMD3(0, 0, 2))
         case .fork:
-            guard gait == .runaway else { return Pose(id: id, pivot: point(fork), shift: SIMD3(0, 0, 3.5)) }
+            // Swiss lever fork sits at z = 2.5 between the escape wheel (2.0) and balance wheel (3.0) to engage the impulse roller.
+            guard gait == .runaway else { return Pose(id: id, pivot: point(fork), shift: SIMD3(0, 0, 2.5)) }
             let away = simd_normalize(SIMD2(fork.x - escape.x, fork.y - escape.y)) * 3.6
-            return Pose(id: id, pivot: point(fork), shift: SIMD3(away, 3.5))
+            return Pose(id: id, pivot: point(fork), shift: SIMD3(away, 2.5))
         case .units: return Pose(id: id, pivot: unitsAxle, angle: D.rest(digits.units), shift: SIMD3(0, 0, 7.8))
         case .tens: return Pose(id: id, pivot: axle, angle: D.rest(digits.tens), shift: SIMD3(0, 0, 8.3))
         }
@@ -141,23 +142,23 @@ struct HistoryMovement: Equatable, Sendable {
         out.path(points, color: color, width: width)
     }
 
-    /// Physical gear-to-gear meshing nips around this core dial, ordered from the drive rod outward.
+    /// Coplanar (`z = 0`) opposing-spin gear-to-gear meshing nips of this core's work train (ADR 0017).
+    /// Excludes elevated `z = 8.3` `tens` ring and `z = 2` constant-beat `escape` wheel so sparks never jump Z planes.
     var meshPoints: [HistoryGearMesh] {
-        let dialArbor = Arbor(x: center.x, y: center.y, r: D.toothRadius)
+        // Each tuple encodes (wheelA, wheelB, baseForwardOfA on P-core). Effective spin mirrors cleanly on E-core.
         let pairs: [(Arbor, Arbor, Bool)] = wide
-            ? [(third, dialArbor, false), (barrel, dialArbor, true), (barrel, fourth, true),
-               (barrel, extras[1], true), (extras[2], dialArbor, false), (barrel, escape, true)]
-            : [(third, dialArbor, false), (barrel, dialArbor, true), (fourth, dialArbor, true),
-               (fourth, extras[2], true), (fourth, extras[3], true), (barrel, extras[2], true),
-               (third, extras[1], false), (escape, extras[0], true)]
+            ? [(barrel, fourth, true), (fourth, extras[0], false), (barrel, extras[1], true)]
+            : [(third, extras[1], true), (barrel, extras[1], true), (barrel, extras[2], true),
+               (fourth, extras[2], true), (fourth, extras[3], true)]
         return pairs.enumerated().compactMap { idx, pair in
-            let (a, b, forward) = pair
+            let (a, b, baseForward) = pair
             let dx = b.x - a.x, dy = b.y - a.y, dist = hypot(dx, dy)
             guard dist > 1 else { return nil }
             let ratio = a.r / (a.r + b.r)
             let p = Point2D(x: a.x + dx * ratio, y: a.y + dy * ratio)
             let ux = dx / dist, uy = dy / dist
-            let sign: Float = (forward == isP) ? 1 : -1
+            let effectiveForward = baseForward == isP
+            let sign: Float = effectiveForward ? 1 : -1
             let seed = UInt32((isP ? 101 : 211) + idx * 37)
             return HistoryGearMesh(point: p, tangent: SIMD2(-uy * sign, ux * sign), seed: seed)
         }
@@ -183,26 +184,35 @@ struct HistoryMovement: Equatable, Sendable {
         for w in stations where light(w) > 0 {
             for (grow, alpha) in [(Float(2.4), Float(0.45)), (0.4, 0.85)] { out.circle(.disk(point(w), w.r + grow), fill: fire.opacity(alpha * light(w))) }
         }
-        gear(&out, third, color: alloy, spokes: 4, forward: false)
-        gear(&out, fourth, color: dim, spokes: 3, forward: true)
-        for w in extras { gear(&out, w, color: dim, spokes: 3, forward: false) }
-        drawBarrel(&out)
+        // Strict alternating spin parity along the z = 0 work chain, mirrored identically on P and E.
+        func spin(_ baseForward: Bool) -> Bool { baseForward == isP }
+        gear(&out, third, color: alloy, spokes: 4, forward: spin(true))
+        gear(&out, fourth, color: dim, spokes: 3, forward: spin(wide ? false : true))
+        for (idx, w) in extras.enumerated() {
+            let baseForward: Bool = wide ? (idx == 0) : (idx == 0)
+            gear(&out, w, color: dim, spokes: 3, forward: spin(baseForward))
+        }
+        drawBarrel(&out, forward: spin(true))
         let speedPace = Float(min(2.2, max(0.55, HistoryTrains.speed(Double(load)) / 4.5)))
         HistoryPhysicalLoad.drawGearSparks(&out, meshes: meshPoints, load: Double(load), pace: speedPace,
                                            still: gait == .still, highContrast: contrast,
                                            runaway: gait == .runaway, maxEmberHotspots: 2)
     }
 
-    /// The mainspring lies against the drum at `0 %` and winds around its arbor with the load.
-    private func drawBarrel(_ out: inout PrimitiveEmitter) {
+    /// The mainspring winds around its arbor with load while the outer barrel gear teeth turn with the work train.
+    private func drawBarrel(_ out: inout PrimitiveEmitter, forward: Bool) {
         let c = point(barrel), r = barrel.r, alloy = lit(self.alloy, barrel)
+        let barrelTeeth = Int((2 * .pi * r / HistoryCaliber.Wheel.pitch).rounded())
+        let outerRotor = trains.rotor(isP ? .p : .e, teeth: barrelTeeth, forward: forward)
         F.cast(&out, c, r, height: 3.5)
         if gait == .runaway {
             out.circle(.disk(c, r), fill: alloy.opacity(0.45), ringWidth: 2)
         } else {
-            for i in 0..<26 {
-                let a = Float(i) * 2 * .pi / 26
-                out.line(from: .polar(c, r * 0.86, a), to: .polar(c, r - 0.5, a), color: alloy, width: 1.5, glow: 0)
+            out.rotating(about: c, rotor: outerRotor) { out in
+                for i in 0..<barrelTeeth {
+                    let a = Float(i) * 2 * .pi / Float(barrelTeeth)
+                    out.line(from: .polar(c, r * 0.86, a), to: .polar(c, r - 0.5, a), color: alloy, width: 1.5, glow: 0)
+                }
             }
         }
         out.circle(.disk(c, r - 1.6), fill: alloy, gradient: F.lit(alloy, 0.4))
@@ -215,9 +225,9 @@ struct HistoryMovement: Equatable, Sendable {
             if inner - arbor > 0.4 { spiral(&out, c, from: 1.6, to: inner, turns: 0.75, phase: 0.5 * .pi, color: color, width: 0.75) }
             if wall - inner - pack > 0.4 { spiral(&out, c, from: inner + pack, to: wall, turns: 0.75, phase: 0, color: color, width: 0.75) }
         }
-        // The spring holds its tension. Only a runaway lets it turn.
+        // The internal spring holds its ratchet tension until runaway lets it uncoil.
         if gait == .runaway {
-            out.rotating(about: c, rotor: trains.rotor(isP ? .p : .e, teeth: 22), draw)
+            out.rotating(about: c, rotor: outerRotor, draw)
         } else {
             draw(&out)
         }
@@ -253,6 +263,9 @@ struct HistoryMovement: Equatable, Sendable {
             for i in 0..<2 { out.line(from: c, to: .polar(c, r - 2, 0.5 + Float(i) * .pi), color: F.brassBright, width: 1.4, glow: 0) }
             // A turning spiral seems to breathe like a hairspring.
             spiral(&out, c, from: 1.8, to: 7.4, turns: 3, phase: 0, color: Self.blued, width: 0.6)
+            // Central impulse roller table & ruby roller jewel engaged by the pallet fork notch.
+            out.circle(.disk(c, r * 0.20), fill: Self.steel, ringWidth: 0.8)
+            out.circle(.disk(.polar(c, r * 0.18, 0), 0.75), fill: F.rustBright)
         }
     }
 
@@ -275,9 +288,20 @@ struct HistoryMovement: Equatable, Sendable {
         }
     }
 
+    /// Length of the pallet fork lever stem from pivot to the balance wheel's central impulse roller.
+    var forkLeverLength: Float {
+        max(6, hypot(balance.x - fork.x, balance.y - fork.y) - balance.r * 0.20)
+    }
+
     private func drawFork(_ out: inout PrimitiveEmitter) {
         let f = point(fork), toWheel = atan2(escape.y - fork.y, escape.x - fork.x), toStaff = atan2(balance.y - fork.y, balance.x - fork.x)
-        out.line(from: f, to: .polar(f, 8, toStaff), color: Self.steel, width: 1.2, glow: 0)
+        let tip = Point2D.polar(f, forkLeverLength, toStaff)
+        out.line(from: f, to: tip, color: Self.steel, width: 1.2, glow: 0)
+        // Twin fork-horn notch embracing the balance impulse roller jewel.
+        for side: Float in [-1, 1] {
+            let horn = Point2D.polar(tip, 2.2, toStaff + side * 0.55)
+            out.line(from: tip, to: horn, color: Self.steel, width: 0.9, glow: 0)
+        }
         for side: Float in [-1, 1] {
             let pallet = Point2D.polar(f, 5.2, toWheel + side * 0.85)
             out.line(from: f, to: pallet, color: Self.steel, width: 1.3, glow: 0)

@@ -79,66 +79,38 @@ enum HistoryCaliberParting {
 
     /// Rigid-body pose of a board part (`b1`, `rear`, or `tile`) inside `HistoryBoard.size` (`258 × 248 pt`).
     /// Every pose maintains exact 1:1 physical scale (`scale == .one`) and full opacity (`opacity == 1`).
+    /// True Jaeger-LeCoultre Reverso / Double-Face Gimbal Flip around the real 9 o'clock & 3 o'clock brass
+    /// trunnion pins (`y = 124`):
+    /// - Front dial (`b1` + 6 `tile`s) pivots together as ONE rigid watch face (`0° -> +180°`, `z: 0 -> -34`),
+    ///   so when open its `Scene3D` backs (`max z = -34 + 12 = -22`) sit 100% occluded behind opaque `chassis` (`-4.5`).
+    /// - `rear` stays un-rotated behind (`z = -44..-28`), zero overhang outside `258 × 248`, zero mirrored text.
     static func boardTransform(for part: HistoryPartingLayer,
                                target: HistoryMorphTarget?,
                                board: HistoryBoard,
                                closing: Bool = false) -> Transform3D {
         let stage = HistoryBoard.size
-        func anchor(_ x: Float, _ y: Float) -> SIMD3<Float> {
-            SIMD3(x / stage.width, y / stage.height, 0)
-        }
+        let trunnion = SIMD3<Float>(0.5, 124.0 / stage.height, 0)
         let parted = target != nil && !closing
         switch part {
-        case .b1:
-            let a = anchor(stage.width / 2, 16)
-            guard parted else { return Transform3D(anchor: a) }
-            // Upper clockwork bridge lifts into the top crown alcove so the clock bezel frames the opened caliber.
-            return Transform3D(
-                translation: SIMD3(0, -12, -32),
-                anchor: a,
-                depthBrightness: 0.44
-            )
         case .rear:
-            let a = anchor(stage.width / 2, stage.height / 2)
+            let a = SIMD3<Float>(0.5, 0.5, 0)
             guard parted else { return Transform3D(anchor: a) }
+            // Rear gear train (`-18..-34`) steps deeper (`-38..-54`), always strictly behind `chassis` (`-4.5`).
             return Transform3D(
                 translation: SIMD3(0, 0, -20),
                 anchor: a,
-                depthBrightness: 0.52
+                depthBrightness: 0.35
             )
-        case .tile(let id):
-            let rect = board.packages[id].map(Rect2D.init) ?? Rect2D(x: 80, y: 120, width: 96, height: 44)
-            let isSelected: Bool = if case .zone(id) = target { true } else { false }
-            let a = anchor(rect.midX, rect.midY)
-            guard parted else { return Transform3D(anchor: a) }
-            if isSelected {
-                // Selected tile glides physically toward the new machine's prime-mover mount (`.seed`),
-                // handing off seamlessly into the emerging full-caliber prime mover strictly inside the bezel.
-                let mount = HistoryProcessBayGeometry.seedMount(for: id)
-                let dx = max(-24.0, min(24.0, mount.x - rect.midX))
-                let dy = max(-28.0, min(28.0, mount.y - rect.midY))
-                return Transform3D(
-                    translation: SIMD3(dx, dy, -30),
-                    anchor: a,
-                    depthBrightness: 0.50
-                )
-            }
-            // Split dial doors: left column (`MEM`/`NET`) retracts into left brass pocket, right column (`SSD`/`PWR`)
-            // retracts into right brass pocket, center (`CPU`/`GPU`) splits vertically — zero rotation, zero overhang!
-            switch id {
-            case .memory:
-                return Transform3D(translation: SIMD3(-14, 0, -34), anchor: a, depthBrightness: 0.30)
-            case .disk:
-                return Transform3D(translation: SIMD3(14, 0, -34), anchor: a, depthBrightness: 0.30)
-            case .cpu:
-                return Transform3D(translation: SIMD3(0, -12, -38), anchor: a, depthBrightness: 0.28)
-            case .gpu:
-                return Transform3D(translation: SIMD3(0, 10, -38), anchor: a, depthBrightness: 0.28)
-            case .network:
-                return Transform3D(translation: SIMD3(-14, 8, -36), anchor: a, depthBrightness: 0.30)
-            case .battery:
-                return Transform3D(translation: SIMD3(14, 8, -36), anchor: a, depthBrightness: 0.30)
-            }
+        case .b1, .tile:
+            guard parted else { return Transform3D(anchor: trunnion) }
+            // `CPU`/`GPU` underside feet extend to `z = -38`; at `translation.z = -48` with `rotX = π`,
+            // max flipped Z is `-48 + 38 = -10.0`, strictly occluded behind opaque `chassis` (`-4.5`).
+            return Transform3D(
+                translation: SIMD3(0, 0, -48.0),
+                rotationEuler: SIMD3(.pi, 0, 0),
+                anchor: trunnion,
+                depthBrightness: 0.30
+            )
         case .pod:
             return .identity
         }
@@ -157,7 +129,9 @@ enum HistoryCaliberParting {
         return Transform3D(anchor: SIMD3<Float>(rect.midX / w, rect.midY / h, 0))
     }
 
-    /// Staggered GPU timing window for each parting piece when opening or closing the watch caliber.
+    /// Staggered GPU timing window enforcing strict non-overlapping Z-phase separation:
+    /// - Opening: dial doors clear behind `z = -44` FIRST (`0.00 -> 0.18 s`) before the foreground deck rises.
+    /// - Closing: dial doors wait until `t >= 0.28 s` (after the foreground deck has fully retracted) before closing (`0.28 -> 0.46 s`).
     static func window(for part: HistoryPartingLayer,
                        target: HistoryMorphTarget?,
                        opening: Bool) -> HistoryProcessBayGeometry.StageWindow {
@@ -167,20 +141,16 @@ enum HistoryCaliberParting {
         default: false
         }
         if opening {
-            if isSelected { return .init(start: 0.00, duration: 0.24, curve: .easeInOut) }
             switch part {
-            case .b1: return .init(start: 0.02, duration: 0.26, curve: .easeOut)
-            case .rear: return .init(start: 0.00, duration: 0.22, curve: .easeOut)
-            case .tile: return .init(start: 0.00, duration: 0.24, curve: .easeOut)
-            case .pod: return .init(start: 0.00, duration: 0.22, curve: .easeOut)
+            case .b1, .tile: return .init(start: 0.00, duration: 0.28, curve: .easeInOut)
+            case .rear: return .init(start: 0.00, duration: 0.24, curve: .easeOut)
+            case .pod: return .init(start: 0.00, duration: 0.16, curve: .easeOut)
             }
         } else {
-            if isSelected { return .init(start: 0.16, duration: 0.24, curve: .easeOut) }
             switch part {
-            case .b1: return .init(start: 0.18, duration: 0.26, curve: .easeOut)
-            case .rear: return .init(start: 0.16, duration: 0.22, curve: .easeOut)
-            case .tile: return .init(start: 0.20, duration: 0.24, curve: .easeOut)
-            case .pod: return .init(start: 0.18, duration: 0.22, curve: .easeOut)
+            case .b1, .tile: return .init(start: 0.18, duration: 0.28, curve: .easeInOut)
+            case .rear: return .init(start: 0.20, duration: 0.24, curve: .easeOut)
+            case .pod: return .init(start: 0.20, duration: 0.20, curve: .easeOut)
             }
         }
     }

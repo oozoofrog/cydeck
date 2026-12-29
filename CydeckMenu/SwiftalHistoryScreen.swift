@@ -20,8 +20,6 @@ extension SwiftalMainPanelView {
     func historyScreen(_ collaboration: CollaborationPresentation) -> AnySwiftalView {
         let size = Size2D(width: Float(state.size.width), height: Float(state.size.height))
         let bayLeading = (size.width - HistoryPlinth.bayWidth) / 2
-        let boardLeading = (size.width - HistoryBoard.size.width) / 2
-        let boardTop = HistoryPlinth.boardTop(state)
         let plinthTop: Float = {
             guard let plinth = state.historyPlinth else { return HistoryPlinth.top }
             let h = HistoryPlinth.bayHeight(screen: plinth.screen, process: processes.state.value, data: state.data)
@@ -42,52 +40,8 @@ extension SwiftalMainPanelView {
                                   collaboration: collaboration)
                     .padding(EdgeInsets(top: plinthTop, leading: bayLeading))
             }
-            if let bay = state.historyBay, state.data.screen.sample != nil {
-                historyProcessBay(bay)
-                    .padding(EdgeInsets(top: boardTop, leading: boardLeading))
-            }
             if state.data.screen.debugZoneLabelsEnabled { HistoryZoneDebugOverlay(state: state) }
         }.frame(width: size.width, height: size.height, alignment: .topLeading))
-    }
-
-    /// Stationary flat orthographic viewport for the B2 tile process bay, decoupled from `history.isometric`'s `±7°`
-    /// hover tilt so every lower bay (`B2`, `PROC`, `AGENT`, `ALERT`) docks flat under the 6 o'Clock PTO Manifold.
-    private func historyProcessBay(_ bay: HistoryBayState) -> AnySwiftalView {
-        let board = HistoryBoard(state.data.screen.sample)
-        let stage = HistoryProcessBayGeometry.expandedStageSize
-        var camera = PanelSpatial.nestedCamera(stage, distance: PanelSpatial.distance(panelHeight: Float(S.panelHeight)))
-        camera.orthographic = true
-        let pressure: Double? = switch state.data.screen.sample?.memory.pressure {
-        case "critical": 0.9
-        case "warn": 0.5
-        case "normal": 0.1
-        default: nil
-        }
-        let bayView = HistoryProcessBayView(
-            bay: bay,
-            board: board,
-            readings: state.readings,
-            snapshot: state.data.screen.zoneProcesses,
-            pressure: pressure,
-            options: state.theme.options,
-            focusedID: state.focusedID,
-            language: state.language,
-            onClose: actions.onCloseHistoryBay
-        )
-        return AnySwiftalView(Viewport3D(id: HistoryProcessBayGeometry.viewportID, camera: camera, depthBuffer: .automatic) {
-            if let assembly = state.assembly {
-                let section = HistorySection(id: "bay", bay: true)
-                Surface3D(id: HistoryAssembly.frameID(section),
-                          transform: HistoryAssembly.frame(section, board, stage: stage, stands: assembly.stands)) {
-                    Surface3D(id: HistoryAssembly.seatID(section),
-                              transform: HistoryAssembly.seat(section, board, stage: stage, stands: assembly.stands)) {
-                        bayView
-                    }.frame(width: stage.width, height: stage.height)
-                }.frame(width: stage.width, height: stage.height)
-            } else {
-                bayView
-            }
-        }.frame(width: stage.width, height: stage.height))
     }
 
     private func historyBoard(in size: Size2D) -> AnySwiftalView {

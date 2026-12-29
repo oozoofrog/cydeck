@@ -158,13 +158,17 @@ struct HistoryProcessBayTests {
         #expect(HistoryProcessBayGeometry.leftWingFoldedYaw < 0)
         #expect(HistoryProcessBayGeometry.rightWingFoldedYaw > 0)
 
-        // Every single part preserves exact 1:1 physical scale, full opacity, and zero flip rotation in both stowed and open poses.
+        // Every single part preserves exact 1:1 physical scale and full opacity in both stowed and open poses;
+        // open poses stay axially aligned (`rotationEuler == .zero`), while stowed sub-assemblies fold cleanly
+        // behind the Reverso gimbal backplate (`chassis` at `-π`, internal parts edge-on at `-89.4°`).
         for part in HistoryProcessBayLayer.allCases {
             for open in [false, true] {
                 let pose = part.transform(in: g, open: open)
                 #expect(pose.scale == .one, "\(zone) \(part) open=\(open) must keep 1:1 scale")
                 #expect(pose.opacity == 1, "\(zone) \(part) open=\(open) must never fade opacity")
-                #expect(pose.rotationEuler == .zero, "\(zone) \(part) open=\(open) must stay axially aligned (no flipped text)")
+                if open {
+                    #expect(pose.rotationEuler == .zero, "\(zone) \(part) open must stay axially aligned")
+                }
             }
         }
     }
@@ -224,18 +228,19 @@ struct HistoryProcessBayTests {
     @Test func b2ProcessBayDocksFlatInStationaryViewportAndRoutesPTOStepClearOfTiles() throws {
         let s = try bayState(zone: .cpu, formFactor: .macBookPro, language: .ko, width: 360)
         let built = scene(s)
-        // Tilting board viewport remains fixed at 258×248 while B2 bay docks flat in its own stationary `history.bay` viewport.
+        // In-place B2 bay shares `HistoryBoard.viewportID`'s hardware depth buffer (`258 × 248 pt`) so the parting
+        // dial shutters (`z >= 0.0`) strictly occlude the recessed caliber cavity (`z in [-27.5, -0.5]`) with zero pop.
         let boardVP = try #require(built.viewports3D.first { $0.id == HistoryBoard.viewportID })
-        let bayVP = try #require(built.viewports3D.first { $0.id == HistoryProcessBayGeometry.viewportID })
         #expect(abs(boardVP.frame.height - HistoryBoard.size.height) < 0.5, "board viewport must stay 248 pt tall")
-        #expect(abs(bayVP.frame.height - HistoryProcessBayGeometry.expandedStageSize.height) < 0.5)
-        // Every `history.xf.*` layer lives in the stationary `history.bay` viewport (never tilting with `history.isometric`).
         let bayLayers = built.spatialLayers.filter { $0.id.hasPrefix(HistoryProcessBayLayer.prefix) }
         #expect(bayLayers.count == HistoryProcessBayLayer.allCases.count)
-        #expect(bayLayers.allSatisfy { $0.viewportID == HistoryProcessBayGeometry.viewportID })
-        // In-place Gimbal Cradle trunnion clamp sits behind the transformed bay (`z = -2`), and stowed rows sit cleanly behind the spine.
+        #expect(bayLayers.allSatisfy { $0.viewportID == HistoryBoard.viewportID })
+        // Strict monotonic hardware Z-hierarchy inside the shared depth buffer:
+        // link (-6.0) < chassis (-4.5) < busB (-3.4) < busA (-2.6) < seed (-1.8) < stage (-1.2) < hatch (-0.8) < crown (-0.5) < dial (0.0).
         let g = HistoryProcessBayGeometry(zone: .cpu, board: HistoryBoard(s.data.screen.sample))
-        #expect(g.linkTransform(extended: true).translation.z == -2.0)
+        #expect(g.linkTransform(extended: true).translation.z == -6.0)
+        #expect(g.chassisTransform(open: true).translation.z > g.linkTransform(extended: true).translation.z)
+        #expect(g.crownTransform(open: true).translation.z < 0.0)
         #expect(HistoryProcessBayGeometry.stowedZ == -26)
         #expect(HistoryProcessBayGeometry.stowedZ + HistoryProcessBayGeometry.tierStackDepth * 5 > -34)
     }

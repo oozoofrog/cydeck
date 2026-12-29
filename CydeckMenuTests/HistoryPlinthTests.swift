@@ -813,7 +813,7 @@ struct HistoryPlinthTests {
         #expect(foldBody.timeline.startTime < foldLink.timeline.startTime)
 
         // Turned back half way, every part reverses seamlessly from its exact live on-screen pose.
-        let sampleTime = 16.32
+        let sampleTime = 16.21
         let midBodyZ = foldBody.transform(at: sampleTime).translation.z
         let midHeadYaw = foldHeadL.transform(at: sampleTime).rotationEuler.y
         #expect(midBodyZ < -1 && midBodyZ > -25)

@@ -204,17 +204,17 @@ enum HistoryPlinth {
             .init(start: start * scale, duration: duration * scale, curve: curve)
         }
         switch part {
-        case .link:            return w(0.00, 0.22, .easeOut)
-        case .body:            return w(0.06, 0.28, .easeOut)
-        case .headLeft:        return w(0.24, 0.24, .easeOut)
-        case .headRight:       return w(0.27, 0.24, .easeOut)
-        case .rowLeft(let i):  return w(0.28 + Float(i) * 0.032, 0.24, .easeOut)
-        case .rowRight(let i): return w(0.31 + Float(i) * 0.032, 0.24, .easeOut)
-        case .footer:          return w(0.44, 0.22, .easeOut)
+        case .link:            return w(0.08, 0.16, .easeOut)
+        case .body:            return w(0.12, 0.20, .easeOut)
+        case .headLeft:        return w(0.26, 0.18, .easeOut)
+        case .headRight:       return w(0.28, 0.18, .easeOut)
+        case .rowLeft(let i):  return w(0.30 + Float(i) * 0.026, 0.18, .easeOut)
+        case .rowRight(let i): return w(0.32 + Float(i) * 0.026, 0.18, .easeOut)
+        case .footer:          return w(0.44, 0.16, .easeOut)
         }
     }
 
-    /// Exact reverse order for folding back behind the watch sole bridge (`compressed` used during screen swaps).
+    /// Exact reverse order for folding back behind `z = -22` BEFORE the watch dial closes (`0.28 -> 0.46 s`).
     static func foldWindow(for part: HistoryPlinthLayer, compressed: Bool = false) -> HistoryProcessBayGeometry.StageWindow {
         let scale: Float = compressed ? (swapDuration / foldDuration) : 1
         func w(_ start: Float, _ duration: Float, _ curve: GPUTimingCurve) -> HistoryProcessBayGeometry.StageWindow {
@@ -222,13 +222,13 @@ enum HistoryPlinth {
         }
         let maxIndex = HistoryPlinthLayer.maxRows - 1
         switch part {
-        case .footer:          return w(0.00, 0.14, .easeInOut)
-        case .rowRight(let i): return w(0.02 + Float(maxIndex - i) * 0.022, 0.18, .easeInOut)
-        case .rowLeft(let i):  return w(0.04 + Float(maxIndex - i) * 0.022, 0.18, .easeInOut)
-        case .headRight:       return w(0.14, 0.18, .easeInOut)
-        case .headLeft:        return w(0.16, 0.18, .easeInOut)
-        case .body:            return w(0.24, 0.22, .easeInOut)
-        case .link:            return w(0.34, 0.16, .easeInOut)
+        case .footer:          return w(0.00, 0.10, .easeInOut)
+        case .rowRight(let i): return w(0.02 + Float(maxIndex - i) * 0.014, 0.12, .easeInOut)
+        case .rowLeft(let i):  return w(0.04 + Float(maxIndex - i) * 0.014, 0.12, .easeInOut)
+        case .headRight:       return w(0.10, 0.14, .easeInOut)
+        case .headLeft:        return w(0.12, 0.14, .easeInOut)
+        case .body:            return w(0.18, 0.14, .easeInOut)
+        case .link:            return w(0.24, 0.12, .easeInOut)
         }
     }
 

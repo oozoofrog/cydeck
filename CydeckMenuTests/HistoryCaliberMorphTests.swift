@@ -108,7 +108,7 @@ struct HistoryCaliberMorphTests {
             let rendered = Self.scene(s)
             #expect(HistoryCaliberParting.parseMarker(from: rendered)?.target == .zone(zone))
             #expect(HistoryProcessBayDrive.parseMarker(from: rendered)?.zone == zone)
-            let bayVP = try #require(rendered.viewports3D.first { $0.id == HistoryProcessBayGeometry.viewportID })
+            let bayVP = try #require(rendered.viewports3D.first { $0.id == HistoryBoard.viewportID })
             #expect(abs(bayVP.frame.height - HistoryBoard.size.height) < 0.5)
         }
         // Standard PROC / AGENT / ALERT states also fit cleanly inside 280 pt.
@@ -134,8 +134,8 @@ struct HistoryCaliberMorphTests {
         }
         let cpuTile = try #require(cpuFlights.first { $0.id == HistoryPartingLayer.tile(.cpu).id })
         let memTile = try #require(cpuFlights.first { $0.id == HistoryPartingLayer.tile(.memory).id })
-        #expect(cpuTile.to.translation.z <= -28 && cpuTile.to.rotationEuler == .zero, "selected CPU tile glides cleanly toward prime-mover seed along -Z")
-        #expect(memTile.to.translation.x < 0 && memTile.to.translation.x >= -16 && memTile.to.rotationEuler == .zero, "MEM glides into left bezel pocket along -Z without rotation")
+        #expect(abs(cpuTile.to.rotationEuler.x - .pi) < 0.01 && cpuTile.to.translation.z <= -30, "CPU dial flips 180° on 9-to-3 o'clock trunnion pins behind opaque chassis")
+        #expect(abs(memTile.to.rotationEuler.x - .pi) < 0.01 && memTile.to.translation.z <= -30, "MEM dial flips rigidly with CPU on shared 9-to-3 o'clock trunnion pins (zero overhang)")
 
         // Selecting PROC pod keeps the PROC pod anchored under the cursor (`translation == .zero`, 0-pt click-close!)
         // while parting all 8 board parts cleanly behind the workbench.

@@ -262,6 +262,9 @@ struct HistoryBoardView: SwiftalView {
                             pieces(assembly, stage)
                         } else if let target = morphTarget {
                             partedLayers(target: target, closing: morphClosing, stage: stage)
+                            if let bay {
+                                processBay(bay, stage: stage)
+                            }
                         } else {
                             layers(.whole(board))
                         }
@@ -270,6 +273,29 @@ struct HistoryBoardView: SwiftalView {
             }
             .frame(width: stage.width, height: stage.height)
         }
+    }
+
+    /// In-place full-caliber B2 machine sharing `HistoryBoard.viewportID`'s hardware depth buffer so the parting
+    /// watch dial shutters (`z >= 0.0`) physically occlude the recessed caliber cavity (`z in [-27.5, -0.5]`) with
+    /// zero cross-viewport popping or solid-through-solid Z-interpenetration.
+    private func processBay(_ bay: HistoryBayState, stage: Size2D) -> some SwiftalView {
+        let pressure: Double? = switch data.screen.sample?.memory.pressure {
+        case "critical": 0.9
+        case "warn": 0.5
+        case "normal": 0.1
+        default: nil
+        }
+        return HistoryProcessBayView(
+            bay: bay,
+            board: board,
+            readings: readings,
+            snapshot: zoneProcesses,
+            pressure: pressure,
+            options: options,
+            focusedID: focusedID,
+            language: language,
+            onClose: onCloseBay
+        ).frame(width: stage.width, height: stage.height)
     }
 
     /// Physically parts the watch into `rear`, `B1`, and 6 independent `B2` tile rigid bodies on GPU
@@ -330,7 +356,7 @@ struct HistoryBoardView: SwiftalView {
         return ZStack(alignment: .topLeading) {
             // The rear train lies in two planes behind the faces of the tiles, so they stand over it when the board tilts.
             if s.train { raised("rear.large" + tail, -34, brightness: 0.82) { rearPlate(&$0) } }
-            raised("rear.small" + tail, -18) { rearTrain(&$0, s) }
+            if s.train || morphTarget == nil { raised("rear.small" + tail, -18) { rearTrain(&$0, s) } }
             layer { out in
                 for i in s.rotors {
                     HistoryPhysicalLoad.drawExhaust(&out, frame: board.rotors[i], fan: readings.fans[i],

@@ -18,6 +18,7 @@ struct HistoryProcessBayView: SwiftalView {
     let options: DisplayOptions
     let focusedID: String?
     let language: L10n.Language
+    var splitCaliber: Bool = false
     let onClose: @Sendable () -> Void
 
     private var geometry: HistoryProcessBayGeometry {
@@ -47,6 +48,8 @@ struct HistoryProcessBayView: SwiftalView {
         let frame = HistoryCaliberMachines.frame
         let crown = HistoryCaliberMachines.crownRect
 
+        let splitCaliber = self.splitCaliber
+
         func draw(_ part: HistoryCaliberMachines.Part) -> @Sendable (inout PrimitiveEmitter) -> Void {
             { out in
                 HistoryCaliberMachines.drawPart(
@@ -60,7 +63,8 @@ struct HistoryProcessBayView: SwiftalView {
                     socketsFallback: useSocketFallback,
                     still: still,
                     contrast: contrast,
-                    lowPower: lowPower
+                    lowPower: lowPower,
+                    splitCaliber: splitCaliber
                 )
             }
         }
@@ -146,7 +150,7 @@ struct HistoryProcessBayView: SwiftalView {
     private func bayLayer(_ part: HistoryProcessBayLayer, _ g: HistoryProcessBayGeometry, still: Bool,
                           _ draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) -> AnySwiftalView {
         let size = stageSize
-        let pose = part.transform(in: g, open: true)
+        let pose = part.transform(in: g, open: true, splitCaliber: splitCaliber)
         let id = still ? ("history.height.bay." + part.id.dropFirst(HistoryProcessBayLayer.prefix.count)) : part.id
         return AnySwiftalView(Surface3D(id: id, transform: pose) {
             stageCanvas(draw)

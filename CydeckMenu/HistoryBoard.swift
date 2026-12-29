@@ -260,6 +260,25 @@ struct HistoryBoardView: SwiftalView {
                     ZStack(alignment: .topLeading) {
                         if let assembly {
                             pieces(assembly, stage)
+                        } else if let bay, !options.still,
+                                  HistorySplitCaliber.isActive(zone: bay.zone, hasBattery: readings.hasBattery) {
+                            HistorySplitCaliberView(
+                                bay: bay,
+                                board: board,
+                                data: data,
+                                readings: readings,
+                                rotors: rotors,
+                                trains: trains,
+                                figures: figures,
+                                pace: pace,
+                                cores: cores,
+                                clock: clock,
+                                zoneProcesses: zoneProcesses,
+                                options: options,
+                                focusedID: focusedID,
+                                language: language,
+                                onClose: onCloseBay
+                            ).frame(width: stage.width, height: stage.height)
                         } else if let target = morphTarget {
                             partedLayers(target: target, closing: morphClosing, stage: stage)
                             if let bay {

@@ -59,6 +59,7 @@ final class HistoryProcessBayDrive: @unchecked Sendable {
         // Recover exact tile geometry from `history.xf.drop` or rebuild from the zone's accessibility box.
         let board = Self.reconstructedBoard(from: scene)
         let geometry = HistoryProcessBayGeometry(zone: marker.zone, board: board)
+        let isSplitCaliber = HistorySplitCaliber.parseMarker(from: scene) != nil
 
         var changes: [SpatialTransition] = []
         switch marker.phase {
@@ -67,8 +68,10 @@ final class HistoryProcessBayDrive: @unchecked Sendable {
             for part in HistoryProcessBayLayer.allCases {
                 let id = part.id
                 guard let settled = layers[id] else { continue }
-                let from = part.transform(in: geometry, open: false)
-                let window = HistoryProcessBayGeometry.unfoldWindow(for: part, zone: marker.zone)
+                let from = part.transform(in: geometry, open: false, splitCaliber: isSplitCaliber)
+                let window = isSplitCaliber
+                    ? HistoryProcessBayGeometry.splitUnfoldWindow(for: part)
+                    : HistoryProcessBayGeometry.unfoldWindow(for: part, zone: marker.zone)
                 let flight = SpatialTransition(
                     id: id,
                     from: from,
@@ -84,14 +87,17 @@ final class HistoryProcessBayDrive: @unchecked Sendable {
             for part in HistoryProcessBayLayer.allCases {
                 let id = part.id
                 guard let declared = layers[id] else { continue }
-                let from = (previous?.zone == marker.zone ? flights[id]?.transform(at: now) : nil) ?? part.transform(in: geometry, open: true)
-                let to = part.transform(in: geometry, open: false)
+                let from = (previous?.zone == marker.zone ? flights[id]?.transform(at: now) : nil)
+                    ?? part.transform(in: geometry, open: true, splitCaliber: isSplitCaliber)
+                let to = part.transform(in: geometry, open: false, splitCaliber: isSplitCaliber)
                 // Keep declared anchor aligned so Swiftal rotates cleanly around the hinge edge.
                 var anchoredFrom = from
                 anchoredFrom.anchor = declared.anchor
                 var anchoredTo = to
                 anchoredTo.anchor = declared.anchor
-                let window = HistoryProcessBayGeometry.foldWindow(for: part, zone: marker.zone, compressed: compressed)
+                let window = isSplitCaliber
+                    ? HistoryProcessBayGeometry.splitFoldWindow(for: part, compressed: compressed)
+                    : HistoryProcessBayGeometry.foldWindow(for: part, zone: marker.zone, compressed: compressed)
                 let flight = SpatialTransition(
                     id: id,
                     from: anchoredFrom,

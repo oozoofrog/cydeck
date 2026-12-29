@@ -267,10 +267,21 @@ enum HistoryCaliberMachines {
                          socketsFallback: Bool,
                          still: Bool,
                          contrast: Bool,
-                         lowPower: Bool) {
+                         lowPower: Bool,
+                         splitCaliber: Bool = false) {
         let load = HistoryPhysicalLoad.drive(zone, readings)
         if case .chassis = part {
-            drawCaliberFrame(&out, zone: zone, load: load, contrast: contrast, lowPower: lowPower)
+            if splitCaliber {
+                // In Split Caliber mode, the 9 converted brass leaves ARE the watch mainplate bed;
+                // draw only the crisp outer locking bezel trim & corner screws so the bolted leaf seams stay visible!
+                let r = frame
+                let rim = contrast ? F.ivory : HistoryPhysicalLoad.temperColor(heat: max(0.38, load), highContrast: contrast)
+                out.chamferRect(r, cut: 8.2, fill: .clear, border: rim, borderWidth: 1.35)
+                out.roundedRect(bed, fill: .clear, cornerRadius: 2.4,
+                                border: contrast ? F.ivory : F.brassDark, borderWidth: 0.85)
+            } else {
+                drawCaliberFrame(&out, zone: zone, load: load, contrast: contrast, lowPower: lowPower)
+            }
             return
         }
         switch zone {
@@ -288,7 +299,7 @@ enum HistoryCaliberMachines {
                         socketsFallback: socketsFallback, still: still, contrast: contrast)
         case .battery:
             drawBATPart(&out, part: part, rows: rows, readings: readings, load: load, isPrimed: isPrimed,
-                        still: still, contrast: contrast)
+                        still: still, contrast: contrast, splitCaliber: splitCaliber)
         }
     }
 
@@ -1266,7 +1277,7 @@ enum HistoryCaliberMachines {
 
     private static func drawBATPart(_ out: inout PrimitiveEmitter, part: Part, rows: [ZoneProcessRow],
                                     readings: CutawayReadings, load: Double, isPrimed: Bool,
-                                    still: Bool, contrast: Bool) {
+                                    still: Bool, contrast: Bool, splitCaliber: Bool = false) {
         let hasBattery = readings.hasBattery
         let heat = contrast ? F.ivory : HistoryPhysicalLoad.temperColor(heat: max(0.35, load), highContrast: contrast)
         let headerY = bed.y + 78.0
@@ -1421,26 +1432,43 @@ enum HistoryCaliberMachines {
                     out.path(steamPipe, color: F.mix(F.copper, F.ivory, 0.4), width: 0.8)
                 }
 
-                // 3) Spoked `F.lit` machined brass flywheel with crank web (`HistoryEngine`)
+                // 3) Spoked `F.lit` machined brass flywheel with crank web (`HistoryEngine`).
+                //    In Split Caliber mode, draw the outer counterweighted `r22.5` rim + recessed `r15.2` docking collar
+                //    while the rolling `r14.4` Hero Flywheel physically docks coaxially as the live inner spoked hub!
                 out.circle(.disk(flyC, flyR + 1.8), fill: F.rivetShadow)
                 out.circle(.disk(flyC, flyR), fill: F.sootCharcoal,
                            gradient: contrast ? nil : F.hollow(F.rivetShadow, 0.3))
                 let spin = still ? GPURotor() : GPURotor(rate: spinRate)
-                out.rotating(about: flyC, rotor: spin) { out in
-                    for k in 0..<6 {
-                        let a = Float(k) * (.pi / 3)
-                        out.line(from: flyC, to: .polar(flyC, flyR - 2.2, a), color: F.rivetShadow, width: 2.8, glow: 0)
-                        out.line(from: flyC, to: .polar(flyC, flyR - 2.2, a),
-                                 color: contrast ? F.ivory : F.mix(F.castIron, F.brass, 0.55), width: 1.7, glow: 0)
+                if splitCaliber {
+                    out.rotating(about: flyC, rotor: spin) { out in
+                        for k in 0..<6 {
+                            let a = Float(k) * (.pi / 3)
+                            out.line(from: .polar(flyC, 14.5, a), to: .polar(flyC, flyR - 2.2, a),
+                                     color: F.rivetShadow, width: 3.0, glow: 0)
+                            out.line(from: .polar(flyC, 14.5, a), to: .polar(flyC, flyR - 2.2, a),
+                                     color: contrast ? F.ivory : F.brass, width: 1.8, glow: 0)
+                        }
+                    }
+                    out.circle(.disk(flyC, 15.6), fill: contrast ? F.ivory : F.brassDark, ringWidth: 1.4)
+                } else {
+                    out.rotating(about: flyC, rotor: spin) { out in
+                        for k in 0..<6 {
+                            let a = Float(k) * (.pi / 3)
+                            out.line(from: flyC, to: .polar(flyC, flyR - 2.2, a), color: F.rivetShadow, width: 2.8, glow: 0)
+                            out.line(from: flyC, to: .polar(flyC, flyR - 2.2, a),
+                                     color: contrast ? F.ivory : F.mix(F.castIron, F.brass, 0.55), width: 1.7, glow: 0)
+                        }
                     }
                 }
                 out.circle(.disk(flyC, flyR), fill: contrast ? F.ivory : heat, ringWidth: 3.0,
                            gradient: contrast ? nil : F.lit(heat, 0.48, 0.58))
-                out.circle(.disk(flyC, 3.8), fill: contrast ? F.ivory : F.brass,
-                           gradient: contrast ? nil : F.lit(F.brass, 0.5, 0.4))
-                out.rotating(about: flyC, rotor: spin) { out in
-                    out.line(from: flyC, to: .polar(flyC, crankR, 0), color: F.rivetShadow, width: 4.0, glow: 0)
-                    out.line(from: flyC, to: .polar(flyC, crankR, 0), color: contrast ? F.ivory : HistoryMovement.steel, width: 2.5, glow: 0)
+                if !splitCaliber {
+                    out.circle(.disk(flyC, 3.8), fill: contrast ? F.ivory : F.brass,
+                               gradient: contrast ? nil : F.lit(F.brass, 0.5, 0.4))
+                    out.rotating(about: flyC, rotor: spin) { out in
+                        out.line(from: flyC, to: .polar(flyC, crankR, 0), color: F.rivetShadow, width: 4.0, glow: 0)
+                        out.line(from: flyC, to: .polar(flyC, crankR, 0), color: contrast ? F.ivory : HistoryMovement.steel, width: 2.5, glow: 0)
+                    }
                 }
 
                 // 4) Scotch-yoke reciprocating steel piston rod driving into finned horizontal copper steam cylinder

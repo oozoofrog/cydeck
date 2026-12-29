@@ -1221,6 +1221,7 @@ final class PanelHost {
         host.autoresizingMask = [.width, .height]
         let glides = HistoryGlideDrive(), movements = HistoryMovementDrive(epoch: beatEpoch, runaways: heldRunaways),
             clock = HistoryClockDrive(), partingDrive = HistoryPartingDrive(),
+            splitCaliberDrive = HistorySplitCaliberDrive(),
             bayDrive = HistoryProcessBayDrive(), plinthDrive = HistoryPlinthDrive(),
             updateBayDrive = HistoryUpdateBayDrive()
         host.engine.onScenePublished = { [weak self, weak host, weak engine = host.engine] scene in
@@ -1228,6 +1229,7 @@ final class PanelHost {
             let now = GPUMotionClock.now(), changes = glides.advance(scene, at: now) + movements.advance(scene, at: now)
                 + clock.advance(scene, at: now, seconds: HistoryClock.seconds(at: Date()))
                 + partingDrive.advance(scene, at: now)
+                + splitCaliberDrive.advance(scene, at: now)
                 + bayDrive.advance(scene, at: now) + plinthDrive.advance(scene, at: now)
                 + updateBayDrive.advance(scene, at: now)
             for change in changes { engine.playSpatialTransition(change) }
@@ -1535,15 +1537,25 @@ final class PanelHost {
         playSound(.select)
         let shouldQuicken = !instant && isExposed
         clearPointerEffects()
+        let hasBattery = appliedData?.screen.sample?.battery != nil
+        let isSplit = HistorySplitCaliber.isActive(zone: zone, hasBattery: hasBattery)
         if shouldQuicken, let host = swiftalHostView {
-            let g = HistoryProcessBayGeometry(zone: zone, board: HistoryBoard(appliedData?.screen.sample))
+            let board = HistoryBoard(appliedData?.screen.sample)
+            let g = HistoryProcessBayGeometry(zone: zone, board: board)
             for part in HistoryProcessBayLayer.allCases {
-                host.setSpatialTransform(part.transform(in: g, open: false), forLayer: part.id)
+                host.setSpatialTransform(part.transform(in: g, open: false, splitCaliber: isSplit), forLayer: part.id)
+            }
+            if isSplit {
+                // Pre-seat all Split Caliber start poses before `render()` so frame 0 is pixel-identical to closed watch (H7).
+                for flight in HistorySplitCaliber.flights(board: board, open: true, at: 0) {
+                    host.setSpatialTransform(flight.from, forLayer: flight.id)
+                }
             }
         }
         applyHistoryBaySize()
         if shouldQuicken {
-            quicken(until: GPUMotionClock.now() + Double(HistoryProcessBayGeometry.unfoldDuration) + 0.05)
+            let dur = isSplit ? HistorySplitCaliber.openDuration : HistoryProcessBayGeometry.unfoldDuration
+            quicken(until: GPUMotionClock.now() + Double(dur) + 0.05)
         }
         render()
     }
@@ -1566,8 +1578,13 @@ final class PanelHost {
         historyBay = HistoryBayState(zone: current.zone, phase: .closing, generation: gen)
         playSound(.toggle)
         render()
+        let hasBattery = appliedData?.screen.sample?.battery != nil
+        let closeDur = HistorySplitCaliber.isActive(zone: current.zone, hasBattery: hasBattery)
+            ? HistorySplitCaliber.closeDuration
+            : HistoryProcessBayGeometry.foldDuration
+        quicken(until: GPUMotionClock.now() + Double(closeDur) + 0.05)
         bayTransitionTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(Int(HistoryProcessBayGeometry.foldDuration * 1000) + 20))
+            try? await Task.sleep(for: .milliseconds(Int(closeDur * 1000) + 20))
             guard let self, !Task.isCancelled, self.historyBay?.generation == gen else { return }
             self.bayTransitionTask = nil
             self.historyBay = nil

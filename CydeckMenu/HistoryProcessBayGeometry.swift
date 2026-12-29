@@ -283,6 +283,75 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
         )
     }
 
+    // MARK: - Split Caliber Overlay Poses (`z in [+2.30, +3.60]` strictly IN FRONT of converted `4 pt` slabs at `+2.18`)
+
+    func splitTransform(for part: HistoryProcessBayLayer, open: Bool) -> Transform3D {
+        let c = HistoryCaliberMachines.frame
+        let centerA = anchor(c.midX, c.midY)
+        // Stowed flat (`rotationEuler: .zero`) at `z = -1.2` strictly INSIDE `HistoryCaliberMachines.frame`
+        // (every offset shifts inward toward center, never past the `rear.caseplate` perimeter!).
+        switch part {
+        case .link:
+            return Transform3D(translation: SIMD3(0, 0, open ? 2.30 : -1.2),
+                               anchor: centerA, depthBrightness: open ? 1.0 : 0.72)
+        case .chassis:
+            return Transform3D(translation: SIMD3(0, 0, open ? 2.35 : -1.2),
+                               anchor: centerA, depthBrightness: open ? 1.0 : 0.72)
+        case .busB:
+            return Transform3D(translation: SIMD3(0, open ? 0 : -8, open ? 2.50 : -1.2),
+                               anchor: centerA, depthBrightness: open ? 1.0 : 0.72)
+        case .busA:
+            return Transform3D(translation: SIMD3(0, open ? 0 : 6, open ? 2.70 : -1.2),
+                               anchor: centerA, depthBrightness: open ? 1.0 : 0.72)
+        case .seed:
+            let mount = Self.seedMount(for: zone)
+            return Transform3D(translation: SIMD3(0, open ? 0 : 8, open ? 2.90 : -1.2),
+                               anchor: anchor(mount.x, mount.y), depthBrightness: open ? 1.0 : 0.75)
+        case .stage:
+            return Transform3D(translation: SIMD3(0, open ? 0 : -10, open ? 3.25 : -1.2),
+                               anchor: centerA, depthBrightness: open ? 1.0 : 0.75)
+        case .hatch:
+            return Transform3D(translation: SIMD3(0, 0, open ? 3.45 : -1.2),
+                               anchor: centerA, depthBrightness: open ? 1.0 : 0.75)
+        case .crown:
+            let cr = HistoryCaliberMachines.crownRect
+            return Transform3D(translation: SIMD3(0, open ? 0 : 8, open ? 3.60 : -1.2),
+                               anchor: anchor(cr.midX, cr.y), depthBrightness: open ? 1.0 : 0.75)
+        }
+    }
+
+    static func splitUnfoldWindow(for part: HistoryProcessBayLayer) -> StageWindow {
+        // Every sub-assembly rises strictly AFTER `bay.gate` lifts at `0.48..0.52 s` behind the bolted chassis walls.
+        switch part {
+        case .busB:        return StageWindow(start: 0.50, duration: 0.14, curve: .easeOut)
+        case .busA:        return StageWindow(start: 0.52, duration: 0.14, curve: .easeOut)
+        case .seed:        return StageWindow(start: 0.54, duration: 0.16, curve: .easeOut)
+        case .stage(let i):return StageWindow(start: 0.56 + Float(i) * 0.025, duration: 0.15, curve: .easeOut)
+        case .chassis:     return StageWindow(start: 0.56, duration: 0.14, curve: .easeOut)
+        case .link:        return StageWindow(start: 0.58, duration: 0.14, curve: .easeOut)
+        case .hatch:       return StageWindow(start: 0.58, duration: 0.14, curve: .easeOut)
+        case .crown:       return StageWindow(start: 0.60, duration: 0.16, curve: .easeOut)
+        }
+    }
+
+    static func splitFoldWindow(for part: HistoryProcessBayLayer, compressed: Bool = false) -> StageWindow {
+        let scale: Float = compressed ? (swapFoldDuration / HistorySplitCaliber.closeDuration) : 1.0
+        func w(_ start: Float, _ duration: Float) -> StageWindow {
+            StageWindow(start: start * scale, duration: duration * scale, curve: .easeInOut)
+        }
+        // Retracts inside the 4 pt chassis (`0.00..0.11 s`) right before `bay.gate` drops at `0.10..0.14 s`.
+        switch part {
+        case .crown:        return w(0.00, 0.07)
+        case .hatch:        return w(0.00, 0.07)
+        case .link:         return w(0.01, 0.07)
+        case .chassis:      return w(0.01, 0.07)
+        case .stage(let i): return w(0.01 + Float(rowCount - 1 - i) * 0.008, 0.07)
+        case .seed:         return w(0.03, 0.08)
+        case .busA:         return w(0.03, 0.08)
+        case .busB:         return w(0.04, 0.07)
+        }
+    }
+
     // MARK: - Causal Gimbal-Flip + Multi-Stage Articulation Windows
 
     static func unfoldWindow(for part: HistoryProcessBayLayer, zone: MetricID = .cpu) -> StageWindow {
@@ -355,8 +424,11 @@ enum HistoryProcessBayLayer: Hashable, Sendable {
         }
     }
 
-    func transform(in geometry: HistoryProcessBayGeometry, open: Bool) -> Transform3D {
-        switch self {
+    func transform(in geometry: HistoryProcessBayGeometry, open: Bool, splitCaliber: Bool = false) -> Transform3D {
+        if splitCaliber {
+            return geometry.splitTransform(for: self, open: open)
+        }
+        return switch self {
         case .hatch:        geometry.hatchTransform(open: open)
         case .chassis:      geometry.chassisTransform(open: open)
         case .seed:         geometry.seedTransform(open: open)

@@ -371,7 +371,8 @@ struct DeusExBoardTests {
         }
     }
 
-    /// A full core keeps the frames running in Low Power Mode, so the pointer needs its own stop.
+    /// DEM keeps exact zero pointer tilt (`0°` / `0 pt`) across both normal and Low Power modes even when a full core
+    /// keeps GPU frames running, so clicking tiles and pods never drifts under the cursor.
     @Test func aRunawayInLowPowerModeDoesNotLetThePointerTiltTheBoard() async throws {
         let fixture = try ThemeHostFixture(.dem)
         defer { fixture.tearDown() }
@@ -386,9 +387,11 @@ struct DeusExBoardTests {
         await host.engine.waitUntilIdle()
         let rest = try #require(host.engine.buildSceneSync().spatialLayers.first { $0.id == id }).declared
         let edge = CGPoint(x: 330, y: 40)
+        // Normal mode: DEM stays completely rock-solid under pointer hover (0° tilt, 0 pt pull).
         panel.pointerMoved(edge)
-        try await waitUntil { host.spatialTransform(forLayer: id).map { $0 != rest } == true }
-        // The mode takes the tilt back, and the pointer cannot bring it again.
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(host.spatialTransform(forLayer: id) == rest)
+        // Low Power Mode: still locked at rest with capped loop FPS.
         panel.lowPower = true
         #expect(host.frameRatePolicy == .capped(Int(Motion.loopFPS)))
         #expect(host.spatialTransform(forLayer: id) == rest)

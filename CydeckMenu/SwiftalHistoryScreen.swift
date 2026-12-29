@@ -72,7 +72,6 @@ extension SwiftalMainPanelView {
             options: state.theme.options,
             focusedID: state.focusedID,
             language: state.language,
-            onSelectZone: actions.onToggleHistoryZone,
             onClose: actions.onCloseHistoryBay
         )
         return AnySwiftalView(Viewport3D(id: HistoryProcessBayGeometry.viewportID, camera: camera, depthBuffer: .automatic) {

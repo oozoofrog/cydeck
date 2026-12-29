@@ -148,7 +148,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             .sink { [weak self] _ in self?.model.refreshLaunchAtLogin() }
             .store(in: &observers)
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) { [weak self] event in
-            if let self, event.window === self.deck.window { self.deck.panel.interact() }
+            if let self, event.window === self.deck.window {
+                self.deck.panel.interact()
+                if event.type == .rightMouseDown, self.deck.panel.handleSecondaryClick() {
+                    return nil
+                }
+            }
             return event
         }
         if ProcessInfo.processInfo.environment["CYDECK_OPEN_WINDOW"] == "1" { openDeck() }

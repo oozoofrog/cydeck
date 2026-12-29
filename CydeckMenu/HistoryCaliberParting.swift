@@ -116,10 +116,9 @@ enum HistoryCaliberParting {
             }
             guard parted else { return Transform3D(anchor: isSelected ? anchor(rect.midX, rect.midY) : a) }
             if isSelected {
-                // Selected tile glides smoothly straight into the transformed header core & tucks strictly behind z = 0.
-                let destX = HistoryProcessBayGeometry.centerMidX
-                let destY = max(rect.height / 2 + 4,
-                                HistoryProcessBayGeometry.bayTop + HistoryProcessBayGeometry.headerHeight / 2)
+                // Selected tile glides straight into the transformed full-caliber machine center & tucks behind z = 0.
+                let destX = HistoryCaliberMachines.frame.midX
+                let destY = HistoryCaliberMachines.frame.midY
                 return Transform3D(
                     translation: SIMD3(destX - rect.midX, destY - rect.midY, -38),
                     anchor: anchor(rect.midX, rect.midY),

@@ -10,19 +10,11 @@ import simd
 struct HistoryProcessBayGeometry: Equatable, Sendable {
     static let viewportID = "history.bay"
     static let rowCount = 5
-    /// Width of the transformed mechanical workbench (`x = 9...249`), matching the B2 tile span.
+    /// Width of the `PROC`/`AGENT`/`ALERT` plinth bay (`x = 9...249`), matching the B2 tile span.
     static let bayX: Float = 9
     static let bayWidth: Float = 240
-    /// Top 6-Key Brass Index Bar (`CPU | MEM | GPU | SSD | NET | BAT`) allowing 1-click switching across all 6 B2
-    /// subsystems and 1-click active-key close directly inside the `258 × 248 pt` watch stage (`280 pt` window).
-    static let indexBarTop: Float = 12.0
-    static let indexBarHeight: Float = 20.0
-    static let indexBarGap: Float = 3.0
-    /// Ordered B2 subsystems on the top 6-Key Brass Index Bar.
-    static let indexOrder: [MetricID] = [.cpu, .memory, .gpu, .disk, .network, .battery]
-    /// In-place top of the transformed `240 × 201 pt` workbench directly beneath the 6-Key Brass Index Bar
-    /// (`12 + 20 + 3 = 35 pt`, bottom `236 pt` inside `248 pt` stage -> `280 pt` window ±0 px!).
-    static let bayTop: Float = indexBarTop + indexBarHeight + indexBarGap
+    /// In-place top of the `240 × 201 pt` workbench inside the `258 × 248 pt` watch stage (`280 pt` window ±0 px).
+    static let bayTop: Float = 24.0
     /// Legacy 6 o'Clock PTO sole docking Y reserved exclusively for `HistoryUpdateBay` (`247.0 pt` in board coords).
     static let updateDockTop: Float = 247.0
     static let headerHeight: Float = 30
@@ -63,10 +55,10 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
     /// Rear PTO shaft plane coplanar with `HistoryCaliber`'s `sole` bridge (`z = -18`), never piercing front tile solids.
     static let ptoShaftZ: Float = -18
 
-    // MARK: - 4-Stage In-Place Morph Timing (Unfold 0.72 s / Fold 0.56 s / Swap Fold 0.36 s)
+    // MARK: - 4-Stage Full-Caliber Morph Timing (Unfold 0.48 s / Fold 0.38 s / Swap Fold 0.14 s)
 
-    static let unfoldDuration: Float = 0.68
-    static let foldDuration: Float = 0.50
+    static let unfoldDuration: Float = 0.48
+    static let foldDuration: Float = 0.38
     static let swapFoldDuration: Float = 0.14
 
     struct StageWindow: Equatable, Sendable {
@@ -84,18 +76,6 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
         self.zone = zone
         self.tileRect = board.packages[zone].map(Rect2D.init) ?? Rect2D(x: 80, y: 120, width: 98, height: 48)
         self.stageSize = Self.expandedStageSize
-    }
-
-    var indexBarRect: Rect2D {
-        Rect2D(x: Self.bayX, y: Self.indexBarTop, width: Self.bayWidth, height: Self.indexBarHeight)
-    }
-
-    func indexKeyRect(at index: Int) -> Rect2D {
-        let count = Self.indexOrder.count
-        let gap: Float = 2.0
-        let totalGap = gap * Float(count - 1)
-        let keyW = (Self.bayWidth - totalGap) / Float(count)
-        return Rect2D(x: Self.bayX + Float(index) * (keyW + gap), y: Self.indexBarTop, width: keyW, height: Self.indexBarHeight)
     }
 
     var bayRect: Rect2D {
@@ -150,19 +130,19 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
         return Rect2D(x: tileRect.midX - w / 2, y: tileRect.maxY - h + 1, width: w, height: h)
     }
 
-    /// Exact resting horizontal center of the selected B2 tile so the transformed core glides straight out of it.
+    /// Exact resting horizontal center of the selected B2 tile so the full-caliber machine unfolds straight out of it.
     var stowedCenterX: Float {
         tileRect.midX
     }
 
-    /// Horizontal 1-axis traverse displacement (`slide` layer) from settled center (`147`) back under the touched tile.
+    /// Horizontal 1-axis traverse displacement (`slide` layer) from settled caliber center back under the touched tile.
     var stowedSlideX: Float {
-        stowedCenterX - Self.centerMidX
+        stowedCenterX - HistoryCaliberMachines.frame.midX
     }
 
-    /// Vertical 1-axis telescoping displacement (`drop` layer) from settled header center back behind `tileRect`.
+    /// Vertical 1-axis telescoping displacement (`drop` layer) from settled caliber center back behind `tileRect`.
     var stowedDropY: Float {
-        tileRect.midY - headerRect.midY
+        tileRect.midY - HistoryCaliberMachines.frame.midY
     }
 
     /// Normalized stage anchor `(x, y, 0)` for a hinge at point `(px, py)` inside `expandedStageSize`.
@@ -182,54 +162,36 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
     }
 
     func linkTransform(extended: Bool) -> Transform3D {
-        return Transform3D(
+        Transform3D(
             translation: extended ? SIMD3(0, 0, -2.0) : SIMD3(0, 0, Self.stowedZ),
             rotationEuler: SIMD3(extended ? 0 : 88 * .pi / 180, 0, 0),
-            anchor: anchor(Self.centerMidX, Self.bayTop + Self.bayHeight / 2)
+            anchor: anchor(HistoryCaliberMachines.frame.midX, HistoryCaliberMachines.frame.midY)
         )
     }
 
     func dropTransform(extended: Bool) -> Transform3D {
-        Transform3D(
+        let c = HistoryCaliberMachines.frame
+        return Transform3D(
             translation: extended ? .zero : SIMD3(0, stowedDropY, -4.0),
             rotationEuler: SIMD3(extended ? 0 : -86 * .pi / 180, 0, 0),
-            anchor: anchor(Self.centerMidX, headerRect.midY)
+            anchor: anchor(c.midX, c.midY)
         )
     }
 
     func slideTransform(centered: Bool) -> Transform3D {
-        Transform3D(
+        let c = HistoryCaliberMachines.frame
+        return Transform3D(
             translation: centered ? .zero : SIMD3(stowedSlideX, 0, 0),
-            anchor: anchor(Self.centerMidX, headerRect.midY)
+            anchor: anchor(c.midX, c.midY)
         )
     }
 
-    func rowTransform(_ index: Int, extended: Bool) -> Transform3D {
-        let r = rowRect(index)
-        let dy = headerRect.midY - r.midY
-        let dz = Self.tierStackDepth * Float(index + 1)
+    func crownTransform(open: Bool) -> Transform3D {
+        let c = HistoryCaliberMachines.crownRect
         return Transform3D(
-            translation: extended ? .zero : SIMD3(0, dy, dz),
-            anchor: anchor(Self.centerMidX, r.midY)
-        )
-    }
-
-    func wingTransform(y: Float, left: Bool, open: Bool) -> Transform3D {
-        let hingeX = left ? Self.leftHingeX : Self.rightHingeX
-        let yaw: Float = open ? 0 : (left ? Self.leftWingFoldedYaw : Self.rightWingFoldedYaw)
-        return Transform3D(
-            translation: SIMD3(0, 0, open ? 0 : (left ? -1.4 : -2.6)),
-            rotationEuler: SIMD3(0, yaw, 0),
-            anchor: anchor(hingeX, y)
-        )
-    }
-
-    func shutterTransform(_ index: Int, open: Bool) -> Transform3D {
-        let s = rowShutterRect(index)
-        return Transform3D(
-            translation: SIMD3(0, 0, 1.4),
-            rotationEuler: SIMD3(open ? Self.shutterOpenPitch : 0, 0, 0),
-            anchor: anchor(s.midX, s.y)
+            translation: SIMD3(0, 0, open ? 0.6 : -2.0),
+            rotationEuler: SIMD3(open ? 0 : -84 * .pi / 180, 0, 0),
+            anchor: anchor(c.midX, c.y)
         )
     }
 
@@ -237,16 +199,11 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
 
     static func unfoldWindow(for part: HistoryProcessBayLayer) -> StageWindow {
         switch part {
-        case .hatch:           return StageWindow(start: 0.00, duration: 0.16, curve: .easeOut)
-        case .drop:            return StageWindow(start: 0.06, duration: 0.24, curve: .easeInOut)
-        case .slide:           return StageWindow(start: 0.06, duration: 0.24, curve: .easeInOut)
-        case .link:            return StageWindow(start: 0.18, duration: 0.22, curve: .easeOut)
-        case .row(let i):      return StageWindow(start: 0.18 + Float(i) * 0.036, duration: 0.22, curve: .easeOut)
-        case .headerLeft:      return StageWindow(start: 0.30, duration: 0.22, curve: .easeOut)
-        case .headerRight:     return StageWindow(start: 0.32, duration: 0.22, curve: .easeOut)
-        case .rowLeft(let i):  return StageWindow(start: 0.34 + Float(i) * 0.026, duration: 0.22, curve: .easeOut)
-        case .rowRight(let i): return StageWindow(start: 0.36 + Float(i) * 0.026, duration: 0.22, curve: .easeOut)
-        case .shutter(let i):  return StageWindow(start: 0.48 + Float(i) * 0.024, duration: 0.16, curve: .easeOut)
+        case .hatch: return StageWindow(start: 0.00, duration: 0.14, curve: .easeOut)
+        case .drop:  return StageWindow(start: 0.05, duration: 0.28, curve: .easeInOut)
+        case .slide: return StageWindow(start: 0.05, duration: 0.28, curve: .easeInOut)
+        case .link:  return StageWindow(start: 0.16, duration: 0.22, curve: .easeOut)
+        case .crown: return StageWindow(start: 0.26, duration: 0.20, curve: .easeOut)
         }
     }
 
@@ -256,67 +213,42 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
         func w(_ start: Float, _ duration: Float, _ curve: GPUTimingCurve) -> StageWindow {
             StageWindow(start: start * scale, duration: duration * scale, curve: curve)
         }
-        let maxIndex = rowCount - 1
         switch part {
-        case .shutter(let i):  return w(Float(maxIndex - i) * 0.016, 0.12, .easeInOut)
-        case .rowRight(let i): return w(0.08 + Float(maxIndex - i) * 0.018, 0.16, .easeInOut)
-        case .rowLeft(let i):  return w(0.10 + Float(maxIndex - i) * 0.018, 0.16, .easeInOut)
-        case .headerRight:     return w(0.12, 0.16, .easeInOut)
-        case .headerLeft:      return w(0.14, 0.16, .easeInOut)
-        case .row(let i):      return w(0.20 + Float(maxIndex - i) * 0.022, 0.16, .easeInOut)
-        case .link:            return w(0.24, 0.14, .easeInOut)
-        case .slide:           return w(0.28, 0.20, .easeInOut)
-        case .drop:            return w(0.28, 0.20, .easeInOut)
-        case .hatch:           return w(0.38, 0.12, .easeInOut)
+        case .crown: return w(0.00, 0.14, .easeInOut)
+        case .link:  return w(0.06, 0.16, .easeInOut)
+        case .slide: return w(0.12, 0.20, .easeInOut)
+        case .drop:  return w(0.12, 0.20, .easeInOut)
+        case .hatch: return w(0.26, 0.12, .easeInOut)
         }
     }
 }
 
-/// Fixed bounded set of 26 spatial layer identifiers for the Transformer bay (zero unbounded Swiftal layer growth).
+/// Fixed bounded set of 5 rigid-body spatial layer identifiers for the full-caliber B2 morph
+/// (`hatch`, `link`, `drop`, `slide`, `crown` — zero unbounded Swiftal layer growth, `scale == .one`, `opacity == 1`).
 enum HistoryProcessBayLayer: Hashable, Sendable {
-    case hatch, link, drop, slide, headerLeft, headerRight
-    case row(Int), rowLeft(Int), rowRight(Int), shutter(Int)
+    case hatch, link, drop, slide, crown
 
     static let prefix = "history.xf."
 
-    static var allCases: [Self] {
-        var list: [Self] = [.hatch, .link, .drop, .slide, .headerLeft, .headerRight]
-        for i in 0..<HistoryProcessBayGeometry.rowCount {
-            list.append(.row(i))
-            list.append(.rowLeft(i))
-            list.append(.rowRight(i))
-            list.append(.shutter(i))
-        }
-        return list
-    }
+    static var allCases: [Self] { [.hatch, .link, .drop, .slide, .crown] }
 
     var id: String {
         switch self {
         case .hatch: Self.prefix + "hatch"
-        case .link: Self.prefix + "link"
-        case .drop: Self.prefix + "drop"
+        case .link:  Self.prefix + "link"
+        case .drop:  Self.prefix + "drop"
         case .slide: Self.prefix + "slide"
-        case .headerLeft: Self.prefix + "head.l"
-        case .headerRight: Self.prefix + "head.r"
-        case .row(let i): Self.prefix + "row.\(i)"
-        case .rowLeft(let i): Self.prefix + "row.\(i).l"
-        case .rowRight(let i): Self.prefix + "row.\(i).r"
-        case .shutter(let i): Self.prefix + "row.\(i).shutter"
+        case .crown: Self.prefix + "crown"
         }
     }
 
     func transform(in geometry: HistoryProcessBayGeometry, open: Bool) -> Transform3D {
         switch self {
         case .hatch: geometry.hatchTransform(open: open)
-        case .link: geometry.linkTransform(extended: open)
-        case .drop: geometry.dropTransform(extended: open)
+        case .link:  geometry.linkTransform(extended: open)
+        case .drop:  geometry.dropTransform(extended: open)
         case .slide: geometry.slideTransform(centered: open)
-        case .headerLeft: geometry.wingTransform(y: geometry.headerRect.midY, left: true, open: open)
-        case .headerRight: geometry.wingTransform(y: geometry.headerRect.midY, left: false, open: open)
-        case .row(let i): geometry.rowTransform(i, extended: open)
-        case .rowLeft(let i): geometry.wingTransform(y: geometry.rowRect(i).midY, left: true, open: open)
-        case .rowRight(let i): geometry.wingTransform(y: geometry.rowRect(i).midY, left: false, open: open)
-        case .shutter(let i): geometry.shutterTransform(i, open: open)
+        case .crown: geometry.crownTransform(open: open)
         }
     }
 }

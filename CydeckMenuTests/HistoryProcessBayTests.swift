@@ -173,7 +173,7 @@ struct HistoryProcessBayTests {
         let opened = try bayState(zone: .memory, phase: .open)
         let openScene = scene(opened)
 
-        // Bounded fixed 26 layer IDs.
+        // Bounded fixed 5 full-caliber layer IDs (`hatch`, `link`, `drop`, `slide`, `crown`).
         let bayLayers = openScene.spatialLayers.filter { $0.id.hasPrefix(HistoryProcessBayLayer.prefix) }
         #expect(bayLayers.count == HistoryProcessBayLayer.allCases.count)
 
@@ -182,35 +182,31 @@ struct HistoryProcessBayTests {
         #expect(unfold.count == HistoryProcessBayLayer.allCases.count)
         let byID = Dictionary(uniqueKeysWithValues: unfold.map { ($0.id, $0) })
 
-        // Verify strict causal 4-stage ordering: Stage 1 hatch -> Stage 2 drop/slide -> Stage 3 row cascade -> Stage 4 wings & shutters.
+        // Verify strict causal 4-stage ordering: Stage 1 hatch -> Stage 2 drop/slide -> Stage 3 clamps -> Stage 4 crown.
         let hatch = try #require(byID[HistoryProcessBayLayer.hatch.id])
         let drop = try #require(byID[HistoryProcessBayLayer.drop.id])
         let slide = try #require(byID[HistoryProcessBayLayer.slide.id])
-        let row0 = try #require(byID[HistoryProcessBayLayer.row(0).id])
-        let row4 = try #require(byID[HistoryProcessBayLayer.row(4).id])
-        let wingL0 = try #require(byID[HistoryProcessBayLayer.rowLeft(0).id])
-        let shutter0 = try #require(byID[HistoryProcessBayLayer.shutter(0).id])
+        let link = try #require(byID[HistoryProcessBayLayer.link.id])
+        let crown = try #require(byID[HistoryProcessBayLayer.crown.id])
         #expect(hatch.timeline.startTime < drop.timeline.startTime)
         #expect(drop.timeline.startTime == slide.timeline.startTime)
-        #expect(slide.timeline.startTime < row0.timeline.startTime)
-        #expect(row0.timeline.startTime < row4.timeline.startTime)
-        #expect(row0.timeline.startTime < wingL0.timeline.startTime)
-        #expect(wingL0.timeline.startTime < shutter0.timeline.startTime)
+        #expect(slide.timeline.startTime < link.timeline.startTime)
+        #expect(link.timeline.startTime < crown.timeline.startTime)
         #expect(unfold.allSatisfy { $0.from.scale == .one && $0.to.scale == .one && $0.from.opacity == 1 && $0.to.opacity == 1 })
 
-        // A live telemetry refresh on the same open zone must NOT restart the Transformer sequence.
+        // A live telemetry refresh on the same open zone must NOT restart the morph sequence.
         #expect(drive.advance(openScene, at: t0 + 0.5).isEmpty)
 
-        // Closing reverses exact order: shutters first -> wings -> rows -> slide -> drop -> hatch last.
+        // Closing reverses exact order: crown first -> clamps -> slide/drop -> hatch last.
         let closingScene = scene(try bayState(zone: .memory, phase: .closing))
         let fold = drive.advance(closingScene, at: t0 + 2.0)
         #expect(fold.count == HistoryProcessBayLayer.allCases.count)
         let fByID = Dictionary(uniqueKeysWithValues: fold.map { ($0.id, $0) })
-        #expect(try #require(fByID[HistoryProcessBayLayer.shutter(4).id]).timeline.startTime
-            < #require(fByID[HistoryProcessBayLayer.rowLeft(4).id]).timeline.startTime)
-        #expect(try #require(fByID[HistoryProcessBayLayer.rowLeft(0).id]).timeline.startTime
-            < #require(fByID[HistoryProcessBayLayer.row(0).id]).timeline.startTime)
-        #expect(try #require(fByID[HistoryProcessBayLayer.row(0).id]).timeline.startTime
+        #expect(try #require(fByID[HistoryProcessBayLayer.crown.id]).timeline.startTime
+            < #require(fByID[HistoryProcessBayLayer.link.id]).timeline.startTime)
+        #expect(try #require(fByID[HistoryProcessBayLayer.link.id]).timeline.startTime
+            < #require(fByID[HistoryProcessBayLayer.drop.id]).timeline.startTime)
+        #expect(try #require(fByID[HistoryProcessBayLayer.drop.id]).timeline.startTime
             < #require(fByID[HistoryProcessBayLayer.hatch.id]).timeline.startTime)
     }
 
@@ -279,22 +275,23 @@ struct HistoryProcessBayTests {
         let bayView = HistoryProcessBayView(
             bay: try #require(state.historyBay), board: HistoryBoard(screen.sample), readings: state.readings,
             snapshot: screen.zoneProcesses, pressure: nil, options: state.theme.options,
-            focusedID: nil, language: .ko, onSelectZone: { _ in }, onClose: {}
+            focusedID: nil, language: .ko, onClose: {}
         )
         let built = SwiftalEngine(root: bayView, viewport: HistoryProcessBayGeometry.expandedStageSize, scale: 2, clearColor: .clear).buildSceneSync()
-        // Zero pneumatic arrows (`↓` / `↑`) anywhere in the bay (`y >= bayTop`).
-        let bayArrows = built.textRuns.filter { $0.frame.y >= HistoryProcessBayGeometry.bayTop && ($0.text == "↓" || $0.text == "↑") }
+        // Zero pneumatic arrows (`↓` / `↑`) anywhere in the full-caliber NET machine.
+        let bayArrows = built.textRuns.filter { $0.text == "↓" || $0.text == "↑" }
         #expect(bayArrows.isEmpty, "P2-M1: socket fallback must not emit pneumatic direction arrows for nil rows (rowCount=\(rowCount))")
         // All 5 rows render 10-jack plugboards (`50` dark outer jack circles with diameter 6.2).
         let jackBezels = built.primitives.filter {
-            $0.kind == .circle && abs($0.frame.width - 6.2) < 0.15 && $0.frame.y >= HistoryProcessBayGeometry.bayTop + 30
+            $0.kind == .circle && abs($0.frame.width - 6.2) < 0.15
         }
         #expect(jackBezels.count == 50, "P2-M1: expected 50 socket jack bezels across all 5 rows, got \(jackBezels.count)")
         // Placeholder (nil) rows must emit zero lit jack cores (`diameter 2.6`, steamBright).
-        let g = HistoryProcessBayGeometry(zone: .network, board: HistoryBoard(screen.sample))
+        let tankY = HistoryCaliberMachines.frame.y + 35
+        let slotH = (HistoryCaliberMachines.frame.height - 43 - 12.0) / 5.0
         for idx in rowCount..<HistoryProcessBayGeometry.rowCount {
-            let rowY0 = g.rowRect(idx).y
-            let rowY1 = g.rowRect(idx).maxY
+            let rowY0 = tankY + Float(idx) * (slotH + 3.0)
+            let rowY1 = rowY0 + slotH
             let litInPlaceholder = built.primitives.filter {
                 $0.kind == .circle && abs($0.frame.width - 2.6) < 0.15 && $0.fill == HistoryFoundry.steamBright
                     && $0.frame.midY >= rowY0 && $0.frame.midY <= rowY1
@@ -317,29 +314,28 @@ struct HistoryProcessBayTests {
             let view = HistoryProcessBayView(
                 bay: HistoryBayState(zone: .network, phase: .open, generation: 1),
                 board: HistoryBoard(s.sample), readings: state.readings, snapshot: snap, pressure: nil,
-                options: state.theme.options, focusedID: nil, language: .ko, onSelectZone: { _ in }, onClose: {}
+                options: state.theme.options, focusedID: nil, language: .ko, onClose: {}
             )
             return SwiftalEngine(root: view, viewport: HistoryProcessBayGeometry.expandedStageSize, scale: 2, clearColor: .clear).buildSceneSync()
         }
 
         // 1. Primed-empty socket fallback (`rows: []`, `networkSocketFallback: true`) -> 50 unlit jack bezels, 0 lit jacks, 0 arrows.
         let fbScene = try bayOnlyScene(ZoneProcessSnapshot(observedAt: Date(), rows: [.network: []], isPrimed: true, networkSocketFallback: true))
-        let fbArrows = fbScene.textRuns.filter { $0.frame.y >= HistoryProcessBayGeometry.bayTop && ($0.text == "↓" || $0.text == "↑") }
+        let fbArrows = fbScene.textRuns.filter { $0.text == "↓" || $0.text == "↑" }
         let fbBezels = fbScene.primitives.filter {
-            $0.kind == .circle && abs($0.frame.width - 6.2) < 0.15 && $0.frame.y >= HistoryProcessBayGeometry.bayTop + 30
+            $0.kind == .circle && abs($0.frame.width - 6.2) < 0.15
         }
         let fbLit = fbScene.primitives.filter {
             $0.kind == .circle && abs($0.frame.width - 2.6) < 0.15 && $0.fill == HistoryFoundry.steamBright
-                && $0.frame.y >= HistoryProcessBayGeometry.bayTop + 30
         }
         #expect(fbArrows.isEmpty && fbBezels.count == 50 && fbLit.isEmpty,
                 "P2-M1: 0-hit primed socket fallback must render 50 unlit jack bezels and 0 arrows (arrows=\(fbArrows.count), bezels=\(fbBezels.count), lit=\(fbLit.count))")
 
         // 2. Unprimed/non-fallback empty (`rows: []`, `networkSocketFallback: false`) -> pneumatic tubes (0 jack bezels, 10 arrows).
         let trScene = try bayOnlyScene(ZoneProcessSnapshot(observedAt: Date(), rows: [.network: []], isPrimed: false, networkSocketFallback: false))
-        let trArrows = trScene.textRuns.filter { $0.frame.y >= HistoryProcessBayGeometry.bayTop && ($0.text == "↓" || $0.text == "↑") }
+        let trArrows = trScene.textRuns.filter { $0.text == "↓" || $0.text == "↑" }
         let trBezels = trScene.primitives.filter {
-            $0.kind == .circle && abs($0.frame.width - 6.2) < 0.15 && $0.frame.y >= HistoryProcessBayGeometry.bayTop + 30
+            $0.kind == .circle && abs($0.frame.width - 6.2) < 0.15
         }
         #expect(trBezels.isEmpty && trArrows.count == 10,
                 "non-fallback empty NET must stay on pneumatic path (bezels=\(trBezels.count), arrows=\(trArrows.count))")
@@ -443,11 +439,11 @@ struct HistoryProcessBayTests {
             ("increaseContrast", .init(increaseContrast: true)),
             ("lowPower+IC", .init(increaseContrast: true, lowPower: true))
         ]
-        #expect(HistoryProcessBayGeometry.bayTop == 35.0, "in-place bay sits directly below 6-key B2 Brass Index Bar")
+        #expect(HistoryProcessBayGeometry.bayTop == 24.0, "in-place plinth top sits cleanly centered inside 248 pt watch stage")
         for (modeName, options) in modes {
             for (label, zone, ff) in zones {
                 let s = try bayState(zone: zone, formFactor: ff, options: options, language: .ko, width: 380)
-                // M8: Inspect HistoryProcessBayView directly across its FULL stage (including upper hatch & linkage shafts above bayTop!).
+                // M8: Inspect HistoryProcessBayView directly across its FULL stage (including upper crown & clamps!).
                 let bay = try #require(s.historyBay)
                 let view = HistoryProcessBayView(
                     bay: bay,
@@ -458,14 +454,13 @@ struct HistoryProcessBayTests {
                     options: s.theme.options,
                     focusedID: s.focusedID,
                     language: s.language,
-                    onSelectZone: { _ in },
                     onClose: {}
                 )
                 let stage = HistoryProcessBayGeometry.expandedStageSize
                 let built = SwiftalEngine(root: view, viewport: stage, scale: 2, clearColor: .clear).buildSceneSync()
                 #expect(!built.primitives.isEmpty, "\(modeName) \(label) emitted no bay primitives")
-                let upperLinkage = built.primitives.filter { $0.frame.y < HistoryProcessBayGeometry.bayTop }
-                #expect(!upperLinkage.isEmpty, "M8: \(modeName) \(label) must also validate upper bay hatch/linkage primitives")
+                let upperCrown = built.primitives.filter { $0.frame.y < HistoryProcessBayGeometry.bayTop }
+                #expect(!upperCrown.isEmpty, "M8: \(modeName) \(label) must also validate upper crown & chassis primitives")
                 #expect(!built.primitives.contains { $0.kind == .shadow }, "\(modeName) \(label) emitted drop shadow")
                 #expect(!built.primitives.contains { $0.glowRadius > 0 }, "\(modeName) \(label) emitted positive glowRadius")
             }
@@ -492,8 +487,10 @@ struct HistoryProcessBayTests {
         try L10n.withLocale("en") {
             let s = try bayState(zone: .cpu, formFactor: .macBookPro, language: .ko, width: 360)
             let texts = Set(scene(s).textRuns.map(\.text))
-            #expect(texts.contains("수납") && texts.contains { $0.contains("연동 중") } && texts.contains("상위 5 프로세스"), "\(texts)")
-            #expect(!texts.contains("STOW") && !texts.contains("COUPLED") && !texts.contains("TOP 5 PROCESSES"), "\(texts)")
+            let koSubtitle = L10n.withLocale("ko") { HistoryProcessBayMechanisms.mechanismSubtitle(.cpu, hasBattery: true) }
+            let enSubtitle = L10n.withLocale("en") { HistoryProcessBayMechanisms.mechanismSubtitle(.cpu, hasBattery: true) }
+            #expect(texts.contains(koSubtitle), "expected Korean crown subtitle '\(koSubtitle)' in \(texts)")
+            #expect(!texts.contains(enSubtitle), "unexpected English crown subtitle '\(enSubtitle)' in \(texts)")
         }
     }
 

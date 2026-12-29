@@ -2280,6 +2280,21 @@ final class PanelHost {
         else { dismissPanel() }
     }
 
+    /// Right-click anywhere inside DEM returns immediately (`0 pt` travel) from an open B2 caliber machine or
+    /// `PROC`/`ALERT` bay while keeping `AGENT`'s row context menu untouched.
+    func handleSecondaryClick() -> Bool {
+        guard !updateOwnsInput, appearance == .dem else { return false }
+        if historyBay != nil {
+            closeHistoryBay()
+            return true
+        }
+        if let plinth = historyPlinth, plinth.phase != .closing, plinth.screen != .agents {
+            closePlinth()
+            return true
+        }
+        return false
+    }
+
     private func dismissPanel() {
         if let embedded { embedded.collapse() }
         else { window?.performClose(nil) }

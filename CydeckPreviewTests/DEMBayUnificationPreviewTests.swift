@@ -134,7 +134,7 @@ struct DEMBayUnificationPreviewTests {
                         let v = HistoryProcessBayView(bay: HistoryBayState(zone: zone, phase: .open, generation: 1),
                                                       board: HistoryBoard(snap.sample), readings: panelState.readings,
                                                       snapshot: snap.zoneProcesses, pressure: nil, options: opts,
-                                                      focusedID: nil, language: state.language, onSelectZone: { _ in }, onClose: {})
+                                                      focusedID: nil, language: state.language, onClose: {})
                         bayPrims = SwiftalEngine(root: v, viewport: HistoryProcessBayGeometry.expandedStageSize,
                                                  scale: 2, clearColor: .clear).buildSceneSync().primitives
                     case .closed:

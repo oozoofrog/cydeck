@@ -139,7 +139,8 @@
 
 - 타일의 테두리, 코어의 태엽과 멈춤쇠, 팬의 날개와 바깥 고리는 열을 `HistoryPhysicalLoad.temperColor`로 표시한다. 차가운 녹청에서 황동, 청동, 붉은색, 호박색으로 간다. 팬의 날개는 차가워도 황동이다(`bladeColor`).
 - 이 열은 온도계가 아니다. 타일의 열은 부하와 센서 온도를 섞은 값이고(`effectiveHeat`), 팬의 열은 온도와 팬 속도 가운데 큰 값이다. 온도는 온도계로 읽는다.
-- 증기는 이 열에서만 나온다. 접점의 흐름은 그 타일의 부하에서, 핀의 흐름은 메모리와 SSD의 부하에서 나온다. 메모리 압력이 높으면 메모리 핀의 흐름이 더해진다.
+- 증기는 이 열에서만 나온다.
+- **증기 발전 전기 계통 (2026-12-29 소유자 결정)**: `PWR`의 증기기관이 소형 발전기(dynamo)를 돌려 구리 접점, 필라멘트, `NET` 전신 스파크 갭, `CPU`–`MEM`/`SSD` 사이 도체 핀 8개에 직류 전력을 공급한다. 접점의 흐름은 그 타일의 부하에서, 핀의 흐름은 메모리와 SSD의 부하에서 나온다. 메모리 압력이 높으면 메모리 핀의 흐름이 더해진다.
 - 빛은 왼쪽 위의 등 하나다. 새 부품은 `lit`, `hollow`, `cast`를 써서 같은 빛을 반드시 받아야 한다 (MUST).
 - 네온, 글리치, 홀로그램은 `CYDECK` 테마의 말이다. DEM 부품에는 쓰지 않는다.
 
@@ -202,4 +203,5 @@
 | [`DEUS_EX_BOARD.md`](DEUS_EX_BOARD.md) | 부품의 위치, 상태, 층, 비용은 무엇인가? |
 | [`GRAPHICS_CONTEXT.md`](GRAPHICS_CONTEXT.md) 3절 | 코드를 고칠 때 지킬 제약은 무엇인가? |
 | [`LOW_LOAD_VISUAL_LANGUAGE.md`](LOW_LOAD_VISUAL_LANGUAGE.md) | 부하가 낮거나 멈춘 화면은 어떻게 보이는가? |
+| [`DEUS_EX_MECHANICAL_COHERENCE.md`](DEUS_EX_MECHANICAL_COHERENCE.md) | 기어열·짐벌·하단 베이의 물리적·기구학적 연결 규칙은 무엇인가? |
 | [`archive/deus-ex/`](archive/deus-ex/README.md) | 2026-12-23에 지운 화면은 어떤 원칙으로 만들었는가? |

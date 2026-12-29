@@ -404,19 +404,19 @@
 "lowPower.load" = "Last %@";
 
 /* DEM Process Bay */
-"bay.mech.cpu" = "Staffelwalzen-Gestell";
-"bay.mech.gpu" = "Blenden-Filmwerk";
-"bay.mech.memory" = "Nockenkolben-Bank";
-"bay.mech.disk" = "Kreuzschienen-Relais";
-"bay.mech.network" = "Rohrpost-Verteiler";
-"bay.mech.power" = "Dampfregler-Bank";
-"bay.mech.battery" = "Schnecken-Federhaus";
+"bay.mech.cpu" = "Prozesslast";
+"bay.mech.gpu" = "Grafikauslastung";
+"bay.mech.memory" = "Speicherbelegung";
+"bay.mech.disk" = "Datenträger-E/A";
+"bay.mech.network" = "Netzwerkverkehr";
+"bay.mech.power" = "Leistungsaufnahme";
+"bay.mech.battery" = "Batterieleistung";
 "bay.coupled" = "GEKOPPELT";
 "bay.sampling" = "MESSUNG…";
 "bay.topProcesses" = "TOP 5 PROZESSE";
 "bay.stow" = "FALTEN";
-"bay.stowLabel" = "Prozessmechanik einklappen";
-"bay.tileHelp" = "Prozessmechanik dieses Bereichs aus- oder einklappen";
+"bay.stowLabel" = "Detailansicht schließen";
+"bay.tileHelp" = "Top-Prozesse dieses Bereichs ein- oder ausblenden";
 "bay.socketsUnit" = "Verb.";
 "menu.features" = "Bereiche";
 "menu.view" = "Ansicht";

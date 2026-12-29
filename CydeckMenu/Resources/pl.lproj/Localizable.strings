@@ -404,19 +404,19 @@
 "lowPower.load" = "Obc. %@";
 
 /* DEM Process Bay */
-"bay.mech.cpu" = "Zespół bębnów";
-"bay.mech.gpu" = "Migawka filmowa";
-"bay.mech.memory" = "Blok krzywek";
-"bay.mech.disk" = "Przekaźniki krzyż.";
-"bay.mech.network" = "Poczta pneumat.";
-"bay.mech.power" = "Regulatory pary";
-"bay.mech.battery" = "Bębny ślimakowe";
+"bay.mech.cpu" = "Obciążenie CPU";
+"bay.mech.gpu" = "Użycie GPU";
+"bay.mech.memory" = "Użycie pamięci";
+"bay.mech.disk" = "We/Wy dysku";
+"bay.mech.network" = "Ruch sieciowy";
+"bay.mech.power" = "Pobór mocy";
+"bay.mech.battery" = "Zużycie baterii";
 "bay.coupled" = "SPRZĘŻONY";
 "bay.sampling" = "POMIAR…";
 "bay.topProcesses" = "TOP 5 PROCESÓW";
 "bay.stow" = "ZŁÓŻ";
-"bay.stowLabel" = "Złóż mechanizm procesów";
-"bay.tileHelp" = "Rozwiń lub złóż mechanizm procesów";
+"bay.stowLabel" = "Wróć do widoku głównego";
+"bay.tileHelp" = "Pokaż lub ukryj główne procesy";
 "bay.socketsUnit" = "poł.";
 "menu.features" = "Ekrany";
 "menu.view" = "Widok";

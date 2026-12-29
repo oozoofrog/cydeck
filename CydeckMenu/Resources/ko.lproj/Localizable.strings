@@ -404,19 +404,19 @@
 "lowPower.load" = "부하 %@";
 
 /* DEM Process Bay */
-"bay.mech.cpu" = "계단 드럼 랙";
-"bay.mech.gpu" = "영사기 셔터 뱅크";
-"bay.mech.memory" = "캠 피스톤 뱅크";
-"bay.mech.disk" = "크로스바 릴레이";
-"bay.mech.network" = "공압관 매니폴드";
-"bay.mech.power" = "증기 조속기 뱅크";
-"bay.mech.battery" = "퓨지 태엽 뱅크";
+"bay.mech.cpu" = "프로세스 부하";
+"bay.mech.gpu" = "그래픽 사용량";
+"bay.mech.memory" = "메모리 점유";
+"bay.mech.disk" = "디스크 읽기/쓰기";
+"bay.mech.network" = "네트워크 트래픽";
+"bay.mech.power" = "전력 소비";
+"bay.mech.battery" = "배터리 전력";
 "bay.coupled" = "연동 중";
 "bay.sampling" = "계측 중…";
 "bay.topProcesses" = "상위 5 프로세스";
 "bay.stow" = "수납";
-"bay.stowLabel" = "프로세스 기계장치를 타일로 접어 수납";
-"bay.tileHelp" = "이 영역의 프로세스 기계장치를 펼치거나 수납합니다";
+"bay.stowLabel" = "상세 보기 닫고 메인 화면으로 돌아가기";
+"bay.tileHelp" = "이 영역의 상위 프로세스 상세를 열거나 닫습니다";
 "bay.socketsUnit" = "연결";
 "menu.features" = "기능";
 "menu.view" = "화면";

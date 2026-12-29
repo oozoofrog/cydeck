@@ -404,19 +404,19 @@
 "lowPower.load" = "负载 %@";
 
 /* DEM Process Bay */
-"bay.mech.cpu" = "阶梯鼓齿架";
-"bay.mech.gpu" = "放映机快门组";
-"bay.mech.memory" = "凸轮活塞组";
-"bay.mech.disk" = "纵横继电器组";
-"bay.mech.network" = "气动管汇流排";
-"bay.mech.power" = "蒸汽调速器组";
-"bay.mech.battery" = "宝塔轮发条组";
+"bay.mech.cpu" = "进程负载";
+"bay.mech.gpu" = "图形占用";
+"bay.mech.memory" = "内存占用";
+"bay.mech.disk" = "磁盘读写";
+"bay.mech.network" = "网络流量";
+"bay.mech.power" = "功耗";
+"bay.mech.battery" = "电池功耗";
 "bay.coupled" = "已联动";
 "bay.sampling" = "采样中…";
 "bay.topProcesses" = "前5个进程";
 "bay.stow" = "收纳";
-"bay.stowLabel" = "将进程机械装置折叠收纳回模块";
-"bay.tileHelp" = "展开或收纳该区域的进程机械装置";
+"bay.stowLabel" = "关闭详情并返回主视图";
+"bay.tileHelp" = "展开或关闭该区域的进程详情";
 "bay.socketsUnit" = "连接";
 "menu.features" = "功能";
 "menu.view" = "显示";

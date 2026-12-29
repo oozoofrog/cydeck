@@ -404,19 +404,19 @@
 "lowPower.load" = "Load %@";
 
 /* DEM Process Bay */
-"bay.mech.cpu" = "Stepped Drum Rack";
-"bay.mech.gpu" = "Film Shutter Bank";
-"bay.mech.memory" = "Cam Piston Bank";
-"bay.mech.disk" = "Crossbar Relays";
-"bay.mech.network" = "Pneumatic Tubes";
-"bay.mech.power" = "Steam Governors";
-"bay.mech.battery" = "Fusee Barrel Bank";
+"bay.mech.cpu" = "Process Load";
+"bay.mech.gpu" = "Graphics Usage";
+"bay.mech.memory" = "Memory Footprint";
+"bay.mech.disk" = "Disk Read / Write";
+"bay.mech.network" = "Network Traffic";
+"bay.mech.power" = "Power Draw";
+"bay.mech.battery" = "Battery Power";
 "bay.coupled" = "COUPLED";
 "bay.sampling" = "SAMPLING…";
 "bay.topProcesses" = "TOP 5 PROCESSES";
 "bay.stow" = "STOW";
-"bay.stowLabel" = "Fold process mechanism bay back into tile";
-"bay.tileHelp" = "Unfold or fold this zone's process mechanism";
+"bay.stowLabel" = "Return to main hardware view";
+"bay.tileHelp" = "Show or hide top processes for this subsystem";
 "bay.socketsUnit" = "conn";
 "menu.features" = "Screens";
 "menu.view" = "View";

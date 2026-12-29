@@ -404,19 +404,19 @@
 "lowPower.load" = "Carico %@";
 
 /* DEM Process Bay */
-"bay.mech.cpu" = "Tamburo a gradini";
-"bay.mech.gpu" = "Otturatore pellicola";
-"bay.mech.memory" = "Banco a camme";
-"bay.mech.disk" = "Relè crossbar";
-"bay.mech.network" = "Tubi pneumatici";
-"bay.mech.power" = "Regolatori vapore";
-"bay.mech.battery" = "Banco a conoide";
+"bay.mech.cpu" = "Carico processi";
+"bay.mech.gpu" = "Uso grafica";
+"bay.mech.memory" = "Uso memoria";
+"bay.mech.disk" = "I/O disco";
+"bay.mech.network" = "Traffico di rete";
+"bay.mech.power" = "Consumo energia";
+"bay.mech.battery" = "Consumo batteria";
 "bay.coupled" = "ACCOPPIATO";
 "bay.sampling" = "MISURA…";
 "bay.topProcesses" = "TOP 5 PROCESSI";
 "bay.stow" = "CHIUDI";
-"bay.stowLabel" = "Ripiega il meccanismo processi";
-"bay.tileHelp" = "Apri o ripiega il meccanismo processi";
+"bay.stowLabel" = "Torna alla vista principale";
+"bay.tileHelp" = "Mostra o nascondi i processi di questa sezione";
 "bay.socketsUnit" = "conn.";
 "menu.features" = "Schermate";
 "menu.view" = "Vista";

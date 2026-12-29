@@ -404,19 +404,19 @@
 "lowPower.load" = "Carga %@";
 
 /* DEM Process Bay */
-"bay.mech.cpu" = "Bastidor de tambor";
-"bay.mech.gpu" = "Obturador de cine";
-"bay.mech.memory" = "Banco de levas";
-"bay.mech.disk" = "Relés de barras";
-"bay.mech.network" = "Tubos neumáticos";
-"bay.mech.power" = "Reguladores vapor";
-"bay.mech.battery" = "Banco de caracol";
+"bay.mech.cpu" = "Carga de procesos";
+"bay.mech.gpu" = "Uso gráfico";
+"bay.mech.memory" = "Uso de memoria";
+"bay.mech.disk" = "E/S de disco";
+"bay.mech.network" = "Tráfico de red";
+"bay.mech.power" = "Consumo eléctrico";
+"bay.mech.battery" = "Consumo de batería";
 "bay.coupled" = "ACOPLADO";
 "bay.sampling" = "MIDIENDO…";
 "bay.topProcesses" = "TOP 5 PROCESOS";
 "bay.stow" = "PLEGAR";
-"bay.stowLabel" = "Plegar mecanismo de procesos";
-"bay.tileHelp" = "Desplegar o plegar el mecanismo de procesos";
+"bay.stowLabel" = "Volver a la vista principal";
+"bay.tileHelp" = "Mostrar u ocultar los procesos de esta sección";
 "bay.socketsUnit" = "con.";
 "menu.features" = "Pantallas";
 "menu.view" = "Vista";

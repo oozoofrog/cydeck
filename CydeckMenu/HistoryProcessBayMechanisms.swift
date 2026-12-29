@@ -195,21 +195,22 @@ enum HistoryProcessBayMechanisms {
                         gradient: contrast ? nil : F.lit(F.brass, 0.35, 0.45))
         drawHingeKnuckles(&out, x: rect.x, y: rect.midY, height: rect.height - 8, contrast: contrast)
         drawHingeKnuckles(&out, x: rect.maxX, y: rect.midY, height: rect.height - 8, contrast: contrast)
-        // Internal bevel drop spindle (`intakeX`) -> horizontal transfer shaft -> master coupling gear (`rect.x + 15`).
+        // Internal bevel drop spindle (`intakeX`) -> horizontal transfer shaft -> master coupling gear (`rect.x + 15`),
+        // seated cleanly inside the header plate without encroaching on the zone nameplate plaque.
         let gearCenter = Point2D(x: rect.x + 15, y: rect.midY)
-        let transferY = rect.y + 4.8
+        let transferY = rect.y + 6.4
         let dropPt = Point2D(x: intakeX, y: transferY)
-        let pinionPt = Point2D(x: gearCenter.x + 10.0, y: transferY)
-        out.line(from: Point2D(x: intakeX, y: rect.y + 1.2), to: dropPt, color: F.rivetShadow, width: 3.0, glow: 0)
-        out.line(from: Point2D(x: intakeX, y: rect.y + 1.2), to: dropPt, color: contrast ? F.ivory : F.brass, width: 1.6, glow: 0)
-        out.line(from: dropPt, to: pinionPt, color: F.rivetShadow, width: 2.6, glow: 0)
-        out.line(from: dropPt, to: pinionPt, color: contrast ? F.ivory : F.brassBright, width: 1.2, glow: 0)
-        out.circle(.disk(dropPt, 2.2), fill: F.rivetShadow)
-        out.circle(.disk(dropPt, 1.4), fill: contrast ? F.ivory : F.copper)
+        let pinionPt = Point2D(x: gearCenter.x + 9.2, y: transferY)
+        out.line(from: Point2D(x: intakeX, y: rect.y + 1.2), to: dropPt, color: F.rivetShadow, width: 2.8, glow: 0)
+        out.line(from: Point2D(x: intakeX, y: rect.y + 1.2), to: dropPt, color: contrast ? F.ivory : F.brass, width: 1.5, glow: 0)
+        out.line(from: dropPt, to: pinionPt, color: F.rivetShadow, width: 2.4, glow: 0)
+        out.line(from: dropPt, to: pinionPt, color: contrast ? F.ivory : F.brassBright, width: 1.1, glow: 0)
+        out.circle(.disk(dropPt, 2.0), fill: F.rivetShadow)
+        out.circle(.disk(dropPt, 1.3), fill: contrast ? F.ivory : F.copper)
         // Master coupling gear on left of header core, driven by the cross-shaft transfer pinion.
         let gearColor = contrast ? F.ivory : HistoryPhysicalLoad.temperColor(heat: max(0.45, load), highContrast: contrast)
         let masterRate = still ? 0 : (0.30 + 1.25 * load)
-        drawMiniGear(&out, center: pinionPt, radius: 3.1, teeth: 7, color: F.brassBright,
+        drawMiniGear(&out, center: pinionPt, radius: 2.5, teeth: 7, color: F.brassBright,
                      rate: -masterRate * (12.0 / 7.0), contrast: contrast)
         drawMiniGear(&out, center: gearCenter, radius: 9.0, teeth: 12, color: gearColor,
                      rate: masterRate, contrast: contrast)

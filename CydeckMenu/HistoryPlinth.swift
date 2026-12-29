@@ -696,13 +696,19 @@ struct HistoryCasePodsView: SwiftalView {
         let rim = contrast ? F.ivory : F.brassDark
 
         // Stationary left & right Gimbal Cradle side rails linking the 9/3 o'clock trunnion bearing sockets down to the
-        // lower cradle cross-member at `soleY` (kept strictly outside B2 tiles and 2-fan E-core).
+        // lower cradle cross-member at `soleY`, plus the upper-right Gimbal Cradle stanchion rising to bolt the ALERT turret.
         for x in [leftX, rightX] {
             let rail = [Point2D(x: x, y: trunY), Point2D(x: x, y: soleY)]
             out.path(rail, color: F.rivetShadow, width: 3.6)
             out.path(rail, color: contrast ? F.sootCharcoal : F.castIron, width: 2.2)
             out.path(rail, color: rim.opacity(0.8), width: 0.7)
         }
+        // Upper-right Gimbal Cradle stanchion (`rightCaseSeamX`) rising from 3 o'clock trunnion to the ALERT turret mount.
+        let alertTopY = layout.alertPod.y + 19.5
+        let upperRightRail = [Point2D(x: rightX, y: alertTopY), Point2D(x: rightX, y: trunY)]
+        out.path(upperRightRail, color: F.rivetShadow, width: 3.6)
+        out.path(upperRightRail, color: contrast ? F.sootCharcoal : F.castIron, width: 2.2)
+        out.path(upperRightRail, color: rim.opacity(0.8), width: 0.7)
         // Lower stationary Gimbal Cradle cross-member feeding the 6 o'Clock PTO Docking Manifold.
         let lowerBar = [Point2D(x: leftX, y: soleY), Point2D(x: rightX, y: soleY)]
         out.path(lowerBar, color: F.rivetShadow, width: 3.8)
@@ -971,19 +977,17 @@ struct HistoryCasePodsView: SwiftalView {
             : isWarn ? F.amberWarm
             : selected ? F.amberWarm : F.brass
 
-        // Curved cast-iron & brass minute-repeater mounting horn terminating strictly outside E-cluster (`L+241.10`) & SSD (`L+238.74`).
-        let hornX = layout.alertHornSeamX
-        let horn = [
-            Point2D(x: hornX, y: rect.y + 20),
-            Point2D(x: rect.x + 6, y: rect.y + 17),
-            Point2D(x: rect.x + 8, y: rect.maxY - 13),
-            Point2D(x: hornX, y: rect.maxY - 8)
-        ]
-        out.path(horn, color: F.rivetShadow, width: 5.4)
-        out.path(horn, color: contrast ? F.rivetShadow : F.castIron, width: 3.6)
-        if !contrast {
-            F.rivet(&out, at: Point2D(x: hornX + 1.5, y: rect.y + 19.5), radius: 0.95, cap: F.brass)
-            F.rivet(&out, at: Point2D(x: hornX + 1.5, y: rect.maxY - 9.5), radius: 0.95, cap: F.brass)
+        // Machined cast-iron & brass minute-repeater mounting struts bolting ALERT cleanly to the stationary upper-right
+        // Gimbal Cradle stanchion (`rightCaseSeamX`) so ALERT never floats detached when closed.
+        let stanchionX = layout.rightCaseSeamX
+        for (by, inset) in [(rect.y + 19.5, Float(6.0)), (rect.maxY - 12.0, Float(4.0))] {
+            let strut = Rect2D(x: stanchionX - 1.0, y: by - 2.3, width: max(4.0, rect.x + inset - (stanchionX - 1.0)), height: 4.6)
+            out.chamferRect(strut.expanded(0.35), cut: 0.9, fill: F.rivetShadow)
+            out.chamferRect(strut, cut: 0.8, fill: contrast ? F.rivetShadow : F.castIron,
+                            border: contrast ? F.ivory : F.brass, borderWidth: 0.65)
+            if !contrast {
+                F.rivet(&out, at: Point2D(x: stanchionX + 1.4, y: by), radius: 0.85, cap: F.brassBright)
+            }
         }
 
         // Sculptural bell turret: proud circular brass dome crown above a compact lower escutcheon skirt.

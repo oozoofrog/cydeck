@@ -5,6 +5,10 @@ import Testing
 @_spi(Fixtures) @testable import CydeckCore
 @testable import CydeckMenu
 
+private final class TestDeckPanel: CydeckDeckPanel {
+    override var occlusionState: NSWindow.OcclusionState { .visible }
+}
+
 /// 6 o'Clock PTO Mechanical Update Service Bay for Deus Ex Machina (`240 × 126 pt`).
 @MainActor
 struct HistoryUpdateBayTests {
@@ -134,6 +138,42 @@ struct HistoryUpdateBayTests {
         // Second Esc (with bay gone) closes the panel.
         panel.handleEscape()
         #expect(collapsedPanel)
+    }
+
+    @Test func failedDepartRestoresStandingBoardAndRestoreUpdateSizesBay() async throws {
+        let fixture = try ThemeHostFixture(.dem)
+        defer { fixture.tearDown() }
+        try await waitUntil { fixture.model.screen.sample != nil }
+
+        // 1. Departing sets assembly fold; commit failure (.failed) clears assembly so the watch never stays stuck folded.
+        let panel = PanelHost(id: "dem-depart-recover", model: fixture.model, theme: Theme(), confirm: { _, _ in })
+        panel.open(on: nil)
+        defer { panel.softwareUpdate = nil; panel.close() }
+        panel.attachExposedContent()
+        let host = try #require(panel.swiftalHostView)
+        panel.softwareUpdate = UpdateNotice(phase: .installing, release: Self.sampleRelease, attemptID: UUID(),
+                                            transit: .departing(commit: 10, release: nil))
+        await host.engine.waitUntilIdle()
+        #expect(host.engine.buildSceneSync().spatialLayers.contains { $0.id.hasPrefix("history.assembly.") })
+        panel.softwareUpdate = UpdateNotice(phase: .failed(.install), release: Self.sampleRelease, attemptID: UUID())
+        await host.engine.waitUntilIdle()
+        #expect(!host.engine.buildSceneSync().spatialLayers.contains { $0.id.hasPrefix("history.assembly.") })
+
+        // 2. DEM handoff arrival (`DeckHost.restoreUpdate`) opens at exact Service Bay height and rises via assembly.
+        let window = TestDeckPanel()
+        let deck = DeckHost(model: fixture.model, theme: Theme(), window: window)
+        defer { deck.panel.softwareUpdate = nil; deck.hide(); window.orderOut(nil) }
+        let request = UpdateHandoff(frame: CGRect(x: 40, y: 40, width: 360, height: HistoryUpdateBay.panelHeight),
+                                    focus: Point2D(x: 180, y: HistoryPlinth.top + HistoryUpdateBay.height / 2),
+                                    dem: true)
+        let focus = deck.restoreUpdate(request)
+        #expect(focus != nil && deck.mode == .expanded)
+        #expect(abs(deck.panel.size.height - HistoryUpdateBay.panelHeight) < 1)
+        deck.panel.finishDEMUpdateArrival()
+        deck.panel.softwareUpdate = UpdateNotice(phase: .complete, release: Self.sampleRelease, attemptID: UUID())
+        let board = try #require(deck.hostingView)
+        await board.engine.waitUntilIdle()
+        #expect(!board.engine.buildSceneSync().spatialLayers.contains { $0.id.hasPrefix("history.assembly.") })
     }
 
     @Test func textFitsWithoutClippingAcrossLocalesAndWidths() throws {

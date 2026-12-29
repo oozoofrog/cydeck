@@ -244,11 +244,19 @@ final class PanelHost {
         if appearance == .dem && hadDEMBay != hasDEMBay {
             applyHistoryBaySize()
         }
-        if appearance == .dem, case .departing = demUpdate?.transit,
-           case .departing = previousNotice?.transit {
-            // Already folding into replacement
-        } else if appearance == .dem, case .departing = demUpdate?.transit, !effectiveDisplayOptions.still {
-            beginDEMUpdateDepart()
+        if appearance == .dem {
+            if case .departing = demUpdate?.transit {
+                if case .departing = previousNotice?.transit {
+                    // Already folding into replacement
+                } else if !effectiveDisplayOptions.still {
+                    beginDEMUpdateDepart()
+                }
+            } else if case .arriving = demUpdate?.transit {
+                // Arrival rise is driven by beginDEMUpdateArrival() / finishDEMUpdateArrival().
+            } else if assembly != nil {
+                // Leaving .departing/.arriving (e.g. failed commit recovery, dismiss, or Studio preview) restores the board.
+                assembly = nil
+            }
         }
         syncWindowShadow()
         if deck.isCompact { onCompactUpdate?() } else { render() }

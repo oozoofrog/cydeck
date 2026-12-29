@@ -449,6 +449,9 @@ final class DeckHost: NSObject, NSWindowDelegate {
                 return nil
             }
             enabled = false
+            let initialFocus = Point2D(x: Float(S.panelWidth / 2), y: HistoryPlinth.top + HistoryUpdateBay.height / 2)
+            panel.softwareUpdate = UpdateNotice(phase: .complete, release: nil,
+                transit: .arriving(origin: initialFocus, release: .greatestFiniteMagnitude))
             panel.resize(on: screen)
             let placement = request.placement(size: panel.size, in: screen.visibleFrame)
             panel.softwareUpdate = UpdateNotice(phase: .complete, release: nil,

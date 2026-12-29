@@ -115,13 +115,14 @@ struct HistoryAssembly: Equatable, Sendable {
     /// `pace` shortens the way back: a machine that has hardly moved needs hardly any time.
     static func flights(rising: Bool, board: HistoryBoard, bay: Bool, at now: Double, pace: Double = 1, turning: Bool = false,
                         current: (String) -> Transform3D? = { _ in nil }) -> [SpatialTransition] {
-        let stage = bay ? HistoryProcessBayGeometry.expandedStageSize : HistoryBoard.size
+        let boardStage = HistoryBoard.size
         var result: [SpatialTransition] = []
         func fly(_ id: String, _ pose: (Bool) -> Transform3D, _ start: Double, _ duration: Double, _ curve: GPUTimingCurve) {
             result.append(SpatialTransition(id: id, from: current(id) ?? pose(!rising), to: pose(rising),
                                             timeline: GPUTimeline(startTime: now + start * pace, duration: Float(duration * pace), curve: curve)))
         }
         for section in sections(board, bay: bay) {
+            let stage = section.bay ? HistoryProcessBayGeometry.expandedStageSize : boardStage
             let frame = { Self.frame(section, board, stage: stage, stands: $0) }, seat = { Self.seat(section, board, stage: stage, stands: $0) }
             let start = delay(section), spins = !section.rotors.isEmpty
             let length = travel + (spins || section.train ? 0.04 : 0)
@@ -137,21 +138,21 @@ struct HistoryAssembly: Equatable, Sendable {
                 // A rise that turns back has seats and sparks on their way, also some that have not begun.
                 else if turning { fly(seatID(section), { _ in seat(true) }, 0, settling, .easeInOut) }
                 if turning, let tile = section.tiles.first {
-                    var last = current(sparksID(tile)) ?? Self.sparks(tile, board, stage: stage, stands: true)
+                    var last = current(sparksID(tile)) ?? Self.sparks(tile, board, stage: boardStage, stands: true)
                     last.opacity = 0
                     fly(sparksID(tile), { _ in last }, 0, settling, .easeInOut)
                 }
             }
         }
         fly(keys, keysPose, rising ? 0.44 : 0, rising ? travel : 0.12, .easeOut)
-        let light = { Self.light(board, stage: stage, stands: $0) }
+        let light = { Self.light(board, stage: boardStage, stands: $0) }
         fly(ember, light, rising ? 0.13 : foldDuration - 0.14, rising ? 0.2 : 0.12, .easeInOut)
         fly(spark, light, rising ? 0 : foldDuration - 0.06, rising ? 0.09 : 0.05, .easeInOut)
         if rising {
             for section in sections(board, bay: false) {
                 guard let tile = section.tiles.first else { continue }
                 let start = delay(section) + travel - 0.02
-                fly(sparksID(tile), { Self.sparks(tile, board, stage: stage, stands: $0) }, start, min(0.16, riseDuration - start), .easeOut)
+                fly(sparksID(tile), { Self.sparks(tile, board, stage: boardStage, stands: $0) }, start, min(0.16, riseDuration - start), .easeOut)
             }
         }
         return result

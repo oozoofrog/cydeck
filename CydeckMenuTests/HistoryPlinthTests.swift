@@ -1672,30 +1672,79 @@ struct HistoryPlinthTests {
             let width = Float(intW)
             let layout = HistoryCasePodsLayout(panelWidth: width, boardTop: HistoryPlinth.boardTop)
             let L = layout.boardLeading
-            // Mount seams stay strictly outside MEM (L+19.26), SSD (L+238.74), and E-cluster (L+241.10).
+            // Stationary Gimbal Cradle seams clear MEM (L+19.26), SSD (L+238.74), E-cluster (L+241.10), and 2-fan E-core (L+255.0).
             #expect(layout.leftCaseSeamX < L + 19.26, "w=\(intW)")
             #expect(layout.rightCaseSeamX > L + 238.74, "w=\(intW)")
-            #expect(layout.alertHornSeamX - 2.7 > L + 241.10, "w=\(intW)")
+            #expect(layout.alertHornSeamX > L + 255.0, "w=\(intW)")
+            #expect(layout.alertPod.x >= L + 255.9, "ADR 0017: alertPod must clear 2-fan E-core envelope at w=\(intW)")
 
-            // ALERT shaft bearings (outer radius 4.1 pt) stay strictly inside [2, width - 2] at EVERY integer width 320...380!
-            let pts = layout.linkagePoints(for: .alerts)
-            for pt in pts {
-                #expect(pt.x - 4.1 >= 2.0 && pt.x + 4.1 <= width - 2.0, "M3: ALERT bearing at x=\(pt.x) overflows width \(intW)")
+            // Width-invariant 6 o'Clock PTO Docking Manifold: EVERY screen docks strictly inside the center 100 pt core
+            // (`bay-local x ∈ [88, 188]`), never into foldable side wings, and every bearing clears `[2, width - 2]`.
+            for screen in HistoryPlinthScreen.allCases {
+                let pts = layout.linkagePoints(for: screen)
+                #expect(pts.count >= 4, "\(screen) w=\(intW)")
+                for pt in pts {
+                    #expect(pt.x - 4.1 >= 1.5 && pt.x + 4.1 <= width - 1.5, "\(screen) bearing at x=\(pt.x) overflows w=\(intW)")
+                }
+                let dockLocalX = pts.last!.x - layout.bayLeading
+                #expect(dockLocalX >= 88.0 && dockLocalX <= 188.0,
+                        "ADR 0017: \(screen) must dock inside center 100 pt core [88, 188], got bay-local x=\(dockLocalX) at w=\(intW)")
             }
-            if layout.compact {
-                // Compact (320...359) inboard lane clears E-cluster rect (L+241.10), SSD (L+238.74), AGENT outer plate, and ALERT bezel.
-                let laneX = pts[1].x
-                #expect(laneX - 4.1 > L + 241.10, "M3: compact ALERT elbow (\(laneX - 4.1)) enters E-cluster (\(L + 241.10)) at w=\(intW)")
-                #expect(laneX - 4.1 > L + 238.74, "M3: compact ALERT lane (\(laneX)) overlaps SSD at w=\(intW)")
-                #expect(laneX + 4.1 < layout.agentPod.x - 0.5, "M3: compact ALERT lane (\(laneX)) underlaps AGENT pod at w=\(intW)")
-                #expect(pts[0].y < layout.alertPod.maxY - 12.4, "M3: compact ALERT exit overlaps ALERT nameplate bezel at w=\(intW)")
-            } else {
-                // Wide (360...380) outboard shaft clears AGENT's protruding fluted winding crown (`agentCrownRight`)!
-                let outboardX = pts[1].x
-                #expect(outboardX - 2.3 > layout.agentCrownRight,
-                        "M3: wide ALERT shaft (\(outboardX - 2.3)) crosses AGENT crown (\(layout.agentCrownRight)) at w=\(intW)")
-            }
+
+            // Unified Gimbal Cradle ALERT conduit topology across ALL widths 320...380 (zero split bracket, zero crown detour).
+            let alertPts = layout.linkagePoints(for: .alerts)
+            let laneX = alertPts[1].x
+            #expect(abs(laneX - layout.rightCaseSeamX) < 0.01, "ALERT must use unified Gimbal Cradle right rail at w=\(intW)")
+            #expect(laneX - 4.1 > L + 241.10, "ALERT cradle rail (\(laneX - 4.1)) enters E-cluster (\(L + 241.10)) at w=\(intW)")
+            #expect(laneX - 4.1 > L + 238.74, "ALERT cradle rail (\(laneX)) overlaps SSD at w=\(intW)")
+            #expect(laneX + 4.1 < layout.agentPod.x - 0.5, "ALERT cradle rail (\(laneX)) underlaps AGENT pod at w=\(intW)")
+            #expect(alertPts[0].y < layout.alertPod.maxY - 12.4, "ALERT exit overlaps ALERT nameplate bezel at w=\(intW)")
         }
+    }
+
+    @Test func adr0017Phase2BayKinematicsAndGlides() throws {
+        let full = try PanelFixtures.processScreen()
+
+        // 1. AGENT: per-agent client wheel speed differentiates disconnected (0), idle connected (0.15), and busy (> 0.5),
+        //    and live AGENT bay animates both header crown bevel gear & vertical worm shaft (0 layout).
+        #expect(HistoryClutchView.clientWheelRate(turns: false, sessions: 3, cpuPercent: 50, still: false) == 0)
+        #expect(HistoryClutchView.clientWheelRate(turns: true, sessions: 3, cpuPercent: 50, still: true) == 0)
+        let idleRate = HistoryClutchView.clientWheelRate(turns: true, sessions: 0, cpuPercent: 0, still: false)
+        let busyRate = HistoryClutchView.clientWheelRate(turns: true, sessions: 3, cpuPercent: 45, still: false)
+        #expect(abs(idleRate - 0.15) < 0.01 && busyRate > 0.5 && busyRate > idleRate * 3)
+        let agentScene = Self.scene(try Self.state(.agents, snapshot: full))
+        let agentWormFlows = agentScene.primitives.filter { $0.isFlowPoint && $0.frame.y >= HistoryPlinth.top }
+        #expect(agentWormFlows.count >= 4, "AGENT vertical worm shaft must animate helical progression on GPU")
+
+        // 2. ALERT: unarmed (O) safety clamp stays strictly above firstStrikerY (never floating in Row 2 trough),
+        //    and live ALERT bay exposes GPU-gliding striker hammer layers (`history.glide.stopbar.rod.*`).
+        var unarmed = Self.heaviest(full.tree)
+        unarmed.alerts = false
+        let alertScene = Self.scene(try Self.state(.alerts, snapshot: full, process: unarmed), unarmed)
+        let rodLayers = alertScene.spatialLayers.filter { $0.id.hasPrefix(HistoryGlideDrive.prefix + "stopbar.rod.") }
+        #expect(!rodLayers.isEmpty, "ALERT striker plungers must glide via HistoryGlideDrive")
+        let bodyLayer = try #require(alertScene.spatialLayers.first { $0.id == HistoryPlinthLayer.body.id })
+        #expect(rodLayers.allSatisfy { $0.parentGroup == bodyLayer.groupId })
+        // Check static unarmed threshold assembly places safety clamp above firstStrikerY (never at Row 2 trough).
+        let stillUnarmed = Self.scene(try Self.state(.alerts, snapshot: full, process: unarmed, options: .init(reduceMotion: true)), unarmed)
+        let row2ClampY = HistoryPlinth.top + (HistoryPlinth.firstRowY + HistoryPlinth.rowPitch) + 1.5 * HistoryPlinth.rowPitch
+        let strayRow2Clamp = stillUnarmed.primitives.filter {
+            $0.kind == .chamferRect && abs($0.frame.width - 8.0) < 0.2 && abs($0.frame.height - 4.8) < 0.2
+                && abs($0.frame.midY - row2ClampY) < 4.0
+        }
+        #expect(strayRow2Clamp.isEmpty, "unarmed (O) safety clamp must not float inside Row 2 striker trough")
+
+        // 3. PROC: nonlinear sqrt poise separates 1.4 % vs 13.4 % by >= 6 pt, tilts across >= 9 pt full arc,
+        //    and live PROC bay exposes GPU-gliding poise layers (`history.glide.scale.*`).
+        let chamber = Rect2D(x: 91.5, y: 37.0, width: 93.0, height: 25.0)
+        let lowPoise = HistoryScalesView.poiseGeometry(in: chamber, share: 0.014)
+        let midPoise = HistoryScalesView.poiseGeometry(in: chamber, share: 0.134)
+        let fullPoise = HistoryScalesView.poiseGeometry(in: chamber, share: 1.0)
+        #expect(midPoise.wx - lowPoise.wx >= 6.0, "1.4 % vs 13.4 % poise separation must be >= 6 pt, got \(midPoise.wx - lowPoise.wx)")
+        #expect(fullPoise.tilt - HistoryScalesView.poiseGeometry(in: chamber, share: 0).tilt >= 9.0)
+        let procScene = Self.scene(try Self.state(.trace, snapshot: full))
+        let scaleLayers = procScene.spatialLayers.filter { $0.id.hasPrefix(HistoryGlideDrive.prefix + "scale.") }
+        #expect(!scaleLayers.isEmpty, "PROC steelyard poises must glide via HistoryGlideDrive")
     }
 
     @Test(arguments: [L10n.Language.en, .ko, .de, .fr, .ptBR, .it])

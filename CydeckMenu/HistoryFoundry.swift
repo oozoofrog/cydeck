@@ -687,24 +687,40 @@ enum HistoryFoundry {
         }
     }
 
-    /// Static miniature gear wheel shared by pods and bay headers.
+    /// Miniature gear wheel shared by pods and bay headers. Turns via GPU `rotor` (0 layout) when active,
+    /// or shows a physical brass locking pawl when `pawlLocked` and stationary.
     static func bayMiniGear(_ out: inout PrimitiveEmitter, center: Point2D, radius: Float, teeth: Int,
-                            color: ColorRGBA, contrast: Bool) {
+                            color: ColorRGBA, contrast: Bool, rotor: GPURotor = GPURotor(), pawlLocked: Bool = false) {
         let rim = contrast ? ivory : color
-        for i in 0..<teeth {
-            let angle = Float(i) * 2 * .pi / Float(max(1, teeth))
-            out.line(from: .polar(center, radius * 0.74, angle), to: .polar(center, radius * 1.12, angle),
-                     color: rivetShadow, width: 2.0, glow: 0)
-            out.line(from: .polar(center, radius * 0.74, angle), to: .polar(center, radius * 1.12, angle),
-                     color: rim, width: 1.05, glow: 0)
+        func drawTeethAndSpokes(_ out: inout PrimitiveEmitter) {
+            for i in 0..<teeth {
+                let angle = Float(i) * 2 * .pi / Float(max(1, teeth))
+                out.line(from: .polar(center, radius * 0.74, angle), to: .polar(center, radius * 1.12, angle),
+                         color: rivetShadow, width: 2.0, glow: 0)
+                out.line(from: .polar(center, radius * 0.74, angle), to: .polar(center, radius * 1.12, angle),
+                         color: rim, width: 1.05, glow: 0)
+            }
+            for i in 0..<4 {
+                let a = Float(i) * .pi / 2 + 0.35
+                out.line(from: .polar(center, radius * 0.24, a), to: .polar(center, radius * 0.56, a),
+                         color: rim, width: 0.85, glow: 0)
+            }
         }
         out.circle(.disk(center, radius * 0.82), fill: rivetShadow)
-        out.circle(.disk(center, radius * 0.68), fill: rim, ringWidth: max(1.1, radius * 0.24))
-        for i in 0..<4 {
-            let a = Float(i) * .pi / 2 + 0.35
-            out.line(from: .polar(center, radius * 0.24, a), to: .polar(center, radius * 0.56, a),
-                     color: rim, width: 0.85, glow: 0)
+        if rotor.isSpinning {
+            out.rotating(about: center, rotor: rotor, drawTeethAndSpokes)
+        } else {
+            drawTeethAndSpokes(&out)
         }
+        out.circle(.disk(center, radius * 0.68), fill: rim, ringWidth: max(1.1, radius * 0.24))
         out.circle(.disk(center, max(1.2, radius * 0.22)), fill: rivetShadow)
+        if pawlLocked && !rotor.isSpinning {
+            // Visible brass arrestor pawl engaged in the top-right tooth notch when stationary.
+            let pivot = Point2D(x: center.x + radius * 1.05, y: center.y - radius * 0.95)
+            let tip = Point2D(x: center.x + radius * 0.65, y: center.y - radius * 0.65)
+            out.line(from: pivot, to: tip, color: rivetShadow, width: 2.0, glow: 0)
+            out.line(from: pivot, to: tip, color: contrast ? ivory : brassBright, width: 1.0, glow: 0)
+            out.circle(.disk(pivot, 1.0), fill: contrast ? ivory : copper)
+        }
     }
 }

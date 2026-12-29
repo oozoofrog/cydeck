@@ -570,9 +570,33 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
             let baseH = HistoryPlinth.rowHeight
             return (ys[idx] + baseH)...(ys[idx] + hs[idx])
         }
+        let still = panel.theme.options.reduceMotion || lowPower
+        let headerGearRotor = still ? GPURotor() : panel.trains.rotor(.rear, teeth: 10, forward: true)
+
+        let scalePoiseOverlay: (() -> AnySwiftalView)? = !still ? {
+            AnySwiftalView(ZStack(alignment: .topLeading) {
+                (0..<HistoryProcDrilldown.rowLimit).map { i -> AnySwiftalView in
+                    guard let model, i < model.entries.count else { return AnySwiftalView(EmptyView()) }
+                    let entry = model.entries[i]
+                    let rC = HistoryPlinth.rowCenterRect(y: ys[i], height: HistoryPlinth.rowHeight)
+                    let chamber = Rect2D(x: rC.x + 3.5, y: rC.y + 3.0, width: rC.width - 7.0, height: HistoryPlinth.rowHeight - 6.0)
+                    let rest = Self.poiseGeometry(in: chamber, share: 0)
+                    let live = Self.poiseGeometry(in: chamber, share: entry.share)
+                    let beamCol = contrast ? F.ivory : HistoryPlinthLoad.metal(entry.heat, contrast: false)
+                    return AnySwiftalView(Surface3D(id: HistoryGlideDrive.prefix + "scale.\(i)",
+                                                    transform: Transform3D(translation: SIMD3(live.wx - rest.wx, live.wy - rest.wy, 0))) {
+                        picture { out in
+                            Self.drawPoiseCounterweight(&out, wx: rest.wx, wy: rest.wy, chamberMaxY: chamber.maxY,
+                                                        heat: entry.heat, beamCol: beamCol, accent: entry.accent,
+                                                        contrast: contrast)
+                        }
+                    })
+                }
+            }.frame(width: size.width, height: size.height, alignment: .topLeading))
+        } : nil
 
         return AnySwiftalView(ZStack(alignment: .topLeading) {
-            bayPicture(rackRows: HistoryProcDrilldown.rowLimit, inlineRange: inlineRange) { out in
+            bayPicture(rackRows: HistoryProcDrilldown.rowLimit, inlineRange: inlineRange, bodyOverlay: scalePoiseOverlay) { out in
                 // Vertical guide rails linking the 5 cartridges into one rigid 240 pt rack
                 let lastBottom = (ys.last ?? HistoryPlinth.firstRowY) + (hs.last ?? HistoryPlinth.rowHeight)
                 for rx: Float in [HistoryPlinth.leftWidth + 12, HistoryPlinth.leftWidth + HistoryPlinth.centerWidth - 12] {
@@ -582,12 +606,13 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
                 // Header Left: 3-detent CPU · MEM · DISK brass shift gate
                 F.bayMetricShiftGate(&out, rect: hL, active: metric, focusedMetric: focusedMetric, contrast: contrast)
 
-                // Header Center: gear + PROC / back-up latch + integrated `남은 N` lever
+                // Header Center: live GPU gear + PROC / back-up latch + integrated `남은 N` lever
                 F.bayChassisPlate(&out, hC, rim: contrast ? F.ivory : (drilledTitle != nil ? F.amberWarm : F.brassBright), contrast: contrast)
                 F.bayHingeKnuckles(&out, x: hC.x, y: hC.midY, height: hC.height - 8, contrast: contrast)
                 F.bayHingeKnuckles(&out, x: hC.maxX, y: hC.midY, height: hC.height - 8, contrast: contrast)
                 F.bayMiniGear(&out, center: Point2D(x: hC.x + 12.0, y: hC.midY), radius: 7.4, teeth: 10,
-                              color: drilledTitle != nil ? F.amberWarm : F.brassBright, contrast: contrast)
+                              color: drilledTitle != nil ? F.amberWarm : F.brassBright, contrast: contrast,
+                              rotor: headerGearRotor, pawlLocked: still)
 
                 if let drilledTitle {
                     // Drilled-down back-up latch (`▴ <group>`)
@@ -681,7 +706,8 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
                         // Center 100 pt: Horizontal brass beam-scale & hanging counterweight gauge
                         let chamber = Rect2D(x: rC.x + 3.5, y: rC.y + 3.0, width: rC.width - 7.0, height: baseH - 6.0)
                         Self.drawBeamScaleChamber(&out, in: chamber, share: entry.share, heat: entry.heat,
-                                                  accent: entry.accent, selected: isSelected, contrast: contrast)
+                                                  accent: entry.accent, selected: isSelected,
+                                                  drawPoise: still, contrast: contrast)
 
                         // Right 52 pt: Mechanical odometer drum window
                         let ink: ColorRGBA = entry.isFault ? F.rustBright : (entry.heat >= 0.6 ? F.amber : F.ivory)
@@ -865,23 +891,43 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
         }
     }
 
+    /// Nonlinear square-root poise displacement mapping so low/mid loads (`1.4 %` vs `13.4 %`) separate by `>= 6 pt`
+    /// while `1 %`, `15 %`, `60 %`, `100 %` remain immediately readable without digits (ADR 0017 §5.5.2).
+    static func poiseFraction(for share: Float) -> Float {
+        sqrt(min(1, max(0, share.isFinite ? share : 0)))
+    }
+
+    static func poiseGeometry(in chamber: Rect2D, share: Float) -> (wx: Float, wy: Float, tilt: Float) {
+        let pivotX = chamber.x + 17.5
+        let beamRight = chamber.maxX - 11.0
+        let span = beamRight - pivotX
+        let pivotY = chamber.y + 8.5
+        let frac = poiseFraction(for: share)
+        // Full-arc deflection (`±4.8 pt`, >= 74% of the graduated right deflection arc).
+        let tilt = (frac - 0.5) * 9.6
+        let minWX = pivotX + 7.5
+        let maxWX = beamRight - 5.0
+        let wx = minWX + (maxWX - minWX) * frac
+        let wy = pivotY + tilt * ((wx - pivotX) / max(1, span))
+        return (wx, wy, tilt)
+    }
+
     /// Physical steelyard balance-beam & fulcrum counterweight mechanism encoding group/process load share inside `100 × 31 pt`.
     /// Zero flat progress bars: hardened knife-edge fulcrum pedestal, coiled counter-balance spring cylinder, notched brass steelyard
-    /// beam tilting proportionally to load, turned cylindrical brass poise counterweight on riding stirrup, and right deflection arc.
+    /// beam tilting across the full graduated deflection arc with an explicit `0` zero-reference notch, and nonlinear `sqrt` poise.
     private static func drawBeamScaleChamber(_ out: inout PrimitiveEmitter, in chamber: Rect2D,
                                              share: Float, heat: Double, accent: ColorRGBA,
-                                             selected: Bool, contrast: Bool) {
+                                             selected: Bool, drawPoise: Bool, contrast: Bool) {
         out.roundedRect(chamber, fill: F.rivetShadow, cornerRadius: 1.8,
                         border: contrast ? F.ivory : (selected ? F.amberWarm : F.brassDark), borderWidth: 0.75)
-        let clamped = min(1, max(0.04, share))
         let pivotX = chamber.x + 17.5
         let beamLeft = chamber.x + 4.5
         let beamRight = chamber.maxX - 11.0
         let span = beamRight - pivotX
-        let pivotY = chamber.y + 8.0
-        // Slight physical beam tilt proportional to load share (clockwise dip on heavier poise extension)
-        let tilt = (clamped - 0.35) * 2.2
-        let leftY = pivotY - tilt * 0.35
+        let pivotY = chamber.y + 8.5
+        let geom = Self.poiseGeometry(in: chamber, share: share)
+        let tilt = geom.tilt
+        let leftY = pivotY - tilt * 0.28
         let rightY = pivotY + tilt
 
         // 1. Engraved brass backplate guide rails inside the scale optical housing
@@ -891,11 +937,10 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
                      color: F.brassDark.opacity(0.55), width: 0.8, glow: 0)
         }
 
-        // 2. Left helical balance spring cylinder anchoring the short arm of the steelyard beam
+        // 2. Left helical balance spring cylinder & tension link anchoring the short arm of the steelyard beam
         let springTop = leftY + 1.8
         let springBot = chamber.maxY - 3.2
         let springX = beamLeft + 4.0
-        // Vertical coiled compression/tension spring rendered as stacked brass turns
         let turns = 4
         let turnSpan = max(3.0, springBot - springTop)
         let pitch = turnSpan / Float(turns)
@@ -904,7 +949,6 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
             out.line(from: Point2D(x: springX - 2.6, y: y0), to: Point2D(x: springX + 2.6, y: y0 + pitch * 0.65),
                      color: contrast ? F.ivory : F.brass, width: 0.95, glow: 0)
         }
-        // Bottom bolted anchor foot + top clevis ring on left spring
         out.roundedRect(Rect2D(x: springX - 3.6, y: springBot - 1.4, width: 7.2, height: 2.2),
                         fill: contrast ? F.ivory : F.castIron, cornerRadius: 0.5,
                         border: contrast ? F.rivetShadow : F.brassDark, borderWidth: 0.45)
@@ -925,7 +969,6 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
                  color: F.rivetShadow, width: 3.4, glow: 0)
         out.line(from: Point2D(x: beamLeft + 1.5, y: leftY), to: Point2D(x: beamRight, y: rightY),
                  color: contrast ? F.ivory : F.brass, width: 2.0, glow: 0)
-        // Notched calibration serrations along upper beam edge
         for step in 1...7 {
             let f = Float(step) / 8.0
             let nx = pivotX + span * f
@@ -933,38 +976,49 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
             out.line(from: Point2D(x: nx, y: ny - 2.6), to: Point2D(x: nx, y: ny - 0.8),
                      color: contrast ? F.ivory : F.brassBright, width: 0.6, glow: 0)
         }
-        // Fulcrum pivot jewel hub
         out.circle(.disk(Point2D(x: pivotX, y: pivotY), 2.5), fill: F.rivetShadow)
         out.circle(.disk(Point2D(x: pivotX, y: pivotY), 1.7), fill: contrast ? F.ivory : F.brassBright)
         out.circle(.disk(Point2D(x: pivotX, y: pivotY), 0.75), fill: F.rivetShadow)
 
-        // 5. Right-end engraved brass balance deflection arc & fine tip pointer
+        // 5. Right-end engraved brass balance deflection arc with explicit zero-reference (`0`) notch & fine tip pointer
         let arcX = chamber.maxX - 5.2
         var arcPts: [Point2D] = []
-        for s in -3...3 {
+        for s in -4...4 {
             let a = Float(s) * 0.22
-            arcPts.append(Point2D(x: arcX - 3.0 + cos(a) * 4.5, y: pivotY + sin(a) * 6.5))
+            arcPts.append(Point2D(x: arcX - 3.0 + cos(a) * 4.5, y: pivotY + sin(a) * 6.4))
         }
         out.path(arcPts, color: contrast ? F.ivory : F.brassDark, width: 0.85)
+        // Explicit zero-reference (`0`) top calibration index tick + mid-scale & full-load ticks
+        for (ty, isZero) in [(pivotY - 4.8, true), (pivotY, false), (pivotY + 4.8, false)] {
+            out.line(from: Point2D(x: arcX - 0.4, y: ty), to: Point2D(x: arcX + (isZero ? 3.0 : 2.0), y: ty),
+                     color: contrast ? F.ivory : (isZero ? F.verdigrisBright : F.brassBright),
+                     width: isZero ? 0.95 : 0.65, glow: 0)
+        }
         out.line(from: Point2D(x: beamRight, y: rightY), to: Point2D(x: arcX + 1.6, y: rightY),
                  color: beamCol, width: 1.1, glow: 0)
         out.circle(.disk(Point2D(x: arcX + 1.6, y: rightY), 1.1), fill: beamCol)
 
         // 6. Sliding riding clevis collar + stirrup hanger + turned cylindrical brass poise counterweight
-        let wx = min(beamRight - 5.0, max(pivotX + 7.5, pivotX + span * clamped))
-        let wy = pivotY + tilt * ((wx - pivotX) / max(1, span))
+        if drawPoise {
+            Self.drawPoiseCounterweight(&out, wx: geom.wx, wy: geom.wy, chamberMaxY: chamber.maxY,
+                                        heat: heat, beamCol: beamCol, accent: accent, contrast: contrast)
+        }
+    }
+
+    private static func drawPoiseCounterweight(_ out: inout PrimitiveEmitter, wx: Float, wy: Float,
+                                               chamberMaxY: Float, heat: Double, beamCol: ColorRGBA,
+                                               accent: ColorRGBA, contrast: Bool) {
         let rider = Rect2D(x: wx - 2.6, y: wy - 2.4, width: 5.2, height: 4.8)
         out.chamferRect(rider.expanded(0.35), cut: 0.9, fill: F.rivetShadow)
         out.chamferRect(rider, cut: 0.8, fill: contrast ? F.ivory : F.brassBright,
                         border: F.rivetShadow, borderWidth: 0.45)
-        // Twin angled brass hanger stirrup rods suspending the turned counterweight barrel
-        let wtTop = min(chamber.maxY - 10.6, wy + 4.4)
+        let wtTop = min(chamberMaxY - 10.2, wy + 3.8)
         out.line(from: Point2D(x: wx - 1.4, y: rider.maxY), to: Point2D(x: wx - 3.6, y: wtTop + 0.5),
                  color: contrast ? F.ivory : F.brass, width: 0.75, glow: 0)
         out.line(from: Point2D(x: wx + 1.4, y: rider.maxY), to: Point2D(x: wx + 3.6, y: wtTop + 0.5),
                  color: contrast ? F.ivory : F.brass, width: 0.75, glow: 0)
         let wtW: Float = 11.2
-        let wtH: Float = 7.4
+        let wtH: Float = 7.0
         let wt = Rect2D(x: wx - wtW * 0.5, y: wtTop, width: wtW, height: wtH)
         let wtColor = contrast ? F.ivory : (heat >= 0.6 ? beamCol : accent)
         out.chamferRect(wt.expanded(0.45), cut: 1.6, fill: F.rivetShadow)
@@ -972,10 +1026,9 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
                         border: contrast ? F.rivetShadow : F.brassBright, borderWidth: 0.6,
                         gradient: contrast ? nil : F.lit(wtColor, 0.35, 0.45))
         if !contrast {
-            // Equatorial machined brass girdle band & bottom plumb tip on counterweight barrel
             out.line(from: Point2D(x: wt.x + 1.0, y: wt.midY), to: Point2D(x: wt.maxX - 1.0, y: wt.midY),
                      color: F.brassBright.opacity(0.8), width: 0.85, glow: 0)
-            out.line(from: Point2D(x: wx, y: wt.maxY), to: Point2D(x: wx, y: min(chamber.maxY - 1.2, wt.maxY + 2.0)),
+            out.line(from: Point2D(x: wx, y: wt.maxY), to: Point2D(x: wx, y: min(chamberMaxY - 1.2, wt.maxY + 1.8)),
                      color: F.brassBright, width: 1.1, glow: 0)
         }
     }
@@ -1020,14 +1073,23 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
                            contrast ? F.ivory : F.parchment, bold: true)
             let share = Float(HistoryPlinthLoad.share(entry.reading, m, scale) ?? 0)
             let heat = HistoryPlinthLoad.heat(entry.reading.value(m), m)
-            // Miniature glass sight-tube with left/right turned brass end-ferrules & sliding internal plunger piston
+            // Miniature glass pressure sight-tube with left brass intake manifold port, calibration ticks & internal plunger piston
             let tube = Rect2D(x: bx + 16.8, y: by + 2.8, width: 13.5, height: 4.6)
             out.roundedRect(tube, fill: F.sootCharcoal, cornerRadius: 1.0,
                             border: contrast ? F.ivory : F.brassDark, borderWidth: 0.5)
+            // Left pressure intake port collar
+            out.circle(.disk(Point2D(x: tube.x - 1.1, y: tube.midY), 1.05), fill: contrast ? F.ivory : F.copper)
             let plungerX = tube.x + 1.8 + min(1, max(0.05, share)) * (tube.width - 3.6)
             let rodCol = contrast ? F.ivory : HistoryPlinthLoad.metal(heat, contrast: false)
             out.line(from: Point2D(x: tube.x + 1.2, y: tube.midY), to: Point2D(x: plungerX, y: tube.midY),
                      color: rodCol, width: 2.0, glow: 0)
+            if !contrast {
+                for step in 1...3 {
+                    let tx = tube.x + tube.width * Float(step) / 4.0
+                    out.line(from: Point2D(x: tx, y: tube.y + 0.4), to: Point2D(x: tx, y: tube.y + 1.4),
+                             color: F.brassBright.opacity(0.55), width: 0.45, glow: 0)
+                }
+            }
             out.roundedRect(Rect2D(x: plungerX - 1.1, y: tube.y + 0.6, width: 2.2, height: tube.height - 1.2),
                             fill: contrast ? F.ivory : F.brassBright, cornerRadius: 0.4)
             // Left & right brass end-ferrules clamping the sight-tube
@@ -1137,7 +1199,9 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthDrawing {
                 F.bayHingeKnuckles(&out, x: hC.x, y: hC.midY, height: hC.height - 8, contrast: contrast)
                 F.bayHingeKnuckles(&out, x: hC.maxX, y: hC.midY, height: hC.height - 8, contrast: contrast)
                 F.bayMiniGear(&out, center: Point2D(x: hC.x + 12.0, y: hC.midY), radius: 7.4, teeth: 10,
-                              color: danger ? F.rustBright : F.verdigrisBright, contrast: contrast)
+                              color: danger ? F.rustBright : F.verdigrisBright, contrast: contrast,
+                              rotor: still ? GPURotor() : panel.trains.rotor(.rear, teeth: 10, forward: true),
+                              pawlLocked: still)
                 out.plinthPlate("PROC", Rect2D(x: hC.x + 22, y: hC.y + 3.5, width: 28, height: 11.5),
                                 alignment: .leading, metal: F.verdigrisBright, contrast: contrast, lowPower: lowPower)
                 let fittedLeft = PrimitiveEmitter.plinthFit([L10n.text("plinth.leftovers", count), L10n.text("orphan.badge", count)], leftoverRect.width - 3, least: 5.4)

@@ -102,6 +102,8 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
         }
         let still = panel.theme.options.reduceMotion || lowPower
         let wormX: Float = hC.x + 11.0
+        let anyEngaged = rows.contains { $0.clutch.turns }
+        let headerGearRotor = still ? GPURotor() : trains.rotor(.rear, teeth: 9, forward: true)
         let chamberGaugeRect = Rect2D(x: hC.x + 56, y: hC.y + 4.5, width: 39.5, height: 10.5)
         let headerNote = collab.summary.primaryHeaderLine()
         let showsTape = HistoryPlinth.agentShowsTape(data: panel.data)
@@ -141,7 +143,7 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
                         let chamber = Rect2D(x: rC.x + 3.5, y: rC.y + 3.0, width: rC.width - 7.0, height: rC.height - 6.0)
                         let midY = chamber.midY
                         let driveLeft = wormX + 4.5
-                        let fixedMaxX = driveLeft + 13.5
+                        let fixedMaxX = driveLeft + 11.5
                         let gap = row.clutch.gap * 0.65
                         let yOffset: Float = row.clutch.coupling == .offset ? 2.0 : 0
                         let looseColor: ColorRGBA = switch row.clutch.coupling {
@@ -188,7 +190,7 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
                 F.bayHingeKnuckles(&out, x: hC.x, y: hC.midY, height: hC.height - 8, contrast: contrast)
                 F.bayHingeKnuckles(&out, x: hC.maxX, y: hC.midY, height: hC.height - 8, contrast: contrast)
                 F.bayMiniGear(&out, center: Point2D(x: wormX, y: hC.midY - 1.5), radius: 5.4, teeth: 9,
-                              color: F.brassBright, contrast: contrast)
+                              color: F.brassBright, contrast: contrast, rotor: headerGearRotor, pawlLocked: still)
                 out.plinthPlate("AGENT", Rect2D(x: hC.x + 18.5, y: hC.y + 3.8, width: 36, height: 11.5),
                                 alignment: .leading, metal: F.verdigrisBright, contrast: contrast, lowPower: lowPower)
                 collab.status.drawChamberBadge(&out, chamberGaugeRect, collabCtx)
@@ -234,7 +236,7 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
                     out.roundedRect(chamber, fill: F.rivetShadow, cornerRadius: 1.8,
                                     border: contrast ? F.ivory : F.brassDark, borderWidth: 0.7)
                     Self.drawCompactClutch(&out, row: row, chamber: chamber, wormX: wormX,
-                                           trains: trains, collab: collab, collabCtx: collabCtx,
+                                           still: still, collab: collab, collabCtx: collabCtx,
                                            contrast: contrast, lowPower: lowPower, drawRightDog: still)
 
                     // Right 52 pt: ONE single control or clickable load odometer per row (ZERO 2-button walls!)
@@ -242,9 +244,11 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
                 }
 
                 // Continuous vertical fluted worm shaft connecting header crown bevel gear down through all 5 rows
+                // with GPU-animated helical thread progression when live (0 layout passes, 0 timers).
                 let wormTop = hC.midY + 4.5
                 let wormBottom = (rows.last?.y ?? HistoryPlinth.firstRowY) + HistoryPlinth.rowHeight - 4.0
-                Self.drawVerticalWormShaft(&out, x: wormX, top: wormTop, bottom: wormBottom, contrast: contrast, lowPower: lowPower)
+                Self.drawVerticalWormShaft(&out, x: wormX, top: wormTop, bottom: wormBottom,
+                                           still: still, active: anyEngaged, contrast: contrast, lowPower: lowPower)
 
                 // Bottom conditional slim aged-paper teleprinter tape cartridge (`240 × 22 pt`)
                 if showsTape {
@@ -480,14 +484,38 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
 
     // MARK: - Mechanical Drawing (100 pt Clutch Chamber + Vertical Worm + Right Single Slot + Tape)
 
+    /// Per-agent client gear speed (rev/s): proportional to active sessions and CPU share; gentle idle when connected
+    /// with 0 sessions and 0% CPU; stopped when disconnected or in `still` mode (ADR 0017 §5.3.4).
+    static func clientWheelRate(turns: Bool, sessions: Int, cpuPercent: Double?, still: Bool) -> Float {
+        guard turns, !still else { return 0 }
+        let cpu = max(0, cpuPercent ?? 0)
+        guard sessions > 0 || cpu > 0.05 else { return 0.15 }
+        return min(1.85, Float(0.22 + Double(min(sessions, 6)) * 0.14 + cpu * 0.0085))
+    }
+
     private static func drawVerticalWormShaft(_ out: inout PrimitiveEmitter, x: Float, top: Float, bottom: Float,
-                                              contrast: Bool, lowPower: Bool) {
+                                              still: Bool, active: Bool, contrast: Bool, lowPower: Bool) {
         F.rod(&out, Point2D(x: x, y: top), Point2D(x: x, y: bottom), gauge: 4.8, shadows: !contrast && !lowPower)
         var y = top + 2.5
         while y < bottom - 2.5 {
             out.line(from: Point2D(x: x - 2.3, y: y + 1.2), to: Point2D(x: x + 2.3, y: y - 1.2),
                      color: F.rivetShadow, width: 1.0, glow: 0)
             y += 3.6
+        }
+        // Continuous GPU helical thread motion along the vertical worm shaft (0 layout passes, silent in `still`).
+        if !still {
+            let span = max(8, bottom - top - 8)
+            let rate: Float = active ? 0.85 : 0.28
+            let tint = contrast ? F.ivory : (active ? F.verdigrisBright : F.brassBright)
+            for k in 0..<4 {
+                out.flowPoint(at: Point2D(x: x, y: (top + bottom) * 0.5),
+                              travel: SIMD2(0, span * 0.82),
+                              rate: rate,
+                              phase: Float(k) / 4.0,
+                              color: tint.opacity(0.85),
+                              diameter: 1.6,
+                              trail: 0.14)
+            }
         }
         // Top & bottom pillow-block caps
         for cy in [top - 0.5, bottom + 0.5] {
@@ -511,13 +539,18 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
     }
 
     private static func drawCompactClutch(_ out: inout PrimitiveEmitter, row: RowModel, chamber: Rect2D,
-                                          wormX: Float, trains: HistoryTrains,
+                                          wormX: Float, still: Bool,
                                           collab: CollaborationPresentation, collabCtx: CollaborationDrawContext,
                                           contrast: Bool, lowPower: Bool, drawRightDog: Bool = true) {
         let midY = chamber.midY
         let steel = F.mix(F.parchment, F.castIron, 0.35)
         let driveLeft = wormX + 4.5
         let driveRight = chamber.maxX - 24.5
+        let wheelCenter = Point2D(x: driveRight - 7.5, y: midY)
+        // Right-angle tangent bevel pinion housing engaging the left pitch rim of the Z-axis client wheel
+        // (`wheelCenter.x - 7.4`), terminating the X-axis horizontal shaft cleanly before the wheel hub!
+        let bevelRightX = wheelCenter.x - 7.4
+        let bevelLeftX = bevelRightX - 4.2
 
         // Left cast-iron pillow-block bearing + meshed brass bevel pinion coupling off the vertical worm shaft
         let bearing = Rect2D(x: wormX + 2.2, y: midY - 4.4, width: 3.4, height: 8.8)
@@ -528,19 +561,20 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
                      color: contrast ? F.ivory : F.brassBright, width: 0.75, glow: 0)
         }
 
-        // Horizontal splined cylindrical drive shaft from worm bevel pinion to client gear wheel
+        // Horizontal splined cylindrical drive shaft running from worm bevel takeoff to the right-angle bevel pinion
+        // (never stabs orthogonally into the Z-axis wheel's center ruby hub!).
         let shaftCol: ColorRGBA = contrast ? F.ivory : (row.clutch.turns ? HistoryPlinthLoad.metal(row.heat, contrast: false) : steel)
-        out.line(from: Point2D(x: driveLeft, y: midY), to: Point2D(x: driveRight - 7, y: midY),
+        out.line(from: Point2D(x: driveLeft, y: midY), to: Point2D(x: bevelLeftX + 1.0, y: midY),
                  color: F.rivetShadow, width: 3.6, glow: 0)
-        out.line(from: Point2D(x: driveLeft, y: midY), to: Point2D(x: driveRight - 7, y: midY),
+        out.line(from: Point2D(x: driveLeft, y: midY), to: Point2D(x: bevelLeftX + 1.0, y: midY),
                  color: shaftCol, width: 2.1, glow: 0)
         if !contrast {
-            out.line(from: Point2D(x: driveLeft, y: midY - 0.6), to: Point2D(x: driveRight - 7, y: midY - 0.6),
+            out.line(from: Point2D(x: driveLeft, y: midY - 0.6), to: Point2D(x: bevelLeftX + 1.0, y: midY - 0.6),
                      color: F.ivory.opacity(0.42), width: 0.55, glow: 0)
         }
 
         // Left fixed castellated dog-clutch jaw
-        let fixedX = driveLeft + 7.5
+        let fixedX = driveLeft + 6.5
         let fixedDisc = Rect2D(x: fixedX, y: midY - 5.6, width: 5.0, height: 11.2)
         out.chamferRect(fixedDisc.expanded(0.35), cut: 0.9, fill: F.rivetShadow)
         out.chamferRect(fixedDisc, cut: 0.8, fill: contrast ? F.ivory : F.brass,
@@ -552,7 +586,8 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
                             border: F.rivetShadow, borderWidth: 0.35)
         }
 
-        // Right sliding castellated dog-clutch jaw (statically drawn when `still`; GPU `Surface3D` glides it otherwise)
+        // Right sliding castellated dog-clutch jaw + PERMANENT helical return spring mounted behind the right dog
+        // between the dog's trailing shoulder and the right bevel thrust collar (never vanishes when `.engaged`!).
         let gap = row.clutch.gap * 0.65
         let looseX = fixedDisc.maxX + 1.0 + gap
         let looseColor: ColorRGBA = switch row.clutch.coupling {
@@ -562,10 +597,14 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
         case .open, .absent: F.mix(F.castIron, F.brass, 0.35)
         }
         let yOffset: Float = row.clutch.coupling == .offset ? 2.0 : 0
-        if row.clutch.coupling == .open {
-            // Visible coiled steel return spring holding the disengaged clutch jaw apart
-            F.bayHelicalSpring(&out, from: fixedDisc.maxX + 0.5, to: looseX + 0.8, y: midY,
-                               radius: 2.6, coils: 3, color: steel, contrast: contrast)
+        if row.clutch.coupling != .covered && row.clutch.coupling != .absent {
+            let springStart = (drawRightDog ? looseX : fixedDisc.maxX + 1.0) + 6.2
+            let springEnd = bevelLeftX - 0.4
+            if springEnd > springStart + 2.5 {
+                let coils = row.clutch.coupling == .engaged ? 5 : 3
+                F.bayHelicalSpring(&out, from: springStart, to: springEnd, y: midY,
+                                   radius: 2.6, coils: coils, color: steel, contrast: contrast)
+            }
         }
         if drawRightDog && row.clutch.coupling != .covered && row.clutch.coupling != .absent {
             Self.drawCastellatedRightDog(&out, x: looseX, midY: midY + yOffset,
@@ -593,15 +632,26 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
         default: break
         }
 
-        // Driven client gear wheel (spins via `trains` when engaged!)
-        let wheelCenter = Point2D(x: driveRight - 7.5, y: midY)
+        // Orthogonal bevel-pinion collar coupling the X-axis horizontal shaft cleanly onto the Z-axis client wheel's outer pitch teeth.
+        let bevelCollar = Rect2D(x: bevelLeftX, y: midY - 4.4, width: 4.2, height: 8.8)
+        out.chamferRect(bevelCollar.expanded(0.35), cut: 1.1, fill: F.rivetShadow)
+        out.chamferRect(bevelCollar, cut: 1.0, fill: contrast ? F.sootCharcoal : F.castIron,
+                        border: contrast ? F.ivory : F.brassBright, borderWidth: 0.55)
+        for ty: Float in [-2.4, 0, 2.4] {
+            out.line(from: Point2D(x: bevelLeftX + 1.0, y: midY + ty), to: Point2D(x: bevelRightX + 0.4, y: midY + ty * 1.15),
+                     color: contrast ? F.ivory : F.brassBright, width: 0.75, glow: 0)
+        }
+
+        // Driven client gear wheel (spins at per-agent rate proportional to sessions & CPU share!).
         if row.clutch.coupling == .absent {
             out.circle(.disk(wheelCenter, 4.4), fill: F.rivetShadow)
             out.circle(.disk(wheelCenter, 3.4), fill: contrast ? F.ivory : F.brassDark, ringWidth: 1.2)
         } else {
             let wheelCol = row.clutch.turns ? (row.sessions > 0 ? HistoryPlinthLoad.metal(row.heat, contrast: contrast) : F.verdigris) : F.mix(F.verdigris, F.castIron, 0.58)
+            let wheelRate = Self.clientWheelRate(turns: row.clutch.turns, sessions: row.sessions,
+                                                 cpuPercent: row.state.share?.cpu, still: still)
             F.wheel(&out, HistoryCaliber.Wheel(x: wheelCenter.x, y: wheelCenter.y, r: 7.4, color: wheelCol, forward: true, spokes: 4),
-                    rotor: row.clutch.turns ? trains.rotor(.rear, teeth: 14, forward: true) : GPURotor(),
+                    rotor: wheelRate > 0 ? GPURotor(rate: wheelRate) : GPURotor(),
                     blurred: false, gloss: row.clutch.turns ? 0.35 : 0, shadows: !contrast && !lowPower)
             F.jewel(&out, at: wheelCenter, radius: 1.1)
         }

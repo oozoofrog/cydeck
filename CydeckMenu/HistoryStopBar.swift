@@ -144,14 +144,36 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
         let wireColor: ColorRGBA = contrast ? F.ivory : (armed ? F.amber : F.mix(F.parchment, F.castIron, 0.45))
 
         let stopBarOverlay: (() -> AnySwiftalView)? = !still ? {
-            AnySwiftalView(Surface3D(id: HistoryGlideDrive.prefix + "stopbar",
-                                     transform: Transform3D(translation: SIMD3(thresholdX - scaleLeft, 0, 0))) {
-                picture { out in
-                    Self.drawThresholdAssembly(&out, atX: scaleLeft, screwY: screwY, firstStrikerY: firstStrikerY,
-                                               lastStrikerBottom: lastStrikerBottom, armed: armed,
-                                               wireColor: wireColor, contrast: contrast)
+            AnySwiftalView(ZStack(alignment: .topLeading) {
+                // GPU-gliding striker hammer heads for all 5 process rows (`history.glide.stopbar.rod.<0..4>`).
+                (0..<HistoryStopBar.rodLimit).map { i -> AnySwiftalView in
+                    let y = firstStrikerY + Float(i) * HistoryPlinth.rowPitch
+                    let rC = HistoryPlinth.rowCenterRect(y: y)
+                    let chamber = Rect2D(x: rC.x + 3.5, y: rC.y + 3.0, width: rC.width - 7.0, height: rC.height - 6.0)
+                    guard i < stop.rods.count else { return AnySwiftalView(EmptyView()) }
+                    let rod = stop.rods[i]
+                    let place = HistoryStopBar.place(rod.value, metric)
+                    guard place > 0.001 else { return AnySwiftalView(EmptyView()) }
+                    let reach = min(scaleSpan, place * scaleSpan)
+                    let isOver = rod.isOver && armed
+                    return AnySwiftalView(Surface3D(id: HistoryGlideDrive.prefix + "stopbar.rod.\(i)",
+                                                    transform: Transform3D(translation: SIMD3(reach, 0, 0))) {
+                        picture { out in
+                            Self.drawStrikerHammerHead(&out, tipX: scaleLeft, midY: chamber.midY,
+                                                       isOver: isOver, contrast: contrast)
+                        }
+                    })
                 }
-            })
+                // GPU-gliding lead-screw vernier nut & continuous vertical threshold stop-bar wire.
+                Surface3D(id: HistoryGlideDrive.prefix + "stopbar",
+                          transform: Transform3D(translation: SIMD3(thresholdX - scaleLeft, 0, 0))) {
+                    picture { out in
+                        Self.drawThresholdAssembly(&out, atX: scaleLeft, screwY: screwY, firstStrikerY: firstStrikerY,
+                                                   lastStrikerBottom: lastStrikerBottom, armed: armed,
+                                                   wireColor: wireColor, contrast: contrast)
+                    }
+                }
+            }.frame(width: size.width, height: size.height, alignment: .topLeading))
         } : nil
 
         return AnySwiftalView(ZStack(alignment: .topLeading) {
@@ -164,12 +186,24 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
                 // Header Left: CPU · MEM · DISK shift gate
                 F.bayMetricShiftGate(&out, rect: hL, active: metric, focusedMetric: focusedMetric, contrast: contrast)
 
-                // Header Center: miniature brass alarm bell escapement + ALERT plaque + status
+                // Header Center: 4-state miniature brass alarm bell escapement + trip lever link + ALERT plaque + status
                 F.bayChassisPlate(&out, hC, rim: contrast ? F.ivory : (ringing ? F.rustBright : F.brassBright), contrast: contrast)
                 F.bayHingeKnuckles(&out, x: hC.x, y: hC.midY, height: hC.height - 8, contrast: contrast)
                 F.bayHingeKnuckles(&out, x: hC.maxX, y: hC.midY, height: hC.height - 8, contrast: contrast)
-                Self.drawMiniAlarmBell(&out, center: Point2D(x: hC.x + 15.0, y: hC.midY),
-                                       ringing: ringing, armed: armed, contrast: contrast)
+                let bellCenter = Point2D(x: hC.x + 15.5, y: hC.midY)
+                let bellWarning = process.alertMessage != nil && !ringing
+                // Vertical-to-horizontal brass trip lever connecting Row 1's stop-bar yoke directly to the header bell hammer stud.
+                let bellStud = Point2D(x: bellCenter.x - 6.8, y: bellCenter.y + 5.8)
+                let tripPts = [
+                    Point2D(x: thresholdX, y: tC.y + 3.0),
+                    Point2D(x: thresholdX, y: hC.maxY - 2.2),
+                    Point2D(x: bellStud.x, y: hC.maxY - 2.2),
+                    bellStud
+                ]
+                out.path(tripPts, color: F.rivetShadow, width: 2.2)
+                out.path(tripPts, color: contrast ? F.ivory : (ringing ? F.rustBright : (armed ? F.amber : F.brassDark)), width: 1.0)
+                Self.drawMiniAlarmBell(&out, center: bellCenter,
+                                       ringing: ringing, warning: bellWarning, armed: armed, contrast: contrast)
                 out.plinthPlate("ALERT", Rect2D(x: hC.x + 31, y: hC.y + 3.5, width: 42, height: 11.5),
                                 alignment: .leading, metal: ringing ? F.rustBright : (armed ? F.amberWarm : F.brass),
                                 contrast: contrast, lowPower: lowPower)
@@ -356,29 +390,28 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
                                 }
                             }
 
-                            // 4. Coiled helical steel return spring wrapped around plunger base
-                            let springEnd = min(tipLeft - 2.0, shaftStart + max(6.0, (tipLeft - shaftStart) * 0.5))
-                            if springEnd > shaftStart + 3.5 {
+                            // 4. Continuous coiled helical steel return spring anchored from cylinder gland nut to hammer collar
+                            let springEnd = tipLeft - 1.8
+                            if springEnd > shaftStart + 2.5 {
                                 F.bayHelicalSpring(&out, from: shaftStart + 0.4, to: springEnd, y: chamber.midY,
-                                                   radius: 3.4, coils: max(3, Int((springEnd - shaftStart) / 3.8)),
+                                                   radius: 3.4, coils: max(3, min(11, Int((springEnd - shaftStart) / 3.8))),
                                                    color: steel, contrast: contrast)
                             }
 
                             // 5. Machined collar ring + beveled brass striker hammer head ending at exact `tipX`
-                            if tipLeft > shaftStart + 2.4 {
-                                let collar = Rect2D(x: tipLeft - 2.2, y: chamber.midY - 4.0, width: 2.0, height: 8.0)
-                                out.roundedRect(collar, fill: contrast ? F.ivory : F.brassDark, cornerRadius: 0.4,
-                                                border: F.rivetShadow, borderWidth: 0.35)
+                            // (drawn here when `still`; GPU `history.glide.stopbar.rod.<i>` glides it otherwise).
+                            if still {
+                                Self.drawStrikerHammerHead(&out, tipX: tipX, midY: chamber.midY,
+                                                           isOver: isOver, contrast: contrast)
                             }
-                            let tip = Rect2D(x: tipLeft, y: chamber.midY - 5.2, width: tipW, height: 10.4)
-                            out.chamferRect(tip.expanded(0.4), cut: 1.2, fill: F.rivetShadow)
-                            out.chamferRect(tip, cut: 1.0, fill: contrast ? F.ivory : (isOver ? F.rustBright : F.brassBright),
-                                            border: contrast ? F.rivetShadow : F.ivory, borderWidth: 0.5,
-                                            gradient: contrast ? nil : F.lit(isOver ? F.rustBright : F.brassBright, 0.35, 0.45))
                         }
 
-                        // 6. Hinged red-enamel semaphore trip flag pivoting on a riveted brass fulcrum pin when tripped
+                        // 6. Pivoting brass trip pawl gate on the stop-bar + hinged red-enamel semaphore flag when tripped
                         if isOver {
+                            let pawlPivot = Point2D(x: thresholdX, y: chamber.midY - 5.2)
+                            let pawlTip = Point2D(x: min(chamber.maxX - 3.0, thresholdX + 5.2), y: chamber.midY - 1.0)
+                            out.line(from: pawlPivot, to: pawlTip, color: F.rivetShadow, width: 2.2, glow: 0)
+                            out.line(from: pawlPivot, to: pawlTip, color: contrast ? F.ivory : F.amberWarm, width: 1.1, glow: 0)
                             let pinPt = Point2D(x: min(chamber.maxX - 10.0, thresholdX + 2.2), y: chamber.y + 4.6)
                             let flag = Rect2D(x: pinPt.x + 1.0, y: chamber.y + 2.2, width: 7.0, height: 4.8)
                             out.chamferRect(flag.expanded(0.35), cut: 0.7, fill: F.rivetShadow)
@@ -514,6 +547,20 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
         controller.update(focus: "process.sort." + all[idx].rawValue) { $0.metric = all[idx] }
     }
 
+    private static func drawStrikerHammerHead(_ out: inout PrimitiveEmitter, tipX: Float, midY: Float,
+                                              isOver: Bool, contrast: Bool) {
+        let tipW: Float = 4.6
+        let tipLeft = tipX - tipW
+        let collar = Rect2D(x: tipLeft - 2.0, y: midY - 4.0, width: 2.0, height: 8.0)
+        out.roundedRect(collar, fill: contrast ? F.ivory : F.brassDark, cornerRadius: 0.4,
+                        border: F.rivetShadow, borderWidth: 0.35)
+        let tip = Rect2D(x: tipLeft, y: midY - 5.2, width: tipW, height: 10.4)
+        out.chamferRect(tip.expanded(0.4), cut: 1.2, fill: F.rivetShadow)
+        out.chamferRect(tip, cut: 1.0, fill: contrast ? F.ivory : (isOver ? F.rustBright : F.brassBright),
+                        border: contrast ? F.rivetShadow : F.ivory, borderWidth: 0.5,
+                        gradient: contrast ? nil : F.lit(isOver ? F.rustBright : F.brassBright, 0.35, 0.45))
+    }
+
     private static func drawThresholdAssembly(_ out: inout PrimitiveEmitter, atX x: Float,
                                               screwY: Float, firstStrikerY: Float, lastStrikerBottom: Float,
                                               armed: Bool, wireColor: ColorRGBA, contrast: Bool) {
@@ -521,6 +568,14 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
         out.chamferRect(nut.expanded(0.45), cut: 1.1, fill: F.rivetShadow)
         out.chamferRect(nut, cut: 0.9, fill: contrast ? F.ivory : (armed ? F.amber : F.castIron),
                         border: contrast ? F.rivetShadow : F.brassBright, borderWidth: 0.65)
+        // Unarmed (`O`) mechanical safety lock-clamp sits cleanly on Row 1's vernier nut above the striker rows
+        // (never floating in Row 2's striker trough!).
+        if !armed {
+            let clamp = Rect2D(x: x - 5.2, y: screwY - 6.6, width: 10.4, height: 3.4)
+            out.chamferRect(clamp.expanded(0.35), cut: 0.8, fill: F.rivetShadow)
+            out.chamferRect(clamp, cut: 0.7, fill: contrast ? F.ivory : F.castIron,
+                            border: contrast ? F.rivetShadow : F.brassBright, borderWidth: 0.65)
+        }
         out.line(from: Point2D(x: x, y: screwY + 3.6),
                  to: Point2D(x: x, y: lastStrikerBottom - 3.0),
                  color: F.rivetShadow, width: 3.4, glow: 0)
@@ -532,24 +587,40 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
             out.circle(.disk(Point2D(x: x, y: cy), 1.4), fill: F.rivetShadow)
             out.circle(.disk(Point2D(x: x, y: cy), 0.9), fill: wireColor)
         }
-        if !armed {
-            let clampY = firstStrikerY + 1.5 * HistoryPlinth.rowPitch
-            let clamp = Rect2D(x: x - 4.0, y: clampY - 2.4, width: 8.0, height: 4.8)
-            out.chamferRect(clamp.expanded(0.4), cut: 0.9, fill: F.rivetShadow)
-            out.chamferRect(clamp, cut: 0.8, fill: contrast ? F.ivory : F.castIron,
-                            border: contrast ? F.rivetShadow : F.brass, borderWidth: 0.7)
-        }
     }
 
     private static func drawMiniAlarmBell(_ out: inout PrimitiveEmitter, center: Point2D,
-                                          ringing: Bool, armed: Bool, contrast: Bool) {
-        let r: Float = 7.4
+                                          ringing: Bool, warning: Bool, armed: Bool, contrast: Bool) {
+        let r: Float = 7.2
         let dome: ColorRGBA = contrast ? F.ivory : (ringing ? F.amberWarm : (armed ? F.brass : F.mix(F.brass, F.castIron, 0.45)))
         out.circle(.disk(center, r + 0.8), fill: F.rivetShadow)
         out.circle(.disk(center, r), fill: dome, gradient: contrast ? nil : F.lit(dome, 0.4, 0.5))
         out.circle(.disk(center, 1.8), fill: F.rivetShadow)
         out.circle(.disk(center, 0.9), fill: F.ivory)
-        if ringing {
+
+        // 4-state physical hammer, cocking catch pin, and safety lock-bar mirroring the outer ALERT turret 1:1.
+        let stud = Point2D(x: center.x - 6.8, y: center.y + 5.8)
+        let strike: Point2D = if ringing {
+            Point2D(x: center.x - r + 0.8, y: center.y + 1.5)
+        } else if warning {
+            Point2D(x: center.x - r - 1.2, y: center.y - 0.5)
+        } else if armed {
+            Point2D(x: center.x - r - 2.0, y: center.y - 3.6)
+        } else {
+            Point2D(x: center.x - 8.2, y: center.y + 2.8)
+        }
+        out.line(from: stud, to: strike, color: contrast ? F.ivory : F.brassBright, width: 1.25, glow: 0)
+        out.circle(.disk(stud, 1.5), fill: contrast ? F.ivory : F.brass)
+        out.circle(.disk(strike, 1.9), fill: contrast ? F.rivetShadow : F.brassBright)
+        out.circle(.disk(strike, 1.3), fill: contrast ? F.ivory : (ringing ? F.rustBright : (armed ? F.copper : F.castIron)))
+
+        if !armed && !ringing {
+            // Horizontal cast-iron safety lock-bar clamping the striker down when unarmed (`O`).
+            let lockBar = Rect2D(x: center.x - 10.0, y: center.y + 2.0, width: 6.4, height: 2.6)
+            out.chamferRect(lockBar.expanded(0.3), cut: 0.6, fill: F.rivetShadow)
+            out.chamferRect(lockBar, cut: 0.5, fill: contrast ? F.rivetShadow : F.castIron,
+                            border: contrast ? F.ivory : F.brass, borderWidth: 0.55)
+        } else if ringing {
             for rOff: Float in [2.2, 4.4] {
                 var pts: [Point2D] = []
                 for s in 0...5 {
@@ -559,6 +630,13 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
                 }
                 out.path(pts, color: contrast ? F.ivory : F.amberWarm.opacity(rOff < 3 ? 0.95 : 0.55), width: 0.9)
             }
+        } else if warning {
+            let wedge = Rect2D(x: center.x + r - 2.0, y: center.y - r - 1.0, width: 4.4, height: 4.4)
+            out.chamferRect(wedge, cut: 1.2, fill: contrast ? F.ivory : F.amber, border: F.rivetShadow, borderWidth: 0.45)
+        } else {
+            // Raised brass cocking-catch pin holding the poised hammer when armed quiet.
+            let catchPin = Rect2D(x: strike.x - 1.3, y: strike.y + 1.8, width: 2.6, height: 3.2)
+            out.chamferRect(catchPin, cut: 0.45, fill: contrast ? F.ivory : F.verdigrisBright, border: F.rivetShadow, borderWidth: 0.35)
         }
     }
 }

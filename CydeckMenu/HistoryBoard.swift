@@ -234,8 +234,9 @@ struct HistoryBoardView: SwiftalView {
     }
 
     var body: some SwiftalView {
-        let size = HistoryBoard.size
-        let stage = bay == nil ? size : HistoryProcessBayGeometry.expandedStageSize
+        // The suspended movement caliber always stays at its fixed 258×248 stage inside the stationary Gimbal Cradle;
+        // the B2 process bay docks flat below the 6 o'Clock PTO Manifold in its own stationary `history.bay` viewport.
+        let stage = HistoryBoard.size
         var camera = PanelSpatial.nestedCamera(stage, distance: PanelSpatial.distance(panelHeight: Float(S.panelHeight)))
         // Parallel edges keep near and far labels the same size.
         camera.orthographic = true
@@ -259,7 +260,7 @@ struct HistoryBoardView: SwiftalView {
             }.frame(width: stage.width, height: stage.height, alignment: .topLeading)
         }
         return ZStack(alignment: .topLeading) {
-            ForEach(HistoryAssembly.sections(board, bay: bay != nil), id: \.id) { section in
+            ForEach(HistoryAssembly.sections(board, bay: false), id: \.id) { section in
                 Surface3D(id: HistoryAssembly.frameID(section),
                           transform: HistoryAssembly.frame(section, board, stage: stage, stands: assembly.stands)) {
                     Surface3D(id: HistoryAssembly.seatID(section),
@@ -328,11 +329,6 @@ struct HistoryBoardView: SwiftalView {
                 secondHand
             }
             layer { HistoryPhysicalLoad.drawTileContacts(&$0, board: board, tiles: s.tiles, readings: readings, options: options) }
-            if s.bay, let bay {
-                HistoryProcessBayView(bay: bay, board: board, readings: readings,
-                                      snapshot: zoneProcesses, pressure: tiles.pressure,
-                                      options: options, focusedID: focusedID, language: language, onClose: onCloseBay)
-            }
             if s.dials {
                 let b1 = board.instruments ?? CGRect(x: CGFloat(clock.center.x - clock.radius), y: CGFloat(clock.center.y - clock.radius),
                                                      width: CGFloat(clock.radius * 2), height: CGFloat(clock.radius * 2))
@@ -369,14 +365,42 @@ struct HistoryBoardView: SwiftalView {
     }
 
     private func rearPlate(_ out: inout PrimitiveEmitter) {
-        let caliber = HistoryCaliber(board), low = caliber.wheels.filter { $0.y > Float(board.tiles.minY) - 4 }
-        // One plate under all tiles, cut along the outline of its wheels.
-        for (grow, color) in [(Float(2.6), HistoryFoundry.brassDark), (1.9, HistoryFoundry.sootCharcoal)] {
-            for w in low { out.circle(.disk(w.center, w.r + grow), fill: color) }
+        let caliber = HistoryCaliber(board)
+        let waistTop = board.instruments.map { Float($0.maxY) - 10 } ?? Float(board.tiles.minY)
+        let waistBottom = Float(board.tiles.minY) + 12
+        let waist = Rect2D(x: 20, y: min(waistTop, waistBottom), width: HistoryBoard.size.width - 40,
+                           height: max(12, waistBottom - min(waistTop, waistBottom)))
+        // Single unified contoured mainplate + machined brass movement bezel wrapping B1 (rotors, cores, clock)
+        // and B2 (six die tiles + rear gear train) into one rigid horological caliber inside the Gimbal Cradle.
+        for (grow, color) in [(Float(2.8), HistoryFoundry.brassDark), (1.9, HistoryFoundry.sootCharcoal)] {
+            out.roundedRect(waist.expanded(grow), fill: color, cornerRadius: 8)
+            for w in caliber.wheels { out.circle(.disk(w.center, w.r + grow), fill: color) }
+            for rect in board.rotors {
+                let r = Rect2D(rect)
+                out.circle(.disk(r.center, min(r.width, r.height) / 2 + 2 + grow), fill: color)
+            }
+            out.circle(.disk(board.clock.center, board.clock.radius + 2 + grow), fill: color)
             for id in MetricID.allCases {
                 if let box = board.packages[id] { out.roundedRect(Rect2D(box).expanded(5 + grow), fill: color, cornerRadius: 6) }
             }
         }
+        // 9 o'clock & 3 o'clock machined brass trunnion pivot pins suspending this tilting movement inside the outer Gimbal Cradle.
+        let trunnionY: Float = 124
+        for (pinX, collarX) in [(Float(5.5), Float(13.5)), (HistoryBoard.size.width - 13.5, HistoryBoard.size.width - 17.5)] {
+            let pin = Rect2D(x: pinX, y: trunnionY - 2.6, width: 8.0, height: 5.2)
+            out.chamferRect(pin.expanded(0.45), cut: 0.9, fill: HistoryFoundry.rivetShadow)
+            out.chamferRect(pin, cut: 0.8, fill: HistoryFoundry.brass,
+                            border: HistoryFoundry.brassBright, borderWidth: 0.6,
+                            gradient: HistoryFoundry.lit(HistoryFoundry.brass, 0.35, 0.45))
+            let collar = Rect2D(x: collarX, y: trunnionY - 4.2, width: 4.0, height: 8.4)
+            out.chamferRect(collar, cut: 0.8, fill: HistoryFoundry.castIron,
+                            border: HistoryFoundry.brassDark, borderWidth: 0.6)
+        }
+        // 6 o'clock PTO output boss aligned coaxially with the stationary 6 o'Clock PTO Docking Manifold (`x = 129, y = 239`).
+        let ptoBoss = Rect2D(x: HistoryBoard.size.width / 2 - 9.0, y: 235.5, width: 18.0, height: 7.5)
+        out.chamferRect(ptoBoss.expanded(0.4), cut: 1.2, fill: HistoryFoundry.rivetShadow)
+        out.chamferRect(ptoBoss, cut: 1.0, fill: HistoryFoundry.castIron,
+                        border: HistoryFoundry.brass, borderWidth: 0.65)
         for w in caliber.wheels where w.isLarge { rearWheel(&out, w) }
     }
 

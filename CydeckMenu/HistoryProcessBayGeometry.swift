@@ -8,6 +8,7 @@ import simd
 /// concealment is performed strictly by Pass 1 solid `Mesh3D` occlusion behind the touched tile (`z = -14`) and
 /// rigid Y/X-axis hinged brass folding (`±176°` wings, `86°` inspection shutters).
 struct HistoryProcessBayGeometry: Equatable, Sendable {
+    static let viewportID = "history.bay"
     static let rowCount = 5
     /// Width of the unfolded mechanical bay (`x = 9...249`), matching the B2 tile span.
     static let bayX: Float = 9
@@ -45,11 +46,13 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
     static let shutterOpenPitch: Float = 86 * .pi / 180
     static let tileHatchOpenPitch: Float = 84 * .pi / 180
 
-    /// Z depth where the stowed folded cassette rests strictly behind `Scene3D("history.b2")` (`top = -0.35`)
-    /// and in front of `rearTrain` (`z = -18`).
-    static let stowedZ: Float = -14
-    /// Inter-tier Z offset while the 5 process rows are telescoped behind the master header.
-    static let tierStackDepth: Float = -2.2
+    /// Z depth where the stowed folded cassette rests in its rear pocket (`-26...-31`), strictly clear of the
+    /// `z = -18` mid-plane rear gear train, the `z = -34` deep wheel plane, and the front B2 tile solids (`-0.35`).
+    static let stowedZ: Float = -26
+    /// Inter-tier Z offset while the 5 process rows are telescoped behind the master header (`-27...-31`).
+    static let tierStackDepth: Float = -1.0
+    /// Rear PTO shaft plane coplanar with `HistoryCaliber`'s `sole` bridge (`z = -18`), never piercing front tile solids.
+    static let ptoShaftZ: Float = -18
 
     // MARK: - 4-Stage Transformer Timing (Unfold 1.06 s / Fold 0.86 s / Swap Fold 0.56 s)
 
@@ -161,7 +164,7 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
     func linkTransform(extended: Bool) -> Transform3D {
         let travel = max(8, Self.bayTop - tileRect.maxY + 6)
         return Transform3D(
-            translation: extended ? SIMD3(0, 0, -2.5) : SIMD3(0, -travel, Self.stowedZ),
+            translation: extended ? SIMD3(0, 0, Self.ptoShaftZ) : SIMD3(0, -travel, Self.stowedZ),
             anchor: anchor(tileRect.midX, tileRect.maxY)
         )
     }

@@ -156,12 +156,18 @@ enum HistoryProcessBayMechanisms {
             F.rivet(&out, at: Point2D(x: targetX + 8.2, y: collar.midY), radius: 0.9, cap: F.brassBright)
         }
 
-        // Bevel knee gears cleanly visible above the sole bridge at both traverse elbows.
-        drawMiniGear(&out, center: Point2D(x: sx, y: kneeY), radius: 4.3, teeth: 8, color: F.brass,
-                     rate: still ? 0 : (0.35 + 1.1 * load), contrast: contrast)
+        // Matched 10:10 45°-mitred bevel gear pair at both traverse elbows (equal pitch & equal opposite angular speed).
+        let bevelRate = still ? 0 : (0.35 + 1.1 * load)
+        drawMiniGear(&out, center: Point2D(x: sx, y: kneeY), radius: 4.5, teeth: 10, color: F.brass,
+                     rate: bevelRate, contrast: contrast)
+        // Diagonal bevel mitre housing seam across the elbow joint.
+        out.line(from: Point2D(x: sx - 3.0, y: kneeY - 3.0), to: Point2D(x: sx + 3.0, y: kneeY + 3.0),
+                 color: F.rivetShadow, width: 1.0, glow: 0)
         if abs(sx - targetX) > 4 {
-            drawMiniGear(&out, center: Point2D(x: targetX, y: kneeY), radius: 4.5, teeth: 9, color: F.copper,
-                         rate: still ? 0 : -(0.35 + 1.1 * load), contrast: contrast)
+            drawMiniGear(&out, center: Point2D(x: targetX, y: kneeY), radius: 4.5, teeth: 10, color: F.copper,
+                         rate: -bevelRate, contrast: contrast)
+            out.line(from: Point2D(x: targetX - 3.0, y: kneeY + 3.0), to: Point2D(x: targetX + 3.0, y: kneeY - 3.0),
+                     color: F.rivetShadow, width: 1.0, glow: 0)
         }
     }
 
@@ -180,7 +186,8 @@ enum HistoryProcessBayMechanisms {
                                  hasBattery: Bool, load: Double, isPrimed: Bool,
                                  still: Bool, contrast: Bool, lowPower: Bool = false) {
         drawChassisPlate(&out, rect, rim: contrast ? F.ivory : F.brassBright, contrast: contrast)
-        // Top intake flange coaxial with the curved sole-bridge bearing collar (`x = boardWidth / 2 = 129`).
+        // Top intake flange coaxial with the 6 o'Clock PTO Docking Manifold (`x = boardWidth / 2 = 129`),
+        // coupled directly to the master bay gear (`x = rect.x + 15 = 112`) via an internal bevel drop spindle & cross-shaft.
         let intakeX = HistoryBoard.size.width / 2
         let flange = Rect2D(x: intakeX - 7.5, y: rect.y - 1.2, width: 15.0, height: 2.6)
         out.roundedRect(flange.expanded(0.35), fill: F.rivetShadow, cornerRadius: 0.7)
@@ -188,11 +195,24 @@ enum HistoryProcessBayMechanisms {
                         gradient: contrast ? nil : F.lit(F.brass, 0.35, 0.45))
         drawHingeKnuckles(&out, x: rect.x, y: rect.midY, height: rect.height - 8, contrast: contrast)
         drawHingeKnuckles(&out, x: rect.maxX, y: rect.midY, height: rect.height - 8, contrast: contrast)
-        // Master coupling gear on left of header core.
+        // Internal bevel drop spindle (`intakeX`) -> horizontal transfer shaft -> master coupling gear (`rect.x + 15`).
         let gearCenter = Point2D(x: rect.x + 15, y: rect.midY)
+        let transferY = rect.y + 4.8
+        let dropPt = Point2D(x: intakeX, y: transferY)
+        let pinionPt = Point2D(x: gearCenter.x + 10.0, y: transferY)
+        out.line(from: Point2D(x: intakeX, y: rect.y + 1.2), to: dropPt, color: F.rivetShadow, width: 3.0, glow: 0)
+        out.line(from: Point2D(x: intakeX, y: rect.y + 1.2), to: dropPt, color: contrast ? F.ivory : F.brass, width: 1.6, glow: 0)
+        out.line(from: dropPt, to: pinionPt, color: F.rivetShadow, width: 2.6, glow: 0)
+        out.line(from: dropPt, to: pinionPt, color: contrast ? F.ivory : F.brassBright, width: 1.2, glow: 0)
+        out.circle(.disk(dropPt, 2.2), fill: F.rivetShadow)
+        out.circle(.disk(dropPt, 1.4), fill: contrast ? F.ivory : F.copper)
+        // Master coupling gear on left of header core, driven by the cross-shaft transfer pinion.
         let gearColor = contrast ? F.ivory : HistoryPhysicalLoad.temperColor(heat: max(0.45, load), highContrast: contrast)
+        let masterRate = still ? 0 : (0.30 + 1.25 * load)
+        drawMiniGear(&out, center: pinionPt, radius: 3.1, teeth: 7, color: F.brassBright,
+                     rate: -masterRate * (12.0 / 7.0), contrast: contrast)
         drawMiniGear(&out, center: gearCenter, radius: 9.0, teeth: 12, color: gearColor,
-                     rate: still ? 0 : (0.30 + 1.25 * load), contrast: contrast)
+                     rate: masterRate, contrast: contrast)
         F.jewel(&out, at: gearCenter, radius: 2.0)
         // Riveted dark-metal zone nameplate plaque matching HistoryPlinth (zero flat tan sticker, Low Power shadow-safe).
         let title = zoneTitle(zone, hasBattery: hasBattery)

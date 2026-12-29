@@ -216,6 +216,25 @@ struct HistoryProcessBayTests {
             < #require(fByID[HistoryProcessBayLayer.hatch.id]).timeline.startTime)
     }
 
+    @Test func b2ProcessBayDocksFlatInStationaryViewportAndRoutesPTOStepClearOfTiles() throws {
+        let s = try bayState(zone: .cpu, formFactor: .macBookPro, language: .ko, width: 360)
+        let built = scene(s)
+        // Tilting board viewport remains fixed at 258×248 while B2 bay docks flat in its own stationary `history.bay` viewport.
+        let boardVP = try #require(built.viewports3D.first { $0.id == HistoryBoard.viewportID })
+        let bayVP = try #require(built.viewports3D.first { $0.id == HistoryProcessBayGeometry.viewportID })
+        #expect(abs(boardVP.frame.height - HistoryBoard.size.height) < 0.5, "board viewport must stay 248 pt tall")
+        #expect(abs(bayVP.frame.height - HistoryProcessBayGeometry.expandedStageSize.height) < 0.5)
+        // Every `history.xf.*` layer lives in the stationary `history.bay` viewport (never tilting with `history.isometric`).
+        let bayLayers = built.spatialLayers.filter { $0.id.hasPrefix(HistoryProcessBayLayer.prefix) }
+        #expect(bayLayers.count == HistoryProcessBayLayer.allCases.count)
+        #expect(bayLayers.allSatisfy { $0.viewportID == HistoryProcessBayGeometry.viewportID })
+        // Rear PTO shaft runs coplanar with `sole` bridge (`z = -18`) and stowed rows sit in rear pocket (`-26...-31`).
+        let g = HistoryProcessBayGeometry(zone: .cpu, board: HistoryBoard(s.data.screen.sample))
+        #expect(g.linkTransform(extended: true).translation.z == -18)
+        #expect(HistoryProcessBayGeometry.stowedZ == -26)
+        #expect(HistoryProcessBayGeometry.stowedZ + HistoryProcessBayGeometry.tierStackDepth * 5 > -34)
+    }
+
     @Test func stillBoardEmitsZeroAnimatedBayLayersOrPrimitives() throws {
         for options in [DisplayOptions(reduceMotion: true), DisplayOptions(lowPower: true)] {
             let s = try bayState(zone: .cpu, options: options)

@@ -791,7 +791,7 @@ struct HistoryPlinthTests {
         #expect(headL.timeline.startTime < headR.timeline.startTime)
         #expect(headL.timeline.startTime < row0L.timeline.startTime)
         #expect(row0L.timeline.startTime < row4L.timeline.startTime)
-        #expect(body.transform(at: 10).translation.z <= -20 && body.transform(at: 10).translation.x == 0 && body.transform(at: 12).translation == .zero)
+        #expect(body.transform(at: 10).translation.z <= -20 && abs(body.transform(at: 10).translation.x) >= 24 && abs(body.transform(at: 10).translation.x) <= 36 && body.transform(at: 12).translation == .zero)
         #expect(headL.transform(at: 10).rotationEuler.y < -3.0 && headL.transform(at: 12).rotationEuler.y == 0)
         #expect(headR.transform(at: 10).rotationEuler.y > 3.0 && headR.transform(at: 12).rotationEuler.y == 0)
 
@@ -876,10 +876,10 @@ struct HistoryPlinthTests {
         let scene = try #require(host.engine.latestScene)
         #expect(abs(CGFloat(scene.viewport.height) - live.window.frame.height) < 0.5,
                 "\(screen): scene viewport \(scene.viewport.height) must match resized window \(live.window.frame.height)")
-        // At t ≈ 0, the core spine starts recessed on the vertical Z-elevator strictly inside the watch bezel (`x == 0, z <= -20`).
+        // At t ≈ 0, the core spine starts recessed on the lateral rail strictly inside the watch bezel (`24 <= |x| <= 36, z <= -20`).
         let liveBody = try #require(host.spatialTransform(forLayer: HistoryPlinthLayer.body.id))
-        #expect(liveBody.translation.z <= -20 && liveBody.translation.x == 0,
-                "\(screen): body must start stowed on Z-elevator inside bezel, got \(liveBody.translation)")
+        #expect(liveBody.translation.z <= -20 && abs(liveBody.translation.x) >= 24 && abs(liveBody.translation.x) <= 36,
+                "\(screen): body must start stowed on lateral rail inside bezel, got \(liveBody.translation)")
         let liveLeft = try #require(host.spatialTransform(forLayer: HistoryPlinthLayer.headLeft.id))
         #expect(liveLeft.rotationEuler.y < -2.5, "\(screen): headLeft wing must start folded behind core, got yaw=\(liveLeft.rotationEuler.y)")
         #expect(host.metalView.layerContentsPlacement == .topLeft,

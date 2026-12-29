@@ -55,11 +55,26 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
     /// Rear PTO shaft plane coplanar with `HistoryCaliber`'s `sole` bridge (`z = -18`), never piercing front tile solids.
     static let ptoShaftZ: Float = -18
 
-    // MARK: - 4-Stage Full-Caliber Morph Timing (Unfold 0.48 s / Fold 0.38 s / Swap Fold 0.14 s)
+    // MARK: - Multi-Stage Per-Zone Articulated Morph Timing (Unfold 0.62 s / Fold 0.46 s / Swap 0.16 s)
 
-    static let unfoldDuration: Float = 0.48
-    static let foldDuration: Float = 0.38
-    static let swapFoldDuration: Float = 0.14
+    static let unfoldDuration: Float = 0.62
+    static let foldDuration: Float = 0.46
+    static let swapFoldDuration: Float = 0.16
+
+    /// Resting target mount coordinate inside `HistoryBoard.size` (`258 × 248 pt`) where each subsystem's
+    /// prime-mover `.seed` settles after gliding from its clicked B2 tile.
+    static func seedMount(for zone: MetricID) -> Point2D {
+        let f = HistoryCaliberMachines.frame
+        let bedY = f.y + 33
+        switch zone {
+        case .cpu:     return Point2D(x: f.midX, y: bedY + 26)
+        case .memory:  return Point2D(x: f.x + 51, y: bedY + 95)
+        case .gpu:     return Point2D(x: f.midX, y: bedY + 47)
+        case .disk:    return Point2D(x: f.midX, y: bedY + 16)
+        case .network: return Point2D(x: f.x + 34, y: bedY + 95)
+        case .battery: return Point2D(x: f.midX, y: bedY + 38)
+        }
+    }
 
     struct StageWindow: Equatable, Sendable {
         let start: Float
@@ -150,7 +165,7 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
         SIMD3(x / stageSize.width, y / stageSize.height, 0)
     }
 
-    // MARK: - Rigid Stowed & Settled Poses (Pure In-Case Axial Z-Elevator, `scale == .one`, `opacity == 1`)
+    // MARK: - Rigid Stowed & Settled Poses (Per-Zone Articulated Sub-Assemblies, `scale == .one`, `opacity == 1`, `rotation == .zero`)
 
     func hatchTransform(open: Bool) -> Transform3D {
         let c = HistoryCaliberMachines.frame
@@ -158,6 +173,83 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
             translation: SIMD3(0, 0, open ? 1.2 : -6.0),
             anchor: anchor(c.midX, c.midY),
             depthBrightness: open ? 1.0 : 0.45
+        )
+    }
+
+    func chassisTransform(open: Bool) -> Transform3D {
+        let c = HistoryCaliberMachines.frame
+        return Transform3D(
+            translation: open ? .zero : SIMD3(0, 4.0, Self.stowedZ),
+            anchor: anchor(c.midX, c.midY),
+            depthBrightness: open ? 1.0 : 0.36
+        )
+    }
+
+    /// Clicked B2 tile's prime-mover seed glides physically from the tile's exact resting position straight into
+    /// its working mount (`seedMount(for: zone)`), clamped strictly inside the watch bezel.
+    func seedTransform(open: Bool) -> Transform3D {
+        let c = HistoryCaliberMachines.frame
+        let mount = Self.seedMount(for: zone)
+        let dx = max(-36.0, min(36.0, tileRect.midX - mount.x))
+        let dy = max(-42.0, min(42.0, tileRect.midY - mount.y))
+        return Transform3D(
+            translation: open ? .zero : SIMD3(dx, dy, -14.0),
+            anchor: anchor(c.midX, c.midY),
+            depthBrightness: open ? 1.0 : 0.55
+        )
+    }
+
+    /// Primary transmission / left mechanical wing (bespoke deployment direction per subsystem).
+    func busATransform(open: Bool) -> Transform3D {
+        let c = HistoryCaliberMachines.frame
+        let offset: SIMD3<Float> = switch zone {
+        case .cpu:     SIMD3(0, -18, -16)   // 90° bevel miter gearbox + vertical spline arbor drops into drum mesh
+        case .memory:  SIMD3(-18, 0, -16)   // Vertical steel fulcrum post extends rightward from press tower
+        case .gpu:     SIMD3(42, 0, -14)    // Left spoked cinema film reel telescopes OUTWARD LEFT from central iris
+        case .disk:    SIMD3(0, -16, -16)   // Bolted top/bottom busbars + 8 vertical copper trunks engage downward
+        case .network: SIMD3(-36, 0, -16)   // Right vertical exhaust collector extends rightward to close loop
+        case .battery: SIMD3(0, -16, -16)   // Pressurized horizontal copper header + inline throttle valve engages
+        }
+        return Transform3D(
+            translation: open ? .zero : offset,
+            anchor: anchor(c.midX, c.midY),
+            depthBrightness: open ? 1.0 : 0.42
+        )
+    }
+
+    /// Secondary structural anchor / right mechanical wing (bespoke deployment direction per subsystem).
+    func busBTransform(open: Bool) -> Transform3D {
+        let c = HistoryCaliberMachines.frame
+        let offset: SIMD3<Float> = switch zone {
+        case .cpu:     SIMD3(18, 0, -16)    // Left nameplate stanchion bar & horizontal dividing bridge slides in
+        case .memory:  SIMD3(-28, 0, -16)   // Unified right brass-ruled ledger plate slides out behind fulcrum
+        case .gpu:     SIMD3(-42, 0, -14)   // Right spoked cinema film reel telescopes OUTWARD RIGHT symmetrically
+        case .disk:    SIMD3(0, 14, -16)    // Left solenoid rail + right return-spring anchor stanchion lock up
+        case .network: SIMD3(-12, 0, -16)   // Supply header manifold collars engage from left
+        case .battery: SIMD3(0, 16, -16)    // Bottom brass condensate return rail rises to clamp cylinders
+        }
+        return Transform3D(
+            translation: open ? .zero : offset,
+            anchor: anchor(c.midX, c.midY),
+            depthBrightness: open ? 1.0 : 0.42
+        )
+    }
+
+    /// Independent articulated process sub-assembly (`0..<5`), deploying along each subsystem's true kinematic axis.
+    func stageTransform(_ index: Int, open: Bool) -> Transform3D {
+        let c = HistoryCaliberMachines.frame
+        let offset: SIMD3<Float> = switch zone {
+        case .cpu:     SIMD3(22, 0, -12)    // Rack-and-pinion carriages slide leftward from vertical spline arbor
+        case .memory:  SIMD3(0, -16, -12)   // Bronze cam-weights drop sequentially onto bottom anvil + caliper arms
+        case .gpu:     SIMD3(0, -22, -12)   // 35 mm cinema film frames drop onto illuminated gate left-to-right
+        case .disk:    SIMD3(-18, 0, -12)   // Solenoid coils + R/W selector bars engage across the 8 trunks
+        case .network: SIMD3(-22, 0, -12)   // Double-flanged twin glass pneumatic tubes extend from supply to exhaust
+        case .battery: SIMD3(0, -18, -12)   // Vertical sight-glass cylinders descend from copper header onto rail
+        }
+        return Transform3D(
+            translation: open ? .zero : offset,
+            anchor: anchor(c.midX, c.midY),
+            depthBrightness: open ? 1.0 : 0.46
         )
     }
 
@@ -170,90 +262,96 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
         )
     }
 
-    func dropTransform(extended: Bool) -> Transform3D {
-        let c = HistoryCaliberMachines.frame
-        // Pure vertical Z-elevator along the 4 corner brass guide pillars (strictly inside watch bezel, zero flip).
-        return Transform3D(
-            translation: extended ? .zero : SIMD3(0, 5.0, Self.stowedZ),
-            anchor: anchor(c.midX, c.midY),
-            depthBrightness: extended ? 1.0 : 0.38
-        )
-    }
-
-    func slideTransform(centered: Bool) -> Transform3D {
-        let c = HistoryCaliberMachines.frame
-        // Subtle 4 pt lateral engagement toward the clicked tile side while staying 100% inside the watch bezel.
-        let nudgeX = max(-4.0, min(4.0, stowedSlideX * 0.06))
-        return Transform3D(
-            translation: centered ? .zero : SIMD3(nudgeX, 0, 0),
-            anchor: anchor(c.midX, c.midY)
-        )
-    }
-
     func crownTransform(open: Bool) -> Transform3D {
         let c = HistoryCaliberMachines.crownRect
-        // Axial dovetail engagement (zero pitch flip — title text stays readable right-side up at every frame).
         return Transform3D(
-            translation: SIMD3(0, open ? 0 : -4.0, open ? 0.6 : -6.0),
+            translation: SIMD3(0, open ? 0 : -5.0, open ? 0.6 : -8.0),
             anchor: anchor(c.midX, c.y),
             depthBrightness: open ? 1.0 : 0.48
         )
     }
 
-    // MARK: - Keyframe Windows (Synchronized with `HistoryCaliberParting` 0.00 -> 0.24 s)
+    // MARK: - Causal Multi-Stage Keyframe Windows (Synchronized with `HistoryCaliberParting` 0.00 -> 0.24 s)
 
-    static func unfoldWindow(for part: HistoryProcessBayLayer) -> StageWindow {
+    static func unfoldWindow(for part: HistoryProcessBayLayer, zone: MetricID = .cpu) -> StageWindow {
         switch part {
-        case .hatch: return StageWindow(start: 0.00, duration: 0.14, curve: .easeOut)
-        case .drop:  return StageWindow(start: 0.05, duration: 0.28, curve: .easeInOut)
-        case .slide: return StageWindow(start: 0.05, duration: 0.28, curve: .easeInOut)
-        case .link:  return StageWindow(start: 0.16, duration: 0.22, curve: .easeOut)
-        case .crown: return StageWindow(start: 0.26, duration: 0.20, curve: .easeOut)
+        case .hatch:   return StageWindow(start: 0.00, duration: 0.12, curve: .easeOut)
+        case .chassis: return StageWindow(start: 0.04, duration: 0.20, curve: .easeOut)
+        case .seed:    return StageWindow(start: 0.06, duration: 0.24, curve: .easeInOut)
+        case .busA:    return StageWindow(start: 0.16, duration: 0.22, curve: .easeOut)
+        case .busB:    return StageWindow(start: 0.20, duration: 0.22, curve: .easeOut)
+        case .stage(let i):
+            // MEM stacks bronze cam-weights BOTTOM-UP (`4 -> 0`) onto the anvil; all other subsystems cascade `0 -> 4`.
+            let order = zone == .memory ? (rowCount - 1 - i) : i
+            return StageWindow(start: 0.24 + Float(order) * 0.042, duration: 0.21, curve: .easeOut)
+        case .link:    return StageWindow(start: 0.36, duration: 0.20, curve: .easeOut)
+        case .crown:   return StageWindow(start: 0.42, duration: 0.20, curve: .easeOut)
         }
     }
 
-    /// Exact reverse order for morphing back into the selected B2 tile (`compressed` used during tile-to-tile swaps).
-    static func foldWindow(for part: HistoryProcessBayLayer, compressed: Bool = false) -> StageWindow {
+    /// Exact reverse mechanical disassembly order (`compressed` used during tile-to-tile swaps).
+    static func foldWindow(for part: HistoryProcessBayLayer, zone: MetricID = .cpu, compressed: Bool = false) -> StageWindow {
         let scale: Float = compressed ? (swapFoldDuration / foldDuration) : 1
         func w(_ start: Float, _ duration: Float, _ curve: GPUTimingCurve) -> StageWindow {
             StageWindow(start: start * scale, duration: duration * scale, curve: curve)
         }
         switch part {
-        case .crown: return w(0.00, 0.14, .easeInOut)
-        case .link:  return w(0.06, 0.16, .easeInOut)
-        case .slide: return w(0.12, 0.20, .easeInOut)
-        case .drop:  return w(0.12, 0.20, .easeInOut)
-        case .hatch: return w(0.26, 0.12, .easeInOut)
+        case .crown:   return w(0.00, 0.12, .easeInOut)
+        case .link:    return w(0.04, 0.14, .easeInOut)
+        case .stage(let i):
+            let order = zone == .memory ? i : (rowCount - 1 - i)
+            return w(0.06 + Float(order) * 0.026, 0.16, .easeInOut)
+        case .busB:    return w(0.18, 0.16, .easeInOut)
+        case .busA:    return w(0.20, 0.16, .easeInOut)
+        case .seed:    return w(0.24, 0.18, .easeInOut)
+        case .chassis: return w(0.28, 0.16, .easeInOut)
+        case .hatch:   return w(0.36, 0.10, .easeInOut)
         }
     }
 }
 
-/// Fixed bounded set of 5 rigid-body spatial layer identifiers for the full-caliber B2 morph
-/// (`hatch`, `link`, `drop`, `slide`, `crown` — zero unbounded Swiftal layer growth, `scale == .one`, `opacity == 1`).
+/// Fixed bounded set of 12 articulated rigid-body spatial layer identifiers for the full-caliber B2 morph
+/// (`hatch`, `chassis`, `seed`, `busA`, `busB`, `stage(0..4)`, `link`, `crown`).
+/// Zero unbounded Swiftal layer growth, exact `scale == .one`, `opacity == 1`, `rotation == .zero`.
 enum HistoryProcessBayLayer: Hashable, Sendable {
-    case hatch, link, drop, slide, crown
+    case hatch, chassis, seed, busA, busB, link, crown
+    case stage(Int)
 
     static let prefix = "history.xf."
 
-    static var allCases: [Self] { [.hatch, .link, .drop, .slide, .crown] }
+    static var allCases: [Self] {
+        var list: [Self] = [.hatch, .chassis, .seed, .busA, .busB]
+        for i in 0..<HistoryProcessBayGeometry.rowCount {
+            list.append(.stage(i))
+        }
+        list.append(.link)
+        list.append(.crown)
+        return list
+    }
 
     var id: String {
         switch self {
-        case .hatch: Self.prefix + "hatch"
-        case .link:  Self.prefix + "link"
-        case .drop:  Self.prefix + "drop"
-        case .slide: Self.prefix + "slide"
-        case .crown: Self.prefix + "crown"
+        case .hatch:        Self.prefix + "hatch"
+        case .chassis:      Self.prefix + "chassis"
+        case .seed:         Self.prefix + "seed"
+        case .busA:         Self.prefix + "bus.a"
+        case .busB:         Self.prefix + "bus.b"
+        case .stage(let i): Self.prefix + "stage.\(i)"
+        case .link:         Self.prefix + "link"
+        case .crown:        Self.prefix + "crown"
         }
     }
 
     func transform(in geometry: HistoryProcessBayGeometry, open: Bool) -> Transform3D {
         switch self {
-        case .hatch: geometry.hatchTransform(open: open)
-        case .link:  geometry.linkTransform(extended: open)
-        case .drop:  geometry.dropTransform(extended: open)
-        case .slide: geometry.slideTransform(centered: open)
-        case .crown: geometry.crownTransform(open: open)
+        case .hatch:        geometry.hatchTransform(open: open)
+        case .chassis:      geometry.chassisTransform(open: open)
+        case .seed:         geometry.seedTransform(open: open)
+        case .busA:         geometry.busATransform(open: open)
+        case .busB:         geometry.busBTransform(open: open)
+        case .stage(let i): geometry.stageTransform(i, open: open)
+        case .link:         geometry.linkTransform(extended: open)
+        case .crown:        geometry.crownTransform(open: open)
         }
     }
 }

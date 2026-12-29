@@ -291,23 +291,29 @@ enum HistoryPlinthLayer: Hashable, Sendable {
     }
 
     /// Rigid-body settled (`open == true`) or stowed (`open == false`) pose.
-    /// Every `PROC`/`AGENT`/`ALERT` bay rises strictly inside the watch bezel along the Z-elevator pillars
-    /// (zero sideways tumbling outside the watch, zero dangling worm shaft) while `.link` slides the horizontal
-    /// brass coupling shaft straight out of the anchored outer pod into the bay frame.
+    /// Stage 1 (`.link`) extends the horizontal brass coupling shaft out of the active anchored pod's side socket;
+    /// Stage 2 (`.body`) glides the `100 pt` center mechanism spine along that horizontal rail strictly INSIDE the
+    /// `240 pt` watch bezel (`±32 pt` on a `100 pt` core stays inside `[38, 202]`, zero overhang, zero dangling worm);
+    /// Stage 3 unfolds the left/right hinged wings sequentially from their brass hinge knuckles; Stage 4 seats the footer.
     func transform(screen: HistoryPlinthScreen, open: Bool) -> Transform3D {
         switch self {
         case .link:
-            let dx: Float = screen == .trace ? -10 : 10
+            let dx: Float = screen == .trace ? -14 : 14
             return Transform3D(
                 translation: open ? .zero : SIMD3(dx, 0, -6),
                 anchor: SIMD3(0.5, 0.5, 0),
                 depthBrightness: open ? 1.0 : 0.45
             )
         case .body:
+            let stowed: SIMD3<Float> = switch screen {
+            case .trace:  SIMD3(-32, 0, -22)
+            case .agents: SIMD3(32, 0, -22)
+            case .alerts: SIMD3(28, -10, -22)
+            }
             return Transform3D(
-                translation: open ? .zero : SIMD3(0, 6, -26),
+                translation: open ? .zero : stowed,
                 anchor: SIMD3(0.5, 0.5, 0),
-                depthBrightness: open ? 1.0 : 0.38
+                depthBrightness: open ? 1.0 : 0.40
             )
         case .headLeft, .rowLeft:
             let anchor = SIMD3<Float>(HistoryPlinth.leftWidth / HistoryPlinth.bayWidth, 0.5, 0)
@@ -325,7 +331,7 @@ enum HistoryPlinthLayer: Hashable, Sendable {
             )
         case .footer:
             return Transform3D(
-                translation: open ? .zero : SIMD3(0, -12, -10),
+                translation: open ? .zero : SIMD3(0, -14, -10),
                 anchor: SIMD3(0.5, 0, 0),
                 depthBrightness: open ? 1.0 : 0.45
             )

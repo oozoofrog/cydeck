@@ -68,7 +68,7 @@ final class HistoryProcessBayDrive: @unchecked Sendable {
                 let id = part.id
                 guard let settled = layers[id] else { continue }
                 let from = part.transform(in: geometry, open: false)
-                let window = HistoryProcessBayGeometry.unfoldWindow(for: part)
+                let window = HistoryProcessBayGeometry.unfoldWindow(for: part, zone: marker.zone)
                 let flight = SpatialTransition(
                     id: id,
                     from: from,
@@ -91,7 +91,7 @@ final class HistoryProcessBayDrive: @unchecked Sendable {
                 anchoredFrom.anchor = declared.anchor
                 var anchoredTo = to
                 anchoredTo.anchor = declared.anchor
-                let window = HistoryProcessBayGeometry.foldWindow(for: part, compressed: compressed)
+                let window = HistoryProcessBayGeometry.foldWindow(for: part, zone: marker.zone, compressed: compressed)
                 let flight = SpatialTransition(
                     id: id,
                     from: anchoredFrom,

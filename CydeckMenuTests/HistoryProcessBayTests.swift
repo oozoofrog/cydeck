@@ -174,7 +174,7 @@ struct HistoryProcessBayTests {
         let opened = try bayState(zone: .memory, phase: .open)
         let openScene = scene(opened)
 
-        // Bounded fixed 5 full-caliber layer IDs (`hatch`, `link`, `drop`, `slide`, `crown`).
+        // Bounded fixed 12 articulated full-caliber layer IDs (`hatch`, `chassis`, `seed`, `busA`, `busB`, `stage(0..4)`, `link`, `crown`).
         let bayLayers = openScene.spatialLayers.filter { $0.id.hasPrefix(HistoryProcessBayLayer.prefix) }
         #expect(bayLayers.count == HistoryProcessBayLayer.allCases.count)
 
@@ -183,22 +183,30 @@ struct HistoryProcessBayTests {
         #expect(unfold.count == HistoryProcessBayLayer.allCases.count)
         let byID = Dictionary(uniqueKeysWithValues: unfold.map { ($0.id, $0) })
 
-        // Verify strict causal 4-stage ordering: Stage 1 hatch -> Stage 2 drop/slide -> Stage 3 clamps -> Stage 4 crown.
+        // Verify strict causal multi-stage ordering on MEM:
+        // hatch -> chassis -> seed -> busA -> busB -> stage(4) bottom-up -> stage(0) -> link -> crown.
         let hatch = try #require(byID[HistoryProcessBayLayer.hatch.id])
-        let drop = try #require(byID[HistoryProcessBayLayer.drop.id])
-        let slide = try #require(byID[HistoryProcessBayLayer.slide.id])
+        let chassis = try #require(byID[HistoryProcessBayLayer.chassis.id])
+        let seed = try #require(byID[HistoryProcessBayLayer.seed.id])
+        let busA = try #require(byID[HistoryProcessBayLayer.busA.id])
+        let busB = try #require(byID[HistoryProcessBayLayer.busB.id])
+        let stage4 = try #require(byID[HistoryProcessBayLayer.stage(4).id])
+        let stage0 = try #require(byID[HistoryProcessBayLayer.stage(0).id])
         let link = try #require(byID[HistoryProcessBayLayer.link.id])
         let crown = try #require(byID[HistoryProcessBayLayer.crown.id])
-        #expect(hatch.timeline.startTime < drop.timeline.startTime)
-        #expect(drop.timeline.startTime == slide.timeline.startTime)
-        #expect(slide.timeline.startTime < link.timeline.startTime)
+        #expect(hatch.timeline.startTime < chassis.timeline.startTime)
+        #expect(chassis.timeline.startTime < seed.timeline.startTime)
+        #expect(seed.timeline.startTime < busA.timeline.startTime)
+        #expect(busA.timeline.startTime < busB.timeline.startTime)
+        #expect(busB.timeline.startTime < stage4.timeline.startTime)
+        #expect(stage4.timeline.startTime < stage0.timeline.startTime, "MEM stacks bronze cam-weights bottom-up (4 -> 0)")
         #expect(link.timeline.startTime < crown.timeline.startTime)
         #expect(unfold.allSatisfy { $0.from.scale == .one && $0.to.scale == .one && $0.from.opacity == 1 && $0.to.opacity == 1 })
 
         // A live telemetry refresh on the same open zone must NOT restart the morph sequence.
         #expect(drive.advance(openScene, at: t0 + 0.5).isEmpty)
 
-        // Closing reverses exact order: crown first -> clamps -> slide/drop -> hatch last.
+        // Closing reverses exact order: crown -> link -> stage(0..4) -> busB -> busA -> seed -> chassis -> hatch.
         let closingScene = scene(try bayState(zone: .memory, phase: .closing))
         let fold = drive.advance(closingScene, at: t0 + 2.0)
         #expect(fold.count == HistoryProcessBayLayer.allCases.count)
@@ -206,8 +214,10 @@ struct HistoryProcessBayTests {
         #expect(try #require(fByID[HistoryProcessBayLayer.crown.id]).timeline.startTime
             < #require(fByID[HistoryProcessBayLayer.link.id]).timeline.startTime)
         #expect(try #require(fByID[HistoryProcessBayLayer.link.id]).timeline.startTime
-            < #require(fByID[HistoryProcessBayLayer.drop.id]).timeline.startTime)
-        #expect(try #require(fByID[HistoryProcessBayLayer.drop.id]).timeline.startTime
+            < #require(fByID[HistoryProcessBayLayer.stage(0).id]).timeline.startTime)
+        #expect(try #require(fByID[HistoryProcessBayLayer.stage(4).id]).timeline.startTime
+            < #require(fByID[HistoryProcessBayLayer.seed.id]).timeline.startTime)
+        #expect(try #require(fByID[HistoryProcessBayLayer.seed.id]).timeline.startTime
             < #require(fByID[HistoryProcessBayLayer.hatch.id]).timeline.startTime)
     }
 

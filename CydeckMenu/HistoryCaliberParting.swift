@@ -92,19 +92,19 @@ enum HistoryCaliberParting {
         case .b1:
             let a = anchor(stage.width / 2, 16)
             guard parted else { return Transform3D(anchor: a) }
-            // Pure planar upward glide & deep Z-recession (no pitch into +Z) so the clock crown peeks cleanly above the bay.
+            // Upper clockwork bridge lifts into the top crown alcove so the clock bezel frames the opened caliber.
             return Transform3D(
-                translation: SIMD3(0, -10, -34),
+                translation: SIMD3(0, -12, -32),
                 anchor: a,
-                depthBrightness: 0.48
+                depthBrightness: 0.44
             )
         case .rear:
             let a = anchor(stage.width / 2, stage.height / 2)
             guard parted else { return Transform3D(anchor: a) }
             return Transform3D(
-                translation: SIMD3(0, 0, -24),
+                translation: SIMD3(0, 0, -20),
                 anchor: a,
-                depthBrightness: 0.45
+                depthBrightness: 0.52
             )
         case .tile(let id):
             let rect = board.packages[id].map(Rect2D.init) ?? Rect2D(x: 80, y: 120, width: 96, height: 44)
@@ -112,28 +112,32 @@ enum HistoryCaliberParting {
             let a = anchor(rect.midX, rect.midY)
             guard parted else { return Transform3D(anchor: a) }
             if isSelected {
-                // Selected tile retracts straight down into the rear cavity (`-Z`), clearing the shaft for the deep deck.
+                // Selected tile glides physically toward the new machine's prime-mover mount (`.seed`),
+                // handing off seamlessly into the emerging full-caliber prime mover strictly inside the bezel.
+                let mount = HistoryProcessBayGeometry.seedMount(for: id)
+                let dx = max(-24.0, min(24.0, mount.x - rect.midX))
+                let dy = max(-28.0, min(28.0, mount.y - rect.midY))
                 return Transform3D(
-                    translation: SIMD3(0, 0, -38),
+                    translation: SIMD3(dx, dy, -30),
                     anchor: a,
-                    depthBrightness: 0.38
+                    depthBrightness: 0.50
                 )
             }
-            // Non-selected tiles glide strictly within the watch bezel into perimeter brass tracks (zero rotation,
-            // zero overhang past [0, 258] × [0, 248], zero +Z poke-through).
+            // Split dial doors: left column (`MEM`/`NET`) retracts into left brass pocket, right column (`SSD`/`PWR`)
+            // retracts into right brass pocket, center (`CPU`/`GPU`) splits vertically — zero rotation, zero overhang!
             switch id {
             case .memory:
-                return Transform3D(translation: SIMD3(-10, 0, -36), anchor: a, depthBrightness: 0.30)
+                return Transform3D(translation: SIMD3(-14, 0, -34), anchor: a, depthBrightness: 0.30)
             case .disk:
-                return Transform3D(translation: SIMD3(10, 0, -36), anchor: a, depthBrightness: 0.30)
+                return Transform3D(translation: SIMD3(14, 0, -34), anchor: a, depthBrightness: 0.30)
             case .cpu:
-                return Transform3D(translation: SIMD3(0, -8, -40), anchor: a, depthBrightness: 0.28)
+                return Transform3D(translation: SIMD3(0, -12, -38), anchor: a, depthBrightness: 0.28)
             case .gpu:
-                return Transform3D(translation: SIMD3(0, 4, -40), anchor: a, depthBrightness: 0.26)
+                return Transform3D(translation: SIMD3(0, 10, -38), anchor: a, depthBrightness: 0.28)
             case .network:
-                return Transform3D(translation: SIMD3(-8, 8, -38), anchor: a, depthBrightness: 0.30)
+                return Transform3D(translation: SIMD3(-14, 8, -36), anchor: a, depthBrightness: 0.30)
             case .battery:
-                return Transform3D(translation: SIMD3(8, 8, -38), anchor: a, depthBrightness: 0.30)
+                return Transform3D(translation: SIMD3(14, 8, -36), anchor: a, depthBrightness: 0.30)
             }
         case .pod:
             return .identity

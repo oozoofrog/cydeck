@@ -79,11 +79,15 @@ struct HistoryCaliberMorphTests {
         #expect(cpuTile.to.translation.z <= -30, "selected CPU tile hands off strictly behind z = 0 header core")
         #expect(memTile.to.translation.x < -15 && memTile.to.rotationEuler.y > 1.0, "MEM parts leftward into -Z")
 
-        // Selecting PROC pod detaches PROC pod inward toward center workbench while AGENT/ALERT stay bolted.
+        // Selecting PROC pod keeps the PROC pod anchored under the cursor (`translation == .zero`, 0-pt click-close!)
+        // while parting all 8 board parts cleanly behind the workbench.
         let procScene = Self.scene(try Self.makeState(plinth: .trace))
         let procFlights = drive.advance(procScene, at: 2.0)
-        let procPod = try #require(procFlights.first { $0.id == HistoryPartingLayer.pod(.trace).id })
-        #expect(procPod.to.translation.x > 60 && procPod.to.translation.z <= -28)
+        #expect(!procFlights.contains { $0.id == HistoryPartingLayer.pod(.trace).id })
+        // B2 bay also exposes all 6 direct 1-click switcher keys on the top Brass Index Bar.
+        for zone in HistoryProcessBayGeometry.indexOrder {
+            #expect(cpuScene.accessibilityNodes.contains { $0.identifier == "history.bay.switch." + zone.rawValue })
+        }
     }
 
     @Test func stillModeEmitsZeroAnimatedPartingLayers() throws {

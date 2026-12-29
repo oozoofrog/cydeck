@@ -174,8 +174,8 @@ enum HistoryCaliberParting {
     }
 
     /// Rigid-body pose of an outer Gimbal Cradle pod (`PROC`, `AGENT`, `ALERT`) inside `HistoryCasePodsView`'s rail stage.
-    /// Non-selected pods remain bolted to the outer Gimbal Cradle; the selected pod detaches and swings inward into
-    /// the central caliber workbench to hand off cleanly into its transformed detail mechanism.
+    /// Every pod stays permanently anchored under the user's cursor (`0 pt` travel to click-toggle close) while its
+    /// inner brass hinge swings the transformed `240 pt` detail workbench open into the parted central caliber.
     static func podTransform(for screen: HistoryPlinthScreen,
                              target: HistoryMorphTarget?,
                              layout: HistoryCasePodsLayout,
@@ -183,17 +183,7 @@ enum HistoryCaliberParting {
                              closing: Bool = false) -> Transform3D {
         let rect = layout.podRect(for: screen)
         let w = max(1, layout.panelWidth), h = max(1, layout.panelHeight)
-        let a = SIMD3<Float>(rect.midX / w, rect.midY / h, 0)
-        let isSelected: Bool = if case .pod(screen) = target, !closing { true } else { false }
-        guard isSelected else { return Transform3D(anchor: a) }
-        let destX = layout.ptoCenterX
-        let destY = max(rect.height / 2 + 6, bayTop + HistoryPlinth.headerHeight / 2)
-        // Glide straight behind the opaque transformed header core (`z = -32`, flat so zero edge fin pokes out).
-        return Transform3D(
-            translation: SIMD3(destX - rect.midX, destY - rect.midY, -32.0),
-            anchor: a,
-            depthBrightness: 0.65
-        )
+        return Transform3D(anchor: SIMD3<Float>(rect.midX / w, rect.midY / h, 0))
     }
 
     /// Staggered GPU timing window for each parting piece when opening or closing the watch caliber.

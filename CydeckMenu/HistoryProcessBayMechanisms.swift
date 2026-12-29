@@ -88,6 +88,41 @@ enum HistoryProcessBayMechanisms {
 
     // MARK: - Tile Bay Hatch & Power-Transfer Linkage
 
+    /// Top 6-Key Brass Index Bar (`CPU | MEM | GPU | SSD | NET | BAT`) docked directly across the top of any
+    /// transformed B2 workbench so the user can switch across all 6 subsystems in 1 short click or re-click the
+    /// active depressed key to stow back into the watch (`280 pt` window ±0 px).
+    static func drawIndexBar(_ out: inout PrimitiveEmitter, geometry: HistoryProcessBayGeometry,
+                             activeZone: MetricID, readings: CutawayReadings, focusedID: String?,
+                             contrast: Bool, lowPower: Bool) {
+        let bar = geometry.indexBarRect
+        out.chamferRect(bar.expanded(0.8), cut: 2.0, fill: F.rivetShadow)
+        out.chamferRect(bar, cut: 1.6, fill: contrast ? F.rivetShadow : F.sootCharcoal,
+                        border: contrast ? F.ivory : F.brassDark, borderWidth: 0.7)
+
+        for (idx, zone) in HistoryProcessBayGeometry.indexOrder.enumerated() {
+            let r = geometry.indexKeyRect(at: idx).expanded(-1.2)
+            let isOn = zone == activeZone
+            let isFocused = focusedID == "history.bay.switch." + zone.rawValue
+            let load = HistoryPhysicalLoad.drive(zone, readings)
+            let heatCol = contrast ? F.ivory : HistoryPhysicalLoad.temperColor(heat: max(0.35, load), highContrast: contrast)
+            let title = zoneTitle(zone, hasBattery: readings.hasBattery)
+            let keyRect = Rect2D(x: r.x, y: r.y + (isOn ? 1.0 : 0.0), width: r.width, height: r.height - 2.6)
+            F.bayMachinedLever(&out, title: title, rect: keyRect,
+                               metal: isOn ? heatCol : F.brass,
+                               down: isOn, enabled: true, focused: isFocused,
+                               contrast: contrast, fontSize: 6.2)
+            // Live subsystem load heat indicator strip along the lower rim of each key.
+            let led = Rect2D(x: r.x + 3.0, y: r.maxY - 2.0, width: max(4, (r.width - 6.0) * Float(min(1, max(0.18, load)))), height: 1.6)
+            out.roundedRect(led, fill: contrast ? F.ivory.opacity(isOn ? 1 : 0.5) : heatCol, cornerRadius: 0.5)
+            // Active key couples physically downward via a brass detent tab into the transformed bay header below.
+            if isOn {
+                let pin = Rect2D(x: r.midX - 5.0, y: bar.maxY - 0.5, width: 10.0, height: HistoryProcessBayGeometry.indexBarGap + 1.5)
+                out.roundedRect(pin, fill: contrast ? F.ivory : heatCol, cornerRadius: 0.5,
+                                border: F.rivetShadow, borderWidth: 0.4)
+            }
+        }
+    }
+
     /// Top-rail brass cradle lock detent bar seating the transformed panel cleanly into the parted caliber.
     static func drawTileHatch(_ out: inout PrimitiveEmitter, geometry: HistoryProcessBayGeometry, contrast: Bool) {
         let r = Rect2D(x: geometry.headerCenterRect.x + 26, y: geometry.headerRect.y - 3.0, width: 48, height: 4.0)

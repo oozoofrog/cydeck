@@ -13,9 +13,16 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
     /// Width of the transformed mechanical workbench (`x = 9...249`), matching the B2 tile span.
     static let bayX: Float = 9
     static let bayWidth: Float = 240
-    /// In-place top of the transformed `240 × 201 pt` workbench centered inside `HistoryBoard.size` (`258 × 248 pt`),
-    /// leaving the parted B1 clock/fan crown framed above (`0...24 pt`) and the 6 o'Clock sole bridge below (`225...248 pt`).
-    static let bayTop: Float = 24.0
+    /// Top 6-Key Brass Index Bar (`CPU | MEM | GPU | SSD | NET | BAT`) allowing 1-click switching across all 6 B2
+    /// subsystems and 1-click active-key close directly inside the `258 × 248 pt` watch stage (`280 pt` window).
+    static let indexBarTop: Float = 12.0
+    static let indexBarHeight: Float = 20.0
+    static let indexBarGap: Float = 3.0
+    /// Ordered B2 subsystems on the top 6-Key Brass Index Bar.
+    static let indexOrder: [MetricID] = [.cpu, .memory, .gpu, .disk, .network, .battery]
+    /// In-place top of the transformed `240 × 201 pt` workbench directly beneath the 6-Key Brass Index Bar
+    /// (`12 + 20 + 3 = 35 pt`, bottom `236 pt` inside `248 pt` stage -> `280 pt` window ±0 px!).
+    static let bayTop: Float = indexBarTop + indexBarHeight + indexBarGap
     /// Legacy 6 o'Clock PTO sole docking Y reserved exclusively for `HistoryUpdateBay` (`247.0 pt` in board coords).
     static let updateDockTop: Float = 247.0
     static let headerHeight: Float = 30
@@ -58,9 +65,9 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
 
     // MARK: - 4-Stage In-Place Morph Timing (Unfold 0.72 s / Fold 0.56 s / Swap Fold 0.36 s)
 
-    static let unfoldDuration: Float = 0.72
-    static let foldDuration: Float = 0.56
-    static let swapFoldDuration: Float = 0.36
+    static let unfoldDuration: Float = 0.68
+    static let foldDuration: Float = 0.50
+    static let swapFoldDuration: Float = 0.14
 
     struct StageWindow: Equatable, Sendable {
         let start: Float
@@ -77,6 +84,18 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
         self.zone = zone
         self.tileRect = board.packages[zone].map(Rect2D.init) ?? Rect2D(x: 80, y: 120, width: 98, height: 48)
         self.stageSize = Self.expandedStageSize
+    }
+
+    var indexBarRect: Rect2D {
+        Rect2D(x: Self.bayX, y: Self.indexBarTop, width: Self.bayWidth, height: Self.indexBarHeight)
+    }
+
+    func indexKeyRect(at index: Int) -> Rect2D {
+        let count = Self.indexOrder.count
+        let gap: Float = 2.0
+        let totalGap = gap * Float(count - 1)
+        let keyW = (Self.bayWidth - totalGap) / Float(count)
+        return Rect2D(x: Self.bayX + Float(index) * (keyW + gap), y: Self.indexBarTop, width: keyW, height: Self.indexBarHeight)
     }
 
     var bayRect: Rect2D {

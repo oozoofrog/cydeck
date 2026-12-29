@@ -1434,9 +1434,9 @@ struct CollaborationThemeTests {
     // MARK: - 5. DEM Geometry Preservation & Registration Separation
 
     @Test func demRailCollaborationHardwareClearsAgentKeyBayCollarAndPreservesPlinthConstants() {
-        #expect(HistoryPlinth.top == 40)
+        #expect(HistoryPlinth.top == 51)
         #expect(HistoryPlinth.width == 240)
-        #expect(HistoryProcessBayGeometry.bayTop == 24)
+        #expect(HistoryProcessBayGeometry.bayTop == 35)
         #expect(HistoryProcessBayGeometry.expandedPanelHeight == 280)
         #expect(HistoryUpdateBay.dockTop == 263)
 

@@ -504,28 +504,28 @@ struct HistoryCasePodsLayout: Equatable, Sendable {
     /// Rightmost outer extent of the `AGENT` pod's protruding fluted winding crown (including `0.45 pt` rim).
     var agentCrownRight: Float { agentPod.maxX + 1.95 }
 
-    /// Articulated in-place brass swing-arm connecting the selected outer Gimbal Cradle pod socket directly into
-    /// the side mounting boss of the in-place transformed `240 pt` bay (`bayLeading...bayLeading + 240`).
+    /// Articulated in-place brass hinge linkage connecting the anchored outer Gimbal Cradle pod's inner edge
+    /// directly into the side mounting boss of the transformed `240 pt` bay (`bayLeading...bayLeading + 240`).
     func linkagePoints(for screen: HistoryPlinthScreen) -> [Point2D] {
         let bayLeft = bayLeading
         let bayRight = bayLeading + HistoryPlinth.bayWidth
         switch screen {
         case .trace:
             return [
-                Point2D(x: procPod.midX, y: procPod.midY),
-                Point2D(x: bayLeft - 2.0, y: procPod.midY),
+                Point2D(x: procPod.maxX - 1.0, y: procPod.midY),
+                Point2D(x: (procPod.maxX + bayLeft) / 2, y: procPod.midY),
                 Point2D(x: bayLeft + 1.5, y: procPod.midY)
             ]
         case .agents:
             return [
-                Point2D(x: agentPod.midX, y: agentPod.midY),
-                Point2D(x: bayRight + 2.0, y: agentPod.midY),
+                Point2D(x: agentPod.x + 1.0, y: agentPod.midY),
+                Point2D(x: (agentPod.x + bayRight) / 2, y: agentPod.midY),
                 Point2D(x: bayRight - 1.5, y: agentPod.midY)
             ]
         case .alerts:
             return [
-                Point2D(x: alertPod.midX, y: alertPod.midY),
-                Point2D(x: bayRight + 2.0, y: alertPod.midY),
+                Point2D(x: alertPod.x + 1.0, y: alertPod.midY),
+                Point2D(x: (alertPod.x + bayRight) / 2, y: alertPod.midY),
                 Point2D(x: bayRight - 1.5, y: alertPod.midY)
             ]
         }
@@ -640,12 +640,8 @@ struct HistoryCasePodsView: SwiftalView {
                         Canvas(size: size) { f, out in
                             var local = PrimitiveEmitter(bounds: Rect2D(width: width, height: railHeight))
                             Self.drawGimbalCradle(&local, layout: layout, contrast: contrast, lowPower: lowPower)
-                            if let open {
-                                // Recessed empty cradle socket marks where the selected pod detached to transform in-place.
-                                Self.drawDetachedPodSocket(&local, layout: layout, screen: open, contrast: contrast)
-                                if still {
-                                    Self.drawBayLinkage(&local, layout: layout, screen: open, contrast: contrast, lowPower: lowPower)
-                                }
+                            if still, let open {
+                                Self.drawBayLinkage(&local, layout: layout, screen: open, contrast: contrast, lowPower: lowPower)
                             }
                             out.emitTranslated(local, dx: f.x, dy: f.y)
                         }.frame(width: width, height: railHeight)
@@ -765,20 +761,17 @@ struct HistoryCasePodsView: SwiftalView {
         }
     }
 
-    // MARK: - Detached Cradle Socket & In-Place Articulated Swing-Arm
+    // MARK: - Active Pod Anchor Retract Detent & In-Place Brass Hinge Coupling
 
-    private static func drawDetachedPodSocket(_ out: inout PrimitiveEmitter, layout: HistoryCasePodsLayout,
-                                              screen: HistoryPlinthScreen, contrast: Bool) {
-        let rect = layout.podRect(for: screen).expanded(-2.0)
-        let accent: ColorRGBA = contrast ? F.ivory
-            : (screen == .alerts ? F.rustBright : (screen == .agents ? F.verdigrisBright : F.amberWarm))
-        out.chamferRect(rect, cut: 2.8, fill: F.rivetShadow.opacity(0.82),
-                        border: accent.opacity(0.75), borderWidth: 0.75)
-        // Exposed recessed brass latch guide showing the pod swung inward into the center workbench.
-        let guide = Rect2D(x: rect.x + 4, y: rect.midY - 2.2, width: max(8, rect.width - 8), height: 4.4)
-        out.roundedRect(guide, fill: F.sootCharcoal, cornerRadius: 1.0,
-                        border: contrast ? F.ivory : F.brassDark, borderWidth: 0.55)
-        out.circle(.disk(Point2D(x: rect.midX, y: rect.midY), 1.6), fill: accent)
+    private static func drawActivePodRetractDetent(_ out: inout PrimitiveEmitter, rect: Rect2D,
+                                                   accent: ColorRGBA, contrast: Bool) {
+        // Subtle crisp top-center brass latch badge showing this anchored pod clicks in-place (0 pt travel) to stow.
+        let badge = Rect2D(x: rect.midX - 7.5, y: rect.y + 1.4, width: 15.0, height: 4.8)
+        out.roundedRect(badge, fill: F.rivetShadow, cornerRadius: 1.0,
+                        border: contrast ? F.ivory : accent, borderWidth: 0.65)
+        out.line(from: Point2D(x: badge.midX - 3.5, y: badge.midY),
+                 to: Point2D(x: badge.midX + 3.5, y: badge.midY),
+                 color: contrast ? F.ivory : accent, width: 1.0, glow: 0)
     }
 
     private static func drawBayLinkage(_ out: inout PrimitiveEmitter, layout: HistoryCasePodsLayout,
@@ -900,6 +893,9 @@ struct HistoryCasePodsView: SwiftalView {
                            metal: contrast ? F.ivory : (selected ? F.amberWarm : (orphanDanger ? F.rustBright : F.brassBright)),
                            contrast: contrast, lowPower: lowPower)
 
+        if selected {
+            drawActivePodRetractDetent(&out, rect: rect, accent: F.amberWarm, contrast: contrast)
+        }
         if focused {
             drawPodFocusRing(&out, rect: rect, cut: 3.8, contrast: contrast)
         }
@@ -982,6 +978,9 @@ struct HistoryCasePodsView: SwiftalView {
                            metal: contrast ? F.ivory : (selected ? F.verdigrisBright : (isWarn ? F.amberWarm : F.brassBright)),
                            contrast: contrast, lowPower: lowPower)
 
+        if selected {
+            drawActivePodRetractDetent(&out, rect: body, accent: F.verdigrisBright, contrast: contrast)
+        }
         if focused {
             drawPodFocusRing(&out, rect: rect, cut: 3.8, contrast: contrast)
         }
@@ -1137,6 +1136,9 @@ struct HistoryCasePodsView: SwiftalView {
                            metal: contrast ? F.ivory : (ringing ? F.rustBright : (isWarn ? F.amber : (selected ? F.amberWarm : F.brassBright))),
                            contrast: contrast, lowPower: lowPower)
 
+        if selected {
+            drawActivePodRetractDetent(&out, rect: skirt, accent: F.amberWarm, contrast: contrast)
+        }
         if focused {
             drawPodFocusRing(&out, rect: rect, cut: 3.8, contrast: contrast)
         }

@@ -648,58 +648,21 @@ struct OverlayHUDTests {
         #expect(board.declared.rotationEuler == .zero)
         let center = CGPoint(x: CGFloat(board.frame.midX), y: CGFloat(board.frame.midY))
         let radius = CGFloat(min(board.frame.width, board.frame.height)) / 2
-        func follow(_ point: CGPoint) async throws -> Transform3D {
-            panel.pointerMoved(point)
-            let target = HistoryBoard.pulledPose(from: board.declared,
-                toward: Point2D(x: Float(point.x), y: Float(point.y)), in: board.frame)
-            try await waitUntil { host.spatialTransform(forLayer: id) == target }
-            return try #require(host.spatialTransform(forLayer: id))
-        }
-
-        var previousPull: Float = 0
-        var lastPullStep = Float.infinity
-        var previous: Float = 0
-        var lastStep = Float.infinity
+        // Live pointer motion keeps DEM's watch caliber rock-solid at rest (`0°` tilt, `0 pt` pull) so clicking never drifts.
         for step in 1...4 {
-            let pose = try await follow(CGPoint(x: center.x + radius * CGFloat(step) / 4, y: center.y))
-            let pullStep = pose.translation.x - previousPull
-            #expect(pullStep > 0 && pullStep < lastPullStep)
-            #expect(abs(pose.translation.y) < 0.00001)
-            previousPull = pose.translation.x
-            lastPullStep = pullStep
-            let normal = pose.modelMatrix(frame: board.frame).columns.2
-            let degrees = atan2(normal.x, normal.z) * 180 / Float.pi
-            let increment = degrees - previous
-            #expect(abs(normal.y) < 0.00001)
-            #expect(increment > 0 && increment < lastStep)
-            previous = degrees
-            lastStep = increment
+            let pt = CGPoint(x: center.x + radius * CGFloat(step) / 4, y: center.y)
+            panel.pointerMoved(pt)
+            #expect(host.spatialTransform(forLayer: id) == board.declared)
         }
-        // The owner's limit, written out: the window of the core dials is cut for 7°.
-        #expect(abs(previous - 7) < 0.001)
-        let diagonal = try await follow(CGPoint(x: center.x + radius * 0.8, y: center.y - radius * 0.8))
-        #expect(diagonal.translation.x > 0 && abs(diagonal.translation.x + diagonal.translation.y) < 0.0001)
-        let pull = hypot(diagonal.translation.x, diagonal.translation.y)
-        #expect(pull > previousPull && pull < 10)
-        let normal = diagonal.modelMatrix(frame: board.frame).columns.2
-        #expect(normal.x > 0 && abs(normal.x + normal.y) < 0.00001)
-        #expect(abs(acos(normal.z) * 180 / Float.pi - 7) < 0.001)
-        let front = try await follow(center)
-        #expect(front.translation == .zero)
-        #expect(abs(front.rotationEuler.x) < 0.00001 && abs(front.rotationEuler.y) < 0.00001)
+        let diagonal = CGPoint(x: center.x + radius * 0.8, y: center.y - radius * 0.8)
+        panel.pointerMoved(diagonal)
+        #expect(host.spatialTransform(forLayer: id) == board.declared)
         let point = CGPoint(x: CGFloat(board.frame.x + 20), y: CGFloat(board.frame.maxY - 20))
-        let tilted = try await follow(point)
-        #expect(tilted.translation.x < 0 && tilted.translation.y > 0)
-        #expect(tilted.rotationEuler.x < board.declared.rotationEuler.x)
-        #expect(tilted.rotationEuler.y < board.declared.rotationEuler.y)
-        if let directory = ProcessInfo.processInfo.environment["CYDECK_HISTORY_SNAPSHOTS"] {
-            let image = try host.metalView.renderer.renderOffscreen(scene: scene, spatialTransforms: [id: tilted])
-            let data = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
-            try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("dem-tilt.png"))
-        }
+        panel.pointerMoved(point)
+        #expect(host.spatialTransform(forLayer: id) == board.declared)
         #expect(host.engine.layoutPassCount == passes)
         panel.pointerMoved(nil)
-        try await waitUntil { host.spatialTransform(forLayer: id) == board.declared }
+        #expect(host.spatialTransform(forLayer: id) == board.declared)
         panel.settings(Theme(options: .init(reduceMotion: true)))
         panel.pointerMoved(point)
         #expect(host.spatialTransform(forLayer: id) == board.declared)

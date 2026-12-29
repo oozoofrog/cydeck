@@ -16,6 +16,7 @@ struct HistoryProcessBayView: SwiftalView {
     let options: DisplayOptions
     let focusedID: String?
     let language: L10n.Language
+    let onSelectZone: @Sendable (MetricID) -> Void
     let onClose: @Sendable () -> Void
 
     private var geometry: HistoryProcessBayGeometry {
@@ -74,9 +75,11 @@ struct HistoryProcessBayView: SwiftalView {
                                                                          isPrimed: snapshot.isPrimed, still: still,
                                                                          contrast: contrast, lowPower: lowPower)
                         }
-                        // Accessible header marker + clickable brass retract latch (`STOW` / `접기`).
+                        // Accessible header marker + clickable center toggle + brass retract latch (`STOW` / `수납`).
                         Canvas(size: Size2D(width: g.headerCenterRect.width, height: g.headerCenterRect.height)) { _, _ in }
                             .frame(width: g.headerCenterRect.width, height: g.headerCenterRect.height)
+                            .onTap(onClose)
+                            .cursor(.pointingHand)
                             .accessibility(identifier: markerID, label: titleText, role: .group)
                             .padding(EdgeInsets(top: g.headerCenterRect.y, leading: g.headerCenterRect.x))
                         Canvas(size: Size2D(width: g.headerRightRect.width, height: g.headerRightRect.height)) { _, _ in }
@@ -88,6 +91,25 @@ struct HistoryProcessBayView: SwiftalView {
                             .padding(EdgeInsets(top: g.headerRightRect.y, leading: g.headerRightRect.x))
                     }.frame(width: size.width, height: size.height)
                 }
+            }
+            // Top 6-Key Brass Index Bar (`CPU | MEM | GPU | SSD | NET | BAT`): 1-click direct switching & active-key toggle.
+            stageCanvas { out in
+                HistoryProcessBayMechanisms.drawIndexBar(&out, geometry: g, activeZone: bay.zone,
+                                                         readings: readings, focusedID: focusedID,
+                                                         contrast: contrast, lowPower: lowPower)
+            }
+            ForEach(Array(HistoryProcessBayGeometry.indexOrder.enumerated()), id: \.offset) { idx, zone in
+                let kr = g.indexKeyRect(at: idx)
+                let keyID = "history.bay.switch." + zone.rawValue
+                let selectZone = onSelectZone
+                let label = HistoryProcessBayMechanisms.zoneTitle(zone, hasBattery: readings.hasBattery)
+                Canvas(size: Size2D(width: kr.width, height: kr.height)) { _, _ in }
+                    .frame(width: kr.width, height: kr.height)
+                    .onTap { selectZone(zone) }
+                    .focusable(id: keyID, action: { selectZone(zone) })
+                    .cursor(.pointingHand)
+                    .accessibility(identifier: keyID, label: label, role: .button, isSelected: zone == bay.zone)
+                    .padding(EdgeInsets(top: kr.y, leading: kr.x))
             }
         }.frame(width: size.width, height: size.height)
         }

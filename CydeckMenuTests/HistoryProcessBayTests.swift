@@ -279,7 +279,7 @@ struct HistoryProcessBayTests {
         let bayView = HistoryProcessBayView(
             bay: try #require(state.historyBay), board: HistoryBoard(screen.sample), readings: state.readings,
             snapshot: screen.zoneProcesses, pressure: nil, options: state.theme.options,
-            focusedID: nil, language: .ko, onClose: {}
+            focusedID: nil, language: .ko, onSelectZone: { _ in }, onClose: {}
         )
         let built = SwiftalEngine(root: bayView, viewport: HistoryProcessBayGeometry.expandedStageSize, scale: 2, clearColor: .clear).buildSceneSync()
         // Zero pneumatic arrows (`↓` / `↑`) anywhere in the bay (`y >= bayTop`).
@@ -317,7 +317,7 @@ struct HistoryProcessBayTests {
             let view = HistoryProcessBayView(
                 bay: HistoryBayState(zone: .network, phase: .open, generation: 1),
                 board: HistoryBoard(s.sample), readings: state.readings, snapshot: snap, pressure: nil,
-                options: state.theme.options, focusedID: nil, language: .ko, onClose: {}
+                options: state.theme.options, focusedID: nil, language: .ko, onSelectZone: { _ in }, onClose: {}
             )
             return SwiftalEngine(root: view, viewport: HistoryProcessBayGeometry.expandedStageSize, scale: 2, clearColor: .clear).buildSceneSync()
         }
@@ -443,7 +443,7 @@ struct HistoryProcessBayTests {
             ("increaseContrast", .init(increaseContrast: true)),
             ("lowPower+IC", .init(increaseContrast: true, lowPower: true))
         ]
-        #expect(HistoryProcessBayGeometry.bayTop == 24.0, "in-place transformed bay centers inside 258×248 watch caliber")
+        #expect(HistoryProcessBayGeometry.bayTop == 35.0, "in-place bay sits directly below 6-key B2 Brass Index Bar")
         for (modeName, options) in modes {
             for (label, zone, ff) in zones {
                 let s = try bayState(zone: zone, formFactor: ff, options: options, language: .ko, width: 380)
@@ -458,6 +458,7 @@ struct HistoryProcessBayTests {
                     options: s.theme.options,
                     focusedID: s.focusedID,
                     language: s.language,
+                    onSelectZone: { _ in },
                     onClose: {}
                 )
                 let stage = HistoryProcessBayGeometry.expandedStageSize

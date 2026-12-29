@@ -189,27 +189,10 @@ final class ProximityFocusController {
         if let board = scene.spatialLayers.first(where: {
             $0.viewportID == HistoryBoard.viewportID && $0.id == PanelSpatial.coreLayer
         }), let current = host.spatialTransform(forLayer: board.id) {
+            // Keep DEM's watch caliber rock-solid at rest (`0°` tilt, `0 pt` cursor pull) so mouse aiming never drifts.
             let rest = board.declared
-            let id = board.id
-            let parted = HistoryCaliberParting.parseMarker(from: scene)?.target != nil
-            let effectivePointer = parted ? nil : pointer
-            if options.still || (effectivePointer == nil && !animatedExit) {
-                if current != rest || wasTracking { host.setSpatialTransform(rest, forLayer: id) }
-            } else if let effectivePointer {
-                // Measure from the fixed frame so the moving board never chases its own origin.
-                let target = HistoryBoard.pulledPose(from: rest, toward: effectivePointer, in: liveFrame(of: board))
-                host.playSpatialTransition(SpatialTransition(id: id, from: current, to: target,
-                    timeline: GPUTimeline(duration: 0.12, curve: .easeOut)))
-            } else if wasTracking {
-                // Swiftal cancels the completion if a new pointer event retargets this layer.
-                var rebound = rest
-                rebound.translation -= (current.translation - rest.translation) * 0.16
-                rebound.rotationEuler -= (current.rotationEuler - rest.rotationEuler) * 0.08
-                host.playSpatialTransition(SpatialTransition(id: id, from: current, to: rebound,
-                    timeline: GPUTimeline(duration: Float(ProximityFocus.exitDuration), curve: .easeInOut))) { [weak host, rebound] in
-                    host?.playSpatialTransition(SpatialTransition(id: id, from: rebound, to: rest,
-                        timeline: GPUTimeline(duration: 0.14, curve: .easeInOut)))
-                }
+            if current != rest || wasTracking {
+                host.setSpatialTransform(rest, forLayer: board.id)
             }
         }
 

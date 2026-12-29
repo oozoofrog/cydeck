@@ -88,86 +88,48 @@ enum HistoryProcessBayMechanisms {
 
     // MARK: - Tile Bay Hatch & Power-Transfer Linkage
 
-    /// Riveted brass bay hatch on the bottom lip of the touched B2 tile (flips open `+84°` in Stage 1).
+    /// Top-rail brass cradle lock detent bar seating the transformed panel cleanly into the parted caliber.
     static func drawTileHatch(_ out: inout PrimitiveEmitter, geometry: HistoryProcessBayGeometry, contrast: Bool) {
-        let r = geometry.tileHatchRect
+        let r = Rect2D(x: geometry.headerCenterRect.x + 26, y: geometry.headerRect.y - 3.0, width: 48, height: 4.0)
         let rim = contrast ? F.ivory : F.brassBright
-        out.chamferRect(r.expanded(0.6), cut: 1.5, fill: F.rivetShadow)
-        out.chamferRect(r, cut: 1.3, fill: contrast ? F.sootCharcoal : F.brass,
-                        border: rim, borderWidth: 0.8,
-                        gradient: contrast ? nil : F.lit(F.brass, 0.38, 0.28))
-        // Top knuckle hinge pins along the tile's bottom lip.
-        for x in [r.x + 5, r.midX, r.maxX - 5] {
-            F.rivet(&out, at: Point2D(x: x, y: r.y + 1.5), radius: 1.2, cap: F.copper)
+        out.chamferRect(r.expanded(0.45), cut: 1.0, fill: F.rivetShadow)
+        out.chamferRect(r, cut: 0.8, fill: contrast ? F.sootCharcoal : F.brass,
+                        border: rim, borderWidth: 0.65,
+                        gradient: contrast ? nil : F.lit(F.brass, 0.35, 0.30))
+        for x in [r.x + 6, r.midX, r.maxX - 6] {
+            F.rivet(&out, at: Point2D(x: x, y: r.midY), radius: 0.9, cap: F.copper)
         }
-        // Engraved inspection chevron grip.
-        out.line(from: Point2D(x: r.midX - 6, y: r.maxY - 2.2), to: Point2D(x: r.midX + 6, y: r.maxY - 2.2),
-                 color: F.rivetShadow, width: 1.1, glow: 0)
     }
 
-    /// Twin telescoping vertical brass rails + rotating power-transfer shaft from the touched B2 tile into the bay.
-    /// Horizontal rack-and-pinion traverse + bevel knee gears sit cleanly above `HistoryCaliber`'s curved `sole` bridge
-    /// (`kneeY = 236.5`), then route a centered shaft straight through a riveted bronze sole-bridge bearing collar
-    /// into the `240 pt` bay header (`bayTop = 247.0`, zero legacy key-rail gap).
+    /// In-place 9 o'clock & 3 o'clock Gimbal Cradle docking yokes and horizontal brass trunnion clamps anchoring
+    /// the transformed `240 × 201 pt` workbench directly to the stationary outer Gimbal Cradle (zero dangling 6-o'clock shaft).
     static func drawCouplingLink(_ out: inout PrimitiveEmitter, geometry: HistoryProcessBayGeometry,
                                  load: Double, still: Bool, contrast: Bool, lowPower: Bool = false) {
-        let tile = geometry.tileRect
-        let startY = tile.maxY - 2
-        let kneeY: Float = 236.5
-        let bayEntryY = HistoryProcessBayGeometry.bayTop + 1.0
-        let targetX = HistoryBoard.size.width / 2
-        let sx = tile.midX
-        let shadows = !contrast && !lowPower
+        let bay = geometry.bayRect
+        let trunY: Float = 124.0
         let metal = contrast ? F.ivory : HistoryPhysicalLoad.temperColor(heat: max(0.42, load), highContrast: contrast)
 
-        // Vertical twin guide rails & drive rod descending from the touched tile down to the upper traverse rail.
-        for dx: Float in [-5.0, 5.0] {
-            F.girder(&out, Point2D(x: sx + dx, y: startY), Point2D(x: sx + dx, y: kneeY), width: 2.0)
-        }
-        F.rod(&out, Point2D(x: sx, y: startY), Point2D(x: sx, y: kneeY), gauge: 2.6, shadows: shadows)
-        if !still && kneeY - startY > 6 {
-            let rise = max(4, kneeY - startY)
-            out.flowPoint(at: Point2D(x: sx, y: (startY + kneeY) / 2), travel: SIMD2(0, rise * 0.72),
-                          rate: Float(0.55 + 1.45 * load), phase: 0.15,
-                          color: metal.opacity(0.9), diameter: 1.5, trail: 0.22)
-        }
-
-        // Horizontal rack-and-pinion traverse rail cleanly above the curved sole bridge (`sx -> targetX`).
-        let leftX = min(sx, targetX) - 5, rightX = max(sx, targetX) + 5
-        F.girder(&out, Point2D(x: leftX, y: kneeY), Point2D(x: rightX, y: kneeY), width: 3.2)
-        out.line(from: Point2D(x: sx, y: kneeY), to: Point2D(x: targetX, y: kneeY),
-                 color: metal, width: 1.1, glow: 0)
-
-        // Centered vertical twin telescoping rails + main drive shaft descending through the curved sole bridge
-        // into the master bay header gear.
-        for dx: Float in [-5.5, 5.5] {
-            F.girder(&out, Point2D(x: targetX + dx, y: kneeY), Point2D(x: targetX + dx, y: bayEntryY), width: 2.2)
-        }
-        F.rod(&out, Point2D(x: targetX, y: kneeY), Point2D(x: targetX, y: bayEntryY), gauge: 2.8, shadows: shadows)
-
-        // Riveted bronze sole-bridge bearing collar clamping the shaft cleanly onto `HistoryCaliber`'s curved `sole`.
-        let collar = Rect2D(x: targetX - 11.5, y: 239.2, width: 23.0, height: 5.8)
-        out.chamferRect(collar.expanded(0.45), cut: 1.2, fill: F.rivetShadow)
-        out.chamferRect(collar, cut: 1.0, fill: contrast ? F.rivetShadow : F.castIron,
-                        border: contrast ? F.ivory : F.brassBright, borderWidth: 0.7,
-                        gradient: contrast ? nil : F.lit(F.castIron, 0.3, 0.45))
-        if !contrast {
-            F.rivet(&out, at: Point2D(x: targetX - 8.2, y: collar.midY), radius: 0.9, cap: F.brassBright)
-            F.rivet(&out, at: Point2D(x: targetX + 8.2, y: collar.midY), radius: 0.9, cap: F.brassBright)
+        // Left (`x = 5..14`) and Right (`x = 244..253`) machined trunnion docking clamps locking the transformed bay
+        // straight into the stationary 9 o'clock and 3 o'clock Gimbal Cradle sockets (`trunnionY = 124 pt`).
+        for isLeft in [true, false] {
+            let x = isLeft ? (bay.x - 4.0) : (bay.maxX - 4.0)
+            let clamp = Rect2D(x: x, y: trunY - 8.5, width: 8.0, height: 17.0)
+            out.chamferRect(clamp.expanded(0.45), cut: 1.2, fill: F.rivetShadow)
+            out.chamferRect(clamp, cut: 1.0, fill: contrast ? F.rivetShadow : F.castIron,
+                            border: contrast ? F.ivory : F.brassBright, borderWidth: 0.75,
+                            gradient: contrast ? nil : F.lit(F.castIron, 0.3, 0.45))
+            if !contrast {
+                F.rivet(&out, at: Point2D(x: clamp.midX, y: clamp.y + 3.2), radius: 0.9, cap: F.brassBright)
+                F.rivet(&out, at: Point2D(x: clamp.midX, y: clamp.maxY - 3.2), radius: 0.9, cap: F.brassBright)
+            }
+            let pinX = isLeft ? bay.x : bay.maxX
+            out.circle(.disk(Point2D(x: pinX, y: trunY), 2.3), fill: F.rivetShadow)
+            out.circle(.disk(Point2D(x: pinX, y: trunY), 1.4), fill: metal)
         }
 
-        // Matched 10:10 45°-mitred bevel gear pair at both traverse elbows (equal pitch & equal opposite angular speed).
-        let bevelRate = still ? 0 : (0.35 + 1.1 * load)
-        drawMiniGear(&out, center: Point2D(x: sx, y: kneeY), radius: 4.5, teeth: 10, color: F.brass,
-                     rate: bevelRate, contrast: contrast)
-        // Diagonal bevel mitre housing seam across the elbow joint.
-        out.line(from: Point2D(x: sx - 3.0, y: kneeY - 3.0), to: Point2D(x: sx + 3.0, y: kneeY + 3.0),
-                 color: F.rivetShadow, width: 1.0, glow: 0)
-        if abs(sx - targetX) > 4 {
-            drawMiniGear(&out, center: Point2D(x: targetX, y: kneeY), radius: 4.5, teeth: 10, color: F.copper,
-                         rate: -bevelRate, contrast: contrast)
-            out.line(from: Point2D(x: targetX - 3.0, y: kneeY + 3.0), to: Point2D(x: targetX + 3.0, y: kneeY - 3.0),
-                     color: F.rivetShadow, width: 1.0, glow: 0)
+        // Top & bottom recessed brass chassis bridge bars framing the transformed workbench inside the parted watch.
+        for by: Float in [bay.y - 1.2, bay.maxY + 1.2] {
+            F.girder(&out, Point2D(x: bay.x + 14, y: by), Point2D(x: bay.maxX - 14, y: by), width: 2.2)
         }
     }
 
@@ -183,52 +145,167 @@ enum HistoryProcessBayMechanisms {
     // MARK: - Header Bridge (3 Rigid Leaves)
 
     static func drawHeaderCenter(_ out: inout PrimitiveEmitter, rect: Rect2D, zone: MetricID,
+                                 readings: CutawayReadings, pressure: Double?,
                                  hasBattery: Bool, load: Double, isPrimed: Bool,
                                  still: Bool, contrast: Bool, lowPower: Bool = false) {
-        drawChassisPlate(&out, rect, rim: contrast ? F.ivory : F.brassBright, contrast: contrast)
-        // Top intake flange coaxial with the 6 o'Clock PTO Docking Manifold (`x = boardWidth / 2 = 129`),
-        // coupled directly to the master bay gear (`x = rect.x + 15 = 112`) via an internal bevel drop spindle & cross-shaft.
-        let intakeX = HistoryBoard.size.width / 2
-        let flange = Rect2D(x: intakeX - 7.5, y: rect.y - 1.2, width: 15.0, height: 2.6)
-        out.roundedRect(flange.expanded(0.35), fill: F.rivetShadow, cornerRadius: 0.7)
-        out.roundedRect(flange, fill: contrast ? F.ivory : F.brass, cornerRadius: 0.5,
-                        gradient: contrast ? nil : F.lit(F.brass, 0.35, 0.45))
+        let hotRim: ColorRGBA = contrast ? F.ivory : HistoryPhysicalLoad.temperColor(heat: max(0.45, load), highContrast: contrast)
+        drawChassisPlate(&out, rect, rim: hotRim, contrast: contrast)
         drawHingeKnuckles(&out, x: rect.x, y: rect.midY, height: rect.height - 8, contrast: contrast)
         drawHingeKnuckles(&out, x: rect.maxX, y: rect.midY, height: rect.height - 8, contrast: contrast)
-        // Internal bevel drop spindle (`intakeX`) -> horizontal transfer shaft -> master coupling gear (`rect.x + 15`),
-        // seated cleanly inside the header plate without encroaching on the zone nameplate plaque.
-        let gearCenter = Point2D(x: rect.x + 15, y: rect.midY)
-        let transferY = rect.y + 6.4
-        let dropPt = Point2D(x: intakeX, y: transferY)
-        let pinionPt = Point2D(x: gearCenter.x + 9.2, y: transferY)
-        out.line(from: Point2D(x: intakeX, y: rect.y + 1.2), to: dropPt, color: F.rivetShadow, width: 2.8, glow: 0)
-        out.line(from: Point2D(x: intakeX, y: rect.y + 1.2), to: dropPt, color: contrast ? F.ivory : F.brass, width: 1.5, glow: 0)
-        out.line(from: dropPt, to: pinionPt, color: F.rivetShadow, width: 2.4, glow: 0)
-        out.line(from: dropPt, to: pinionPt, color: contrast ? F.ivory : F.brassBright, width: 1.1, glow: 0)
-        out.circle(.disk(dropPt, 2.0), fill: F.rivetShadow)
-        out.circle(.disk(dropPt, 1.3), fill: contrast ? F.ivory : F.copper)
-        // Master coupling gear on left of header core, driven by the cross-shaft transfer pinion.
-        let gearColor = contrast ? F.ivory : HistoryPhysicalLoad.temperColor(heat: max(0.45, load), highContrast: contrast)
-        let masterRate = still ? 0 : (0.30 + 1.25 * load)
-        drawMiniGear(&out, center: pinionPt, radius: 2.5, teeth: 7, color: F.brassBright,
-                     rate: -masterRate * (12.0 / 7.0), contrast: contrast)
-        drawMiniGear(&out, center: gearCenter, radius: 9.0, teeth: 12, color: gearColor,
-                     rate: masterRate, contrast: contrast)
-        F.jewel(&out, at: gearCenter, radius: 2.0)
-        // Riveted dark-metal zone nameplate plaque matching HistoryPlinth (zero flat tan sticker, Low Power shadow-safe).
+
+        // Live Mechanism Continuity Chamber (`25 × 22 pt`): embodies the exact closed B2 tile mechanism & live state
+        // that transformed into this header core and drives the 5 process rows below.
+        let chamber = Rect2D(x: rect.x + 3.5, y: rect.y + 4.0, width: 25.0, height: rect.height - 8.0)
+        out.roundedRect(chamber, fill: F.rivetShadow, cornerRadius: 2.0,
+                        border: contrast ? F.ivory : F.brassDark, borderWidth: 0.65)
+        drawLiveHeaderMechanism(&out, in: chamber, zone: zone, readings: readings, pressure: pressure,
+                                hasBattery: hasBattery, load: load, still: still, contrast: contrast)
+
+        // Riveted dark-metal zone nameplate plaque matching HistoryPlinth.
         let title = zoneTitle(zone, hasBattery: hasBattery)
-        let titleBox = Rect2D(x: rect.x + 28, y: rect.y + 4.5, width: rect.width - 34, height: 11.0)
+        let titleBox = Rect2D(x: rect.x + 31.5, y: rect.y + 4.2, width: rect.width - 35.5, height: 11.0)
         out.plinthPlate(title, titleBox, alignment: .leading,
                         metal: load >= 0.78 ? F.rustBright : F.brassBright, contrast: contrast, lowPower: lowPower)
-        // Live sampling/coupled indicator strip underneath title seated on dark iron recess.
-        let status = isPrimed ? L10n.text("bay.coupled") : L10n.text("bay.sampling")
-        let font = F.instrumentFont(6.2, weight: .semibold)
-        let statusBox = Rect2D(x: rect.x + 28, y: rect.y + 17.5, width: rect.width - 34, height: 9.0)
+
+        // Live reading carried straight from the clicked tile + coupled indicator underneath.
+        let liveVal = headerLiveReading(zone, readings: readings, hasBattery: hasBattery)
+        let status = isPrimed ? "\(liveVal) · \(L10n.text("bay.coupled"))" : L10n.text("bay.sampling")
+        let font = F.instrumentFont(6.0, weight: .semibold)
+        let statusBox = Rect2D(x: rect.x + 31.5, y: rect.y + 17.5, width: rect.width - 35.5, height: 9.0)
         out.roundedRect(statusBox.expanded(0.4), fill: F.rivetShadow, cornerRadius: 1.0)
         let ink = contrast ? F.ivory : (isPrimed ? F.parchment : F.amber)
         out.emit(TextRun(text: fitText(status, font: font, maxWidth: statusBox.width - 4),
                          frame: Rect2D(x: statusBox.x + 2, y: statusBox.y, width: statusBox.width - 4, height: statusBox.height),
                          font: font, color: ink, alignment: .leading, lineLimit: 1))
+    }
+
+    private static func headerLiveReading(_ zone: MetricID, readings: CutawayReadings, hasBattery: Bool) -> String {
+        if let display = readings.components[zone], display.available {
+            return display.compactReading ?? display.reading
+        }
+        if zone == .battery, !hasBattery, let watts = readings.systemWatts {
+            return String(format: "%.0fW", watts)
+        }
+        return "—"
+    }
+
+    /// Miniature live physical mechanism inside the transformed header core directly continuing the clicked tile's state.
+    private static func drawLiveHeaderMechanism(_ out: inout PrimitiveEmitter, in box: Rect2D, zone: MetricID,
+                                                readings: CutawayReadings, pressure: Double?,
+                                                hasBattery: Bool, load: Double, still: Bool, contrast: Bool) {
+        let frac = Float(min(1, max(0, load)))
+        let heatCol = contrast ? F.ivory : HistoryPhysicalLoad.temperColor(heat: max(0.35, load), highContrast: contrast)
+        let c = Point2D(x: box.midX, y: box.midY)
+        switch zone {
+        case .cpu:
+            // Miniature Leibniz stepped drum + sliding pinion carriage at exact live CPU load position.
+            let drum = Rect2D(x: box.x + 3.0, y: box.y + 7.5, width: box.width - 6.0, height: 9.0)
+            out.roundedRect(drum, fill: contrast ? F.sootCharcoal : F.castIron, cornerRadius: 1.5,
+                            border: contrast ? F.ivory : F.brass, borderWidth: 0.65)
+            for step in 0..<5 {
+                let sy = drum.y + 1.6 + Float(step) * 1.4
+                let w = (drum.width - 3.0) * Float(step + 2) / 6.0
+                out.line(from: Point2D(x: drum.x + 1.5, y: sy), to: Point2D(x: drum.x + 1.5 + w, y: sy),
+                         color: contrast ? F.ivory : F.brassBright.opacity(0.8), width: 0.75, glow: 0)
+            }
+            let pinX = drum.x + 2.5 + frac * (drum.width - 5.0)
+            out.line(from: Point2D(x: drum.x + 1.0, y: box.y + 4.2), to: Point2D(x: drum.maxX - 1.0, y: box.y + 4.2),
+                     color: contrast ? F.ivory : F.brassDark, width: 1.0, glow: 0)
+            let carriage = Rect2D(x: pinX - 2.2, y: box.y + 2.6, width: 4.4, height: 4.2)
+            out.chamferRect(carriage, cut: 0.6, fill: heatCol, border: F.rivetShadow, borderWidth: 0.45)
+        case .memory:
+            // Miniature bronze cam stack + pressure-colored compression spring matching live MEM tile.
+            let springCol: ColorRGBA = contrast ? F.ivory
+                : (pressure ?? 0) >= 0.9 ? F.rustBright
+                : (pressure ?? 0) >= 0.4 ? F.amberWarm : F.verdigrisBright
+            let stackH = max(5.0, 5.0 + frac * 8.0)
+            let stackTop = box.maxY - 2.5 - stackH
+            for i in 0..<4 {
+                let py = stackTop + Float(i) * (stackH / 4.0)
+                let plate = Rect2D(x: box.x + 4.5, y: py, width: box.width - 9.0, height: max(1.8, stackH / 4.0 - 0.6))
+                out.roundedRect(plate, fill: contrast ? F.ivory : F.copper, cornerRadius: 0.8,
+                                border: F.rivetShadow, borderWidth: 0.35)
+            }
+            var coil: [Point2D] = []
+            let coils = 4
+            for k in 0...coils {
+                let t = Float(k) / Float(coils)
+                let sx = c.x + (k.isMultiple(of: 2) ? -3.0 : 3.0)
+                let sy = box.y + 2.5 + t * max(2.0, stackTop - (box.y + 2.5))
+                coil.append(Point2D(x: sx, y: sy))
+            }
+            out.path(coil, color: springCol, width: 1.0)
+        case .gpu:
+            // Miniature 7-blade brass mechanical iris opened to exact live GPU % aperture.
+            let r: Float = 8.2
+            out.circle(.disk(c, r), fill: F.sootCharcoal)
+            let inner = 1.6 + frac * (r - 3.0)
+            for i in 0..<7 {
+                let a = Float(i) * (2 * .pi / 7) + frac * 0.4
+                out.line(from: .polar(c, inner, a), to: .polar(c, r - 0.8, a + 0.6),
+                         color: heatCol, width: 1.4, glow: 0)
+            }
+            out.circle(.disk(c, r), fill: contrast ? F.ivory : F.brassBright, ringWidth: 1.1)
+        case .disk:
+            // Miniature 4×3 crossbar switch matrix reflecting live SSD occupied vs free latches.
+            let diskFrac = Float(readings.components[.disk]?.fraction ?? 0.5)
+            let used = Int((diskFrac * 12.0).rounded())
+            for row in 0..<3 {
+                for col in 0..<4 {
+                    let idx = row * 4 + col
+                    let rx = box.x + 3.2 + Float(col) * 4.8
+                    let ry = box.y + 3.2 + Float(row) * 5.6
+                    let cell = Rect2D(x: rx, y: ry, width: 3.4, height: 3.6)
+                    let colr: ColorRGBA = contrast ? (idx < used ? F.ivory : F.sootCharcoal)
+                        : (idx < used ? F.amberWarm : F.verdigrisBright)
+                    out.roundedRect(cell, fill: colr, cornerRadius: 0.6,
+                                    border: F.rivetShadow, borderWidth: 0.35)
+                }
+            }
+        case .network:
+            // Miniature twin pneumatic tubes (RX verdigris/cyan top, TX amber bottom) with live shuttle flow.
+            let netFrac = Float(readings.components[.network]?.fraction ?? load)
+            let rxFrac = min(1, max(0, netFrac))
+            let txFrac = min(1, max(0, netFrac * 0.72))
+            for (row, val, tint) in [(Float(0), rxFrac, F.verdigrisBright), (Float(1), txFrac, F.amberWarm)] {
+                let ty = box.y + 5.2 + row * 9.2
+                let tube = Rect2D(x: box.x + 2.6, y: ty, width: box.width - 5.2, height: 4.4)
+                out.roundedRect(tube, fill: F.sootCharcoal, cornerRadius: 1.2,
+                                border: contrast ? F.ivory : F.brassDark, borderWidth: 0.5)
+                let plugX = tube.x + 2.2 + val * (tube.width - 6.4)
+                out.roundedRect(Rect2D(x: plugX, y: tube.y + 0.8, width: 3.4, height: tube.height - 1.6),
+                                fill: contrast ? F.ivory : tint, cornerRadius: 0.6)
+                if !still && val > 0.05 {
+                    out.flowPoint(at: Point2D(x: tube.midX, y: tube.midY),
+                                  travel: SIMD2((row == 0 ? 1 : -1) * (tube.width - 6), 0),
+                                  rate: 0.4 + val * 1.4, phase: row * 0.5,
+                                  color: (contrast ? F.ivory : tint).opacity(0.9), diameter: 1.3, trail: 0.2)
+                }
+            }
+        case .battery:
+            if hasBattery {
+                // Miniature walnut barrel + brass stepped fusee cone & chain wound to exact battery %.
+                let pct = Float(min(1, max(0, readings.components[.battery]?.fraction ?? 0.8)))
+                let barrel = Rect2D(x: box.x + 3.0, y: box.y + 4.0, width: 6.5, height: 14.0)
+                out.roundedRect(barrel, fill: contrast ? F.sootCharcoal : F.walnut, cornerRadius: 1.0,
+                                border: contrast ? F.ivory : F.brass, borderWidth: 0.6)
+                for step in 0..<4 {
+                    let w: Float = 8.0 - Float(step) * 1.3
+                    let sy = box.maxY - 4.0 - Float(step) * 3.1
+                    let cone = Rect2D(x: box.maxX - 3.0 - w, y: sy - 2.4, width: w, height: 2.4)
+                    out.roundedRect(cone, fill: contrast ? F.ivory : (Float(step) / 4.0 <= pct ? F.brassBright : F.castIron),
+                                    cornerRadius: 0.5)
+                }
+                let chainY = box.maxY - 5.0 - pct * 10.0
+                out.line(from: Point2D(x: barrel.maxX, y: chainY), to: Point2D(x: box.maxX - 8.5, y: chainY),
+                         color: contrast ? F.ivory : F.amberWarm, width: 1.0, glow: 0)
+            } else {
+                // Desktop Watt steam governor flywheel spinning at live power draw rate.
+                drawMiniGear(&out, center: c, radius: 7.8, teeth: 10, color: heatCol,
+                             rate: still ? 0 : (0.35 + 1.35 * load), contrast: contrast)
+                F.jewel(&out, at: c, radius: 1.6)
+            }
+        }
     }
 
     static func drawHeaderLeft(_ out: inout PrimitiveEmitter, rect: Rect2D, zone: MetricID,
@@ -240,10 +317,8 @@ enum HistoryProcessBayMechanisms {
         out.chamferRect(plaque, cut: 1.5, fill: F.rivetShadow,
                         border: contrast ? F.ivory.opacity(0.8) : F.brassDark, borderWidth: 0.7)
         let label = mechanismSubtitle(zone, hasBattery: hasBattery)
-        let font = F.labelFont(7.2, weight: .bold)
         let box = Rect2D(x: plaque.x + 3.5, y: plaque.y + 1.6, width: plaque.width - 7, height: 11)
-        out.emit(TextRun(text: fitText(label, font: font, maxWidth: box.width),
-                         frame: box, font: font, color: F.ivory, alignment: .leading, lineLimit: 1))
+        out.plinthText(label, box, size: 7.2, least: 5.2, F.ivory, bold: true)
         let caption = L10n.text("bay.topProcesses")
         let subFont = F.instrumentFont(6.0, weight: .medium)
         let subBox = Rect2D(x: plaque.x + 3.5, y: plaque.y + 13.0, width: plaque.width - 7, height: 9)

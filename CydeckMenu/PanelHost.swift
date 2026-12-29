@@ -1220,12 +1220,14 @@ final class PanelHost {
         host.frame = controller.view.bounds
         host.autoresizingMask = [.width, .height]
         let glides = HistoryGlideDrive(), movements = HistoryMovementDrive(epoch: beatEpoch, runaways: heldRunaways),
-            clock = HistoryClockDrive(), bayDrive = HistoryProcessBayDrive(), plinthDrive = HistoryPlinthDrive(),
+            clock = HistoryClockDrive(), partingDrive = HistoryPartingDrive(),
+            bayDrive = HistoryProcessBayDrive(), plinthDrive = HistoryPlinthDrive(),
             updateBayDrive = HistoryUpdateBayDrive()
         host.engine.onScenePublished = { [weak self, weak host, weak engine = host.engine] scene in
             guard let engine else { return }
             let now = GPUMotionClock.now(), changes = glides.advance(scene, at: now) + movements.advance(scene, at: now)
                 + clock.advance(scene, at: now, seconds: HistoryClock.seconds(at: Date()))
+                + partingDrive.advance(scene, at: now)
                 + bayDrive.advance(scene, at: now) + plinthDrive.advance(scene, at: now)
                 + updateBayDrive.advance(scene, at: now)
             for change in changes { engine.playSpatialTransition(change) }
@@ -1532,6 +1534,7 @@ final class PanelHost {
         viewModel.send(.inspectedZone(zone))
         playSound(.select)
         let shouldQuicken = !instant && isExposed
+        clearPointerEffects()
         if shouldQuicken, let host = swiftalHostView {
             let g = HistoryProcessBayGeometry(zone: zone, board: HistoryBoard(appliedData?.screen.sample))
             for part in HistoryProcessBayLayer.allCases {
@@ -1663,6 +1666,7 @@ final class PanelHost {
         awaitsLeftovers = false
         let shouldAnimateOpen = changes && (previous == nil || previous?.phase == .swapping)
             && !theme.options.reduceMotion && !lowPower && isExposed
+        clearPointerEffects()
         if shouldAnimateOpen, let host = swiftalHostView {
             // Pre-seed stowed rigid poses BEFORE publishing the new scene so the interval between
             // `consumer.submit(scene:)` and `onScenePublished` can never flash the bay flat-open.

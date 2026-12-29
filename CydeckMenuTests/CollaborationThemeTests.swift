@@ -174,7 +174,14 @@ struct CollaborationThemeTests {
         let podPrims = scene.primitives.filter { $0.frame.midX >= agentPod.x && $0.frame.midX <= agentPod.maxX && $0.frame.midY >= agentPod.y && $0.frame.midY <= agentPod.maxY }
         #expect(!podPrims.isEmpty)
         #expect(!podPrims.contains { $0.kind == .shadow || $0.glowRadius > 0 || $0.effect != nil })
-        let plinthPrims = scene.primitives.filter { $0.frame.y >= HistoryPlinth.top - 1 }
+        let agentBayHeight = HistoryPlinth.bayHeight(screen: .agents, process: .init(), data: panelData)
+        let bayView = HistoryPlinthView(panel: state, state: HistoryPlinthState(screen: .agents),
+                                        actions: .init(), processes: SwiftalProcessController(.init()),
+                                        collaboration: CollaborationPresentation(
+                                            appearance: .dem, summary: panelData.collaboration,
+                                            cues: state.collaborationCues, options: options, pinnedPhase: state.pinnedPhase
+                                        ))
+        let plinthPrims = SwiftalEngine(root: bayView, viewport: .init(width: HistoryPlinth.bayWidth, height: agentBayHeight)).buildSceneSync().primitives
         #expect(!plinthPrims.isEmpty)
         #expect(!plinthPrims.contains { $0.kind == .shadow })
         #expect(!plinthPrims.contains { $0.glowRadius > 0 })
@@ -958,10 +965,10 @@ struct CollaborationThemeTests {
 
             for width: CGFloat in [320, 380] {
                 let bayX: Float = (Float(width) - HistoryPlinth.width) / 2
-                let tapeTop = HistoryPlinth.top + HistoryPlinth.firstRowY + Float(AgentTarget.allCases.count) * HistoryPlinth.rowPitch
-                let tapeMaxY = tapeTop + HistoryPlinth.agentTapeHeight
-                let paperRight = bayX + HistoryPlinth.width - 18.0
-                let stampMinX = paperRight - 14.5
+                let bayH = HistoryPlinth.bayHeight(screen: .agents, process: .init(), data: demData)
+                let localTapeTop = HistoryPlinth.firstRowY + Float(AgentTarget.allCases.count) * HistoryPlinth.rowPitch
+                let localTapeMaxY = localTapeTop + HistoryPlinth.agentTapeHeight
+                let localStampMinX = HistoryPlinth.width - 18.0 - 14.5
 
                 // Animated check: paper text strictly clears the 12 pt stampBox on the right inside the 240 pt bay.
                 var animState = SwiftalPanelState(data: demData, theme: Theme(),
@@ -969,13 +976,20 @@ struct CollaborationThemeTests {
                                                   pinnedPhase: nil, language: .en)
                 animState.historyPlinth = HistoryPlinthState(screen: .agents)
                 animState.collaborationCues = CollaborationCueBatch(railCue: cue, rowCues: [.claudeCode: cue], peerCues: [driftClaude.peerID: cue], lastExchange: last)
-                let animScene = SwiftalEngine(root: SwiftalMainPanelView(state: animState, streams: .init(demScreen)),
-                                              viewport: .init(width: Float(width), height: Float(demHeight))).buildSceneSync()
-                let tapeRuns = animScene.textRuns.filter { $0.frame.y >= tapeTop - 1 && $0.frame.maxY <= tapeMaxY + 1 }
+                let animBayView = HistoryPlinthView(panel: animState, state: HistoryPlinthState(screen: .agents),
+                                                    actions: .init(), processes: SwiftalProcessController(.init()),
+                                                    collaboration: CollaborationPresentation(
+                                                        appearance: .dem, summary: demData.collaboration,
+                                                        cues: animState.collaborationCues, options: animState.theme.options,
+                                                        pinnedPhase: animState.pinnedPhase
+                                                    ))
+                let animScene = SwiftalEngine(root: animBayView,
+                                              viewport: .init(width: HistoryPlinth.bayWidth, height: bayH)).buildSceneSync()
+                let tapeRuns = animScene.textRuns.filter { $0.frame.y >= localTapeTop - 1 && $0.frame.maxY <= localTapeMaxY + 1 }
                 #expect(!tapeRuns.isEmpty)
                 for run in tapeRuns {
-                    #expect(run.frame.maxX <= stampMinX + 0.5,
-                            "DEM tape text '\(run.text)' (\(run.frame.maxX)) overlapped stampBox (\(stampMinX)) at \(width) pt")
+                    #expect(run.frame.maxX <= localStampMinX + 0.5,
+                            "DEM tape text '\(run.text)' (\(run.frame.maxX)) overlapped stampBox (\(localStampMinX)) at \(width) pt")
                 }
 
                 // Static IC check: footer preserves priority badges ahead of 64-char client inside 240 pt bay bounds.
@@ -984,9 +998,16 @@ struct CollaborationThemeTests {
                                                 pinnedPhase: 0, language: .en)
                 icState.historyPlinth = HistoryPlinthState(screen: .agents)
                 icState.collaborationCues.lastExchange = last
-                let icScene = SwiftalEngine(root: SwiftalMainPanelView(state: icState, streams: .init(demScreen)),
-                                            viewport: .init(width: Float(width), height: Float(demHeight))).buildSceneSync()
-                let footerRuns = icScene.textRuns.filter { $0.frame.y >= tapeMaxY }
+                let icBayView = HistoryPlinthView(panel: icState, state: HistoryPlinthState(screen: .agents),
+                                                  actions: .init(), processes: SwiftalProcessController(.init()),
+                                                  collaboration: CollaborationPresentation(
+                                                      appearance: .dem, summary: demData.collaboration,
+                                                      cues: icState.collaborationCues, options: icState.theme.options,
+                                                      pinnedPhase: icState.pinnedPhase
+                                                  ))
+                let icScene = SwiftalEngine(root: icBayView,
+                                            viewport: .init(width: HistoryPlinth.bayWidth, height: bayH)).buildSceneSync()
+                let footerRuns = icScene.textRuns.filter { $0.frame.y >= localTapeMaxY }
                 #expect(!footerRuns.isEmpty)
                 let joinedFooter = footerRuns.map(\.text).joined(separator: " ")
                 let partialBadge: String = L10n.text("collab.partialScan")
@@ -996,9 +1017,10 @@ struct CollaborationThemeTests {
                 #expect(joinedFooter.contains(omittedBadge), "+2 more badge must not be pushed out by 64-char client")
                 #expect(joinedFooter.contains(driftBadge), "CLI mismatch badge must not be pushed out by 64-char client")
                 for run in footerRuns {
-                    #expect(run.frame.x >= bayX - 0.5 && run.frame.maxX <= bayX + HistoryPlinth.width + 0.5,
+                    #expect(run.frame.x >= -0.5 && run.frame.maxX <= HistoryPlinth.width + 0.5,
                             "DEM footer '\(run.text)' escaped 240 pt bay at \(width) pt")
                 }
+                _ = bayX
             }
         }
     }
@@ -1412,10 +1434,11 @@ struct CollaborationThemeTests {
     // MARK: - 5. DEM Geometry Preservation & Registration Separation
 
     @Test func demRailCollaborationHardwareClearsAgentKeyBayCollarAndPreservesPlinthConstants() {
-        #expect(HistoryPlinth.top == 263)
+        #expect(HistoryPlinth.top == 40)
         #expect(HistoryPlinth.width == 240)
-        #expect(HistoryProcessBayGeometry.bayTop == 247)
-        #expect(HistoryProcessBayGeometry.expandedPanelHeight == 490)
+        #expect(HistoryProcessBayGeometry.bayTop == 24)
+        #expect(HistoryProcessBayGeometry.expandedPanelHeight == 280)
+        #expect(HistoryUpdateBay.dockTop == 263)
 
         for panelW: Float in [320, 360, 380] {
             let layout = HistoryCasePodsLayout(panelWidth: panelW, boardTop: HistoryPlinth.boardTop)

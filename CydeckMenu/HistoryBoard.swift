@@ -191,6 +191,7 @@ struct HistoryBoardView: SwiftalView {
     let cores: [HistoryMovement]
     let clock: HistoryClock
     let bay: HistoryBayState?
+    let plinth: HistoryPlinthState?
     /// Set while a theme change builds the machine up or folds it.
     let assembly: HistoryAssembly?
     let zoneProcesses: ZoneProcessSnapshot
@@ -217,6 +218,7 @@ struct HistoryBoardView: SwiftalView {
             }
         }
         bay = state.historyBay
+        plinth = state.historyPlinth
         assembly = state.assembly
         zoneProcesses = state.data.screen.zoneProcesses
         focusedID = state.focusedID
@@ -233,9 +235,21 @@ struct HistoryBoardView: SwiftalView {
         return (fans + cores + [clock.spoken]).joined(separator: ", ")
     }
 
+    private var morphTarget: HistoryMorphTarget? {
+        if let bay { return .zone(bay.zone) }
+        if let plinth { return .pod(plinth.screen) }
+        return nil
+    }
+
+    private var morphClosing: Bool {
+        if let bay { return bay.phase != .open }
+        if let plinth { return plinth.phase != .open }
+        return false
+    }
+
     var body: some SwiftalView {
-        // The suspended movement caliber always stays at its fixed 258×248 stage inside the stationary Gimbal Cradle;
-        // the B2 process bay docks flat below the 6 o'Clock PTO Manifold in its own stationary `history.bay` viewport.
+        // The movement caliber stays at its fixed 258×248 stage inside the stationary Gimbal Cradle;
+        // when any B2 tile or outer pod is selected, the caliber parts on GPU and the selected panel transforms in-place.
         let stage = HistoryBoard.size
         var camera = PanelSpatial.nestedCamera(stage, distance: PanelSpatial.distance(panelHeight: Float(S.panelHeight)))
         // Parallel edges keep near and far labels the same size.
@@ -244,12 +258,42 @@ struct HistoryBoardView: SwiftalView {
             Viewport3D(id: HistoryBoard.viewportID, camera: camera, depthBuffer: .automatic) {
                 Surface3D(id: PanelSpatial.coreLayer, transform: .identity) {
                     ZStack(alignment: .topLeading) {
-                        if let assembly { pieces(assembly, stage) } else { layers(.whole(board)) }
+                        if let assembly {
+                            pieces(assembly, stage)
+                        } else if let target = morphTarget {
+                            partedLayers(target: target, closing: morphClosing, stage: stage)
+                        } else {
+                            layers(.whole(board))
+                        }
                     }.frame(width: stage.width, height: stage.height)
                 }
             }
             .frame(width: stage.width, height: stage.height)
         }
+    }
+
+    /// Physically parts the watch into `rear`, `B1`, and 6 independent `B2` tile rigid bodies on GPU
+    /// so the selected panel transforms in-place inside the central caliber workbench.
+    private func partedLayers(target: HistoryMorphTarget, closing: Bool, stage: Size2D) -> some SwiftalView {
+        let still = options.still
+        func partSurface(_ part: HistoryPartingLayer, _ section: HistorySection) -> some SwiftalView {
+            let pose = HistoryCaliberParting.boardTransform(for: part, target: target, board: board, closing: closing)
+            let id = still ? ("history.height.part." + part.id.dropFirst(HistoryPartingLayer.prefix.count)) : part.id
+            return Surface3D(id: id, transform: pose) {
+                layers(section).frame(width: stage.width, height: stage.height, alignment: .topLeading)
+            }.frame(width: stage.width, height: stage.height)
+        }
+        return ZStack(alignment: .topLeading) {
+            partSurface(.rear, HistorySection(id: "rear", train: true))
+            partSurface(.b1, HistorySection(id: "b1", rotors: Array(board.rotors.indices), dials: true))
+            ForEach(MetricID.allCases, id: \.self) { id in
+                partSurface(.tile(id), HistorySection(id: id.rawValue, tiles: [id]))
+            }
+            Canvas(size: Size2D(width: 8, height: 8)) { _, _ in }
+                .frame(width: 8, height: 8)
+                .accessibility(identifier: HistoryCaliberParting.markerID(target: target, closing: closing),
+                               label: "", role: .group)
+        }.frame(width: stage.width, height: stage.height)
     }
 
     /// The same board in the sections that a theme change moves.
@@ -474,18 +518,29 @@ struct HistoryBoardView: SwiftalView {
             .padding(EdgeInsets(top: Float(box.minY), leading: Float(box.minX)))
     }
 
+    @Swiftal.ViewBuilder
     private func tileTarget(_ id: MetricID, label: String, in box: CGRect) -> some SwiftalView {
         let nodeID = "history.b2." + id.rawValue
         let selected = bay?.zone == id
+        let parted = morphTarget != nil
         let toggle = onToggleZone
-        return Canvas(size: Size2D(width: Float(box.width), height: Float(box.height))) { _, _ in }
-            .frame(width: Float(box.width), height: Float(box.height))
-            .onTap { toggle(id) }
-            .focusable(id: nodeID, action: { toggle(id) })
-            .cursor(.pointingHand)
-            .accessibility(identifier: nodeID, label: label, help: L10n.text("bay.tileHelp"),
-                           role: .button, isSelected: selected)
-            .padding(EdgeInsets(top: Float(box.minY), leading: Float(box.minX)))
+        if parted {
+            // While parted behind an in-place transformed panel, keep a11y/geometry node non-interactive
+            // so foreground row clicks never fall through to background tiles.
+            Canvas(size: Size2D(width: Float(box.width), height: Float(box.height))) { _, _ in }
+                .frame(width: Float(box.width), height: Float(box.height))
+                .accessibility(identifier: nodeID, label: label, role: .button, isSelected: selected, isEnabled: false)
+                .padding(EdgeInsets(top: Float(box.minY), leading: Float(box.minX)))
+        } else {
+            Canvas(size: Size2D(width: Float(box.width), height: Float(box.height))) { _, _ in }
+                .frame(width: Float(box.width), height: Float(box.height))
+                .onTap { toggle(id) }
+                .focusable(id: nodeID, action: { toggle(id) })
+                .cursor(.pointingHand)
+                .accessibility(identifier: nodeID, label: label, help: L10n.text("bay.tileHelp"),
+                               role: .button, isSelected: selected)
+                .padding(EdgeInsets(top: Float(box.minY), leading: Float(box.minX)))
+        }
     }
 
     private func layer(_ draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) -> some SwiftalView {

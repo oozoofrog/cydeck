@@ -69,6 +69,7 @@ struct HistoryProcessBayView: SwiftalView {
                         // Center Master Header Core on top in ZStack (covers folded header wings cleanly).
                         stageCanvas { out in
                             HistoryProcessBayMechanisms.drawHeaderCenter(&out, rect: g.headerCenterRect, zone: bay.zone,
+                                                                         readings: readings, pressure: pressure,
                                                                          hasBattery: readings.hasBattery, load: load,
                                                                          isPrimed: snapshot.isPrimed, still: still,
                                                                          contrast: contrast, lowPower: lowPower)

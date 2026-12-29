@@ -56,13 +56,30 @@ struct DEMBayUnificationPreviewTests {
             state.mode = mode
             state.width = width
             state.showModeBar = false
-            let scene = Self.buildScene(state)
-            let bayTextRuns = scene.textRuns.filter { $0.frame.y >= HistoryPlinth.top - 1 }
+            let fullScene = Self.buildScene(state)
+            let plinthVP = try #require(fullScene.viewports3D.first { $0.id == "history.plinth" })
+            #expect(abs(plinthVP.frame.x - expectedBayX) < 0.5 && abs(plinthVP.frame.maxX - expectedBayMaxX) < 0.5,
+                    "\(mode) viewport escaped 240 pt bay at \(width)")
+            let screen: HistoryPlinthScreen = mode == .proc ? .trace : (mode == .agent ? .agents : .alerts)
+            let snap = DEMBayUnificationFixtures.screenSnapshot(for: state)
+            let data = PanelData(snap)
+            let bayH = HistoryPlinth.bayHeight(screen: screen, process: state.process, data: data)
+            let panelState = SwiftalPanelState(data: data, theme: Theme(options: state.options),
+                                               size: CGSize(width: width, height: state.totalHeight),
+                                               pinnedPhase: 0, language: state.language)
+            let bayView = HistoryPlinthView(panel: panelState, state: HistoryPlinthState(screen: screen),
+                                            actions: .init(), processes: SwiftalProcessController(state.process),
+                                            collaboration: CollaborationPresentation(
+                                                appearance: .dem, summary: data.collaboration,
+                                                cues: panelState.collaborationCues, options: state.options, pinnedPhase: 0
+                                            ))
+            let bayTextRuns = SwiftalEngine(root: bayView, viewport: Size2D(width: HistoryPlinth.bayWidth, height: bayH),
+                                            scale: 2, clearColor: .clear).buildSceneSync().textRuns
             #expect(!bayTextRuns.isEmpty, "\(mode) emitted no bay text")
             #expect(bayTextRuns.contains { $0.text == "수납" }, "\(mode) @ \(width): missing localized Korean 수납 button")
             for run in bayTextRuns {
-                #expect(run.frame.x >= expectedBayX - 0.5, "\(mode) '\(run.text)' left overflow at \(width)")
-                #expect(run.frame.maxX <= expectedBayMaxX + 0.5, "\(mode) '\(run.text)' right overflow at \(width)")
+                #expect(run.frame.x >= -0.5, "\(mode) '\(run.text)' left overflow at \(width)")
+                #expect(run.frame.maxX <= HistoryProcessBayGeometry.bayWidth + 0.5, "\(mode) '\(run.text)' right overflow at \(width)")
                 let measured = CoreTextMeasurer.shared.measure(run.text, font: run.font).width
                 #expect(measured <= run.frame.width + 0.8, "\(mode) @ \(width): '\(run.text)' \(measured) > \(run.frame.width)")
             }
@@ -93,12 +110,40 @@ struct DEMBayUnificationPreviewTests {
                     #expect(!podPrims.contains { $0.kind == .shadow }, "\(tag) \(mode) \(podName) emitted drop shadow")
                     #expect(!podPrims.contains { $0.glowRadius > 0 }, "\(tag) \(mode) \(podName) emitted positive glowRadius")
                 }
-                let belowBoard = scene.primitives.filter { $0.frame.y >= HistoryPlinth.top - 1 }
                 if mode != .closed {
-                    #expect(!belowBoard.isEmpty, "\(tag) \(mode) emitted no bay primitives")
+                    let snap = DEMBayUnificationFixtures.screenSnapshot(for: state)
+                    let data = PanelData(snap)
+                    let panelState = SwiftalPanelState(data: data, theme: Theme(options: opts),
+                                                       size: CGSize(width: state.width, height: state.totalHeight),
+                                                       pinnedPhase: 0, language: state.language)
+                    let bayPrims: [RenderPrimitive]
+                    switch mode {
+                    case .proc, .agent, .alert:
+                        let screen: HistoryPlinthScreen = mode == .proc ? .trace : (mode == .agent ? .agents : .alerts)
+                        let h = HistoryPlinth.bayHeight(screen: screen, process: state.process, data: data)
+                        let v = HistoryPlinthView(panel: panelState, state: HistoryPlinthState(screen: screen),
+                                                  actions: .init(), processes: SwiftalProcessController(state.process),
+                                                  collaboration: CollaborationPresentation(
+                                                      appearance: .dem, summary: data.collaboration,
+                                                      cues: panelState.collaborationCues, options: opts, pinnedPhase: 0
+                                                  ))
+                        bayPrims = SwiftalEngine(root: v, viewport: Size2D(width: HistoryPlinth.bayWidth, height: h),
+                                                 scale: 2, clearColor: .clear).buildSceneSync().primitives
+                    case .refCPU, .refMEM:
+                        let zone: MetricID = mode == .refCPU ? .cpu : .memory
+                        let v = HistoryProcessBayView(bay: HistoryBayState(zone: zone, phase: .open, generation: 1),
+                                                      board: HistoryBoard(snap.sample), readings: panelState.readings,
+                                                      snapshot: snap.zoneProcesses, pressure: nil, options: opts,
+                                                      focusedID: nil, language: state.language, onClose: {})
+                        bayPrims = SwiftalEngine(root: v, viewport: HistoryProcessBayGeometry.expandedStageSize,
+                                                 scale: 2, clearColor: .clear).buildSceneSync().primitives
+                    case .closed:
+                        bayPrims = []
+                    }
+                    #expect(!bayPrims.isEmpty, "\(tag) \(mode) emitted no bay primitives")
+                    #expect(!bayPrims.contains { $0.kind == .shadow }, "\(tag) \(mode) emitted drop shadow")
+                    #expect(!bayPrims.contains { $0.glowRadius > 0 }, "\(tag) \(mode) emitted positive glowRadius")
                 }
-                #expect(!belowBoard.contains { $0.kind == .shadow }, "\(tag) \(mode) emitted drop shadow")
-                #expect(!belowBoard.contains { $0.glowRadius > 0 }, "\(tag) \(mode) emitted positive glowRadius")
             }
         }
     }

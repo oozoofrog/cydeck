@@ -22,24 +22,29 @@ extension SwiftalMainPanelView {
         let bayLeading = (size.width - HistoryPlinth.bayWidth) / 2
         let boardLeading = (size.width - HistoryBoard.size.width) / 2
         let boardTop = HistoryPlinth.boardTop(state)
+        let plinthTop: Float = {
+            guard let plinth = state.historyPlinth else { return HistoryPlinth.top }
+            let h = HistoryPlinth.bayHeight(screen: plinth.screen, process: processes.state.value, data: state.data)
+            return HistoryPlinth.inPlaceTop(bayHeight: h)
+        }()
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             if let update = state.demUpdate, state.historyPlinth == nil, state.historyBay == nil {
                 HistoryUpdateBayView(panel: state, notice: update, actions: actions)
-                    .padding(EdgeInsets(top: HistoryPlinth.top, leading: bayLeading))
-            }
-            if let plinth = state.historyPlinth {
-                HistoryPlinthView(panel: state, state: plinth, actions: actions, processes: processes,
-                                  collaboration: collaboration)
-                    .padding(EdgeInsets(top: HistoryPlinth.top, leading: bayLeading))
-            }
-            if let bay = state.historyBay, state.data.screen.sample != nil {
-                historyProcessBay(bay)
-                    .padding(EdgeInsets(top: boardTop, leading: boardLeading))
+                    .padding(EdgeInsets(top: HistoryUpdateBay.dockTop, leading: bayLeading))
             }
             historyBoard(in: size)
             if state.data.screen.sample != nil {
                 HistoryCasePodsView(panel: state, process: processes.state.value, collaboration: collaboration,
                                     onSelect: actions.onTogglePlinth)
+            }
+            if let plinth = state.historyPlinth {
+                HistoryPlinthView(panel: state, state: plinth, actions: actions, processes: processes,
+                                  collaboration: collaboration)
+                    .padding(EdgeInsets(top: plinthTop, leading: bayLeading))
+            }
+            if let bay = state.historyBay, state.data.screen.sample != nil {
+                historyProcessBay(bay)
+                    .padding(EdgeInsets(top: boardTop, leading: boardLeading))
             }
             if state.data.screen.debugZoneLabelsEnabled { HistoryZoneDebugOverlay(state: state) }
         }.frame(width: size.width, height: size.height, alignment: .topLeading))

@@ -3,29 +3,31 @@ import Foundation
 import Swiftal
 import simd
 
-/// Pure geometry and 4-stage Transformer kinematic specification for the DEM B2 per-zone process bay.
-/// Every rigid component maintains exact 1:1 physical scale (`scale == .one`) and full opacity (`opacity == 1`);
-/// concealment is performed strictly by Pass 1 solid `Mesh3D` occlusion behind the touched tile (`z = -14`) and
-/// rigid Y/X-axis hinged brass folding (`±176°` wings, `86°` inspection shutters).
+/// Pure geometry and 4-stage in-place caliber transformation specification for DEM's B2 per-zone process views.
+/// When a B2 tile is clicked, non-selected board parts part outward/back on GPU (`HistoryCaliberParting`) and the
+/// clicked tile itself transforms in-place inside the fixed `258 × 248 pt` watch stage (`280 pt` window — zero
+/// separate lower panel, zero window resize jump). Every rigid component keeps exact `scale == .one` and `opacity == 1`.
 struct HistoryProcessBayGeometry: Equatable, Sendable {
     static let viewportID = "history.bay"
     static let rowCount = 5
-    /// Width of the unfolded mechanical bay (`x = 9...249`), matching the B2 tile span.
+    /// Width of the transformed mechanical workbench (`x = 9...249`), matching the B2 tile span.
     static let bayX: Float = 9
     static let bayWidth: Float = 240
-    /// Top of the lower `240 pt` mechanical bay directly beneath `HistoryCaliber`'s curved `sole` bridge
-    /// (`y = 240.94`, zero bottom key-rail gap).
-    static let bayTop: Float = 247.0
+    /// In-place top of the transformed `240 × 201 pt` workbench centered inside `HistoryBoard.size` (`258 × 248 pt`),
+    /// leaving the parted B1 clock/fan crown framed above (`0...24 pt`) and the 6 o'Clock sole bridge below (`225...248 pt`).
+    static let bayTop: Float = 24.0
+    /// Legacy 6 o'Clock PTO sole docking Y reserved exclusively for `HistoryUpdateBay` (`247.0 pt` in board coords).
+    static let updateDockTop: Float = 247.0
     static let headerHeight: Float = 30
     static let headerGap: Float = 4
     static let rowHeight: Float = 31
     static let rowGap: Float = 3
     static let rowPitch: Float = rowHeight + rowGap
     static let bayHeight: Float = headerHeight + headerGap + Float(rowCount) * rowHeight + Float(rowCount - 1) * rowGap
-    /// Expanded orthographic stage holding the unchanged `258×248` board above and the unfolded bay below.
-    static let expandedStageSize = Size2D(width: HistoryBoard.size.width, height: bayTop + bayHeight + 10)
-    /// Expanded panel window height (`16 pt` top/bottom margin — identical top offset to closed `280 pt`!).
-    static let expandedPanelHeight: CGFloat = CGFloat(expandedStageSize.height) + 32
+    /// In-place orthographic stage matching `HistoryBoard.size` (`258 × 248 pt`) — no extra lower panel extension.
+    static let expandedStageSize = HistoryBoard.size
+    /// Panel window height stays locked at the closed watch height (`280 pt`) across all 6 B2 in-place transformations.
+    static let expandedPanelHeight: CGFloat = HistoryBoard.panelHeight
 
     /// 3 rigid leaf horizontal bands inside `bayX...(bayX + bayWidth)`:
     /// Left Wing (`88 pt`) + Center Core (`100 pt`) + Right Wing (`52 pt`) = `240 pt`.
@@ -54,11 +56,11 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
     /// Rear PTO shaft plane coplanar with `HistoryCaliber`'s `sole` bridge (`z = -18`), never piercing front tile solids.
     static let ptoShaftZ: Float = -18
 
-    // MARK: - 4-Stage Transformer Timing (Unfold 1.06 s / Fold 0.86 s / Swap Fold 0.56 s)
+    // MARK: - 4-Stage In-Place Morph Timing (Unfold 0.72 s / Fold 0.56 s / Swap Fold 0.36 s)
 
-    static let unfoldDuration: Float = 1.06
-    static let foldDuration: Float = 0.86
-    static let swapFoldDuration: Float = 0.56
+    static let unfoldDuration: Float = 0.72
+    static let foldDuration: Float = 0.56
+    static let swapFoldDuration: Float = 0.36
 
     struct StageWindow: Equatable, Sendable {
         let start: Float
@@ -129,10 +131,9 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
         return Rect2D(x: tileRect.midX - w / 2, y: tileRect.maxY - h + 1, width: w, height: h)
     }
 
-    /// Clamped stowed horizontal center inside the opaque B2 solid cluster (`22...236`) so the `100 pt` folded
-    /// cassette stays 100% occluded behind Pass 1 solid tile blocks (`top = -0.35`) with zero overhang.
+    /// Exact resting horizontal center of the selected B2 tile so the transformed core glides straight out of it.
     var stowedCenterX: Float {
-        min(max(tileRect.midX, 72), 186)
+        tileRect.midX
     }
 
     /// Horizontal 1-axis traverse displacement (`slide` layer) from settled center (`147`) back under the touched tile.
@@ -162,16 +163,17 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
     }
 
     func linkTransform(extended: Bool) -> Transform3D {
-        let travel = max(8, Self.bayTop - tileRect.maxY + 6)
         return Transform3D(
-            translation: extended ? SIMD3(0, 0, Self.ptoShaftZ) : SIMD3(0, -travel, Self.stowedZ),
-            anchor: anchor(tileRect.midX, tileRect.maxY)
+            translation: extended ? SIMD3(0, 0, -2.0) : SIMD3(0, 0, Self.stowedZ),
+            rotationEuler: SIMD3(extended ? 0 : 88 * .pi / 180, 0, 0),
+            anchor: anchor(Self.centerMidX, Self.bayTop + Self.bayHeight / 2)
         )
     }
 
     func dropTransform(extended: Bool) -> Transform3D {
         Transform3D(
-            translation: extended ? .zero : SIMD3(0, stowedDropY, Self.stowedZ),
+            translation: extended ? .zero : SIMD3(0, stowedDropY, -4.0),
+            rotationEuler: SIMD3(extended ? 0 : -86 * .pi / 180, 0, 0),
             anchor: anchor(Self.centerMidX, headerRect.midY)
         )
     }
@@ -212,24 +214,24 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
         )
     }
 
-    // MARK: - Keyframe Windows
+    // MARK: - Keyframe Windows (Synchronized with `HistoryCaliberParting` 0.00 -> 0.24 s)
 
     static func unfoldWindow(for part: HistoryProcessBayLayer) -> StageWindow {
         switch part {
-        case .hatch:           return StageWindow(start: 0.00, duration: 0.20, curve: .easeOut)
-        case .link:            return StageWindow(start: 0.08, duration: 0.30, curve: .easeOut)
-        case .drop:            return StageWindow(start: 0.14, duration: 0.28, curve: .easeInOut)
-        case .slide:           return StageWindow(start: 0.30, duration: 0.24, curve: .easeInOut)
-        case .headerLeft:      return StageWindow(start: 0.50, duration: 0.26, curve: .easeOut)
-        case .headerRight:     return StageWindow(start: 0.54, duration: 0.26, curve: .easeOut)
-        case .row(let i):      return StageWindow(start: 0.40 + Float(i) * 0.055, duration: 0.24, curve: .easeOut)
-        case .rowLeft(let i):  return StageWindow(start: 0.56 + Float(i) * 0.035, duration: 0.26, curve: .easeOut)
-        case .rowRight(let i): return StageWindow(start: 0.60 + Float(i) * 0.035, duration: 0.26, curve: .easeOut)
-        case .shutter(let i):  return StageWindow(start: 0.78 + Float(i) * 0.032, duration: 0.20, curve: .easeOut)
+        case .hatch:           return StageWindow(start: 0.00, duration: 0.16, curve: .easeOut)
+        case .drop:            return StageWindow(start: 0.06, duration: 0.24, curve: .easeInOut)
+        case .slide:           return StageWindow(start: 0.06, duration: 0.24, curve: .easeInOut)
+        case .link:            return StageWindow(start: 0.18, duration: 0.22, curve: .easeOut)
+        case .row(let i):      return StageWindow(start: 0.18 + Float(i) * 0.036, duration: 0.22, curve: .easeOut)
+        case .headerLeft:      return StageWindow(start: 0.30, duration: 0.22, curve: .easeOut)
+        case .headerRight:     return StageWindow(start: 0.32, duration: 0.22, curve: .easeOut)
+        case .rowLeft(let i):  return StageWindow(start: 0.34 + Float(i) * 0.026, duration: 0.22, curve: .easeOut)
+        case .rowRight(let i): return StageWindow(start: 0.36 + Float(i) * 0.026, duration: 0.22, curve: .easeOut)
+        case .shutter(let i):  return StageWindow(start: 0.48 + Float(i) * 0.024, duration: 0.16, curve: .easeOut)
         }
     }
 
-    /// Exact reverse order for folding back into the touched tile (`compressed` used during tile-to-tile swaps).
+    /// Exact reverse order for morphing back into the selected B2 tile (`compressed` used during tile-to-tile swaps).
     static func foldWindow(for part: HistoryProcessBayLayer, compressed: Bool = false) -> StageWindow {
         let scale: Float = compressed ? (swapFoldDuration / foldDuration) : 1
         func w(_ start: Float, _ duration: Float, _ curve: GPUTimingCurve) -> StageWindow {
@@ -237,16 +239,16 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
         }
         let maxIndex = rowCount - 1
         switch part {
-        case .shutter(let i):  return w(Float(maxIndex - i) * 0.022, 0.16, .easeInOut)
-        case .rowRight(let i): return w(0.12 + Float(maxIndex - i) * 0.025, 0.22, .easeInOut)
-        case .rowLeft(let i):  return w(0.14 + Float(maxIndex - i) * 0.025, 0.22, .easeInOut)
-        case .headerRight:     return w(0.18, 0.22, .easeInOut)
-        case .headerLeft:      return w(0.20, 0.22, .easeInOut)
-        case .row(let i):      return w(0.32 + Float(maxIndex - i) * 0.035, 0.20, .easeInOut)
-        case .slide:           return w(0.50, 0.18, .easeInOut)
-        case .drop:            return w(0.60, 0.20, .easeInOut)
-        case .link:            return w(0.64, 0.18, .easeInOut)
-        case .hatch:           return w(0.72, 0.14, .easeInOut)
+        case .shutter(let i):  return w(Float(maxIndex - i) * 0.016, 0.12, .easeInOut)
+        case .rowRight(let i): return w(0.08 + Float(maxIndex - i) * 0.018, 0.16, .easeInOut)
+        case .rowLeft(let i):  return w(0.10 + Float(maxIndex - i) * 0.018, 0.16, .easeInOut)
+        case .headerRight:     return w(0.12, 0.16, .easeInOut)
+        case .headerLeft:      return w(0.14, 0.16, .easeInOut)
+        case .row(let i):      return w(0.20 + Float(maxIndex - i) * 0.022, 0.16, .easeInOut)
+        case .link:            return w(0.24, 0.14, .easeInOut)
+        case .slide:           return w(0.28, 0.20, .easeInOut)
+        case .drop:            return w(0.28, 0.20, .easeInOut)
+        case .hatch:           return w(0.38, 0.12, .easeInOut)
         }
     }
 }

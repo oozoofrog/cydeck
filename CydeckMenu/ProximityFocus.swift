@@ -191,11 +191,13 @@ final class ProximityFocusController {
         }), let current = host.spatialTransform(forLayer: board.id) {
             let rest = board.declared
             let id = board.id
-            if options.still || (pointer == nil && !animatedExit) {
+            let parted = HistoryCaliberParting.parseMarker(from: scene)?.target != nil
+            let effectivePointer = parted ? nil : pointer
+            if options.still || (effectivePointer == nil && !animatedExit) {
                 if current != rest || wasTracking { host.setSpatialTransform(rest, forLayer: id) }
-            } else if let pointer {
+            } else if let effectivePointer {
                 // Measure from the fixed frame so the moving board never chases its own origin.
-                let target = HistoryBoard.pulledPose(from: rest, toward: pointer, in: liveFrame(of: board))
+                let target = HistoryBoard.pulledPose(from: rest, toward: effectivePointer, in: liveFrame(of: board))
                 host.playSpatialTransition(SpatialTransition(id: id, from: current, to: target,
                     timeline: GPUTimeline(duration: 0.12, curve: .easeOut)))
             } else if wasTracking {

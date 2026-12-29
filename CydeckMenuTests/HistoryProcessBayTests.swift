@@ -150,10 +150,8 @@ struct HistoryProcessBayTests {
         let board = HistoryBoard(try PanelFixtures.screen().sample)
         let g = HistoryProcessBayGeometry(zone: zone, board: board)
 
-        // Stowed 100 pt center core stays strictly inside the opaque B2 cluster [22...236] and behind top = -0.35.
-        let halfCore = HistoryProcessBayGeometry.centerCoreWidth / 2
-        #expect(g.stowedCenterX - halfCore >= 22 - 0.1)
-        #expect(g.stowedCenterX + halfCore <= 236 + 0.1)
+        // Selected tile morphs straight out of its resting center (`stowedCenterX == tileRect.midX`).
+        #expect(abs(g.stowedCenterX - g.tileRect.midX) < 0.01)
         #expect(HistoryProcessBayGeometry.stowedZ < -0.35)
 
         // Left wing folds strictly into -Z (negative yaw); right wing folds into -Z (positive yaw).
@@ -193,7 +191,7 @@ struct HistoryProcessBayTests {
         let wingL0 = try #require(byID[HistoryProcessBayLayer.rowLeft(0).id])
         let shutter0 = try #require(byID[HistoryProcessBayLayer.shutter(0).id])
         #expect(hatch.timeline.startTime < drop.timeline.startTime)
-        #expect(drop.timeline.startTime < slide.timeline.startTime)
+        #expect(drop.timeline.startTime == slide.timeline.startTime)
         #expect(slide.timeline.startTime < row0.timeline.startTime)
         #expect(row0.timeline.startTime < row4.timeline.startTime)
         #expect(row0.timeline.startTime < wingL0.timeline.startTime)
@@ -228,9 +226,9 @@ struct HistoryProcessBayTests {
         let bayLayers = built.spatialLayers.filter { $0.id.hasPrefix(HistoryProcessBayLayer.prefix) }
         #expect(bayLayers.count == HistoryProcessBayLayer.allCases.count)
         #expect(bayLayers.allSatisfy { $0.viewportID == HistoryProcessBayGeometry.viewportID })
-        // Rear PTO shaft runs coplanar with `sole` bridge (`z = -18`) and stowed rows sit in rear pocket (`-26...-31`).
+        // In-place Gimbal Cradle trunnion clamp sits behind the transformed bay (`z = -2`), and stowed rows sit cleanly behind the spine.
         let g = HistoryProcessBayGeometry(zone: .cpu, board: HistoryBoard(s.data.screen.sample))
-        #expect(g.linkTransform(extended: true).translation.z == -18)
+        #expect(g.linkTransform(extended: true).translation.z == -2.0)
         #expect(HistoryProcessBayGeometry.stowedZ == -26)
         #expect(HistoryProcessBayGeometry.stowedZ + HistoryProcessBayGeometry.tierStackDepth * 5 > -34)
     }
@@ -278,7 +276,12 @@ struct HistoryProcessBayTests {
                                       size: CGSize(width: 360, height: HistoryProcessBayGeometry.expandedPanelHeight),
                                       pinnedPhase: 0, language: .ko)
         state.historyBay = HistoryBayState(zone: .network, phase: .open, generation: 1)
-        let built = scene(state)
+        let bayView = HistoryProcessBayView(
+            bay: try #require(state.historyBay), board: HistoryBoard(screen.sample), readings: state.readings,
+            snapshot: screen.zoneProcesses, pressure: nil, options: state.theme.options,
+            focusedID: nil, language: .ko, onClose: {}
+        )
+        let built = SwiftalEngine(root: bayView, viewport: HistoryProcessBayGeometry.expandedStageSize, scale: 2, clearColor: .clear).buildSceneSync()
         // Zero pneumatic arrows (`↓` / `↑`) anywhere in the bay (`y >= bayTop`).
         let bayArrows = built.textRuns.filter { $0.frame.y >= HistoryProcessBayGeometry.bayTop && ($0.text == "↓" || $0.text == "↑") }
         #expect(bayArrows.isEmpty, "P2-M1: socket fallback must not emit pneumatic direction arrows for nil rows (rowCount=\(rowCount))")
@@ -290,8 +293,8 @@ struct HistoryProcessBayTests {
         // Placeholder (nil) rows must emit zero lit jack cores (`diameter 2.6`, steamBright).
         let g = HistoryProcessBayGeometry(zone: .network, board: HistoryBoard(screen.sample))
         for idx in rowCount..<HistoryProcessBayGeometry.rowCount {
-            let rowY0 = g.rowRect(idx).y + HistoryPlinth.boardTop
-            let rowY1 = g.rowRect(idx).maxY + HistoryPlinth.boardTop
+            let rowY0 = g.rowRect(idx).y
+            let rowY1 = g.rowRect(idx).maxY
             let litInPlaceholder = built.primitives.filter {
                 $0.kind == .circle && abs($0.frame.width - 2.6) < 0.15 && $0.fill == HistoryFoundry.steamBright
                     && $0.frame.midY >= rowY0 && $0.frame.midY <= rowY1
@@ -304,13 +307,23 @@ struct HistoryProcessBayTests {
         var screen = try PanelFixtures.screen(formFactor: .macBookPro)
         screen.panelAppearance = .dem
 
+        func bayOnlyScene(_ snap: ZoneProcessSnapshot) throws -> RenderScene {
+            var s = screen
+            s.zoneProcesses = snap
+            let data = PanelData(s)
+            let state = SwiftalPanelState(data: data, theme: Theme(options: .init()),
+                                          size: CGSize(width: 360, height: HistoryProcessBayGeometry.expandedPanelHeight),
+                                          pinnedPhase: 0, language: .ko)
+            let view = HistoryProcessBayView(
+                bay: HistoryBayState(zone: .network, phase: .open, generation: 1),
+                board: HistoryBoard(s.sample), readings: state.readings, snapshot: snap, pressure: nil,
+                options: state.theme.options, focusedID: nil, language: .ko, onClose: {}
+            )
+            return SwiftalEngine(root: view, viewport: HistoryProcessBayGeometry.expandedStageSize, scale: 2, clearColor: .clear).buildSceneSync()
+        }
+
         // 1. Primed-empty socket fallback (`rows: []`, `networkSocketFallback: true`) -> 50 unlit jack bezels, 0 lit jacks, 0 arrows.
-        screen.zoneProcesses = ZoneProcessSnapshot(observedAt: Date(), rows: [.network: []], isPrimed: true, networkSocketFallback: true)
-        var fallbackState = SwiftalPanelState(data: PanelData(screen), theme: Theme(options: .init()),
-                                              size: CGSize(width: 360, height: HistoryProcessBayGeometry.expandedPanelHeight),
-                                              pinnedPhase: 0, language: .ko)
-        fallbackState.historyBay = HistoryBayState(zone: .network, phase: .open, generation: 1)
-        let fbScene = scene(fallbackState)
+        let fbScene = try bayOnlyScene(ZoneProcessSnapshot(observedAt: Date(), rows: [.network: []], isPrimed: true, networkSocketFallback: true))
         let fbArrows = fbScene.textRuns.filter { $0.frame.y >= HistoryProcessBayGeometry.bayTop && ($0.text == "↓" || $0.text == "↑") }
         let fbBezels = fbScene.primitives.filter {
             $0.kind == .circle && abs($0.frame.width - 6.2) < 0.15 && $0.frame.y >= HistoryProcessBayGeometry.bayTop + 30
@@ -323,12 +336,7 @@ struct HistoryProcessBayTests {
                 "P2-M1: 0-hit primed socket fallback must render 50 unlit jack bezels and 0 arrows (arrows=\(fbArrows.count), bezels=\(fbBezels.count), lit=\(fbLit.count))")
 
         // 2. Unprimed/non-fallback empty (`rows: []`, `networkSocketFallback: false`) -> pneumatic tubes (0 jack bezels, 10 arrows).
-        screen.zoneProcesses = ZoneProcessSnapshot(observedAt: Date(), rows: [.network: []], isPrimed: false, networkSocketFallback: false)
-        var trafficState = SwiftalPanelState(data: PanelData(screen), theme: Theme(options: .init()),
-                                             size: CGSize(width: 360, height: HistoryProcessBayGeometry.expandedPanelHeight),
-                                             pinnedPhase: 0, language: .ko)
-        trafficState.historyBay = HistoryBayState(zone: .network, phase: .open, generation: 1)
-        let trScene = scene(trafficState)
+        let trScene = try bayOnlyScene(ZoneProcessSnapshot(observedAt: Date(), rows: [.network: []], isPrimed: false, networkSocketFallback: false))
         let trArrows = trScene.textRuns.filter { $0.frame.y >= HistoryProcessBayGeometry.bayTop && ($0.text == "↓" || $0.text == "↑") }
         let trBezels = trScene.primitives.filter {
             $0.kind == .circle && abs($0.frame.width - 6.2) < 0.15 && $0.frame.y >= HistoryProcessBayGeometry.bayTop + 30
@@ -435,7 +443,7 @@ struct HistoryProcessBayTests {
             ("increaseContrast", .init(increaseContrast: true)),
             ("lowPower+IC", .init(increaseContrast: true, lowPower: true))
         ]
-        #expect(HistoryProcessBayGeometry.bayTop == 247.0, "bayTop tightened directly below HistoryCaliber sole bridge")
+        #expect(HistoryProcessBayGeometry.bayTop == 24.0, "in-place transformed bay centers inside 258×248 watch caliber")
         for (modeName, options) in modes {
             for (label, zone, ff) in zones {
                 let s = try bayState(zone: zone, formFactor: ff, options: options, language: .ko, width: 380)
@@ -483,7 +491,7 @@ struct HistoryProcessBayTests {
         try L10n.withLocale("en") {
             let s = try bayState(zone: .cpu, formFactor: .macBookPro, language: .ko, width: 360)
             let texts = Set(scene(s).textRuns.map(\.text))
-            #expect(texts.contains("수납") && texts.contains("연동 중") && texts.contains("상위 5 프로세스"), "\(texts)")
+            #expect(texts.contains("수납") && texts.contains { $0.contains("연동 중") } && texts.contains("상위 5 프로세스"), "\(texts)")
             #expect(!texts.contains("STOW") && !texts.contains("COUPLED") && !texts.contains("TOP 5 PROCESSES"), "\(texts)")
         }
     }

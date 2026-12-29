@@ -80,8 +80,14 @@ enum HistoryPlinth {
     /// Exact bay width (`240 pt`, `±0 px` parity with `HistoryProcessBayGeometry.bayWidth`).
     static let bayWidth: Float = BayGeo.bayWidth
     static let width: Float = bayWidth
-    /// Top of the unified `240 pt` bay in panel coordinates (`16 + 247 = 263 pt`), directly under `HistoryCaliber`'s curved `sole`.
+    /// Default in-place top of the transformed `240 pt` bay inside the `280 pt` watch (`16 + 24 = 40 pt`).
     static let top: Float = boardTop + BayGeo.bayTop
+
+    /// Exact vertical top for an in-place transformed `PROC`, `AGENT`, or `ALERT` bay of height `bayHeight`,
+    /// centered cleanly inside the `248 pt` parted watch caliber (keeping `boardTop = 16 pt` minimum margin).
+    static func inPlaceTop(bayHeight: Float) -> Float {
+        max(boardTop, boardTop + (HistoryBoard.size.height - bayHeight) / 2)
+    }
     static let headerHeight: Float = BayGeo.headerHeight // 30 pt
     static let headerGap: Float = BayGeo.headerGap       // 4 pt
     static let rowHeight: Float = BayGeo.rowHeight       // 31 pt
@@ -144,10 +150,12 @@ enum HistoryPlinth {
             || !data.collaboration.detailBadges().isEmpty
     }
 
-    /// Exact panel height for an open `PROC`, `AGENT`, or `ALERT` bay (upper watch locked at `boardTop = 16 pt`).
+    /// Exact panel height for an in-place transformed `PROC`, `AGENT`, or `ALERT` bay.
+    /// Stays locked at `280 pt` (`HistoryBoard.panelHeight`) across all standard states (only expanding slightly
+    /// when `ALERT`'s optional permission banner exceeds `248 pt`).
     static func panelHeight(screen: HistoryPlinthScreen, process: SwiftalProcessPanelState, data: PanelData?) -> CGFloat {
-        let extra = bayHeight(screen: screen, process: process, data: data) - baseBayHeight
-        return BayGeo.expandedPanelHeight + CGFloat(extra)
+        let h = bayHeight(screen: screen, process: process, data: data)
+        return max(HistoryBoard.panelHeight, CGFloat(boardTop + h + boardTop))
     }
 
     /// Top of the board in the panel. Locked to `16 pt` across closed, B2 tile bay, `PROC`/`AGENT`/`ALERT` bays, and the 6 o'Clock update bay.
@@ -179,11 +187,10 @@ enum HistoryPlinth {
     // MARK: - Motion (4-Stage Horological Deployment: Linkage -> Core Spine Drop -> Cascading Hinged Wings -> Footer)
 
     static let body = HistoryPlinthLayer.body.id
-    static let linkageStageHeight: Float = 292
-    /// Vertical stowed drop travel (`-140 pt`) placing the edge-folded (`89.4°`) `100 pt` core spine
-    /// strictly behind the opaque center CPU/GPU chassis of `HistoryBoard` (`y ≈ 123 pt`) with zero protrusion.
-    static let stowedDropY: Float = -140
-    static let openDuration: Float = 0.72, foldDuration: Float = 0.52, swapDuration: Float = 0.30
+    static let linkageStageHeight: Float = Float(HistoryBoard.panelHeight)
+    /// Horizontal stowed travel from the outer Gimbal Cradle pod (`PROC` left / `AGENT` right / `ALERT` upper-right).
+    static let stowedDropY: Float = 82
+    static let openDuration: Float = 0.68, foldDuration: Float = 0.50, swapDuration: Float = 0.28
     /// A folded leaf points at the person, so an orthographic camera sees its edge only.
     static let folded: Float = 89.4 * .pi / 180
 
@@ -275,32 +282,37 @@ enum HistoryPlinthLayer: Hashable, Sendable {
         }
     }
 
-    /// Top Y of the linkage `Surface3D` in rail coordinates so `anchor == (0.5, 0, 0)` stays identical across
-    /// all three screens (`SpatialPresentation.reconcile` never drops a pre-seeded stowed pose on screen swap).
     static func linkSocketY(for screen: HistoryPlinthScreen) -> Float {
         switch screen {
-        case .trace: 200
-        case .agents: 208
-        case .alerts: 86
+        case .trace: 120
+        case .agents: 128
+        case .alerts: 36
         }
     }
 
     /// Rigid-body settled (`open == true`) or stowed (`open == false`) pose.
-    /// Every declared (`open == true`) pose is strictly invariant to dynamic `bayHeight` AND `screen`
-    /// so Swiftal's `reconcile` never cancels a running flight or drops a pre-seeded stowed override on swap.
+    /// When closed, `body` originates directly from the selected outer Gimbal Cradle pod (`PROC` left, `AGENT` right,
+    /// `ALERT` upper-right) and swings inward into the parted central workbench (`scale == .one`, `opacity == 1`).
     func transform(screen: HistoryPlinthScreen, open: Bool) -> Transform3D {
         switch self {
         case .link:
+            let yaw: Float = (screen == .trace ? -86 : 86) * .pi / 180
             return Transform3D(
                 translation: open ? .zero : SIMD3(0, 0, -4),
-                rotationEuler: SIMD3(open ? 0 : HistoryPlinth.folded, 0, 0),
-                anchor: SIMD3(0.5, 0, 0)
+                rotationEuler: SIMD3(0, open ? 0 : yaw, 0),
+                anchor: SIMD3(0.5, 0.5, 0)
             )
         case .body:
+            let stowed: SIMD3<Float> = switch screen {
+            case .trace: SIMD3(-102, 82, -4)
+            case .agents: SIMD3(102, 88, -4)
+            case .alerts: SIMD3(106, 20, -4)
+            }
+            let yaw: Float = (screen == .trace ? -82 : 82) * .pi / 180
             return Transform3D(
-                translation: open ? .zero : SIMD3(0, HistoryPlinth.stowedDropY, -10),
-                rotationEuler: SIMD3(open ? 0 : HistoryPlinth.folded, 0, 0),
-                anchor: SIMD3(0.5, 0, 0)
+                translation: open ? .zero : stowed,
+                rotationEuler: SIMD3(0, open ? 0 : yaw, 0),
+                anchor: SIMD3(0.5, 0.08, 0)
             )
         case .headLeft, .rowLeft:
             let anchor = SIMD3<Float>(HistoryPlinth.leftWidth / HistoryPlinth.bayWidth, 0.5, 0)
@@ -317,10 +329,8 @@ enum HistoryPlinthLayer: Hashable, Sendable {
                 anchor: anchor
             )
         case .footer:
-            // Sibling of `body` (not nested inside it) so stowed `89.4°` never composes with `body`'s `89.4°`
-            // into a `178.8°` upside-down flip, and `y = -240` keeps it strictly behind the opaque watch chassis.
             return Transform3D(
-                translation: open ? .zero : SIMD3(0, -240, -12),
+                translation: open ? .zero : SIMD3(0, -44, -8),
                 rotationEuler: SIMD3(open ? 0 : HistoryPlinth.folded, 0, 0),
                 anchor: SIMD3(0.5, 0, 0)
             )
@@ -494,45 +504,29 @@ struct HistoryCasePodsLayout: Equatable, Sendable {
     /// Rightmost outer extent of the `AGENT` pod's protruding fluted winding crown (including `0.45 pt` rim).
     var agentCrownRight: Float { agentPod.maxX + 1.95 }
 
-    /// Width-invariant cylindrical brass drive linkage routed along the stationary Gimbal Cradle perimeter channel
-    /// into the single 6 o'Clock PTO Docking Manifold (`x = ptoCenterX, y = soleY`) and directly down into the
-    /// center `100 pt` bay core top (`bay-local x ∈ [88, 188]`). Identical topology across `320`, `360`, and `380 pt`
-    /// — never splits `AGENT` brackets, never detours past `AGENT`'s crown, and never docks into foldable side wings.
+    /// Articulated in-place brass swing-arm connecting the selected outer Gimbal Cradle pod socket directly into
+    /// the side mounting boss of the in-place transformed `240 pt` bay (`bayLeading...bayLeading + 240`).
     func linkagePoints(for screen: HistoryPlinthScreen) -> [Point2D] {
-        let manifoldY = soleY
-        let dockY = bayTopY + 1.5
-        let centerX = ptoCenterX
+        let bayLeft = bayLeading
+        let bayRight = bayLeading + HistoryPlinth.bayWidth
         switch screen {
         case .trace:
-            let dockX = centerX - 18.0 // bay-local x = 102 ∈ [88, 188]
             return [
-                Point2D(x: procPod.midX, y: procPod.maxY - 1),
-                Point2D(x: procPod.midX, y: manifoldY),
-                Point2D(x: dockX, y: manifoldY),
-                Point2D(x: dockX, y: dockY)
+                Point2D(x: procPod.midX, y: procPod.midY),
+                Point2D(x: bayLeft - 2.0, y: procPod.midY),
+                Point2D(x: bayLeft + 1.5, y: procPod.midY)
             ]
         case .agents:
-            let stemX = agentPod.x + (agentPod.width - agentCrownWidth) / 2
-            let dockX = centerX + 18.0 // bay-local x = 138 ∈ [88, 188]
             return [
-                Point2D(x: stemX, y: agentPod.maxY - 1),
-                Point2D(x: stemX, y: manifoldY),
-                Point2D(x: dockX, y: manifoldY),
-                Point2D(x: dockX, y: dockY)
+                Point2D(x: agentPod.midX, y: agentPod.midY),
+                Point2D(x: bayRight + 2.0, y: agentPod.midY),
+                Point2D(x: bayRight - 1.5, y: agentPod.midY)
             ]
         case .alerts:
-            // Unified inboard Gimbal Cradle conduit channel (`rightCaseSeamX = L + 245.5`) clears E-core (`L + 241.10`),
-            // SSD (`L + 238.74`), AGENT pod (`agentPod.x >= L + 252`), and AGENT's crown at EVERY width `320...380 pt`.
-            let laneX = rightCaseSeamX
-            let exitY = alertPod.maxY - 17.0 // Strictly above `ALERT` nameplate bezel
-            let runY = manifoldY - 3.0
-            let dockX = centerX // bay-local x = 120 ∈ [88, 188]
             return [
-                Point2D(x: alertPod.x + 2.5, y: exitY),
-                Point2D(x: laneX, y: exitY),
-                Point2D(x: laneX, y: runY),
-                Point2D(x: dockX, y: runY),
-                Point2D(x: dockX, y: dockY)
+                Point2D(x: alertPod.midX, y: alertPod.midY),
+                Point2D(x: bayRight + 2.0, y: alertPod.midY),
+                Point2D(x: bayRight - 1.5, y: alertPod.midY)
             ]
         }
     }
@@ -604,6 +598,29 @@ struct HistoryCasePodsView: SwiftalView {
             .padding(EdgeInsets(top: socketY, leading: 0))
         }
 
+        let morphTarget: HistoryMorphTarget? = panel.historyBay.map { .zone($0.zone) }
+            ?? panel.historyPlinth.map { .pod($0.screen) }
+        let morphClosing: Bool = (panel.historyBay?.phase ?? .open) != .open
+            || (panel.historyPlinth?.phase ?? .open) != .open
+        let activeBayTop: Float = {
+            guard let plinth = panel.historyPlinth else { return HistoryPlinth.top }
+            let h = HistoryPlinth.bayHeight(screen: plinth.screen, process: process, data: panel.data)
+            return HistoryPlinth.inPlaceTop(bayHeight: h)
+        }()
+
+        func podSurface(_ screen: HistoryPlinthScreen, _ draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) -> some SwiftalView {
+            let pose = HistoryCaliberParting.podTransform(for: screen, target: morphTarget, layout: layout,
+                                                          bayTop: activeBayTop, closing: morphClosing)
+            let id = still ? ("history.height.part.pod." + screen.rawValue) : HistoryPartingLayer.pod(screen).id
+            return Surface3D(id: id, transform: pose) {
+                Canvas(size: size) { f, out in
+                    var local = PrimitiveEmitter(bounds: Rect2D(width: width, height: railHeight))
+                    draw(&local)
+                    out.emitTranslated(local, dx: f.x, dy: f.y)
+                }.frame(width: width, height: railHeight)
+            }.frame(width: width, height: railHeight)
+        }
+
         return L10n.withLocale(panel.language.rawValue) {
             let agentCollabA11y = collab.status.railAccessibilitySummary ?? L10n.text("agent.idle")
             let procA11yValue = orphanDanger ? L10n.text("orphan.count", orphanCount) : L10n.text("bay.topProcesses")
@@ -623,28 +640,36 @@ struct HistoryCasePodsView: SwiftalView {
                         Canvas(size: size) { f, out in
                             var local = PrimitiveEmitter(bounds: Rect2D(width: width, height: railHeight))
                             Self.drawGimbalCradle(&local, layout: layout, contrast: contrast, lowPower: lowPower)
-                            if still, let open, open != .alerts {
-                                Self.drawBayLinkage(&local, layout: layout, screen: open, contrast: contrast, lowPower: lowPower)
+                            if let open {
+                                // Recessed empty cradle socket marks where the selected pod detached to transform in-place.
+                                Self.drawDetachedPodSocket(&local, layout: layout, screen: open, contrast: contrast)
+                                if still {
+                                    Self.drawBayLinkage(&local, layout: layout, screen: open, contrast: contrast, lowPower: lowPower)
+                                }
                             }
+                            out.emitTranslated(local, dx: f.x, dy: f.y)
+                        }.frame(width: width, height: railHeight)
+
+                        podSurface(.trace) { local in
                             Self.drawProcPod(&local, layout: layout, selected: open == .trace,
                                              focused: panel.focusedID == "history.key.trace",
                                              signal: procSignal, orphanDanger: orphanDanger,
                                              trains: trains, still: still,
                                              contrast: contrast, lowPower: lowPower)
+                        }
+                        podSurface(.agents) { local in
                             Self.drawAgentPod(&local, layout: layout, selected: open == .agents,
                                               focused: panel.focusedID == "history.key.agents",
                                               signal: agentSignal, activeSessions: activeSessions,
                                               hasDrift: hasDrift, collaboration: collab, collabCtx: collabCtx,
                                               trains: trains, still: still,
                                               contrast: contrast, lowPower: lowPower)
+                        }
+                        podSurface(.alerts) { local in
                             Self.drawAlertPod(&local, layout: layout, selected: open == .alerts,
                                               focused: panel.focusedID == "history.key.alerts",
                                               mode: alertMode, contrast: contrast, lowPower: lowPower)
-                            if still, open == .alerts {
-                                Self.drawBayLinkage(&local, layout: layout, screen: .alerts, contrast: contrast, lowPower: lowPower)
-                            }
-                            out.emitTranslated(local, dx: f.x, dy: f.y)
-                        }.frame(width: width, height: railHeight)
+                        }
 
                         if !still, let linkedScreen, alertLink {
                             linkageSurface(linkedScreen)
@@ -740,33 +765,35 @@ struct HistoryCasePodsView: SwiftalView {
         }
     }
 
-    // MARK: - 6 o'Clock PTO Manifold Yoke & External Drive Linkage Rod
+    // MARK: - Detached Cradle Socket & In-Place Articulated Swing-Arm
+
+    private static func drawDetachedPodSocket(_ out: inout PrimitiveEmitter, layout: HistoryCasePodsLayout,
+                                              screen: HistoryPlinthScreen, contrast: Bool) {
+        let rect = layout.podRect(for: screen).expanded(-2.0)
+        let accent: ColorRGBA = contrast ? F.ivory
+            : (screen == .alerts ? F.rustBright : (screen == .agents ? F.verdigrisBright : F.amberWarm))
+        out.chamferRect(rect, cut: 2.8, fill: F.rivetShadow.opacity(0.82),
+                        border: accent.opacity(0.75), borderWidth: 0.75)
+        // Exposed recessed brass latch guide showing the pod swung inward into the center workbench.
+        let guide = Rect2D(x: rect.x + 4, y: rect.midY - 2.2, width: max(8, rect.width - 8), height: 4.4)
+        out.roundedRect(guide, fill: F.sootCharcoal, cornerRadius: 1.0,
+                        border: contrast ? F.ivory : F.brassDark, borderWidth: 0.55)
+        out.circle(.disk(Point2D(x: rect.midX, y: rect.midY), 1.6), fill: accent)
+    }
 
     private static func drawBayLinkage(_ out: inout PrimitiveEmitter, layout: HistoryCasePodsLayout,
                                        screen: HistoryPlinthScreen, contrast: Bool, lowPower: Bool) {
-        let soleY = layout.soleY
-        let centerX = layout.ptoCenterX
-        let yoke = Rect2D(x: centerX - 24, y: soleY, width: 48, height: layout.bayTopY - soleY + 2.2)
-        out.chamferRect(yoke.expanded(0.5), cut: 1.4, fill: F.rivetShadow)
-        out.chamferRect(yoke, cut: 1.1, fill: contrast ? F.rivetShadow : F.castIron,
-                        border: contrast ? F.ivory : F.brassBright, borderWidth: 0.7)
-        if !contrast {
-            F.rivet(&out, at: Point2D(x: centerX - 19, y: soleY + 3.5), radius: 1.0, cap: F.brass)
-            F.rivet(&out, at: Point2D(x: centerX + 19, y: soleY + 3.5), radius: 1.0, cap: F.brass)
-        }
-        // Center core stabilization pins docking strictly inside the center `100 pt` core (`bay-local x ∈ [88, 188]`),
-        // never floating into unfolded left/right wings!
-        for pinX in [centerX - 30, centerX + 30] {
-            let pin = Rect2D(x: pinX - 2.2, y: soleY - 1.5, width: 4.4, height: layout.bayTopY - soleY + 3.5)
-            out.roundedRect(pin, fill: contrast ? F.rivetShadow : F.castIron, cornerRadius: 0.7,
-                            border: contrast ? F.ivory : F.brassDark, borderWidth: 0.55)
-        }
-
         let pts = layout.linkagePoints(for: screen)
         guard !pts.isEmpty else { return }
         let rodColor = contrast ? F.ivory
             : (screen == .alerts ? F.rustBright : (screen == .agents ? F.verdigrisBright : F.amberWarm))
         F.bayArticulatedLinkage(&out, points: pts, accent: rodColor, contrast: contrast, lowPower: lowPower)
+        if let end = pts.last {
+            let boss = Rect2D(x: end.x - 3.0, y: end.y - 5.5, width: 6.0, height: 11.0)
+            out.chamferRect(boss.expanded(0.4), cut: 1.0, fill: F.rivetShadow)
+            out.chamferRect(boss, cut: 0.8, fill: contrast ? F.rivetShadow : F.castIron,
+                            border: rodColor, borderWidth: 0.7)
+        }
     }
 
     // MARK: - Left Flank: PROC Cantilevered Plumb-Scale Pod

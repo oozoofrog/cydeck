@@ -108,7 +108,7 @@ struct HistoryUpdateBayTests {
             let scene = Self.scene(try Self.state(UpdateNotice(phase: .ready, release: Self.sampleRelease, attemptID: UUID()), options: opts))
             let bayVP = try #require(scene.viewports3D.first { $0.id == HistoryUpdateBay.viewportID })
             #expect(bayVP.frame.width > 0 && bayVP.frame.height > 0)
-            let bayPrims = scene.primitives.filter { $0.frame.y >= HistoryPlinth.top - 1 }
+            let bayPrims = scene.primitives.filter { $0.frame.y >= HistoryUpdateBay.dockTop - 1 }
             #expect(!bayPrims.isEmpty)
             #expect(bayPrims.allSatisfy { prim in
                 prim.kind != .shadow && prim.glowRadius == 0

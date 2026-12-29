@@ -827,7 +827,7 @@ final class SoftwareUpdate {
         } else if usesMechanicalUpdates, !effectiveDisplay.still, let panel, panel.isExposed, let frame = panel.window?.frame {
             handoff = UpdateHandoff(
                 frame: frame,
-                focus: Point2D(x: Float(frame.width / 2), y: HistoryPlinth.top + HistoryUpdateBay.height / 2),
+                focus: Point2D(x: Float(frame.width / 2), y: HistoryUpdateBay.dockTop + HistoryUpdateBay.height / 2),
                 dem: true
             )
         }

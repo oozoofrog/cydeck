@@ -18,8 +18,10 @@ enum HistoryUpdateBay {
     static let headerGap: Float = HistoryPlinth.headerGap // 4 pt
     static let chamberHeight: Float = 92
     static let height: Float = headerHeight + headerGap + chamberHeight // 126 pt
+    /// Top Y of the 6 o'Clock PTO Update Service Bay directly beneath `HistoryCaliber`'s sole bridge (`16 + 247 = 263 pt`).
+    static let dockTop: Float = HistoryPlinth.boardTop + HistoryProcessBayGeometry.updateDockTop
     /// Panel height when the DEM 6 o'Clock Service Bay is unfolded (`boardTop = 16 pt` locked ±0 px).
-    static let panelHeight: CGFloat = CGFloat(HistoryPlinth.top + height + 16)
+    static let panelHeight: CGFloat = CGFloat(dockTop + height + 16)
 
     /// Snappy horological assembly duration (`2.0 s`) for DEM mechanical unfold + iris + Z-lift + 4-pawl lock.
     static let assemblyDuration: Double = 2.0

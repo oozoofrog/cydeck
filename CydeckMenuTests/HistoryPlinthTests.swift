@@ -225,11 +225,19 @@ struct HistoryPlinthTests {
             for (name, screen, process) in cases {
                 let panelState = try Self.state(screen, snapshot: full, process: process, options: options, language: .ko, width: 380)
                 let scene = Self.scene(panelState, process)
-                if screen != nil {
-                    let bayPrims = scene.primitives.filter { $0.frame.y >= HistoryPlinth.top - 1 }
-                    #expect(!bayPrims.isEmpty, "\(modeName) \(name) emitted no bay primitives")
-                    #expect(!bayPrims.contains { $0.kind == .shadow }, "\(modeName) \(name) emitted drop shadow in bay")
-                    #expect(!bayPrims.contains { $0.glowRadius > 0 }, "\(modeName) \(name) emitted glow in bay")
+                if let screen {
+                    let h = HistoryPlinth.bayHeight(screen: screen, process: process, data: panelState.data)
+                    let bayView = HistoryPlinthView(panel: panelState, state: HistoryPlinthState(screen: screen),
+                                                    actions: .init(), processes: SwiftalProcessController(process),
+                                                    collaboration: CollaborationPresentation(
+                                                        appearance: .dem, summary: panelState.data.collaboration,
+                                                        cues: panelState.collaborationCues, options: options, pinnedPhase: panelState.pinnedPhase
+                                                    ))
+                    let bayScene = SwiftalEngine(root: bayView, viewport: Size2D(width: HistoryPlinth.bayWidth, height: h),
+                                                 scale: 2, clearColor: .clear).buildSceneSync()
+                    #expect(!bayScene.primitives.isEmpty, "\(modeName) \(name) emitted no bay primitives")
+                    #expect(!bayScene.primitives.contains { $0.kind == .shadow }, "\(modeName) \(name) emitted drop shadow in bay")
+                    #expect(!bayScene.primitives.contains { $0.glowRadius > 0 }, "\(modeName) \(name) emitted glow in bay")
                 }
                 // Outer case pods stay strictly shadow-free and glow-free in Low Power & Increase Contrast (per-pod non-empty check).
                 let layout = HistoryCasePodsLayout(panelWidth: 380, boardTop: HistoryPlinth.boardTop)
@@ -256,7 +264,7 @@ struct HistoryPlinthTests {
 
         // Verify the closed DEM upper board still emits ironPlate shadows in IC mode.
         let icClosed = Self.scene(try Self.state(nil, options: .init(increaseContrast: true)))
-        let upperShadows = icClosed.primitives.filter { $0.kind == .shadow && $0.frame.maxY < HistoryPlinth.top }
+        let upperShadows = icClosed.primitives.filter { $0.kind == .shadow }
         #expect(!upperShadows.isEmpty, "H1: upper DEM board must preserve ironPlate shadow primitives in IC mode")
     }
 
@@ -273,14 +281,25 @@ struct HistoryPlinthTests {
         ringing.thresholds[.cpu] = 85
 
         for (screen, process) in [(HistoryPlinthScreen.trace, SwiftalProcessPanelState()), (.agents, SwiftalProcessPanelState()), (.alerts, ringing)] {
-            let scene = Self.scene(try Self.state(screen, snapshot: full, process: process, language: .ko, width: width), process)
-            let bayTextRuns = scene.textRuns.filter { $0.frame.y >= HistoryPlinth.top - 1 }
-            #expect(!bayTextRuns.isEmpty, "\(screen) emitted no bay text at \(width)")
-            #expect(bayTextRuns.contains { $0.text == "수납" }, "\(screen) missing flush copper 수납 latch")
-            for run in bayTextRuns {
-                #expect(run.frame.x >= expectedX - 0.5 && run.frame.maxX <= expectedMaxX + 0.5,
-                        "\(screen) '\(run.text)' escaped 240 pt bay [\(expectedX)...\(expectedMaxX)] at \(width)")
+            let panelState = try Self.state(screen, snapshot: full, process: process, language: .ko, width: width)
+            let h = HistoryPlinth.bayHeight(screen: screen, process: process, data: panelState.data)
+            let bayView = HistoryPlinthView(panel: panelState, state: HistoryPlinthState(screen: screen),
+                                            actions: .init(), processes: SwiftalProcessController(process),
+                                            collaboration: CollaborationPresentation(
+                                                appearance: .dem, summary: panelState.data.collaboration,
+                                                cues: panelState.collaborationCues, options: .init(), pinnedPhase: panelState.pinnedPhase
+                                            ))
+            let bayScene = SwiftalEngine(root: bayView, viewport: Size2D(width: HistoryPlinth.bayWidth, height: h),
+                                         scale: 2, clearColor: .clear).buildSceneSync()
+            #expect(!bayScene.textRuns.isEmpty, "\(screen) emitted no bay text at \(width)")
+            #expect(bayScene.textRuns.contains { $0.text == "수납" }, "\(screen) missing flush copper 수납 latch")
+            for run in bayScene.textRuns {
+                #expect(run.frame.x >= -0.5 && run.frame.maxX <= HistoryProcessBayGeometry.bayWidth + 0.5,
+                        "\(screen) '\(run.text)' escaped 240 pt bay at \(width)")
             }
+            let fullScene = Self.scene(panelState, process)
+            let plinthVP = try #require(fullScene.viewports3D.first { $0.id == "history.plinth" })
+            #expect(abs(plinthVP.frame.x - expectedX) < 0.5 && abs(plinthVP.frame.maxX - expectedMaxX) < 0.5)
         }
     }
 
@@ -309,11 +328,12 @@ struct HistoryPlinthTests {
         #expect(!wireSegments.isEmpty, "expected continuous vertical golden threshold wire aligned to Row 1 lead-screw nut at x=\(expectedWireX)")
 
         // 2) M4: Stationary paths (lowPower & reduceMotion) draw the continuous golden wire ON TOP of all 5 opaque row wells!
+        let alertBayTop = HistoryPlinth.inPlaceTop(bayHeight: HistoryPlinth.bayHeight(screen: .alerts, process: ringing, data: PanelData(full)))
         for options in [DisplayOptions(lowPower: true), DisplayOptions(reduceMotion: true)] {
             let stillScene = Self.scene(try Self.state(.alerts, snapshot: full, process: ringing, options: options, language: .ko, width: 380), ringing)
             let rowWellsLastIdx = try #require(stillScene.primitives.lastIndex {
                 $0.kind == .roundedRect && $0.fill == HistoryFoundry.rivetShadow
-                    && $0.frame.y >= HistoryPlinth.top + HistoryPlinth.firstRowY + HistoryPlinth.rowPitch * 4
+                    && $0.frame.y >= alertBayTop + HistoryPlinth.firstRowY + HistoryPlinth.rowPitch * 4
                     && $0.frame.width >= 80
             })
             let wireIdx = try #require(stillScene.primitives.lastIndex {
@@ -333,24 +353,35 @@ struct HistoryPlinthTests {
         minThresh.metric = .cpu
         minThresh.alerts = true
         minThresh.thresholds[.cpu] = ThresholdStepper.range(.cpu).lowerBound // 5%
-        let lowScene = Self.scene(try Self.state(.alerts, snapshot: lowSnap, process: minThresh, options: .init(reduceMotion: true), language: .ko, width: 380), minThresh)
-        let row2Top = HistoryPlinth.top + HistoryPlinth.firstRowY + HistoryPlinth.rowPitch
+        let lowState = try Self.state(.alerts, snapshot: lowSnap, process: minThresh, options: .init(reduceMotion: true), language: .ko, width: 380)
+        let lowBayH = HistoryPlinth.bayHeight(screen: .alerts, process: minThresh, data: lowState.data)
+        let lowBayView = HistoryPlinthView(panel: lowState, state: HistoryPlinthState(screen: .alerts),
+                                           actions: .init(), processes: SwiftalProcessController(minThresh),
+                                           collaboration: CollaborationPresentation(
+                                               appearance: .dem, summary: lowState.data.collaboration,
+                                               cues: lowState.collaborationCues, options: lowState.theme.options,
+                                               pinnedPhase: lowState.pinnedPhase
+                                           ))
+        let lowScene = SwiftalEngine(root: lowBayView, viewport: Size2D(width: HistoryPlinth.bayWidth, height: lowBayH),
+                                     scale: 2, clearColor: .clear).buildSceneSync()
+        let row2Top = HistoryPlinth.firstRowY + HistoryPlinth.rowPitch
         let row2Bot = row2Top + HistoryPlinth.rowHeight
-        // Resting striker stub (chamferRect) in Row 2 must exist and stay strictly left of `scaleLeft` (min threshold wire),
-        // with zero striker rod segments protruding past `scaleLeft`.
+        let localScaleLeft = rC.x + 15.0
+        // Resting striker stub (chamferRect) in Row 2 must exist and stay strictly left of `localScaleLeft` (min threshold wire),
+        // with zero striker rod segments protruding past `localScaleLeft`.
         let row2Stubs = lowScene.primitives.filter {
             $0.kind == .chamferRect && $0.frame.height >= 5.0 && $0.frame.height <= 8.0
                 && $0.frame.midY >= row2Top + 8 && $0.frame.midY <= row2Bot - 8
-                && $0.frame.x >= bayX + rC.x + 8 && $0.frame.x < scaleLeft
+                && $0.frame.x >= rC.x + 8 && $0.frame.x < localScaleLeft
         }
         #expect(!row2Stubs.isEmpty, "M4: sub-minimum striker must draw resting stub left of scaleLeft")
         for stub in row2Stubs {
-            #expect(stub.frame.maxX <= scaleLeft - 0.2, "M4: resting striker stub (\(stub.frame.maxX)) protruded past min threshold wire (\(scaleLeft))")
+            #expect(stub.frame.maxX <= localScaleLeft - 0.2, "M4: resting striker stub (\(stub.frame.maxX)) protruded past min threshold wire (\(localScaleLeft))")
         }
         let protrudingRods = lowScene.primitives.filter {
             $0.kind == .lineSegment && $0.frame.height <= 4.5 && $0.frame.width >= 2.0 && $0.frame.width < 40
                 && $0.frame.midY >= row2Top + 8 && $0.frame.midY <= row2Bot - 8
-                && $0.frame.x >= bayX + rC.x + 8 && $0.frame.maxX > scaleLeft
+                && $0.frame.x >= rC.x + 8 && $0.frame.maxX > localScaleLeft
         }
         #expect(protrudingRods.isEmpty, "M4: sub-minimum reading must never protrude a plunger rod past min threshold wire")
 
@@ -449,8 +480,16 @@ struct HistoryPlinthTests {
         }
         for width: CGFloat in [320, 360, 380] {
             for view in try Self.views(language) {
-                let scene = Self.scene(try Self.state(view.screen, snapshot: view.snapshot, process: view.process, language: language, width: width), view.process)
-                let bayRuns = scene.textRuns.filter { $0.frame.y >= HistoryPlinth.top - 1 && !board.contains($0.text) }
+                let panelState = try Self.state(view.screen, snapshot: view.snapshot, process: view.process, language: language, width: width)
+                let h = HistoryPlinth.bayHeight(screen: view.screen, process: view.process, data: panelState.data)
+                let bayView = HistoryPlinthView(panel: panelState, state: HistoryPlinthState(screen: view.screen),
+                                                actions: .init(), processes: SwiftalProcessController(view.process),
+                                                collaboration: CollaborationPresentation(
+                                                    appearance: .dem, summary: panelState.data.collaboration,
+                                                    cues: panelState.collaborationCues, options: .init(), pinnedPhase: panelState.pinnedPhase
+                                                ))
+                let bayRuns = SwiftalEngine(root: bayView, viewport: Size2D(width: HistoryPlinth.bayWidth, height: h),
+                                            scale: 2, clearColor: .clear).buildSceneSync().textRuns
                 #expect(!bayRuns.isEmpty, "\(language) \(width) \(view.name): bay must emit visible text runs")
                 #expect(bayRuns.contains { $0.text == stowText && !$0.text.contains("…") },
                         "\(language) \(width) \(view.name): missing exact non-truncated stow text \(stowText)")
@@ -752,7 +791,7 @@ struct HistoryPlinthTests {
         #expect(headL.timeline.startTime < headR.timeline.startTime)
         #expect(headL.timeline.startTime < row0L.timeline.startTime)
         #expect(row0L.timeline.startTime < row4L.timeline.startTime)
-        #expect(body.transform(at: 10).translation.y <= HistoryPlinth.stowedDropY + 0.1 && body.transform(at: 12).translation.y == 0)
+        #expect(abs(body.transform(at: 10).translation.x) > 80 && body.transform(at: 12).translation == .zero)
         #expect(headL.transform(at: 10).rotationEuler.y < -3.0 && headL.transform(at: 12).rotationEuler.y == 0)
         #expect(headR.transform(at: 10).rotationEuler.y > 3.0 && headR.transform(at: 12).rotationEuler.y == 0)
 
@@ -775,12 +814,12 @@ struct HistoryPlinthTests {
 
         // Turned back half way, every part reverses seamlessly from its exact live on-screen pose.
         let sampleTime = 16.32
-        let midBodyY = foldBody.transform(at: sampleTime).translation.y
+        let midBodyX = foldBody.transform(at: sampleTime).translation.x
         let midHeadYaw = foldHeadL.transform(at: sampleTime).rotationEuler.y
-        #expect(midBodyY < -1 && midBodyY > HistoryPlinth.stowedDropY + 1)
+        #expect(midBodyX > 1 && midBodyX < 101)
         #expect(midHeadYaw < -0.05 && midHeadYaw > HistoryProcessBayGeometry.leftWingFoldedYaw + 0.05)
         let back = Dictionary(uniqueKeysWithValues: try fly(.agents, at: sampleTime).map { ($0.id, $0) })
-        #expect(abs((back[HistoryPlinthLayer.body.id]?.transform(at: sampleTime).translation.y ?? 0) - midBodyY) < 0.01)
+        #expect(abs((back[HistoryPlinthLayer.body.id]?.transform(at: sampleTime).translation.x ?? 0) - midBodyX) < 0.01)
         #expect(abs((back[HistoryPlinthLayer.headLeft.id]?.transform(at: sampleTime).rotationEuler.y ?? 0) - midHeadYaw) < 0.01)
 
         #expect(try fly(nil, at: 18).isEmpty)
@@ -837,9 +876,9 @@ struct HistoryPlinthTests {
         let scene = try #require(host.engine.latestScene)
         #expect(abs(CGFloat(scene.viewport.height) - live.window.frame.height) < 0.5,
                 "\(screen): scene viewport \(scene.viewport.height) must match resized window \(live.window.frame.height)")
-        // At t ≈ 0, the core spine starts tucked behind the watch sole bridge (never flat-open at translation.y == 0).
+        // At t ≈ 0, the core spine starts stowed directly at the selected outer pod (never flat-open at translation == .zero).
         let liveBody = try #require(host.spatialTransform(forLayer: HistoryPlinthLayer.body.id))
-        #expect(liveBody.translation.y < -100, "\(screen): body must start stowed behind sole bridge, got y=\(liveBody.translation.y)")
+        #expect(abs(liveBody.translation.x) > 80, "\(screen): body must start stowed at outer pod, got x=\(liveBody.translation.x)")
         let liveLeft = try #require(host.spatialTransform(forLayer: HistoryPlinthLayer.headLeft.id))
         #expect(liveLeft.rotationEuler.y < -2.5, "\(screen): headLeft wing must start folded behind core, got yaw=\(liveLeft.rotationEuler.y)")
         #expect(host.metalView.layerContentsPlacement == .topLeft,
@@ -1678,27 +1717,20 @@ struct HistoryPlinthTests {
             #expect(layout.alertHornSeamX > L + 255.0, "w=\(intW)")
             #expect(layout.alertPod.x >= L + 255.9, "ADR 0017: alertPod must clear 2-fan E-core envelope at w=\(intW)")
 
-            // Width-invariant 6 o'Clock PTO Docking Manifold: EVERY screen docks strictly inside the center 100 pt core
-            // (`bay-local x ∈ [88, 188]`), never into foldable side wings, and every bearing clears `[2, width - 2]`.
+            // In-place articulated swing-arm links each detached outer Gimbal Cradle pod cleanly into the transformed bay side boss.
             for screen in HistoryPlinthScreen.allCases {
                 let pts = layout.linkagePoints(for: screen)
-                #expect(pts.count >= 4, "\(screen) w=\(intW)")
+                #expect(pts.count == 3, "\(screen) w=\(intW)")
                 for pt in pts {
                     #expect(pt.x - 4.1 >= 1.5 && pt.x + 4.1 <= width - 1.5, "\(screen) bearing at x=\(pt.x) overflows w=\(intW)")
                 }
-                let dockLocalX = pts.last!.x - layout.bayLeading
-                #expect(dockLocalX >= 88.0 && dockLocalX <= 188.0,
-                        "ADR 0017: \(screen) must dock inside center 100 pt core [88, 188], got bay-local x=\(dockLocalX) at w=\(intW)")
+                let endX = pts.last!.x
+                if screen == .trace {
+                    #expect(abs(endX - (layout.bayLeading + 1.5)) < 0.5)
+                } else {
+                    #expect(abs(endX - (layout.bayLeading + HistoryPlinth.bayWidth - 1.5)) < 0.5)
+                }
             }
-
-            // Unified Gimbal Cradle ALERT conduit topology across ALL widths 320...380 (zero split bracket, zero crown detour).
-            let alertPts = layout.linkagePoints(for: .alerts)
-            let laneX = alertPts[1].x
-            #expect(abs(laneX - layout.rightCaseSeamX) < 0.01, "ALERT must use unified Gimbal Cradle right rail at w=\(intW)")
-            #expect(laneX - 4.1 > L + 241.10, "ALERT cradle rail (\(laneX - 4.1)) enters E-cluster (\(L + 241.10)) at w=\(intW)")
-            #expect(laneX - 4.1 > L + 238.74, "ALERT cradle rail (\(laneX)) overlaps SSD at w=\(intW)")
-            #expect(laneX + 4.1 < layout.agentPod.x - 0.5, "ALERT cradle rail (\(laneX)) underlaps AGENT pod at w=\(intW)")
-            #expect(alertPts[0].y < layout.alertPod.maxY - 12.4, "ALERT exit overlaps ALERT nameplate bezel at w=\(intW)")
         }
     }
 

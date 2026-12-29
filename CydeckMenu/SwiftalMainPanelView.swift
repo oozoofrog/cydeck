@@ -237,6 +237,7 @@ struct SwiftalPanelState: Equatable, Sendable {
     var anatomyLayout: MacAnatomyLayout { MacAnatomyLayout(data.screen.hardware.formFactor) }
     var hasAnatomy: Bool { !isHistoryScreen && !cutawayHidden && data.screen.sample != nil }
     var altUpdate: UpdateNotice? { data.screen.panelAppearance.usesAltUpdates ? softwareUpdate : nil }
+    var demUpdate: UpdateNotice? { data.screen.panelAppearance.usesMechanicalUpdates ? softwareUpdate : nil }
     var holdsUpdate: Bool { animated && altUpdate?.holdsScreen(theme.options) == true }
 
     var hasRoundedFrame: Bool { standalone || bezelless }
@@ -323,6 +324,7 @@ struct SwiftalPanelActions: Sendable {
     var refreshRegistrations: @Sendable () -> Void = {}
     var setOverlayOptions: @Sendable (OverlayHUDOptions) -> Void = { _ in }
     var onUpdate: @Sendable (UpdateNotice) -> Void = { _ in }
+    var onDismissUpdate: @Sendable () -> Void = {}
     var onStarGitHub: @Sendable () -> Void = {}
     var onClose: (@Sendable () -> Void)? = nil
     var onQuit: @Sendable () -> Void = {}

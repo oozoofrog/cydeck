@@ -441,7 +441,24 @@ final class DeckHost: NSObject, NSWindowDelegate {
     /// Prime the receiving surface before ordering the window in. Suppress the
     /// normal HUD launch and power-on since the burst owns this transition.
     func restoreUpdate(_ request: UpdateHandoff) -> Point2D? {
-        guard mode == .hidden, !suspended, panel.appearance.usesAltUpdates else { return nil }
+        guard mode == .hidden, !suspended else { return nil }
+        if panel.appearance.usesMechanicalUpdates {
+            // Only restore our v1.23+ DEM Service Bay handoffs; legacy pre-1.18 history handoffs open cleanly without art.
+            guard request.isDEMUpdate, !request.isHUD, !lowPower, !theme.options.reduceMotion,
+                  let screen = NSScreen.screens.first(where: { $0.frame.contains(request.cube) }) ?? NSScreen.main else {
+                return nil
+            }
+            enabled = false
+            panel.resize(on: screen)
+            let placement = request.placement(size: panel.size, in: screen.visibleFrame)
+            panel.softwareUpdate = UpdateNotice(phase: .complete, release: nil,
+                transit: .arriving(origin: placement.focus, release: .greatestFiniteMagnitude))
+            presentExpanded(frame: placement.frame, screen: screen, receiving: true)
+            panel.beginDEMUpdateArrival()
+            sync(restoring: true)
+            return placement.focus
+        }
+        guard panel.appearance.usesAltUpdates else { return nil }
         let animate = !lowPower && !theme.options.reduceMotion && theme.options.gutterEffects
         if request.isHUD {
             guard wantsHUD else { return nil }
@@ -745,6 +762,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         origin = .hud
         mode = .compact
         setExpansion(0)
+        panel.onSurfaceBecameVisible?()
         host.engine.withBatchedUpdates {
             setWindowFrame(frame)
             presentation = next

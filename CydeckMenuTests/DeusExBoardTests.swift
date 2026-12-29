@@ -644,7 +644,7 @@ struct DeusExBoardTests {
 
     // MARK: - Updates
 
-    @Test func updatesStayOutOfThePanelAndReachTheStatusMenu() async throws {
+    @Test func updatesRenderInMechanicalServiceBayAndReachTheStatusMenu() async throws {
         let fixture = try ThemeHostFixture(.dem)
         defer { fixture.tearDown() }
         // The board appears with the first sample.
@@ -660,18 +660,26 @@ struct DeusExBoardTests {
             panel.softwareUpdate = notice
             await host.engine.waitUntilIdle()
             let scene = host.engine.buildSceneSync()
-            #expect(identifiers(scene) == Self.identifiers, "\(phase)")
+            // Upper B1+B2 board stays intact and live while the 6 o'Clock PTO Service Bay renders below it.
+            let ids = identifiers(scene)
+            for boardID in Self.identifiers { #expect(ids.contains(boardID), "\(phase) missing \(boardID)") }
+            #expect(HistoryUpdateBay.parseMarker(from: scene) != nil, "\(phase) missing update bay marker")
+            #expect(ids.contains("update.install") == notice.canInstall, "\(phase) install target mismatch")
+            #expect(ids.contains("update.dismiss") == HistoryUpdateBay.canDismiss(notice), "\(phase) dismiss target mismatch")
             #expect(scene.meshes3D.map(\.id) == Self.meshes, "\(phase)")
-            #expect(!panel.updateOwnsInput)
+            #expect(!panel.updateOwnsInput, "non-installing DEM phases keep upper board interactive")
 
             let item = AppDelegate.updateItem(notice, target: nil, action: action)
             #expect(item.isEnabled == notice.canInstall && (item.action != nil) == notice.canInstall)
             #expect(item.representedObject as? UpdateNotice == notice)
             #expect(item.title.contains(notice.canInstall ? L10n.text("update.installAction") : phase.title))
         }
+        // Only installing/restarting or active handoff transit locks DEM input.
+        panel.softwareUpdate = UpdateNotice(phase: .installing, release: nil, attemptID: UUID())
+        #expect(panel.updateOwnsInput)
     }
 
-    @Test func switchingThemesKeepsTheOfferAndMovesOnlyWhereItIsInstalled() async throws {
+    @Test func switchingThemesKeepsTheOfferAndMovesBetweenAltAndServiceBay() async throws {
         let fixture = try ThemeHostFixture(.cydeck, hud: true)
         defer { fixture.tearDown() }
         let model = fixture.model
@@ -688,11 +696,15 @@ struct DeusExBoardTests {
         model.setPanelAppearance(.dem)
         try await waitUntil { deck.mode == .hidden }
         #expect(deck.panel.softwareUpdate == ready && !window.updateOwnsInput)
-        // The update no longer blocks the board or its way back to CYDECK.
+        // Opening DEM renders the intact board plus the 6 o'Clock PTO Service Bay with its ready brass cartridge.
         deck.open(statusItemFrame: nil, screen: NSScreen.main)
         #expect(deck.mode == .expanded)
         let board = try #require(deck.hostingView)
-        #expect(identifiers(board.engine.buildSceneSync()) == Self.identifiers)
+        let demScene = board.engine.buildSceneSync()
+        let demIDs = identifiers(demScene)
+        for boardID in Self.identifiers { #expect(demIDs.contains(boardID)) }
+        #expect(HistoryUpdateBay.parseMarker(from: demScene)?.phaseTag == "ready")
+        #expect(demIDs.filter { $0 == "update.install" }.count == 1)
 
         model.setPanelAppearance(.cydeck)
         try await waitUntil { window.updateOwnsInput }

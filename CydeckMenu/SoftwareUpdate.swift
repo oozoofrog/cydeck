@@ -62,30 +62,38 @@ enum UpdateTransit: Equatable, Sendable {
 struct UpdateHandoff: Equatable, Sendable, Codable {
     static let flag = "--cydeck-update-origin"
     private static let hudFlag = "--cydeck-update-hud"
+    private static let demFlag = "--cydeck-dem-update"
     // Older persisted handoffs omitted the surface and always opened a panel.
     private let compact: Bool?
+    private let demBay: Bool?
     var isHUD: Bool { compact == true }
+    var isDEMUpdate: Bool { demBay == true }
     let topLeft: CGPoint
     let cube: CGPoint
     var isValid: Bool {
         [topLeft.x, topLeft.y, cube.x, cube.y].allSatisfy { $0.isFinite && abs($0) < 1_000_000 }
     }
 
-    init(frame: CGRect, focus: Point2D, hud: Bool = false) {
+    init(frame: CGRect, focus: Point2D, hud: Bool = false, dem: Bool = false) {
         compact = hud ? true : nil
+        demBay = dem ? true : nil
         topLeft = CGPoint(x: frame.minX, y: frame.maxY)
         cube = CGPoint(x: frame.minX + CGFloat(focus.x), y: frame.maxY - CGFloat(focus.y))
     }
 
     var arguments: [String] {
-        [Self.flag] + [topLeft.x, topLeft.y, cube.x, cube.y].map { String(Double($0)) } + (isHUD ? [Self.hudFlag] : [])
+        [Self.flag] + [topLeft.x, topLeft.y, cube.x, cube.y].map { String(Double($0)) }
+            + (isHUD ? [Self.hudFlag] : [])
+            + (isDEMUpdate ? [Self.demFlag] : [])
     }
 
     init?(arguments: [String]) {
         guard let index = arguments.firstIndex(of: Self.flag) else { return nil }
         let p = arguments.dropFirst(index + 1).prefix(4).compactMap { Double($0) }
         guard p.count == 4, p.allSatisfy({ $0.isFinite && abs($0) < 1_000_000 }) else { return nil }
-        compact = arguments.dropFirst(index + 5).first == Self.hudFlag ? true : nil
+        let tail = arguments.dropFirst(index + 5)
+        compact = tail.contains(Self.hudFlag) ? true : nil
+        demBay = tail.contains(Self.demFlag) ? true : nil
         topLeft = CGPoint(x: p[0], y: p[1])
         cube = CGPoint(x: p[2], y: p[3])
     }
@@ -185,6 +193,9 @@ final class SoftwareUpdate {
     private var lastLookup: Double?
     private var expiry: Task<Void, Never>?
     private var displayObserver: AnyCancellable?
+    /// Tracks whether the user has actually seen the current offer on a visible panel or HUD.
+    /// If a background download finishes while hidden, opening the surface replays the assembly once.
+    private var sawOfferOnScreen = false
     private(set) var notice: UpdateNotice?
     private var updateSound: UpdateSoundPlayer?
     private weak var panel: PanelHost?
@@ -232,8 +243,42 @@ final class SoftwareUpdate {
         return options
     }
 
-    private var usesAltUpdates: Bool {
-        (panel?.appearance ?? PanelAppearance.stored(in: defaults)).usesAltUpdates
+    private var currentAppearance: PanelAppearance {
+        panel?.appearance ?? PanelAppearance.stored(in: defaults)
+    }
+
+    private var usesAltUpdates: Bool { currentAppearance.usesAltUpdates }
+    private var usesMechanicalUpdates: Bool { currentAppearance.usesMechanicalUpdates }
+
+    private var isSurfaceVisible: Bool {
+        guard let panel else { return true }
+        return panel.window?.isVisible == true && (panel.isExposed || panel.deck.isCompact)
+    }
+
+    /// Replays the theme's assembly animation once when the user opens a panel or HUD for a background-completed update.
+    func surfaceDidAppear() {
+        guard !stopping, let current = notice, current.phase == .ready,
+              !sawOfferOnScreen, current.transit == nil, verifiedAt != nil else { return }
+        sawOfferOnScreen = true
+        let options = effectiveDisplay
+        let shouldAnimate = (usesAltUpdates && options.gutterEffects && !options.still)
+            || (usesMechanicalUpdates && !options.still)
+        guard shouldAnimate else { return }
+        let time = now()
+        signalAt = time
+        motion = UpdateMotion(origin: time, limit: 1)
+        show(.ready)
+    }
+
+    /// Dismisses a non-blocking informational update notice (e.g. `.current`, `.complete`, `.failed`) from DEM's bay.
+    func dismissInformational() {
+        guard !stopping, let current = notice, current.transit == nil else { return }
+        switch current.phase {
+        case .current, .requiresSystem, .complete, .unavailable, .failed:
+            show(nil)
+        default:
+            break
+        }
     }
 
     var updateOwnsInput: Bool {
@@ -242,10 +287,21 @@ final class SoftwareUpdate {
 
     var replacing: Bool { notice?.phase == .installing || notice?.phase == .restarting }
 
+    func bindPanel(_ panel: PanelHost) {
+        self.panel = panel
+        panel.onUpdate = { [weak self] notice in self?.act(notice) }
+        panel.onDismissUpdate = { [weak self] in self?.dismissInformational() }
+        panel.onSurfaceBecameVisible = { [weak self] in self?.surfaceDidAppear() }
+        panel.onUpdateAppearanceChange = { [weak self] in
+            guard let self else { return }
+            self.refreshAssembly()
+            self.updateSound?.setNotice(self.panel?.altUpdate)
+        }
+    }
+
     func start(panel: PanelHost, open: () -> Void,
                restore: (UpdateHandoff) -> Point2D?) {
         guard Bundle.main.bundleIdentifier == UpdateInstaller.bundleID else { return }
-        self.panel = panel
         displayObserver = DisplayOptions.observeChanges { [weak self] in
             self?.refreshAssembly()
         }
@@ -253,12 +309,7 @@ final class SoftwareUpdate {
             guard let window = panel?.window else { return false }
             return window.isVisible && window.occlusionState.contains(.visible)
         }, now: now, display: { [weak self] in self?.effectiveDisplay ?? .current })
-        panel.onUpdate = { [weak self] notice in self?.act(notice) }
-        panel.onUpdateAppearanceChange = { [weak self] in
-            guard let self else { return }
-            self.refreshAssembly()
-            self.updateSound?.setNotice(self.panel?.altUpdate)
-        }
+        bindPanel(panel)
         var restoration: Task<Void, Never>?
         let args = CommandLine.arguments
         if let index = args.firstIndex(of: Self.launchFlag), index + 1 < args.count,
@@ -373,6 +424,19 @@ final class SoftwareUpdate {
             return false
         }
         guard await waitForFrame(after: 0) else { return }
+        if handoff?.isDEMUpdate == true && usesMechanicalUpdates {
+            let release = now() + 0.05
+            let wallRelease = Date.timeIntervalSinceReferenceDate + 0.05
+            show(.complete, transit: .arriving(origin: focus, release: release))
+            DistributedNotificationCenter.default().postNotificationName(Self.release, object: token.uuidString,
+                userInfo: ["time": wallRelease], deliverImmediately: true)
+            Self.acknowledge(token)
+            try? await Task.sleep(for: .milliseconds(Int(HistoryAssembly.riseDuration * 1000) + 60))
+            guard !stopping else { return }
+            panel?.finishDEMUpdateArrival()
+            show(.complete, deadline: now() + 6)
+            return
+        }
         let release = now() + 1.55
         let wallRelease = Date.timeIntervalSinceReferenceDate + 1.55
         show(.complete, transit: .arriving(origin: focus, release: release))
@@ -590,7 +654,11 @@ final class SoftwareUpdate {
             // A new staging attempt needs its own verification clock, even if
             // installation failed and the server offers the same release again.
             verifiedAt = nil
-            if latest != previous && notice?.phase != .checking { signalAt = nil; motion = nil }
+            if latest != previous && notice?.phase != .checking {
+                signalAt = nil
+                motion = nil
+                sawOfferOnScreen = isSurfaceVisible
+            }
             manualOffer = manual
             handoff = nil
             guard let latest else {
@@ -640,11 +708,22 @@ final class SoftwareUpdate {
     }
 
     private var assemblyRemaining: Double {
-        guard usesAltUpdates, let verifiedAt else { return 0 }
+        guard let verifiedAt else { return 0 }
         let options = effectiveDisplay
-        guard options.gutterEffects && !options.still else { return 0 }
-        let start = motion?.origin ?? UpdateEcho.assemblyStart(signalAt: signalAt, verifiedAt: verifiedAt)
-        return max(0, start + UpdateEcho.assemblyDuration - now())
+        // When a background download completes while hidden (live panel attached), do not block direct
+        // status-menu installs; opening the panel triggers `surfaceDidAppear()` to replay assembly once.
+        if panel != nil && !sawOfferOnScreen { return 0 }
+        if usesAltUpdates {
+            guard options.gutterEffects && !options.still else { return 0 }
+            let start = motion?.origin ?? UpdateEcho.assemblyStart(signalAt: signalAt, verifiedAt: verifiedAt)
+            return max(0, start + UpdateEcho.assemblyDuration - now())
+        }
+        if usesMechanicalUpdates {
+            guard !options.still else { return 0 }
+            let start = motion?.origin ?? signalAt ?? verifiedAt
+            return max(0, start + HistoryUpdateBay.assemblyDuration - now())
+        }
+        return 0
     }
 
     func refreshAssembly() {
@@ -657,6 +736,9 @@ final class SoftwareUpdate {
     private func show(_ phase: UpdatePhase?, transit: UpdateTransit? = nil,
                       deadline: Double? = nil, diagnostic: String? = nil, saveReceipt: Bool = true, offset: Int64? = nil) {
         defer { updateSound?.setNotice(panel?.altUpdate) }
+        if isSurfaceVisible, let phase, phase.isPreparing || phase == .ready {
+            sawOfferOnScreen = true
+        }
         let previous = notice?.phase
         let previousOffset = notice?.release == offer ? notice?.receivedBytes : nil
         expiration = nil
@@ -742,6 +824,12 @@ final class SoftwareUpdate {
         } else if usesAltUpdates, presented.holdsScreen(effectiveDisplay), let panel, panel.isExposed, let frame = panel.window?.frame,
                   let flow = panel.swiftalHostView?.engine.latestScene?.particleAttraction {
             handoff = UpdateHandoff(frame: frame, focus: flow.center)
+        } else if usesMechanicalUpdates, !effectiveDisplay.still, let panel, panel.isExposed, let frame = panel.window?.frame {
+            handoff = UpdateHandoff(
+                frame: frame,
+                focus: Point2D(x: Float(frame.width / 2), y: HistoryPlinth.top + HistoryUpdateBay.height / 2),
+                dem: true
+            )
         }
         let click = UpdateStorage.Approval(id: UUID(), release: prepared.release, time: now())
         if storage != nil {
@@ -755,10 +843,15 @@ final class SoftwareUpdate {
         approval = click
         let commit = min(click.time, now())
         let options = effectiveDisplay
-        let animate = usesAltUpdates && handoff != nil && options.gutterEffects && !options.still
+        let animate = (usesAltUpdates && handoff != nil && options.gutterEffects && !options.still)
+            || (usesMechanicalUpdates && handoff?.isDEMUpdate == true && !options.still)
         show(.installing, transit: animate ? .departing(commit: commit, release: nil) : nil)
+        let demDepartWait = usesMechanicalUpdates && animate
         return Task {
             do {
+                if demDepartWait {
+                    try? await Task.sleep(for: .milliseconds(Int(HistoryUpdateBay.departDuration * 1000)))
+                }
                 try await operations.commit(prepared) {
                     await self.relaunch(at: Bundle.main.bundleURL)
                 }

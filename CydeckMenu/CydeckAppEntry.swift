@@ -313,7 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     @objc private func checkForUpdates() {
-        if deck.panel.chosenAppearance.usesAltUpdates { deck.presentUpdate() }
+        if deck.panel.chosenAppearance.hasPanelUpdates { deck.presentUpdate() }
         Task { await updates.check(manual: true) }
     }
 

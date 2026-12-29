@@ -150,9 +150,9 @@ enum HistoryPlinth {
         return BayGeo.expandedPanelHeight + CGFloat(extra)
     }
 
-    /// Top of the board in the panel. Locked to `16 pt` across closed, B2 tile bay, and `PROC`/`AGENT`/`ALERT` bays.
+    /// Top of the board in the panel. Locked to `16 pt` across closed, B2 tile bay, `PROC`/`AGENT`/`ALERT` bays, and the 6 o'Clock update bay.
     static func boardTop(_ state: SwiftalPanelState) -> Float {
-        guard state.historyPlinth == nil else { return boardTop }
+        guard state.historyPlinth == nil && state.demUpdate == nil else { return boardTop }
         let stage = state.historyBay == nil ? HistoryBoard.size : HistoryProcessBayGeometry.expandedStageSize
         return (Float(state.size.height) - stage.height) / 2
     }

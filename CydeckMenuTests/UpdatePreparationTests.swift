@@ -84,25 +84,35 @@ struct UpdatePreparationTests {
         }
     }
 
-    @Test func demNeedsAnExplicitInstallButNeverWaitsForAlt() async throws {
+    @Test func demUsesMechanicalAssemblyAndNeverWaitsForAlt() async throws {
         let f = try Fixture(animated: true)
         let defaults = try #require(UserDefaults(suiteName: f.suite))
         defaults.set(PanelAppearance.dem.rawValue, forKey: "panelAppearance")
         let updates = try #require(f.subject)
         await updates.check(manual: true)
+        let forming = try #require(updates.notice)
+        // DEM runs its snappy 2.0 s 6 o'Clock PTO mechanical assembly (never 8.0 s CYDECK ALT).
+        #expect(forming.assembling && !forming.canInstall && forming.transit == nil)
+        #expect(updates.act(forming) == nil && f.commits == 0)
+
+        f.clock += HistoryUpdateBay.assemblyDuration + 0.05
+        updates.refreshAssembly()
         let ready = try #require(updates.notice)
         #expect(ready.canInstall && !ready.assembling && ready.transit == nil)
         #expect(f.commits == 0)
+
+        // Switching to CYDECK while within CYDECK's 8.0 s ALT window re-gates until ALT finishes.
         defaults.set(PanelAppearance.cydeck.rawValue, forKey: "panelAppearance")
         updates.refreshAssembly()
         #expect(updates.notice?.assembling == true)
         #expect(updates.act(ready) == nil)
+
+        // Switching back to DEM restores immediate install readiness without re-staging.
         defaults.set(PanelAppearance.dem.rawValue, forKey: "panelAppearance")
         updates.refreshAssembly()
         let current = try #require(updates.notice)
         #expect(current.canInstall && f.commits == 0 && f.stages == 1)
         let task = try #require(updates.act(current))
-        #expect(updates.notice?.transit == nil)
         await task.value
         #expect(f.commits == 1 && f.terminations == 1)
     }
@@ -222,10 +232,74 @@ struct UpdatePreparationTests {
             await updates.check()
             let staged = try #require(updates.notice)
             #expect(staged.signalAt != nil)
-            #expect(staged.canInstall == (appearance == .dem))
+            #expect(staged.assembling && !staged.canInstall)
             #expect(f.commits == 0)
             await updates.shutdown()
         }
+    }
+
+    @Test(arguments: PanelAppearance.allCases)
+    func unseenBackgroundCompletionReplaysAssemblyOnceOnFirstSurfaceOpen(appearance: PanelAppearance) async throws {
+        let hostFixture = try ThemeHostFixture(appearance)
+        defer { hostFixture.tearDown() }
+        let panel = PanelHost(id: "unseen-\(appearance.rawValue)", model: hostFixture.model, theme: Theme(), confirm: { _, _ in })
+        defer { panel.close() }
+        let f = try Fixture(animated: true)
+        let defaults = try #require(UserDefaults(suiteName: f.suite))
+        defaults.set(appearance.rawValue, forKey: "panelAppearance")
+        let updates = try #require(f.subject)
+        updates.bindPanel(panel)
+
+        // Panel stays hidden during background check & staging (user never saw it).
+        #expect(!panel.isExposed)
+        await updates.check()
+        let hiddenReady = try #require(updates.notice)
+        #expect(hiddenReady.phase == .ready)
+        // While hidden, status-menu click stays immediately actionable (`canInstall == true`).
+        #expect(hiddenReady.canInstall && !hiddenReady.assembling)
+
+        // Even 30 minutes later, opening the panel replays the theme's assembly once!
+        f.clock += 1800
+        panel.open(on: nil)
+        panel.attachExposedContent()
+        let replayed = try #require(updates.notice)
+        #expect(replayed.assembling && !replayed.canInstall, "\(appearance) should replay assembly once on first reveal")
+        #expect(replayed.signalAt == f.clock && replayed.motion?.origin == f.clock)
+
+        // Advancing past the theme's assembly duration unlocks install cleanly.
+        let duration = appearance.usesMechanicalUpdates ? HistoryUpdateBay.assemblyDuration : UpdateEcho.assemblyDuration
+        f.clock += duration + 0.05
+        updates.refreshAssembly()
+        let unlocked = try #require(updates.notice)
+        #expect(unlocked.canInstall && !unlocked.assembling)
+
+        // Closing and re-opening a second time must NOT replay assembly again (`sawOfferOnScreen == true`).
+        panel.close()
+        f.clock += 60
+        panel.open(on: nil)
+        panel.attachExposedContent()
+        #expect(updates.notice?.canInstall == true && updates.notice?.assembling == false)
+        await updates.shutdown()
+    }
+
+    @Test func unseenBackgroundReplaySkipsDelayInStillMode() async throws {
+        let hostFixture = try ThemeHostFixture(.dem)
+        defer { hostFixture.tearDown() }
+        let panel = PanelHost(id: "unseen-still", model: hostFixture.model,
+                              theme: Theme(options: .init(reduceMotion: true)), confirm: { _, _ in })
+        defer { panel.close() }
+        let f = try Fixture(animated: false)
+        let defaults = try #require(UserDefaults(suiteName: f.suite))
+        defaults.set(PanelAppearance.dem.rawValue, forKey: "panelAppearance")
+        let updates = try #require(f.subject)
+        updates.bindPanel(panel)
+
+        await updates.check()
+        f.clock += 600
+        panel.open(on: nil)
+        panel.attachExposedContent()
+        #expect(updates.notice?.canInstall == true && updates.notice?.assembling == false)
+        await updates.shutdown()
     }
 
     private func hint(_ version: String, minimum: String = "26.0") -> [String: Any] {

@@ -3,8 +3,12 @@ import Foundation
 enum PanelAppearance: String, Codable, CaseIterable, Sendable {
     case cydeck, dem
 
-    /// `ALT` update art. DEM reports the update in the status menu instead.
+    /// `ALT` update art (CYDECK particle dissolve + cube).
     var usesAltUpdates: Bool { self == .cydeck }
+    /// Mechanical 6 o'Clock PTO Service Bay + Caliber Overhaul update animation (DEM).
+    var usesMechanicalUpdates: Bool { self == .dem }
+    /// True when the panel itself presents live update visuals (both CYDECK and DEM).
+    var hasPanelUpdates: Bool { usesAltUpdates || usesMechanicalUpdates }
     /// DEM is one panel under the status item. It never floats a HUD, whatever the saved HUD option says.
     var allowsHUD: Bool { self == .cydeck }
     /// CRT phosphor shader and power transitions belong strictly to CYDECK. DEM never uses CRT.

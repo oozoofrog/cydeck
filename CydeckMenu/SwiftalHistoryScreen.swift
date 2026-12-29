@@ -23,6 +23,10 @@ extension SwiftalMainPanelView {
         let boardLeading = (size.width - HistoryBoard.size.width) / 2
         let boardTop = HistoryPlinth.boardTop(state)
         return AnySwiftalView(ZStack(alignment: .topLeading) {
+            if let update = state.demUpdate, state.historyPlinth == nil, state.historyBay == nil {
+                HistoryUpdateBayView(panel: state, notice: update, actions: actions)
+                    .padding(EdgeInsets(top: HistoryPlinth.top, leading: bayLeading))
+            }
             if let plinth = state.historyPlinth {
                 HistoryPlinthView(panel: state, state: plinth, actions: actions, processes: processes,
                                   collaboration: collaboration)

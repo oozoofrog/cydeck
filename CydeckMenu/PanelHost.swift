@@ -195,12 +195,20 @@ final class PanelHost {
     }
 
     var onUpdate: (@MainActor (UpdateNotice) -> Void)?
+    var onDismissUpdate: (@MainActor () -> Void)?
+    var onSurfaceBecameVisible: (@MainActor () -> Void)?
     var onUpdatePresentationChange: (@MainActor () -> Void)?
     var onCompactUpdate: (@MainActor () -> Void)?
     var onUpdateAppearanceChange: (@MainActor () -> Void)?
-    /// The update as this theme draws it. DEM draws none and offers the install in the status menu.
+    /// The ALT update overlay (CYDECK theme only).
     var altUpdate: UpdateNotice? { appearance.usesAltUpdates ? softwareUpdate : nil }
-    var updateOwnsInput: Bool { altUpdate?.ownsInput == true }
+    /// The mechanical 6 o'Clock PTO Service Bay update (DEM theme only).
+    var demUpdate: UpdateNotice? { appearance.usesMechanicalUpdates ? softwareUpdate : nil }
+    var updateOwnsInput: Bool {
+        if altUpdate?.ownsInput == true { return true }
+        guard let dem = demUpdate else { return false }
+        return dem.transit != nil || dem.phase == .installing || dem.phase == .restarting
+    }
     private var publishedUpdateInput = false
     var softwareUpdate: UpdateNotice? {
         didSet {
@@ -218,6 +226,12 @@ final class PanelHost {
     private func refreshUpdate(from previousNotice: UpdateNotice?) {
         if updateOwnsInput { settleTheme() }
         if previousNotice?.phase == .ready { focusInstallTarget(false, animated: false) }
+        let hadDEMBay = appearance == .dem && previousNotice != nil
+        let hasDEMBay = demUpdate != nil
+        if hasDEMBay && (historyPlinth != nil || historyBay != nil) {
+            forgetPlinth()
+            historyBay = nil
+        }
         // Ownership also changes with the theme, while the notice stays the same.
         if publishedUpdateInput != updateOwnsInput {
             publishedUpdateInput = updateOwnsInput
@@ -227,9 +241,52 @@ final class PanelHost {
             }
             onUpdatePresentationChange?()
         }
+        if appearance == .dem && hadDEMBay != hasDEMBay {
+            applyHistoryBaySize()
+        }
+        if appearance == .dem, case .departing = demUpdate?.transit,
+           case .departing = previousNotice?.transit {
+            // Already folding into replacement
+        } else if appearance == .dem, case .departing = demUpdate?.transit, !effectiveDisplayOptions.still {
+            beginDEMUpdateDepart()
+        }
         syncWindowShadow()
         if deck.isCompact { onCompactUpdate?() } else { render() }
         if altUpdate?.canInstall == true { refreshInstallHover() }
+    }
+
+    /// Folds the upper DEM watch caliber inward into its central shaft as the replacement install commits.
+    private func beginDEMUpdateDepart() {
+        guard appearance == .dem, !effectiveDisplayOptions.still else { return }
+        assembly = HistoryAssembly(stands: true)
+        render()
+        guard let host = swiftalHostView else { return }
+        let now = GPUMotionClock.now()
+        let board = HistoryBoard(appliedData?.screen.sample)
+        for flight in HistoryAssembly.flights(rising: false, board: board, bay: false, at: now) {
+            host.playSpatialTransition(flight)
+        }
+        quicken(until: now + HistoryAssembly.foldDuration + 0.05)
+    }
+
+    /// Starts the new DEM process's caliber rise outward from the central shaft on update arrival.
+    func beginDEMUpdateArrival() {
+        guard appearance == .dem, !effectiveDisplayOptions.still else { return }
+        assembly = HistoryAssembly(stands: false)
+        render()
+        guard let host = swiftalHostView else { return }
+        let now = GPUMotionClock.now()
+        let board = HistoryBoard(appliedData?.screen.sample)
+        for flight in HistoryAssembly.flights(rising: true, board: board, bay: false, at: now) {
+            host.playSpatialTransition(flight)
+        }
+        quicken(until: now + HistoryAssembly.riseDuration + 0.05)
+    }
+
+    func finishDEMUpdateArrival() {
+        guard assembly != nil else { return }
+        assembly = nil
+        render()
     }
 
     /// Compact HUD press (VoiceOver / keyboard on the `cydeck.overlay` button): the deck expands.
@@ -693,12 +750,14 @@ final class PanelHost {
     }
 
     private func fittingSize(on screen: NSScreen?) -> CGSize {
-        // DEM shows the board alone, or expanded with a B2 process bay or with a 240 pt plinth bay.
+        // DEM shows the board alone, or expanded with a B2 process bay, a 240 pt plinth bay, or the 6 o'Clock update bay.
         let demHeight: CGFloat
         if let plinth = historyPlinth {
             demHeight = HistoryPlinth.panelHeight(screen: plinth.screen, process: processes.state.peek(), data: appliedData)
         } else if historyBay != nil {
             demHeight = HistoryProcessBayGeometry.expandedPanelHeight
+        } else if demUpdate != nil {
+            demHeight = HistoryUpdateBay.panelHeight
         } else {
             demHeight = HistoryBoard.panelHeight
         }
@@ -887,6 +946,7 @@ final class PanelHost {
             startWhenReady(after: pictures)
         }
         if stepTransitions(at: clock()) { ensureTransitionTask() }
+        onSurfaceBecameVisible?()
         if let request = focusRequest {
             focusRequest = nil
             applyFocus(request)
@@ -1023,7 +1083,7 @@ final class PanelHost {
         state.standalone = standalone
         state.bezelless = bezelless
         state.hideSharedElements = hidesShared
-        state.softwareUpdate = altUpdate
+        state.softwareUpdate = appearance.usesAltUpdates ? altUpdate : demUpdate
         state.gitHubStarState = gitHubStarState
         state.focusedID = swiftalHostView?.focusedID
         state.historyBay = historyBay
@@ -1152,12 +1212,14 @@ final class PanelHost {
         host.frame = controller.view.bounds
         host.autoresizingMask = [.width, .height]
         let glides = HistoryGlideDrive(), movements = HistoryMovementDrive(epoch: beatEpoch, runaways: heldRunaways),
-            clock = HistoryClockDrive(), bayDrive = HistoryProcessBayDrive(), plinthDrive = HistoryPlinthDrive()
+            clock = HistoryClockDrive(), bayDrive = HistoryProcessBayDrive(), plinthDrive = HistoryPlinthDrive(),
+            updateBayDrive = HistoryUpdateBayDrive()
         host.engine.onScenePublished = { [weak self, weak host, weak engine = host.engine] scene in
             guard let engine else { return }
             let now = GPUMotionClock.now(), changes = glides.advance(scene, at: now) + movements.advance(scene, at: now)
                 + clock.advance(scene, at: now, seconds: HistoryClock.seconds(at: Date()))
                 + bayDrive.advance(scene, at: now) + plinthDrive.advance(scene, at: now)
+                + updateBayDrive.advance(scene, at: now)
             for change in changes { engine.playSpatialTransition(change) }
             let end = changes.lazy.filter { !$0.timeline.repeats }.map { $0.timeline.startTime + Double($0.timeline.duration) }.max() ?? now
             if end > now {
@@ -1280,6 +1342,7 @@ final class PanelHost {
                     self.onUpdate?(notice)
                 }
             },
+            onDismissUpdate: { run { $0.onDismissUpdate?() } },
             onStarGitHub: { run { host in
                 if let embedded = host.embedded { embedded.unavailable() } else { host.triggerGitHubStar() }
             } },
@@ -2201,6 +2264,7 @@ final class PanelHost {
         processes.abortScrub()
         if appearance == .dem, let plinth = historyPlinth, plinth.phase != .closing { closePlinth() }
         else if appearance == .dem, historyBay != nil { closeHistoryBay() }
+        else if appearance == .dem, let notice = demUpdate, HistoryUpdateBay.canDismiss(notice) { onDismissUpdate?() }
         else { dismissPanel() }
     }
 

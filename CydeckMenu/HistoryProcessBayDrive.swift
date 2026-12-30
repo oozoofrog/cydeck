@@ -70,7 +70,7 @@ final class HistoryProcessBayDrive: @unchecked Sendable {
                 guard let settled = layers[id] else { continue }
                 let from = part.transform(in: geometry, open: false, splitCaliber: isSplitCaliber)
                 let window = isSplitCaliber
-                    ? HistoryProcessBayGeometry.splitUnfoldWindow(for: part)
+                    ? HistoryProcessBayGeometry.splitUnfoldWindow(for: part, zone: marker.zone)
                     : HistoryProcessBayGeometry.unfoldWindow(for: part, zone: marker.zone)
                 let flight = SpatialTransition(
                     id: id,
@@ -96,7 +96,7 @@ final class HistoryProcessBayDrive: @unchecked Sendable {
                 var anchoredTo = to
                 anchoredTo.anchor = declared.anchor
                 let window = isSplitCaliber
-                    ? HistoryProcessBayGeometry.splitFoldWindow(for: part, compressed: compressed)
+                    ? HistoryProcessBayGeometry.splitFoldWindow(for: part, zone: marker.zone, compressed: compressed)
                     : HistoryProcessBayGeometry.foldWindow(for: part, zone: marker.zone, compressed: compressed)
                 let flight = SpatialTransition(
                     id: id,

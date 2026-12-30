@@ -320,13 +320,16 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
         }
     }
 
-    static func splitUnfoldWindow(for part: HistoryProcessBayLayer) -> StageWindow {
+    static func splitUnfoldWindow(for part: HistoryProcessBayLayer, zone: MetricID = .battery) -> StageWindow {
         // Every sub-assembly rises strictly AFTER `bay.gate` lifts at `0.48..0.52 s` behind the bolted chassis walls.
         switch part {
         case .busB:        return StageWindow(start: 0.50, duration: 0.14, curve: .easeOut)
         case .busA:        return StageWindow(start: 0.52, duration: 0.14, curve: .easeOut)
         case .seed:        return StageWindow(start: 0.54, duration: 0.16, curve: .easeOut)
-        case .stage(let i):return StageWindow(start: 0.56 + Float(i) * 0.025, duration: 0.15, curve: .easeOut)
+        case .stage(let i):
+            // MEM stacks bronze cam-weights bottom-up (`4 -> 0`) onto the anvil; all other zones cascade `0 -> 4`.
+            let order = zone == .memory ? (rowCount - 1 - i) : i
+            return StageWindow(start: 0.56 + Float(order) * 0.025, duration: 0.15, curve: .easeOut)
         case .chassis:     return StageWindow(start: 0.56, duration: 0.14, curve: .easeOut)
         case .link:        return StageWindow(start: 0.58, duration: 0.14, curve: .easeOut)
         case .hatch:       return StageWindow(start: 0.58, duration: 0.14, curve: .easeOut)
@@ -334,7 +337,7 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
         }
     }
 
-    static func splitFoldWindow(for part: HistoryProcessBayLayer, compressed: Bool = false) -> StageWindow {
+    static func splitFoldWindow(for part: HistoryProcessBayLayer, zone: MetricID = .battery, compressed: Bool = false) -> StageWindow {
         let scale: Float = compressed ? (swapFoldDuration / HistorySplitCaliber.closeDuration) : 1.0
         func w(_ start: Float, _ duration: Float) -> StageWindow {
             StageWindow(start: start * scale, duration: duration * scale, curve: .easeInOut)
@@ -345,10 +348,12 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
         case .hatch:        return w(0.00, 0.07)
         case .link:         return w(0.01, 0.07)
         case .chassis:      return w(0.01, 0.07)
-        case .stage(let i): return w(0.01 + Float(rowCount - 1 - i) * 0.008, 0.07)
-        case .seed:         return w(0.03, 0.08)
-        case .busA:         return w(0.03, 0.08)
-        case .busB:         return w(0.04, 0.07)
+        case .stage(let i):
+            let order = zone == .memory ? i : (rowCount - 1 - i)
+            return w(0.02 + Float(order) * 0.008, 0.07)
+        case .seed:         return w(0.06, 0.05)
+        case .busA:         return w(0.06, 0.05)
+        case .busB:         return w(0.07, 0.04)
         }
     }
 

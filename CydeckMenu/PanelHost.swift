@@ -1547,7 +1547,7 @@ final class PanelHost {
             }
             if isSplit {
                 // Pre-seat all Split Caliber start poses before `render()` so frame 0 is pixel-identical to closed watch (H7).
-                for flight in HistorySplitCaliber.flights(board: board, open: true, at: 0) {
+                for flight in HistorySplitCaliber.flights(zone: zone, hasBattery: hasBattery, board: board, open: true, at: 0) {
                     host.setSpatialTransform(flight.from, forLayer: flight.id)
                 }
             }

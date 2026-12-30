@@ -187,22 +187,18 @@ struct HistoryProcessBayTests {
         #expect(unfold.count == HistoryProcessBayLayer.allCases.count)
         let byID = Dictionary(uniqueKeysWithValues: unfold.map { ($0.id, $0) })
 
-        // Verify strict causal multi-stage ordering on MEM:
-        // hatch -> chassis -> seed -> busA -> busB -> stage(4) bottom-up -> stage(0) -> link -> crown.
-        let hatch = try #require(byID[HistoryProcessBayLayer.hatch.id])
-        let chassis = try #require(byID[HistoryProcessBayLayer.chassis.id])
-        let seed = try #require(byID[HistoryProcessBayLayer.seed.id])
-        let busA = try #require(byID[HistoryProcessBayLayer.busA.id])
+        // Verify strict Split Caliber causal emergence ordering on MEM:
+        // busB -> busA -> seed -> stage(4) bottom-up -> stage(0) -> link -> crown (after bay.gate at 0.48..0.52 s).
         let busB = try #require(byID[HistoryProcessBayLayer.busB.id])
+        let busA = try #require(byID[HistoryProcessBayLayer.busA.id])
+        let seed = try #require(byID[HistoryProcessBayLayer.seed.id])
         let stage4 = try #require(byID[HistoryProcessBayLayer.stage(4).id])
         let stage0 = try #require(byID[HistoryProcessBayLayer.stage(0).id])
         let link = try #require(byID[HistoryProcessBayLayer.link.id])
         let crown = try #require(byID[HistoryProcessBayLayer.crown.id])
-        #expect(hatch.timeline.startTime < chassis.timeline.startTime)
-        #expect(chassis.timeline.startTime < seed.timeline.startTime)
-        #expect(seed.timeline.startTime < busA.timeline.startTime)
-        #expect(busA.timeline.startTime < busB.timeline.startTime)
-        #expect(busB.timeline.startTime < stage4.timeline.startTime)
+        #expect(busB.timeline.startTime < busA.timeline.startTime)
+        #expect(busA.timeline.startTime < seed.timeline.startTime)
+        #expect(seed.timeline.startTime < stage4.timeline.startTime)
         #expect(stage4.timeline.startTime < stage0.timeline.startTime, "MEM stacks bronze cam-weights bottom-up (4 -> 0)")
         #expect(link.timeline.startTime < crown.timeline.startTime)
         #expect(unfold.allSatisfy { $0.from.scale == .one && $0.to.scale == .one && $0.from.opacity == 1 && $0.to.opacity == 1 })
@@ -210,7 +206,7 @@ struct HistoryProcessBayTests {
         // A live telemetry refresh on the same open zone must NOT restart the morph sequence.
         #expect(drive.advance(openScene, at: t0 + 0.5).isEmpty)
 
-        // Closing reverses exact order: crown -> link -> stage(0..4) -> busB -> busA -> seed -> chassis -> hatch.
+        // Closing reverses exact order: crown -> link -> stage(0..4) -> seed -> busB (retracting before bay.gate drops).
         let closingScene = scene(try bayState(zone: .memory, phase: .closing))
         let fold = drive.advance(closingScene, at: t0 + 2.0)
         #expect(fold.count == HistoryProcessBayLayer.allCases.count)
@@ -222,7 +218,7 @@ struct HistoryProcessBayTests {
         #expect(try #require(fByID[HistoryProcessBayLayer.stage(4).id]).timeline.startTime
             < #require(fByID[HistoryProcessBayLayer.seed.id]).timeline.startTime)
         #expect(try #require(fByID[HistoryProcessBayLayer.seed.id]).timeline.startTime
-            < #require(fByID[HistoryProcessBayLayer.hatch.id]).timeline.startTime)
+            < #require(fByID[HistoryProcessBayLayer.busB.id]).timeline.startTime)
     }
 
     @Test func b2ProcessBayDocksFlatInStationaryViewportAndRoutesPTOStepClearOfTiles() throws {

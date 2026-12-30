@@ -123,24 +123,26 @@ struct HistoryCaliberMorphTests {
 
     @Test func partingDrivePreservesRigidBodyInvariantsAndSelectedOriginContinuity() throws {
         let drive = HistoryPartingDrive()
+        let splitDrive = HistorySplitCaliberDrive()
 
-        // Selecting CPU parts all 8 board parts; non-selected pods stay bolted (no redundant no-op flights).
+        // Selecting CPU drives Architecture C (Split Caliber): 9 double-faced leaves + foreground Hero Organ,
+        // preserving rigid-body scale == .one and opacity == 1 on all solid layers.
         let cpuScene = Self.scene(try Self.makeState(zone: .cpu))
-        let cpuFlights = drive.advance(cpuScene, at: 1.0)
-        #expect(cpuFlights.count == HistoryPartingLayer.boardCases.count)
-        for f in cpuFlights {
+        let cpuSplitFlights = splitDrive.advance(cpuScene, at: 1.0)
+        #expect(!cpuSplitFlights.isEmpty)
+        for f in cpuSplitFlights where !f.id.contains("spark") {
             #expect(f.from.scale == SIMD3<Float>.one && f.to.scale == SIMD3<Float>.one)
             #expect(f.from.opacity == 1 && f.to.opacity == 1)
         }
-        let cpuTile = try #require(cpuFlights.first { $0.id == HistoryPartingLayer.tile(.cpu).id })
-        let memTile = try #require(cpuFlights.first { $0.id == HistoryPartingLayer.tile(.memory).id })
-        #expect(abs(cpuTile.to.rotationEuler.x - .pi) < 0.01 && cpuTile.to.translation.z <= -30, "CPU dial flips 180° on 9-to-3 o'clock trunnion pins behind opaque chassis")
-        #expect(abs(memTile.to.rotationEuler.x - .pi) < 0.01 && memTile.to.translation.z <= -30, "MEM dial flips rigidly with CPU on shared 9-to-3 o'clock trunnion pins (zero overhang)")
-
         // Selecting PROC pod keeps the PROC pod anchored under the cursor (`translation == .zero`, 0-pt click-close!)
-        // while parting all 8 board parts cleanly behind the workbench.
+        // while parting all 8 board parts cleanly behind the workbench via `HistoryPartingDrive`.
         let procScene = Self.scene(try Self.makeState(plinth: .trace))
         let procFlights = drive.advance(procScene, at: 2.0)
+        #expect(procFlights.count == HistoryPartingLayer.boardCases.count)
+        for f in procFlights {
+            #expect(f.from.scale == SIMD3<Float>.one && f.to.scale == SIMD3<Float>.one)
+            #expect(f.from.opacity == 1 && f.to.opacity == 1)
+        }
         #expect(!procFlights.contains { $0.id == HistoryPartingLayer.pod(.trace).id })
         // B2 full-caliber morph has ZERO top index bar keys and makes the entire transformed caliber clickable (0-pt return).
         #expect(!cpuScene.accessibilityNodes.contains { ($0.identifier ?? "").hasPrefix("history.bay.switch.") })

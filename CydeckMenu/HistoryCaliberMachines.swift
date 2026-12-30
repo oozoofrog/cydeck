@@ -286,17 +286,17 @@ enum HistoryCaliberMachines {
         }
         switch zone {
         case .cpu:
-            drawCPUPart(&out, part: part, rows: rows, load: load, isPrimed: isPrimed, still: still, contrast: contrast)
+            drawCPUPart(&out, part: part, rows: rows, load: load, isPrimed: isPrimed, still: still, contrast: contrast, splitCaliber: splitCaliber)
         case .memory:
-            drawMEMPart(&out, part: part, rows: rows, pressure: pressure, load: load, isPrimed: isPrimed, contrast: contrast)
+            drawMEMPart(&out, part: part, rows: rows, pressure: pressure, load: load, isPrimed: isPrimed, contrast: contrast, splitCaliber: splitCaliber)
         case .gpu:
             drawGPUPart(&out, part: part, rows: rows, readings: readings, load: load, isPrimed: isPrimed,
-                        still: still, contrast: contrast, lowPower: lowPower)
+                        still: still, contrast: contrast, lowPower: lowPower, splitCaliber: splitCaliber)
         case .disk:
-            drawSSDPart(&out, part: part, rows: rows, readings: readings, isPrimed: isPrimed, still: still, contrast: contrast)
+            drawSSDPart(&out, part: part, rows: rows, readings: readings, isPrimed: isPrimed, still: still, contrast: contrast, splitCaliber: splitCaliber)
         case .network:
             drawNETPart(&out, part: part, rows: rows, load: load, isPrimed: isPrimed,
-                        socketsFallback: socketsFallback, still: still, contrast: contrast)
+                        socketsFallback: socketsFallback, still: still, contrast: contrast, splitCaliber: splitCaliber)
         case .battery:
             drawBATPart(&out, part: part, rows: rows, readings: readings, load: load, isPrimed: isPrimed,
                         still: still, contrast: contrast, splitCaliber: splitCaliber)
@@ -306,7 +306,7 @@ enum HistoryCaliberMachines {
     // MARK: - 1. CPU: `HistoryCalculator` Leibniz Stepped-Drum + Vertical Spline-Arbor Rack-and-Pinion Lathe
 
     private static func drawCPUPart(_ out: inout PrimitiveEmitter, part: Part, rows: [ZoneProcessRow],
-                                    load: Double, isPrimed: Bool, still: Bool, contrast: Bool) {
+                                    load: Double, isPrimed: Bool, still: Bool, contrast: Bool, splitCaliber: Bool = false) {
         let heat = contrast ? F.ivory : HistoryPhysicalLoad.temperColor(heat: max(0.38, load), highContrast: contrast)
         let axleY = bed.y + 28.0
         let leftR: Float = 11.5
@@ -365,36 +365,42 @@ enum HistoryCaliberMachines {
             castBarrel(&out, Rect2D(x: driveWheelX - 1.8, y: axleY - drumR - 0.8, width: 3.6, height: 2 * drumR + 1.6),
                        F.brass, cornerRadius: 0.5, contrast: contrast)
 
-            // 3D turned cast-iron Leibniz cylinder barrel
+            // 3D turned cast-iron Leibniz cylinder barrel (in Split Caliber mode, leave a recessed docking trough
+            // while the live foreground Hero Leibniz Drum seats cleanly between both brass pillow blocks!).
             let cyl = Rect2D(x: drumLeft, y: axleY - drumR, width: max(42, drumRight - drumLeft), height: 2 * drumR)
-            castBarrel(&out, cyl, F.castIron, cornerRadius: 1.4, contrast: contrast)
-            let engaged = Int((min(1, max(0, load)) * 9.0).rounded())
-            let brightTooth = contrast ? F.ivory : F.mix(heat, F.ivory, 0.35)
-            let idleTooth = contrast ? F.ivory.opacity(0.32) : F.mix(F.brassDark, F.castIron, 0.45)
-
-            if still {
-                for step in 1...9 {
-                    let frac = Float(step) / 9.0
-                    let sy = cyl.y + 2.5 + Float(step - 1) * ((cyl.height - 5.0) / 8.0)
-                    let startX = cyl.x + 3.0 + (cyl.width - 7.0) * (1.0 - frac) * 0.78
-                    let lit = step <= max(1, engaged)
-                    out.line(from: Point2D(x: startX, y: sy), to: Point2D(x: cyl.maxX - 3.0, y: sy),
-                             color: lit ? brightTooth : idleTooth, width: lit ? 1.55 : 0.9, glow: 0)
-                }
+            if splitCaliber {
+                out.roundedRect(cyl, fill: F.rivetShadow, cornerRadius: 1.4,
+                                border: contrast ? F.ivory.opacity(0.4) : F.brassDark, borderWidth: 0.7)
             } else {
-                // Live 3D rotating stepped teeth (`HistoryCalculator.tooth` idiom)
-                for k in 1...9 {
-                    let fromX = cyl.x + 3.5 + (cyl.width - 7.0) * (Float(k) - 0.5) / 9.0
-                    let toX = cyl.maxX - 3.0
-                    let col = k <= max(1, engaged) ? brightTooth : idleTooth
-                    let count = max(2, Int((toX - fromX) / 3.2))
-                    let a = Float(k) / 10.0 * 2 * .pi
-                    for i in 0...count {
-                        let tx = fromX + (toX - fromX) * Float(i) / Float(count)
-                        out.spinningPoint(SIMD3(0, (drumR - 1.2) * sin(a), (drumR - 1.2) * cos(a)),
-                                          about: Point2D(x: tx, y: axleY), axis: SIMD3(1, 0, 0),
-                                          rate: Double(rate), phase: 0, focalDistance: drumR * 4.2,
-                                          color: col, diameter: 2.1)
+                castBarrel(&out, cyl, F.castIron, cornerRadius: 1.4, contrast: contrast)
+                let engaged = Int((min(1, max(0, load)) * 9.0).rounded())
+                let brightTooth = contrast ? F.ivory : F.mix(heat, F.ivory, 0.35)
+                let idleTooth = contrast ? F.ivory.opacity(0.32) : F.mix(F.brassDark, F.castIron, 0.45)
+
+                if still {
+                    for step in 1...9 {
+                        let frac = Float(step) / 9.0
+                        let sy = cyl.y + 2.5 + Float(step - 1) * ((cyl.height - 5.0) / 8.0)
+                        let startX = cyl.x + 3.0 + (cyl.width - 7.0) * (1.0 - frac) * 0.78
+                        let lit = step <= max(1, engaged)
+                        out.line(from: Point2D(x: startX, y: sy), to: Point2D(x: cyl.maxX - 3.0, y: sy),
+                                 color: lit ? brightTooth : idleTooth, width: lit ? 1.55 : 0.9, glow: 0)
+                    }
+                } else {
+                    // Live 3D rotating stepped teeth (`HistoryCalculator.tooth` idiom)
+                    for k in 1...9 {
+                        let fromX = cyl.x + 3.5 + (cyl.width - 7.0) * (Float(k) - 0.5) / 9.0
+                        let toX = cyl.maxX - 3.0
+                        let col = k <= max(1, engaged) ? brightTooth : idleTooth
+                        let count = max(2, Int((toX - fromX) / 3.2))
+                        let a = Float(k) / 10.0 * 2 * .pi
+                        for i in 0...count {
+                            let tx = fromX + (toX - fromX) * Float(i) / Float(count)
+                            out.spinningPoint(SIMD3(0, (drumR - 1.2) * sin(a), (drumR - 1.2) * cos(a)),
+                                              about: Point2D(x: tx, y: axleY), axis: SIMD3(1, 0, 0),
+                                              rate: Double(rate), phase: 0, focalDistance: drumR * 4.2,
+                                              color: col, diameter: 2.1)
+                        }
                     }
                 }
             }
@@ -497,7 +503,7 @@ enum HistoryCaliberMachines {
     // MARK: - 2. MEM: `HistoryCamStack` Bolted Screw-Press Cam-Tower & Non-Crossing Fulcrum Bell-Crank Ledger
 
     private static func drawMEMPart(_ out: inout PrimitiveEmitter, part: Part, rows: [ZoneProcessRow],
-                                    pressure: Double?, load: Double, isPrimed: Bool, contrast: Bool) {
+                                    pressure: Double?, load: Double, isPrimed: Bool, contrast: Bool, splitCaliber: Bool = false) {
         let springCol: ColorRGBA = contrast ? F.ivory
             : (pressure ?? 0) >= 0.9 ? F.rustBright
             : (pressure ?? 0) >= 0.4 ? F.amberWarm : F.verdigrisBright
@@ -693,7 +699,7 @@ enum HistoryCaliberMachines {
 
     private static func drawGPUPart(_ out: inout PrimitiveEmitter, part: Part, rows: [ZoneProcessRow],
                                     readings: CutawayReadings, load: Double, isPrimed: Bool,
-                                    still: Bool, contrast: Bool, lowPower: Bool) {
+                                    still: Bool, contrast: Bool, lowPower: Bool, splitCaliber: Bool = false) {
         let heat = contrast ? F.ivory : HistoryPhysicalLoad.temperColor(heat: max(0.35, load), highContrast: contrast)
         let reelY = bed.y + 44.0
         let leftReel = Point2D(x: bed.x + 34.0, y: reelY)
@@ -811,22 +817,26 @@ enum HistoryCaliberMachines {
                 out.circle(.disk(center, irisR * 0.42), fill: F.mix(lamp, F.ivory, 0.55 * fLoad))
             }
 
-            // 8 overlapping curved shutter blades whose central hole opens with GPU load (`HistoryProjector` craft),
-            // strictly tucked inside the heavy graduated brass housing ring so blade roots never overhang the inner bezel.
-            let aperture = 9.0 + fLoad * (irisR - 18.5)
-            let bladeWidth: Float = 6.2
-            for k in 0..<8 {
-                let a0 = Float(k) * (2 * .pi / 8) + fLoad * 0.46
-                let pts = (0...7).map { step -> Point2D in
-                    let t = Float(step) / 7.0
-                    let rad = aperture + (irisR - 6.6 - aperture) * t
-                    let ang = a0 + t * 0.78
-                    return .polar(center, rad, ang)
+            // 8 overlapping curved shutter blades whose central hole opens with GPU load (`HistoryProjector` craft).
+            // In Split Caliber mode, the live foreground Hero 8-Blade Leica Iris Ring twists 360° and bayonets into this well!
+            if !splitCaliber {
+                let aperture = 9.0 + fLoad * (irisR - 18.5)
+                let bladeWidth: Float = 6.2
+                for k in 0..<8 {
+                    let a0 = Float(k) * (2 * .pi / 8) + fLoad * 0.46
+                    let pts = (0...7).map { step -> Point2D in
+                        let t = Float(step) / 7.0
+                        let rad = aperture + (irisR - 6.6 - aperture) * t
+                        let ang = a0 + t * 0.78
+                        return .polar(center, rad, ang)
+                    }
+                    let metal = contrast ? F.sootCharcoal : F.mix(HistoryMovement.steel, F.castIron, k.isMultiple(of: 2) ? 0.28 : 0.46)
+                    out.path(pts, color: F.rivetShadow, width: bladeWidth)
+                    out.path(pts, color: metal, width: bladeWidth - 1.0)
+                    out.path(pts, color: contrast ? F.ivory.opacity(0.8) : F.mix(HistoryMovement.steel, F.ivory, 0.42), width: 0.65)
                 }
-                let metal = contrast ? F.sootCharcoal : F.mix(HistoryMovement.steel, F.castIron, k.isMultiple(of: 2) ? 0.28 : 0.46)
-                out.path(pts, color: F.rivetShadow, width: bladeWidth)
-                out.path(pts, color: metal, width: bladeWidth - 1.0)
-                out.path(pts, color: contrast ? F.ivory.opacity(0.8) : F.mix(HistoryMovement.steel, F.ivory, 0.42), width: 0.65)
+            } else {
+                out.circle(.disk(center, irisR - 7.0), fill: contrast ? F.ivory.opacity(0.4) : F.brassDark, ringWidth: 1.2)
             }
 
             // Heavy graduated brass aperture housing bezel masking blade roots cleanly + 20 tick marks + bottom blued screw
@@ -902,7 +912,7 @@ enum HistoryCaliberMachines {
     // MARK: - 4. SSD: `HistoryCrossbar` 16 Tilted Capacity Levers & Sector-Crank Solenoid Switchboard
 
     private static func drawSSDPart(_ out: inout PrimitiveEmitter, part: Part, rows: [ZoneProcessRow],
-                                    readings: CutawayReadings, isPrimed: Bool, still: Bool, contrast: Bool) {
+                                    readings: CutawayReadings, isPrimed: Bool, still: Bool, contrast: Bool, splitCaliber: Bool = false) {
         let diskFrac = Float(readings.components[.disk]?.fraction ?? 0.5)
         let bank = Rect2D(x: bed.x + 4, y: bed.y + 4, width: bed.width - 8, height: 26)
         let shaftY = bank.y + 13.5
@@ -961,6 +971,7 @@ enum HistoryCaliberMachines {
             let innerW = bank.width - 28.0
             let pitch = innerW / Float(latchCount)
             for i in 0..<latchCount {
+                if splitCaliber && i >= 6 && i <= 9 { continue } // Center slot receives the 90°-pivoted Hero Shutter Cartridge!
                 let c = Point2D(x: innerX0 + (Float(i) + 0.5) * pitch, y: shaftY)
                 let isUsed = i < usedLatches
                 // `HistoryCrossbar` tilted lever geometry: upright = free (`0°`), lying = used (`-41°`)
@@ -1074,7 +1085,7 @@ enum HistoryCaliberMachines {
 
     private static func drawNETPart(_ out: inout PrimitiveEmitter, part: Part, rows: [ZoneProcessRow],
                                     load: Double, isPrimed: Bool, socketsFallback: Bool,
-                                    still: Bool, contrast: Bool) {
+                                    still: Bool, contrast: Bool, splitCaliber: Bool = false) {
         let accent = contrast ? F.ivory : F.verdigrisBright
         let tank = Rect2D(x: bed.x + 4, y: bed.y + 4, width: 46, height: bed.height - 8)
         let compX = tank.x + 12.5
@@ -1157,29 +1168,34 @@ enum HistoryCaliberMachines {
             }
             F.jewel(&out, at: crankC, radius: 1.4)
 
-            // Precision Bourdon pressure dial gauge with chapter ring & curved glass glare
+            // Precision Bourdon pressure dial gauge (in Split Caliber mode, draw the empty recessed brass bezel seat
+            // while the live foreground Hero Bourdon Gauge rolls up the left header & docks upright at `dialC`!).
             out.circle(.disk(dialC, dialR + 1.4), fill: F.rivetShadow)
             out.circle(.disk(dialC, dialR), fill: F.sootCharcoal,
                        gradient: contrast ? nil : F.hollow(F.rivetShadow, 0.35))
-            out.circle(.disk(dialC, dialR - 2.6), fill: contrast ? F.ivory.opacity(0.35) : F.parchment.opacity(0.22), ringWidth: 0.7)
-            out.circle(.disk(dialC, dialR), fill: contrast ? F.ivory : F.brassBright, ringWidth: 1.8,
-                       gradient: contrast ? nil : F.lit(F.brassBright, 0.45, 0.5))
-            for tick in 0...8 {
-                let a = (-140.0 + Float(tick) * (280.0 / 8.0)) * .pi / 180 - .pi / 2
-                let major = tick.isMultiple(of: 2)
-                out.line(from: .polar(dialC, dialR - (major ? 4.2 : 3.0), a), to: .polar(dialC, dialR - 1.5, a),
-                         color: tick >= 7 && !contrast ? F.rustBright : (contrast ? F.ivory : F.parchment),
-                         width: major ? 0.75 : 0.45, glow: 0)
+            if !splitCaliber {
+                out.circle(.disk(dialC, dialR - 2.6), fill: contrast ? F.ivory.opacity(0.35) : F.parchment.opacity(0.22), ringWidth: 0.7)
+                out.circle(.disk(dialC, dialR), fill: contrast ? F.ivory : F.brassBright, ringWidth: 1.8,
+                           gradient: contrast ? nil : F.lit(F.brassBright, 0.45, 0.5))
+                for tick in 0...8 {
+                    let a = (-140.0 + Float(tick) * (280.0 / 8.0)) * .pi / 180 - .pi / 2
+                    let major = tick.isMultiple(of: 2)
+                    out.line(from: .polar(dialC, dialR - (major ? 4.2 : 3.0), a), to: .polar(dialC, dialR - 1.5, a),
+                             color: tick >= 7 && !contrast ? F.rustBright : (contrast ? F.ivory : F.parchment),
+                             width: major ? 0.75 : 0.45, glow: 0)
+                }
+                let needleA = (-140.0 + Float(min(1, max(0, load))) * 280.0) * .pi / 180 - .pi / 2
+                out.line(from: dialC, to: .polar(dialC, dialR - 3.2, needleA),
+                         color: contrast ? F.ivory : F.amberWarm, width: 1.4, glow: 0)
+                if !contrast {
+                    out.line(from: Point2D(x: dialC.x - 5.5, y: dialC.y - 6.0),
+                             to: Point2D(x: dialC.x - 1.0, y: dialC.y - 8.5),
+                             color: F.ivory.opacity(0.35), width: 1.0, glow: 0)
+                }
+                F.rivet(&out, at: dialC, radius: 1.6, cap: F.copper)
+            } else {
+                out.circle(.disk(dialC, dialR + 0.5), fill: contrast ? F.ivory : F.brassDark, ringWidth: 1.4)
             }
-            let needleA = (-140.0 + Float(min(1, max(0, load))) * 280.0) * .pi / 180 - .pi / 2
-            out.line(from: dialC, to: .polar(dialC, dialR - 3.2, needleA),
-                     color: contrast ? F.ivory : F.amberWarm, width: 1.4, glow: 0)
-            if !contrast {
-                out.line(from: Point2D(x: dialC.x - 5.5, y: dialC.y - 6.0),
-                         to: Point2D(x: dialC.x - 1.0, y: dialC.y - 8.5),
-                         color: F.ivory.opacity(0.35), width: 1.0, glow: 0)
-            }
-            F.rivet(&out, at: dialC, radius: 1.6, cap: F.copper)
 
         case .stage(let idx):
             let row = idx < rows.count ? rows[idx] : nil

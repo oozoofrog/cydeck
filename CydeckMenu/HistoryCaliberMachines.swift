@@ -1243,41 +1243,55 @@ enum HistoryCaliberMachines {
 
     // MARK: - 4. SSD: 16-Sector Mechanical Storage Vault & Dual-Channel (R/W) Actuator Deck
 
-    /// Pure deterministic geometry shared 1:1 between the closed `HistoryCrossbar` Dual R/W Actuator Head Bridge,
-    /// the 9-leaf reverse storage vault sub-chassis (`drawSSDBackSkeleton`), the opened `SSD` storage deck
-    /// (`drawSSDPart`), and `HistorySplitCaliber.HeroKinematics` so the rigid `38.4 × 9.2 pt` brass head bridge
-    /// docks dead-level onto the upper seek-head gantry rail with `0.00 px` jump!
-    struct SSDLayout: Sendable {
+    /// Pure deterministic geometry shared 1:1 between the original `HistoryCrossbar` 6×8 lattice,
+    /// the 2-axis telescoping crossbar bloom rig (`HistorySplitCaliber`), the 9-leaf reverse sub-chassis
+    /// (`drawSSDBackSkeleton`), and the opened Full-Scale Crossbar Exchange Switchboard (`drawSSDPart`).
+    struct SSDLayout: Equatable, Sendable {
         let bank: Rect2D
-        let gantryY: Float
-        let dockCenter: Point2D
-        let crankCenter: Point2D
+        let capBarY: Float
         let matrix: Rect2D
-        let headerY: Float
-        let trackX0: Float
-        let trackX1: Float
+        let colBarTopY: Float
+        let colBarBotY: Float
+        let colTopSocketEndY: Float
+        let colBotSocketStartY: Float
+        let colMidY: Float
+        let colLatchX: [Float]
+        let colPostX: [Float]
+        let rowBarX0: Float
+        let rowBarX1: Float
+        let rowBarMidX: Float
         let springX: Float
         let rowAreaY: Float
         let rowH: Float
+        /// 6 horizontal landing Ys for the 6 telescoping row bars (`[capBarY, rowMidY[0..4]]`).
+        let rowDividerY: [Float]
     }
 
     static func ssdLayout(closedBox: Rect2D? = nil) -> SSDLayout {
         _ = closedBox
-        let bank = Rect2D(x: bed.x + 4, y: bed.y + 4, width: bed.width - 8, height: 30)
-        let gantryY = bank.y + 10.5
-        let dockCenter = Point2D(x: bank.midX, y: gantryY)
-        let crankCenter = Point2D(x: bank.x + 7.5, y: gantryY)
-        let matrix = Rect2D(x: bed.x + 4, y: bank.maxY + 5, width: bed.width - 8, height: bed.maxY - bank.maxY - 9)
-        let headerY = matrix.y + 6.5
-        let trackX0 = matrix.x + 84.0
-        let trackX1 = matrix.maxX - 60.0
-        let springX = trackX1 + 10.0
-        let rowAreaY = matrix.y + 14.5
-        let rowH = (matrix.maxY - 4.0 - rowAreaY) / 5.0
+        let bank = Rect2D(x: bed.x + 4, y: bed.y + 4, width: bed.width - 8, height: 26)
+        let capBarY = bank.maxY - 4.0
+        let matrix = Rect2D(x: bed.x + 4, y: bank.maxY + 4, width: bed.width - 8, height: bed.maxY - (bank.maxY + 8))
+        let colBarTopY = matrix.y + 5.5
+        let colBarBotY = matrix.maxY - 3.5
+        let colMidY = (colBarTopY + colBarBotY) * 0.5
+        let rowBarX0 = matrix.x + 83.0
+        let rowBarX1 = matrix.x + 173.0
+        let rowBarMidX = (rowBarX0 + rowBarX1) * 0.5
+        let colLatchX: [Float] = (0..<HistoryCrossbar.columns).map { rowBarX0 + 4.0 + Float($0) * 15.0 }
+        // Exact `HistoryCrossbar` rule: every vertical column bar stands `+6.5 pt` to the RIGHT of its latches!
+        let colPostX: [Float] = colLatchX.map { $0 + 6.5 }
+        let springX = rowBarX1 + 7.5
+        let rowAreaY = matrix.y + 11.5
+        let rowH = (matrix.maxY - 1.5 - rowAreaY) / 5.0
+        let rowDividerY: [Float] = [capBarY] + (0..<5).map { rowAreaY + (Float($0) + 0.5) * rowH }
         return SSDLayout(
-            bank: bank, gantryY: gantryY, dockCenter: dockCenter, crankCenter: crankCenter,
-            matrix: matrix, headerY: headerY, trackX0: trackX0, trackX1: trackX1,
-            springX: springX, rowAreaY: rowAreaY, rowH: rowH
+            bank: bank, capBarY: capBarY, matrix: matrix,
+            colBarTopY: colBarTopY, colBarBotY: colBarBotY,
+            colTopSocketEndY: colBarTopY + 17.5, colBotSocketStartY: colBarBotY - 17.5,
+            colMidY: colMidY, colLatchX: colLatchX, colPostX: colPostX,
+            rowBarX0: rowBarX0, rowBarX1: rowBarX1, rowBarMidX: rowBarMidX,
+            springX: springX, rowAreaY: rowAreaY, rowH: rowH, rowDividerY: rowDividerY
         )
     }
 
@@ -1285,15 +1299,16 @@ enum HistoryCaliberMachines {
     /// right-to-left shutter wave (zero blank black box during flip; solid foreground bridges clamp over all seams!).
     static func drawSSDBackSkeleton(_ out: inout PrimitiveEmitter, contrast: Bool) {
         let s = ssdLayout()
-        // 1. Upper 16-sector storage vault recess + gantry saddle pocket
+        // 1. Upper full-width Crossbar Capacity Latch Strip well
         out.roundedRect(s.bank, fill: F.rivetShadow, cornerRadius: 1.5,
                         border: contrast ? F.ivory.opacity(0.28) : F.brassDark.opacity(0.55), borderWidth: 0.7)
-        out.roundedRect(Rect2D(x: s.dockCenter.x - 21, y: s.gantryY - 5.5, width: 42, height: 11),
-                        fill: F.sootCharcoal.opacity(0.65), cornerRadius: 1.0,
-                        border: contrast ? F.ivory.opacity(0.25) : F.brass.opacity(0.45), borderWidth: 0.65)
-        // 2. Lower 5-process dual-channel R/W actuator bay dividers
+        // 2. Lower 6-column × 5-row Crossbar Exchange bay well + column guide channels & row dividers
         out.roundedRect(s.matrix, fill: F.rivetShadow, cornerRadius: 1.5,
                         border: contrast ? F.ivory.opacity(0.25) : F.brassDark.opacity(0.45), borderWidth: 0.65)
+        for cx in s.colPostX {
+            out.line(from: Point2D(x: cx, y: s.colBarTopY), to: Point2D(x: cx, y: s.colBarBotY),
+                     color: contrast ? F.ivory.opacity(0.16) : F.brassDark.opacity(0.32), width: 0.7, glow: 0)
+        }
         for i in 1..<5 {
             let ty = s.rowAreaY + Float(i) * s.rowH
             out.line(from: Point2D(x: s.matrix.x + 4, y: ty), to: Point2D(x: s.matrix.maxX - 4, y: ty),
@@ -1309,20 +1324,16 @@ enum HistoryCaliberMachines {
         let s = ssdLayout()
         let diskFrac = Float(readings.components[.disk]?.fraction ?? 0.5)
         let bank = s.bank
-        let gantryY = s.gantryY
         let matrix = s.matrix
-        let trackX0 = s.trackX0
-        let trackX1 = s.trackX1
-        let springX = s.springX
         let rowAreaY = s.rowAreaY
         let rowH = s.rowH
-        let sectorCount = 8
+        let colCount = HistoryCrossbar.columns
 
         switch part {
         case .chassis:
             break
         case .busB:
-            // Solid continuous cast-iron storage vault main deck sealing ALL inter-leaf seams!
+            // Solid continuous cast-iron crossbar switchboard main deck sealing ALL inter-leaf seams!
             let fullDeck = Rect2D(x: bed.x + 2.5, y: bed.y + 2.5, width: bed.width - 5.0, height: bed.height - 5.0)
             out.chamferRect(fullDeck.expanded(0.45), cut: 1.8, fill: F.rivetShadow)
             out.chamferRect(fullDeck, cut: 1.6, fill: F.sootCharcoal,
@@ -1336,107 +1347,125 @@ enum HistoryCaliberMachines {
                     F.screw(&out, at: Point2D(x: sx, y: sy), slot: slot)
                 }
             }
-            // Lower recessed actuator deck well + crisp dividing header strip
-            out.roundedRect(matrix, fill: F.rivetShadow.opacity(0.65), cornerRadius: 1.6,
+            // Lower recessed crossbar exchange well + crisp header divider plate
+            out.roundedRect(matrix, fill: F.rivetShadow.opacity(0.72), cornerRadius: 1.6,
                             border: contrast ? F.ivory.opacity(0.4) : F.brassDark, borderWidth: 0.65)
-            castPlate(&out, from: matrix.x + 3, to: matrix.maxX - 3, y: rowAreaY - 1.5, contrast: contrast)
+            castPlate(&out, from: matrix.x + 3, to: matrix.maxX - 3, y: rowAreaY - 1.0, contrast: contrast)
             // Right return-spring anchor stanchion post
-            F.rod(&out, Point2D(x: springX, y: rowAreaY), Point2D(x: springX, y: matrix.maxY - 4), gauge: 2.0, shadows: false)
-            drawPillowBlock(&out, at: Point2D(x: springX, y: rowAreaY - 1.0), width: 5.0, height: 4.5, accent: F.brass, contrast: contrast)
-            drawPillowBlock(&out, at: Point2D(x: springX, y: matrix.maxY - 4.0), width: 5.0, height: 4.5, accent: F.brass, contrast: contrast)
+            F.rod(&out, Point2D(x: s.springX, y: rowAreaY), Point2D(x: s.springX, y: matrix.maxY - 3.5), gauge: 1.9, shadows: false)
+            drawPillowBlock(&out, at: Point2D(x: s.springX, y: rowAreaY - 0.8), width: 4.8, height: 4.2, accent: F.brass, contrast: contrast)
+            drawPillowBlock(&out, at: Point2D(x: s.springX, y: matrix.maxY - 3.5), width: 4.8, height: 4.2, accent: F.brass, contrast: contrast)
 
         case .busA:
-            // Cleanly spaced R/W manifold header bar (ZERO label overlap!) + graduated 8-sector scale + left drive bus!
-            let hdrY = s.headerY
-            // Left vertical brass actuator manifold baluster connecting upper sector drive to all 5 process rows
-            castBaluster(&out, x: trackX0 - 15.5, from: rowAreaY, to: matrix.maxY - 4.0, contrast: contrast)
-            // Clean R (emerald) & W (amber) legend badges positioned cleanly over the coil column (`x = trackX0-14..trackX0-1`)
-            out.roundedRect(Rect2D(x: trackX0 - 13.5, y: hdrY - 4.5, width: 11.5, height: 8.6),
+            // Left vertical brass solenoid relay manifold + crisp R (cyan) / W (amber) header badge
+            let hdrY = s.colBarTopY
+            castBaluster(&out, x: s.rowBarX0 - 15.0, from: bank.maxY - 2.0, to: matrix.maxY - 3.5, contrast: contrast)
+            out.roundedRect(Rect2D(x: s.rowBarX0 - 13.0, y: hdrY - 4.2, width: 11.2, height: 8.2),
                             fill: F.sootCharcoal, cornerRadius: 1.0,
                             border: contrast ? F.ivory : F.brassDark, borderWidth: 0.55)
-            out.plinthText("R", Rect2D(x: trackX0 - 13.5, y: hdrY - 4.5, width: 5.8, height: 8.6),
-                           size: 5.2, least: 4.6, contrast ? F.ivory : F.verdigrisBright, alignment: .center, bold: true)
-            out.plinthText("W", Rect2D(x: trackX0 - 7.8, y: hdrY - 4.5, width: 5.8, height: 8.6),
-                           size: 5.2, least: 4.6, contrast ? F.ivory : F.amberWarm, alignment: .center, bold: true)
-            // 8-sector graduated brass scale bar cleanly spanning `trackX0..trackX1`
-            out.line(from: Point2D(x: trackX0, y: hdrY + 1.5), to: Point2D(x: trackX1, y: hdrY + 1.5),
-                     color: contrast ? F.ivory.opacity(0.6) : F.brass, width: 0.85, glow: 0)
-            for i in 0...sectorCount {
-                let tx = trackX0 + Float(i) * ((trackX1 - trackX0) / Float(sectorCount))
-                let major = i.isMultiple(of: 4)
-                out.line(from: Point2D(x: tx, y: hdrY + 1.5), to: Point2D(x: tx, y: hdrY - (major ? 3.2 : 1.6)),
-                         color: contrast ? F.ivory : (major ? F.brassBright : F.parchment.opacity(0.75)),
-                         width: major ? 0.85 : 0.6, glow: 0)
+            out.plinthText("R", Rect2D(x: s.rowBarX0 - 13.0, y: hdrY - 4.2, width: 5.6, height: 8.2),
+                           size: 5.1, least: 4.5, contrast ? F.ivory : F.steamBright, alignment: .center, bold: true)
+            out.plinthText("W", Rect2D(x: s.rowBarX0 - 7.4, y: hdrY - 4.2, width: 5.6, height: 8.2),
+                           size: 5.1, least: 4.5, contrast ? F.ivory : F.amber, alignment: .center, bold: true)
+
+            // Top 6-column brass distributor busbar + 6 vertical column sockets clamping the telescoped crossbar columns!
+            let busLeft = (s.colPostX.first ?? s.rowBarX0) - 5.0
+            let busRight = (s.colPostX.last ?? s.rowBarX1) + 5.0
+            castBarrel(&out, Rect2D(x: busLeft, y: s.colBarTopY - 1.6, width: busRight - busLeft, height: 3.2),
+                       F.brass, cornerRadius: 0.7, contrast: contrast)
+            for cx in s.colPostX {
+                // Vertical jumper pin tying upper Capacity Latch Strip directly into each of the 6 vertical column bars
+                out.line(from: Point2D(x: cx, y: bank.maxY - 1.0), to: Point2D(x: cx, y: s.colBarTopY - 1.2),
+                         color: contrast ? F.ivory : F.brass, width: 1.8, glow: 0)
+                if splitCaliber {
+                    // Fixed top & bottom machined brass receiving sockets that clamp onto the 6 telescoped column bars!
+                    out.line(from: Point2D(x: cx, y: s.colBarTopY), to: Point2D(x: cx, y: s.colTopSocketEndY),
+                             color: contrast ? F.ivory : F.mix(F.brass, F.rivetShadow, 0.25), width: 1.9, glow: 0)
+                    out.line(from: Point2D(x: cx - 0.45, y: s.colBarTopY), to: Point2D(x: cx - 0.45, y: s.colTopSocketEndY),
+                             color: F.mix(F.brass, F.ivory, 0.35), width: 0.5, glow: 0)
+                    out.line(from: Point2D(x: cx, y: s.colBotSocketStartY), to: Point2D(x: cx, y: s.colBarBotY),
+                             color: contrast ? F.ivory : F.mix(F.brass, F.rivetShadow, 0.25), width: 1.9, glow: 0)
+                    out.line(from: Point2D(x: cx - 0.45, y: s.colBotSocketStartY), to: Point2D(x: cx - 0.45, y: s.colBarBotY),
+                             color: F.mix(F.brass, F.ivory, 0.35), width: 0.5, glow: 0)
+                } else {
+                    out.line(from: Point2D(x: cx, y: s.colBarTopY), to: Point2D(x: cx, y: s.colBarBotY),
+                             color: contrast ? F.ivory : F.mix(F.brass, F.rivetShadow, 0.28), width: 1.7, glow: 0)
+                    out.line(from: Point2D(x: cx - 0.4, y: s.colBarTopY), to: Point2D(x: cx - 0.4, y: s.colBarBotY),
+                             color: F.mix(F.brass, F.ivory, 0.35), width: 0.5, glow: 0)
+                }
+                // Top & bottom socket collar caps
+                castBarrel(&out, Rect2D(x: cx - 1.9, y: s.colBarTopY - 2.3, width: 3.8, height: 4.6),
+                           F.brassBright, cornerRadius: 0.5, contrast: contrast)
+                castBarrel(&out, Rect2D(x: cx - 1.8, y: s.colBarBotY - 2.0, width: 3.6, height: 3.8),
+                           F.brass, cornerRadius: 0.5, contrast: contrast)
+            }
+            if !splitCaliber {
+                for r in 1..<s.rowDividerY.count {
+                    let dy = s.rowDividerY[r]
+                    out.line(from: Point2D(x: s.rowBarX0, y: dy), to: Point2D(x: s.rowBarX1, y: dy),
+                             color: contrast ? F.ivory.opacity(0.6) : F.mix(F.brass, F.rivetShadow, 0.35), width: 1.3, glow: 0)
+                }
             }
 
         case .seed:
-            // Upper Persistent Storage Block Vault (`16` machined sectors: occupied amber/copper left, free emerald slots right)
-            // + Twin Horizontal Seek-Head Gantry Rails cradling the docked `38.4 × 9.2 pt` Hero Dual R/W Actuator Head Bridge!
+            // Upper Full-Width 24-Latch Crossbar Capacity Strip (exact `HistoryCrossbar` pivoting pin-latch grammar,
+            // ZERO redundant mini-box! Lying copper/amber = used storage, upright ivory-brass = free storage!)
             out.roundedRect(bank.expanded(0.5), fill: F.brassDark, cornerRadius: 2.2)
             out.roundedRect(bank, fill: F.rivetShadow, cornerRadius: 1.6,
                             border: contrast ? F.ivory : F.brassDark, borderWidth: 0.65)
 
-            // 1) Lower half of `bank`: 16-Sector Engraved Persistent Capacity Block Array (ZERO overlapping levers!)
-            let blocks = 16
-            let usedBlocks = Int((min(1, max(0, diskFrac)) * Float(blocks)).rounded())
-            let blkX0 = bank.x + 17.0
-            let blkW = bank.width - 25.0
-            let blkGap: Float = 1.6
-            let cellW = (blkW - blkGap * Float(blocks - 1)) / Float(blocks)
-            let blkY = bank.y + 17.8
-            let blkH: Float = 9.0
-            for i in 0..<blocks {
-                let bx = blkX0 + Float(i) * (cellW + blkGap)
-                let rect = Rect2D(x: bx, y: blkY, width: cellW, height: blkH)
-                if i < usedBlocks {
-                    let metal = i >= 13 ? F.rustBright : (i.isMultiple(of: 2) ? F.amberWarm : F.copper)
-                    castBarrel(&out, rect, metal, cornerRadius: 0.65, contrast: contrast)
-                    if !contrast {
-                        out.line(from: Point2D(x: rect.x + 1.0, y: rect.y + 0.9),
-                                 to: Point2D(x: rect.maxX - 1.0, y: rect.y + 0.9),
-                                 color: F.mix(metal, F.ivory, 0.55), width: 0.65, glow: 0)
-                    }
-                } else {
-                    out.roundedRect(rect, fill: F.sootCharcoal, cornerRadius: 0.65,
-                                    border: contrast ? F.ivory.opacity(0.45) : F.verdigrisBright.opacity(0.75), borderWidth: 0.65)
+            // Horizontal capacity selector rail (`capBarY`): outer ends clamped here; center section (`rowBarX0..rowBarX1`)
+            // is formed live by the topmost expanded horizontal bar from the closed `HistoryCrossbar`!
+            let railL0 = bank.x + 6.0
+            let railR1 = bank.maxX - 6.0
+            if splitCaliber {
+                for (a, b) in [(railL0, s.rowBarX0 + 2.0), (s.rowBarX1 - 2.0, railR1)] {
+                    out.line(from: Point2D(x: a, y: s.capBarY + 0.7), to: Point2D(x: b, y: s.capBarY + 0.7),
+                             color: ColorRGBA.black.opacity(0.6), width: 2.0, glow: 0)
+                    out.line(from: Point2D(x: a, y: s.capBarY), to: Point2D(x: b, y: s.capBarY),
+                             color: contrast ? F.ivory : F.mix(F.brass, F.rivetShadow, 0.28), width: 1.6, glow: 0)
                 }
+            } else {
+                out.line(from: Point2D(x: railL0, y: s.capBarY + 0.7), to: Point2D(x: railR1, y: s.capBarY + 0.7),
+                         color: ColorRGBA.black.opacity(0.6), width: 2.0, glow: 0)
+                out.line(from: Point2D(x: railL0, y: s.capBarY), to: Point2D(x: railR1, y: s.capBarY),
+                         color: contrast ? F.ivory : F.mix(F.brass, F.rivetShadow, 0.28), width: 1.6, glow: 0)
             }
+            drawPillowBlock(&out, at: Point2D(x: railL0, y: s.capBarY), width: 4.0, height: 6.4, accent: F.brassBright, contrast: contrast)
+            drawPillowBlock(&out, at: Point2D(x: railR1, y: s.capBarY), width: 4.0, height: 6.4, accent: F.brassBright, contrast: contrast)
 
-            // 2) Upper half of `bank`: Horizontal Seek-Head Gantry Rail + center docking stops for Hero Dual R/W Head Bridge!
-            F.rod(&out, Point2D(x: bank.x + 11.0, y: gantryY), Point2D(x: bank.maxX - 6.0, y: gantryY), gauge: 2.2, shadows: false)
-            drawPillowBlock(&out, at: Point2D(x: bank.x + 13.5, y: gantryY), width: 4.8, height: 9.2, accent: F.brassBright, contrast: contrast)
-            drawPillowBlock(&out, at: Point2D(x: bank.maxX - 6.0, y: gantryY), width: 4.8, height: 9.2, accent: F.brassBright, contrast: contrast)
-            // Center docking stops framing `HistoryCrossbar.headSize.width` (`38.4 pt`) cleanly on `gantryY`
-            let halfHead = HistoryCrossbar.headSize.width * 0.5
-            for sign: Float in [-1, 1] {
-                let stopX = s.dockCenter.x + sign * (halfHead + 2.0)
-                castBarrel(&out, Rect2D(x: stopX - 1.5, y: gantryY - 4.2, width: 3.0, height: 8.4),
-                           F.brass, cornerRadius: 0.5, contrast: contrast)
+            // 24 pivoting pin latches seated along the horizontal capacity bar
+            let latchCount = 24
+            let usedLatches = Int((min(1, max(0, diskFrac)) * Float(latchCount)).rounded())
+            let x0 = bank.x + 12.0
+            let span = bank.width - 24.0
+            let step = span / Float(latchCount - 1)
+            let latchY = bank.y + 11.4
+            let takenCol = contrast ? F.ivory.opacity(0.6) : F.mix(F.copper, F.amberWarm, 0.35)
+            let hotCol = contrast ? F.ivory : F.rustBright
+            let freeCol = contrast ? F.ivory : HistoryCrossbar.free
+            for i in 0..<latchCount {
+                let lx = x0 + Float(i) * step
+                let lies = i < usedLatches
+                // Vertical mini post to the right of each capacity latch (same convention as `HistoryCrossbar`)
+                if i < latchCount - 1 {
+                    let px = lx + step * 0.5
+                    out.line(from: Point2D(x: px, y: bank.y + 3.0), to: Point2D(x: px, y: s.capBarY - 1.0),
+                             color: contrast ? F.ivory.opacity(0.18) : F.brassDark.opacity(0.38), width: 0.7, glow: 0)
+                }
+                let color = lies ? (i >= 20 ? hotCol : takenCol) : freeCol
+                HistoryCrossbar.drawLatchLever(&out, at: Point2D(x: lx, y: latchY),
+                                               length: 11.2, width: 2.9,
+                                               turn: lies ? HistoryCrossbar.lying : 0,
+                                               color: color, still: true)
             }
-            if !splitCaliber {
-                let cb = HistoryCrossbar(frame: Rect2D(x: 189.1, y: 102.2, width: 49.6, height: 78.3),
-                                         level: diskFrac, hot: diskFrac >= 0.85, still: still)
-                cb.drawHeroActuatorHead(&out, at: s.dockCenter, contrast: contrast, rotating: false)
-            }
-
-            // 3) Left shaft-end brass sector drive gear & mechanical linkage straight down to lower manifold baluster!
-            let crankC = s.crankCenter
-            F.bayMiniGear(&out, center: crankC, radius: 4.8, teeth: 8, color: contrast ? F.ivory : F.brassBright,
-                          contrast: contrast, rotor: GPURotor(), pawlLocked: false)
-            let crankPin = Point2D(x: crankC.x - 1.0, y: crankC.y + 3.4)
-            let elbow = Point2D(x: crankPin.x, y: rowAreaY - 1.5)
-            let clutch = Point2D(x: trackX0 - 15.5, y: rowAreaY - 1.5)
-            out.path([crankPin, elbow, clutch], color: F.rivetShadow, width: 3.0)
-            out.path([crankPin, elbow, clutch], color: contrast ? F.ivory : F.brassBright, width: 1.5)
-            F.jewel(&out, at: crankPin, radius: 1.1)
-            F.rivet(&out, at: elbow, radius: 1.35, cap: F.copper)
-            F.rivet(&out, at: clutch, radius: 1.35, cap: F.brassBright)
 
         case .stage(let idx):
             let ty = rowAreaY + Float(idx) * rowH
             let row = idx < rows.count ? rows[idx] : nil
-            let rBarY = ty + rowH * 0.30
-            let wBarY = ty + rowH * 0.72
+            let rowMidY = ty + rowH * 0.5
+            let rBarY = rowMidY - 6.6
+            let wBarY = rowMidY + 6.6
             if idx > 0 {
                 out.line(from: Point2D(x: matrix.x + 3, y: ty), to: Point2D(x: matrix.maxX - 3, y: ty),
                          color: contrast ? F.ivory.opacity(0.22) : F.brassDark.opacity(0.45), width: 0.6, glow: 0)
@@ -1457,65 +1486,80 @@ enum HistoryCaliberMachines {
                                           active: row != nil)
             let rawR = Float(reeds.read) / 10.0
             let rawW = Float(reeds.write) / 10.0
-            let rLit = row == nil || rawR <= 0 ? 0 : min(sectorCount, max(1, Int(((rawR * 0.40 + relBand * 0.60) * Float(sectorCount)).rounded())))
-            let wLit = row == nil || rawW <= 0 ? 0 : min(sectorCount, max(1, Int(((rawW * 0.45 + relBand * 0.55) * Float(sectorCount)).rounded())))
+            let rLit = row == nil || rawR <= 0 ? 0 : min(colCount, max(1, Int(((rawR * 0.45 + relBand * 0.55) * Float(colCount)).rounded())))
+            let wLit = row == nil || rawW <= 0 ? 0 : min(colCount, max(1, Int(((rawW * 0.48 + relBand * 0.52) * Float(colCount)).rounded())))
 
-            let trackW = trackX1 - trackX0
-            let toothGap: Float = 1.6
-            let toothW = (trackW - 4.0 - toothGap * Float(sectorCount - 1)) / Float(sectorCount)
+            let idleLatchCol = contrast ? F.ivory.opacity(0.32) : F.mix(F.brassDark, F.castIron, 0.35)
+            let idleBarCol = contrast ? F.ivory.opacity(0.35) : F.mix(F.brass, F.rivetShadow, 0.42)
 
-            for (lane, barY, litCount, laneTint) in [(0, rBarY, rLit, F.verdigrisBright), (1, wBarY, wLit, F.amberWarm)] {
+            // Active Write vertical column amber charge drop (exact `HistoryCrossbar.drawBars` line 85 convention!)
+            if wLit > 0 {
+                let colIdx = min(colCount - 1, wLit - 1)
+                let postX = s.colPostX[colIdx]
+                out.line(from: Point2D(x: postX, y: ty + 0.6), to: Point2D(x: postX, y: wBarY),
+                         color: contrast ? F.ivory : F.amber, width: 1.55, glow: 0)
+                out.circle(.disk(Point2D(x: postX, y: wBarY), 1.35), fill: contrast ? F.ivory : F.amber)
+            }
+
+            // Dual Crossbar Row Bars: Upper `R` (cyan, left->right) & Lower `W` (amber, right->left)
+            for (lane, barY, litCount, laneTint) in [(0, rBarY, rLit, F.steamBright), (1, wBarY, wLit, F.amber)] {
                 let activeTint = contrast ? F.ivory : laneTint
                 let isActive = litCount > 0
 
-                // 1) Compact copper/cast-iron actuator bobbin on left manifold (`trackX0 - 13 .. trackX0 - 2`)
-                let coilBox = Rect2D(x: trackX0 - 13.0, y: barY - 2.9, width: 10.5, height: 5.8)
-                castBarrel(&out, coilBox, isActive ? F.copper : F.castIron, cornerRadius: 0.8, contrast: contrast)
-                out.circle(.disk(Point2D(x: coilBox.x + 2.4, y: barY), 1.15),
+                // 1) Compact copper/cast-iron row-selector solenoid bobbin on the left manifold
+                let coilBox = Rect2D(x: s.rowBarX0 - 12.5, y: barY - 2.8, width: 10.0, height: 5.6)
+                castBarrel(&out, coilBox, isActive ? F.copper : F.castIron, cornerRadius: 0.75, contrast: contrast)
+                out.circle(.disk(Point2D(x: coilBox.x + 2.3, y: barY), 1.15),
                            fill: isActive ? activeTint : F.brassDark.opacity(0.45))
 
-                // 2) Clean recessed horizontal sight-track with 8 machined sector contact blocks (NO vertical trunk soup!)
-                let trackRect = Rect2D(x: trackX0, y: barY - 3.0, width: trackW, height: 6.0)
-                out.roundedRect(trackRect, fill: F.rivetShadow, cornerRadius: 0.9,
-                                border: contrast ? F.ivory.opacity(0.35) : (isActive ? F.brassDark : F.castIron), borderWidth: 0.55)
-                for seg in 0..<sectorCount {
-                    let sx = trackX0 + 2.0 + Float(seg) * (toothW + toothGap)
-                    let segRect = Rect2D(x: sx, y: barY - 1.9, width: toothW, height: 3.8)
-                    if seg < litCount {
-                        castBarrel(&out, segRect, activeTint, cornerRadius: 0.45, contrast: contrast)
-                    } else {
-                        out.roundedRect(segRect, fill: F.sootCharcoal.opacity(0.75), cornerRadius: 0.35)
-                    }
+                // 2) Horizontal Crossbar Row Bar running cleanly across all 6 vertical columns (`rowBarX0..rowBarX1`)
+                let rowRodY = barY + 2.6
+                out.line(from: Point2D(x: s.rowBarX0, y: rowRodY + 0.7), to: Point2D(x: s.rowBarX1, y: rowRodY + 0.7),
+                         color: ColorRGBA.black.opacity(0.6), width: 1.9, glow: 0)
+                out.line(from: Point2D(x: s.rowBarX0, y: rowRodY), to: Point2D(x: s.rowBarX1, y: rowRodY),
+                         color: isActive ? activeTint : idleBarCol, width: 1.35, glow: 0)
+
+                // 3) 6 Real Pivoting Crossbar Pin Latches (exact `HistoryCrossbar` grammar!) seated left of each column post
+                let rotor = still ? GPURotor() : GPURotor(rate: 0.55 + Float(litCount) * 0.28)
+                for c in 0..<colCount {
+                    let lx = s.colLatchX[c]
+                    let engaged = c < litCount
+                    let isFrontierWrite = (lane == 1 && engaged && c == litCount - 1)
+                    let turn: Float = isFrontierWrite ? (HistoryCrossbar.lying * 0.5) : (engaged ? HistoryCrossbar.lying : 0)
+                    let rock: Float = !engaged ? 0 : (lane == 0 ? 0.22 : (isFrontierWrite ? -HistoryCrossbar.lying * 0.5 : 0))
+                    let latchCol = engaged ? activeTint : idleLatchCol
+                    HistoryCrossbar.drawLatchLever(&out, at: Point2D(x: lx, y: barY - 0.6),
+                                                   length: 8.2, width: 2.5,
+                                                   turn: turn, rock: rock,
+                                                   color: latchCol, rotor: rotor,
+                                                   phase: Float(idx) * 0.23 + Float(c) * 0.17,
+                                                   still: still)
                 }
 
-                // 3) Sliding brass actuator shuttle riding at the active tip + right helical return spring
-                let tipX = isActive
-                    ? (trackX0 + 2.0 + Float(litCount) * (toothW + toothGap) - toothGap * 0.5)
-                    : (trackX0 + 2.5)
-                castBarrel(&out, Rect2D(x: tipX - 1.6, y: barY - 3.7, width: 3.2, height: 7.4),
-                           isActive ? F.brassBright : F.castIron, cornerRadius: 0.5, contrast: contrast)
-                F.bayHelicalSpring(&out, from: trackX1 + 1.0, to: springX - 1.0, y: barY, radius: 1.8, coils: 4,
-                                   color: isActive ? activeTint : F.brassDark.opacity(0.65), contrast: contrast)
+                // 4) Right helical return spring anchored to `springX`
+                F.bayHelicalSpring(&out, from: s.rowBarX1 + 0.8, to: s.springX - 0.8, y: rowRodY, radius: 1.5, coils: 3,
+                                   color: isActive ? activeTint : F.brassDark.opacity(0.6), contrast: contrast)
 
-                // 4) Live directional data pulse (`R`: left->right, `W`: right->left; gated strictly by `!still`)
+                // 5) Live directional signal pulse along the row bar (`R`: left->right +X, `W`: right->left -X; `!still` only)
                 if !still && isActive {
                     let sign: Float = lane == 0 ? 1 : -1
-                    let span = max(8, tipX - trackX0 - 3.0)
-                    out.flowPoint(at: Point2D(x: trackX0 + 2.0 + span * 0.5, y: barY),
+                    let tipX = s.colPostX[min(colCount - 1, litCount - 1)]
+                    let span = max(14, tipX - s.rowBarX0)
+                    out.flowPoint(at: Point2D(x: s.rowBarX0 + span * 0.5, y: rowRodY),
                                   travel: SIMD2(sign * span, 0),
-                                  rate: 0.45 + Float(litCount) * 0.16,
+                                  rate: 0.45 + Float(litCount) * 0.18,
                                   phase: Float(idx) * 0.19 + Float(lane) * 0.5,
-                                  color: F.mix(activeTint, .white, 0.8), diameter: 1.55, trail: 0.18)
+                                  color: F.mix(activeTint, .white, 0.82), diameter: 1.65, trail: 0.18)
                 }
             }
 
             // Recessed mechanical odometer drum for disk throughput (lead process highlighted by dominant R/W!)
-            let valBox = Rect2D(x: springX + 3.0, y: ty + 6.5, width: matrix.maxX - (springX + 5.0), height: 12.6)
+            let valBox = Rect2D(x: s.springX + 3.0, y: ty + 6.5, width: matrix.maxX - (s.springX + 5.0), height: 12.6)
             let reading = row.map { M.formattedReading($0, for: .disk) } ?? (isPrimed ? "—" : "…")
             let valInk: ColorRGBA = if row == nil {
                 F.parchment.opacity(0.5)
             } else if idx == 0 {
-                contrast ? F.ivory : (wLit > rLit ? F.amberWarm : F.verdigrisBright)
+                contrast ? F.ivory : (wLit > rLit ? F.amberWarm : F.steamBright)
             } else {
                 F.ivory
             }

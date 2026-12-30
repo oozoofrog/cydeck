@@ -185,22 +185,26 @@ struct HistorySplitCaliberView: SwiftalView {
                                 }.frame(width: size.width, height: size.height)
                             }
 
-                            // 4. Foreground zone-specific Hero Organ lifting off the clicked closed tile and docking coaxially!
+                            // 4. Foreground zone-specific Hero Organ (or `.disk`'s 2-Axis Telescoping Crossbar Lattice!)
                             Surface3D(id: SC.RigLayer.heroLiftZ.id, transform: heroLiftPose) {
                                 Surface3D(id: SC.RigLayer.heroDockZ.id, transform: heroDockPose) {
-                                    Surface3D(id: SC.RigLayer.heroTranslateX.id, transform: heroTXPose) {
-                                        Surface3D(id: SC.RigLayer.heroTranslateY.id, transform: heroTYPose) {
-                                            Surface3D(id: SC.RigLayer.heroCockOuter.id, transform: heroCockOuterPose) {
-                                                Surface3D(id: SC.RigLayer.heroCockInner.id, transform: heroCockInnerPose) {
-                                                    Surface3D(id: SC.RigLayer.heroRoll1.id, transform: heroRoll1Pose) {
-                                                        Surface3D(id: SC.RigLayer.heroRoll2.id, transform: heroRoll2Pose) {
-                                                            heroOrganCanvas(hero: hero, load: load, contrast: contrast)
+                                    if zone == .disk {
+                                        ssdTelescopingLatticeView(open: open, contrast: contrast)
+                                    } else {
+                                        Surface3D(id: SC.RigLayer.heroTranslateX.id, transform: heroTXPose) {
+                                            Surface3D(id: SC.RigLayer.heroTranslateY.id, transform: heroTYPose) {
+                                                Surface3D(id: SC.RigLayer.heroCockOuter.id, transform: heroCockOuterPose) {
+                                                    Surface3D(id: SC.RigLayer.heroCockInner.id, transform: heroCockInnerPose) {
+                                                        Surface3D(id: SC.RigLayer.heroRoll1.id, transform: heroRoll1Pose) {
+                                                            Surface3D(id: SC.RigLayer.heroRoll2.id, transform: heroRoll2Pose) {
+                                                                heroOrganCanvas(hero: hero, load: load, contrast: contrast)
+                                                            }.frame(width: size.width, height: size.height)
                                                         }.frame(width: size.width, height: size.height)
                                                     }.frame(width: size.width, height: size.height)
                                                 }.frame(width: size.width, height: size.height)
                                             }.frame(width: size.width, height: size.height)
                                         }.frame(width: size.width, height: size.height)
-                                    }.frame(width: size.width, height: size.height)
+                                    }
                                 }.frame(width: size.width, height: size.height)
                             }.frame(width: size.width, height: size.height)
 
@@ -462,7 +466,7 @@ struct HistorySplitCaliberView: SwiftalView {
             let diskHot = (known ?? 0) >= 0.78
             let cb = HistoryCrossbar(frame: box, level: known, hot: diskHot,
                                      read: readings.diskRead, write: readings.diskWrite, still: true)
-            cb.drawStaticSnapshot(&out, includeHead: !omitHero)
+            cb.drawStaticSnapshot(&out, includeLattice: !omitHero)
 
         case .network:
             let post = HistoryPost(frame: box, inlet: level, outlet: level * 0.6, still: true, belts: [GPURotor(), GPURotor()])
@@ -575,7 +579,36 @@ struct HistorySplitCaliberView: SwiftalView {
         let cpuL = HistoryCaliberMachines.cpuLayout(closedBox: cpuBox)
         return Canvas(size: size) { f, out in
             var local = PrimitiveEmitter(bounds: Rect2D(origin: .zero, size: size))
-            if hero.zone == .cpu {
+            if hero.zone == .disk {
+                // Orthogonal top & bottom machined brass slide tracks guiding the 6 vertical column bars strictly
+                // along X while they telescope vertically (`0°` rigid cross-axis slide — zero floating diagonals!).
+                let ssdBox = board.packages[.disk].map(Rect2D.init) ?? Rect2D(x: 189.1, y: 102.2, width: 49.6, height: 78.3)
+                let cb = HistoryCrossbar(frame: ssdBox, level: 0.5, hot: false)
+                let s = HistoryCaliberMachines.ssdLayout(closedBox: ssdBox)
+                let railX0 = s.rowBarX0 - 2.0
+                let railX1 = max(s.rowBarX1 + 2.0, cb.well.maxX)
+                for gy in [s.colBarTopY, s.colBarBotY] {
+                    local.line(from: Point2D(x: railX0, y: gy), to: Point2D(x: railX1, y: gy),
+                               color: F.rivetShadow, width: 4.2, glow: 0)
+                    local.line(from: Point2D(x: railX0, y: gy), to: Point2D(x: railX1, y: gy),
+                               color: contrast ? F.sootCharcoal : F.castIron, width: 2.8, glow: 0)
+                    local.line(from: Point2D(x: railX0, y: gy), to: Point2D(x: railX1, y: gy),
+                               color: metal, width: 1.2, glow: 0)
+                    // Fine horizontal rack ticks along the column expansion slide rails
+                    let steps = max(4, Int((railX1 - railX0) / 5.0))
+                    for i in 1..<steps {
+                        let tx = railX0 + (railX1 - railX0) * Float(i) / Float(steps)
+                        local.line(from: Point2D(x: tx, y: gy - 2.2), to: Point2D(x: tx, y: gy - 0.9),
+                                   color: bright.opacity(0.85), width: 0.8, glow: 0)
+                    }
+                    for ex in [railX0, railX1] {
+                        let stop = Rect2D(x: ex - 2.6, y: gy - 2.6, width: 5.2, height: 5.2)
+                        local.chamferRect(stop, cut: 0.9, fill: contrast ? F.sootCharcoal : F.castIron,
+                                          border: bright, borderWidth: 0.8)
+                        F.jewel(&local, at: Point2D(x: ex, y: gy), radius: 1.0)
+                    }
+                }
+            } else if hero.zone == .cpu {
                 // Twin vertical machined brass lead-screw elevator hoist columns flanking the exact 65.8 pt Leibniz drum!
                 let leftX = cpuL.drumLeft - 2.6
                 let rightX = cpuL.drumRight + 2.6
@@ -713,12 +746,8 @@ struct HistorySplitCaliberView: SwiftalView {
                 proj.drawHeroIris(&local, at: c, radius: proj.radius)
 
             case .disk:
-                // Exact 1:1 rigid `HistoryCrossbar` Brass Dual Read/Write Actuator Head Bridge (`38.4 × 9.2 pt`,
-                // `scale == .one`, `0 px` Frame-0 jump!) gliding dead-level along the toothed gantry rail and
-                // locking coaxially onto the opened `SSD` upper storage vault gantry rail!
-                let ssdBox = board.packages[.disk].map(Rect2D.init) ?? Rect2D(x: 189.1, y: 102.2, width: 49.6, height: 78.3)
-                let cb = HistoryCrossbar(frame: ssdBox, level: diskFrac, hot: diskFrac >= 0.85, still: still)
-                cb.drawHeroActuatorHead(&local, at: c, contrast: contrast, rotating: false)
+                // Handled directly by `ssdTelescopingLatticeView` (6 telescoping vertical columns × 6 horizontal rows).
+                break
 
             case .network:
                 // Precision Bourdon pressure dial gauge (`r = 13.5`, with 16 outer brass gear teeth for no-slip vertical climb!)
@@ -787,6 +816,148 @@ struct HistorySplitCaliberView: SwiftalView {
                 F.jewel(&local, at: c, radius: 1.8)
             }
             out.emitTranslated(local, dx: f.x, dy: f.y)
+        }.frame(width: size.width, height: size.height)
+    }
+
+    // MARK: - 4b. `SSD` 2-Axis Telescoping Crossbar Lattice (6 Vertical Columns × 6 Horizontal Rows, `scale == .one`)
+
+    private func ssdTelescopingLatticeView(open: Bool, contrast: Bool) -> some SwiftalView {
+        let size = stage
+        let centerAnchor = SIMD3<Float>(0.5, 0.5, 0)
+        let ssdBox = board.packages[.disk].map(Rect2D.init) ?? Rect2D(x: 189.1, y: 102.2, width: 49.6, height: 78.3)
+        let diskMetric = readings.components[.disk]
+        let known = (diskMetric?.available == true) ? diskMetric?.fraction.map(Float.init) : nil
+        let cb = HistoryCrossbar(frame: ssdBox, level: known, hot: (known ?? 0) >= 0.78,
+                                 read: readings.diskRead, write: readings.diskWrite, still: true)
+        let s = HistoryCaliberMachines.ssdLayout(closedBox: ssdBox)
+        let colCenterDY = s.colMidY - cb.well.midY
+        let colTeleDY: Float = 38.5
+        let rowCenterDX = s.rowBarMidX - cb.well.midX
+        let rowTeleDX: Float = 27.0
+        let colY0 = cb.well.y + 0.8
+        let colY1 = cb.well.maxY - 0.8
+        let colInnerY0 = cb.well.y + 1.8
+        let colInnerY1 = cb.well.maxY - 1.8
+        let rowX0 = cb.well.x + 0.8
+        let rowX1 = cb.well.maxX - 0.8
+        let rowInnerX0 = cb.well.x + 2.8
+        let rowInnerX1 = cb.well.maxX - 2.8
+        let brassMain = contrast ? F.ivory : F.mix(F.brass, F.rivetShadow, 0.28)
+        let brassHi = contrast ? F.ivory : F.mix(F.brass, F.ivory, 0.40)
+        let innerMetal = contrast ? F.ivory : F.mix(F.brassBright, F.brassDark, 0.35)
+
+        return ZStack(alignment: .topLeading) {
+            // 1. Six vertical brass column bars fanning out along X while telescoping upper & lower inner rods along Y!
+            ForEach(0..<HistoryCrossbar.columns, id: \.self) { c in
+                let cx = cb.columnX(c)
+                let dx = s.colPostX[c] - cx
+                let colPose = open ? Transform3D(translation: SIMD3(dx, colCenterDY, 0), anchor: centerAnchor)
+                                   : Transform3D(anchor: centerAnchor)
+                let upPose = open ? Transform3D(translation: SIMD3(0, -colTeleDY, 0), anchor: centerAnchor)
+                                  : Transform3D(anchor: centerAnchor)
+                let dnPose = open ? Transform3D(translation: SIMD3(0, colTeleDY, 0), anchor: centerAnchor)
+                                  : Transform3D(anchor: centerAnchor)
+                Surface3D(id: SC.RigLayer.ssdCol(c).id, transform: colPose) {
+                    ZStack(alignment: .topLeading) {
+                        // Upper telescoping inner brass rod (100% stowed inside center sleeve at `t = 0`)
+                        Surface3D(id: SC.RigLayer.ssdColUp(c).id, transform: upPose) {
+                            Canvas(size: size) { f, out in
+                                out.line(from: Point2D(x: f.x + cx, y: f.y + colInnerY0),
+                                         to: Point2D(x: f.x + cx, y: f.y + colInnerY1),
+                                         color: innerMetal, width: 1.35, glow: 0)
+                                out.line(from: Point2D(x: f.x + cx - 0.3, y: f.y + colInnerY0),
+                                         to: Point2D(x: f.x + cx - 0.3, y: f.y + colInnerY1),
+                                         color: brassHi, width: 0.4, glow: 0)
+                            }.frame(width: size.width, height: size.height)
+                        }.frame(width: size.width, height: size.height)
+
+                        // Lower telescoping inner brass rod (100% stowed inside center sleeve at `t = 0`)
+                        Surface3D(id: SC.RigLayer.ssdColDn(c).id, transform: dnPose) {
+                            Canvas(size: size) { f, out in
+                                out.line(from: Point2D(x: f.x + cx, y: f.y + colInnerY0),
+                                         to: Point2D(x: f.x + cx, y: f.y + colInnerY1),
+                                         color: innerMetal, width: 1.35, glow: 0)
+                                out.line(from: Point2D(x: f.x + cx - 0.3, y: f.y + colInnerY0),
+                                         to: Point2D(x: f.x + cx - 0.3, y: f.y + colInnerY1),
+                                         color: brassHi, width: 0.4, glow: 0)
+                            }.frame(width: size.width, height: size.height)
+                        }.frame(width: size.width, height: size.height)
+
+                        // Outer rigid column bar sleeve (exact `HistoryCrossbar.drawBase` geometry at `t = 0`!)
+                        Canvas(size: size) { f, out in
+                            out.line(from: Point2D(x: f.x + cx, y: f.y + colY0),
+                                     to: Point2D(x: f.x + cx, y: f.y + colY1),
+                                     color: brassMain, width: 1.8, glow: 0)
+                            out.line(from: Point2D(x: f.x + cx - 0.4, y: f.y + colY0),
+                                     to: Point2D(x: f.x + cx - 0.4, y: f.y + colY1),
+                                     color: brassHi, width: 0.55, glow: 0)
+                            // Machined brass telescoping collar rings at sleeve ends
+                            for gy in [colY0 + 0.8, colY1 - 0.8] {
+                                out.roundedRect(Rect2D(x: f.x + cx - 1.3, y: f.y + gy - 0.9, width: 2.6, height: 1.8),
+                                                fill: brassHi, cornerRadius: 0.35)
+                            }
+                        }.frame(width: size.width, height: size.height)
+                    }.frame(width: size.width, height: size.height)
+                }.frame(width: size.width, height: size.height)
+            }
+
+            // 2. Six horizontal brass row bars fanning out along Y while telescoping left & right inner rods along X!
+            ForEach(0..<6, id: \.self) { r in
+                let rowIdx = cb.bloomRowIndex(r)
+                let ry = cb.rowBarY(rowIdx)
+                let dy = s.rowDividerY[r] - ry
+                let rowPose = open ? Transform3D(translation: SIMD3(rowCenterDX, dy, 0), anchor: centerAnchor)
+                                   : Transform3D(anchor: centerAnchor)
+                let leftPose = open ? Transform3D(translation: SIMD3(-rowTeleDX, 0, 0), anchor: centerAnchor)
+                                    : Transform3D(anchor: centerAnchor)
+                let rightPose = open ? Transform3D(translation: SIMD3(rowTeleDX, 0, 0), anchor: centerAnchor)
+                                     : Transform3D(anchor: centerAnchor)
+                let closedTint = contrast ? F.ivory : cb.rowBarColor(rowIdx)
+                let settledTint = contrast ? F.ivory : F.mix(F.brass, F.rivetShadow, 0.32)
+                let barColor = open ? settledTint : closedTint
+                Surface3D(id: SC.RigLayer.ssdRow(r).id, transform: rowPose) {
+                    ZStack(alignment: .topLeading) {
+                        // Left telescoping inner bar (100% stowed inside center sleeve at `t = 0`)
+                        Surface3D(id: SC.RigLayer.ssdRowL(r).id, transform: leftPose) {
+                            Canvas(size: size) { f, out in
+                                out.line(from: Point2D(x: f.x + rowInnerX0, y: f.y + ry + 0.6),
+                                         to: Point2D(x: f.x + rowInnerX1, y: f.y + ry + 0.6),
+                                         color: ColorRGBA.black.opacity(0.55), width: 1.7, glow: 0)
+                                out.line(from: Point2D(x: f.x + rowInnerX0, y: f.y + ry),
+                                         to: Point2D(x: f.x + rowInnerX1, y: f.y + ry),
+                                         color: innerMetal, width: 1.15, glow: 0)
+                            }.frame(width: size.width, height: size.height)
+                        }.frame(width: size.width, height: size.height)
+
+                        // Right telescoping inner bar (100% stowed inside center sleeve at `t = 0`)
+                        Surface3D(id: SC.RigLayer.ssdRowR(r).id, transform: rightPose) {
+                            Canvas(size: size) { f, out in
+                                out.line(from: Point2D(x: f.x + rowInnerX0, y: f.y + ry + 0.6),
+                                         to: Point2D(x: f.x + rowInnerX1, y: f.y + ry + 0.6),
+                                         color: ColorRGBA.black.opacity(0.55), width: 1.7, glow: 0)
+                                out.line(from: Point2D(x: f.x + rowInnerX0, y: f.y + ry),
+                                         to: Point2D(x: f.x + rowInnerX1, y: f.y + ry),
+                                         color: innerMetal, width: 1.15, glow: 0)
+                            }.frame(width: size.width, height: size.height)
+                        }.frame(width: size.width, height: size.height)
+
+                        // Center rigid row bar sleeve (exact `HistoryCrossbar.drawBars` geometry at `t = 0`!)
+                        Canvas(size: size) { f, out in
+                            out.line(from: Point2D(x: f.x + rowX0, y: f.y + ry + 0.7),
+                                     to: Point2D(x: f.x + rowX1, y: f.y + ry + 0.7),
+                                     color: ColorRGBA.black.opacity(0.6), width: 2.0, glow: 0)
+                            out.line(from: Point2D(x: f.x + rowX0, y: f.y + ry),
+                                     to: Point2D(x: f.x + rowX1, y: f.y + ry),
+                                     color: barColor, width: 1.5, glow: 0)
+                            // Machined brass sleeve collars at both ends
+                            for gx in [rowX0 + 0.8, rowX1 - 0.8] {
+                                out.roundedRect(Rect2D(x: f.x + gx - 0.9, y: f.y + ry - 1.25, width: 1.8, height: 2.5),
+                                                fill: brassHi, cornerRadius: 0.35)
+                            }
+                        }.frame(width: size.width, height: size.height)
+                    }.frame(width: size.width, height: size.height)
+                }.frame(width: size.width, height: size.height)
+            }
         }.frame(width: size.width, height: size.height)
     }
 

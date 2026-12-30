@@ -155,6 +155,14 @@ enum HistorySplitCaliber {
         case valveSparkIn
         case valveSparkOut
         case heroDockZ
+        // Dedicated 2-axis telescoping crossbar bloom layers (`SSD` only, strictly `scale == .one`):
+        // 6 vertical column bars + 12 vertical telescoping sleeves, and 6 horizontal row bars + 12 horizontal sleeves.
+        case ssdCol(Int)
+        case ssdColUp(Int)
+        case ssdColDn(Int)
+        case ssdRow(Int)
+        case ssdRowL(Int)
+        case ssdRowR(Int)
 
         var id: String {
             let suffix: String = switch self {
@@ -177,6 +185,12 @@ enum HistorySplitCaliber {
             case .valveSparkIn: "spark.valve.in"
             case .valveSparkOut: "spark.valve.out"
             case .heroDockZ: "hero.dock.z"
+            case .ssdCol(let i): "ssd.col.\(i)"
+            case .ssdColUp(let i): "ssd.col.\(i).up"
+            case .ssdColDn(let i): "ssd.col.\(i).dn"
+            case .ssdRow(let i): "ssd.row.\(i)"
+            case .ssdRowL(let i): "ssd.row.\(i).l"
+            case .ssdRowR(let i): "ssd.row.\(i).r"
             }
             return HistorySplitCaliber.layerPrefix + suffix
         }
@@ -498,22 +512,20 @@ enum HistorySplitCaliber {
 
             case .disk:
                 let box = board.packages[.disk].map(Rect2D.init) ?? Rect2D(x: 189.1, y: 102.2, width: 49.6, height: 78.3)
-                // `memoryLevel` carries the active zone's live occupancy (`diskFrac` when `.disk`) for `0.00 px` Frame-0 handoff!
                 let cb = HistoryCrossbar(frame: box, level: memoryLevel, hot: false)
-                let cCenter = cb.headCenter
-                // Exact 1:1 shared `HistoryCaliberMachines.ssdLayout` upper seek-head gantry rail (`0.00 px` jump!).
                 let ssdL = HistoryCaliberMachines.ssdLayout(closedBox: box)
-                let oCenter = ssdL.dockCenter
+                let cCenter = cb.well.center
+                let oCenter = Point2D(x: ssdL.rowBarMidX, y: ssdL.colMidY)
                 self.closedCenter = cCenter
-                self.closedRadius = 14.0
+                self.closedRadius = cb.well.width * 0.5
                 self.openedCenter = oCenter
-                self.secondarySparkCenter = ssdL.crankCenter // left shaft-end sector drive gear
+                self.secondarySparkCenter = Point2D(x: ssdL.rowBarMidX, y: ssdL.capBarY) // upper 24-latch capacity rail lock
                 self.leg1DeltaX = oCenter.x - cCenter.x
                 self.leg2DeltaY = oCenter.y - cCenter.y
-                // Dual R/W Actuator Head Bridge stays dead-level horizontal as it glides along the brass seek gantry!
+                // 2-axis telescoping crossbar stays strictly orthogonal (`0°` turn, `scale == .one`).
                 self.roll1Radians = 0
                 self.roll2Radians = 0
-                self.cockAngleRadians = -8.0 * .pi / 180
+                self.cockAngleRadians = 0
 
             case .network:
                 let box = board.packages[.network].map(Rect2D.init) ?? Rect2D(x: 24.0, y: 188.0, width: 99.1, height: 39.0)
@@ -781,6 +793,67 @@ enum HistorySplitCaliber {
             flight(RigLayer.dockSparkOut.id, from: dockOutEnd, to: dockOutEnd, start: 0.00, duration: 0.01, curve: .linear)
             flight(RigLayer.valveSparkIn.id, from: secInOff, to: secInOff, start: 0.00, duration: 0.01, curve: .linear)
             flight(RigLayer.valveSparkOut.id, from: secOutEnd, to: secOutEnd, start: 0.00, duration: 0.01, curve: .linear)
+        }
+
+        // 6. Dedicated 2-Axis Telescoping Crossbar Bloom (`SSD` only, strictly `scale == .one`, `opacity == 1`):
+        //    The 6 vertical column bars fan out along X while telescoping vertically (+38.5 / -38.5 pt),
+        //    and the 6 horizontal row bars fan out along Y while telescoping horizontally (+27.0 / -27.0 pt)!
+        if zone == .disk {
+            let ssdBox = board.packages[.disk].map(Rect2D.init) ?? Rect2D(x: 189.1, y: 102.2, width: 49.6, height: 78.3)
+            let cb = HistoryCrossbar(frame: ssdBox, level: memoryLevel, hot: false)
+            let s = HistoryCaliberMachines.ssdLayout(closedBox: ssdBox)
+            let colCenterDY = s.colMidY - cb.well.midY
+            let colTeleDY: Float = 38.5
+            let rowCenterDX = s.rowBarMidX - cb.well.midX
+            let rowTeleDX: Float = 27.0
+            let zeroPose = Transform3D(anchor: centerAnchor)
+
+            for c in 0..<HistoryCrossbar.columns {
+                let dx = s.colPostX[c] - cb.columnX(c)
+                let colOpen = Transform3D(translation: SIMD3(dx, colCenterDY, 0), anchor: centerAnchor)
+                let upOpen = Transform3D(translation: SIMD3(0, -colTeleDY, 0), anchor: centerAnchor)
+                let dnOpen = Transform3D(translation: SIMD3(0, colTeleDY, 0), anchor: centerAnchor)
+                let stagger = Float(HistoryCrossbar.columns - 1 - c) * 0.012
+                if open {
+                    flight(RigLayer.ssdCol(c).id, from: zeroPose, to: colOpen,
+                           start: 0.10 + stagger, duration: 0.44, curve: .easeInOut)
+                    flight(RigLayer.ssdColUp(c).id, from: zeroPose, to: upOpen,
+                           start: 0.20 + stagger, duration: 0.40, curve: .easeOut)
+                    flight(RigLayer.ssdColDn(c).id, from: zeroPose, to: dnOpen,
+                           start: 0.20 + stagger, duration: 0.40, curve: .easeOut)
+                } else {
+                    flight(RigLayer.ssdColUp(c).id, from: upOpen, to: zeroPose,
+                           start: 0.02 + stagger * 0.5, duration: 0.24, curve: .easeInOut)
+                    flight(RigLayer.ssdColDn(c).id, from: dnOpen, to: zeroPose,
+                           start: 0.02 + stagger * 0.5, duration: 0.24, curve: .easeInOut)
+                    flight(RigLayer.ssdCol(c).id, from: colOpen, to: zeroPose,
+                           start: 0.10 + stagger * 0.5, duration: 0.34, curve: .easeInOut)
+                }
+            }
+
+            for r in 0..<6 {
+                let rowIdx = cb.bloomRowIndex(r)
+                let dy = s.rowDividerY[r] - cb.rowBarY(rowIdx)
+                let rowOpen = Transform3D(translation: SIMD3(rowCenterDX, dy, 0), anchor: centerAnchor)
+                let leftOpen = Transform3D(translation: SIMD3(-rowTeleDX, 0, 0), anchor: centerAnchor)
+                let rightOpen = Transform3D(translation: SIMD3(rowTeleDX, 0, 0), anchor: centerAnchor)
+                let stagger = Float(r) * 0.012
+                if open {
+                    flight(RigLayer.ssdRow(r).id, from: zeroPose, to: rowOpen,
+                           start: 0.12 + stagger, duration: 0.44, curve: .easeInOut)
+                    flight(RigLayer.ssdRowL(r).id, from: zeroPose, to: leftOpen,
+                           start: 0.22 + stagger, duration: 0.38, curve: .easeOut)
+                    flight(RigLayer.ssdRowR(r).id, from: zeroPose, to: rightOpen,
+                           start: 0.22 + stagger, duration: 0.38, curve: .easeOut)
+                } else {
+                    flight(RigLayer.ssdRowL(r).id, from: leftOpen, to: zeroPose,
+                           start: 0.02 + stagger * 0.5, duration: 0.24, curve: .easeInOut)
+                    flight(RigLayer.ssdRowR(r).id, from: rightOpen, to: zeroPose,
+                           start: 0.02 + stagger * 0.5, duration: 0.24, curve: .easeInOut)
+                    flight(RigLayer.ssdRow(r).id, from: rowOpen, to: zeroPose,
+                           start: 0.10 + stagger * 0.5, duration: 0.34, curve: .easeInOut)
+                }
+            }
         }
 
         return out

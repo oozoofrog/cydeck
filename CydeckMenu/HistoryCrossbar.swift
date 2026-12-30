@@ -55,6 +55,27 @@ struct HistoryCrossbar: HistoryWork {
     /// A column bar stands on the right of its latches, so the crossing of the two bars is in sight.
     private func post(_ column: Int) -> Float { cell(0, column).x + pitch.x / 2 }
 
+    /// Exact X coordinate of vertical column bar `column` (`0..<columns`) shared 1:1 with the 2-axis telescoping rig.
+    func columnX(_ column: Int) -> Float { post(column) }
+
+    /// Exact Y coordinate of horizontal row bar `row` (`0..<rows`, where `0` is bottom and `rows - 1` is top).
+    func rowBarY(_ row: Int) -> Float { cell(row, 0).y + length * 0.36 }
+
+    /// Maps the 6 expanding horizontal bar slots (`0` = topmost capacity rail, `1...5` = 5 process rows) across `rows`.
+    func bloomRowIndex(_ slot: Int) -> Int {
+        let clamped = min(5, max(0, slot))
+        guard rows > 6 else { return max(0, rows - 1 - clamped) }
+        let frac = Float(clamped) / 5.0
+        return max(0, min(rows - 1, Int((Float(rows - 1) * (1.0 - frac)).rounded())))
+    }
+
+    /// Exact bar tint (`F.steamBright` read, `F.amber` write, or brass) matching `drawBars`.
+    func rowBarColor(_ row: Int) -> ColorRGBA {
+        if readRows.contains(row) { return F.steamBright }
+        if writes.contains(where: { $0.row == row }) { return F.amber }
+        return F.mix(F.brass, F.rivetShadow, 0.35)
+    }
+
     /// Latches that lie. They fill the grid from the bottom. Only an empty disk has none, and only a full one has no upright latch.
     var used: Int {
         guard let level, level > 0 else { return 0 }
@@ -87,10 +108,6 @@ struct HistoryCrossbar: HistoryWork {
             let x = post(c), a = Point2D(x: x, y: well.y + 0.8), b = Point2D(x: x, y: well.maxY - 0.8)
             out.line(from: a, to: b, color: F.mix(F.brass, F.rivetShadow, 0.3), width: 1.6, glow: 0)
             out.line(from: Point2D(x: x - 0.4, y: a.y), to: Point2D(x: x - 0.4, y: b.y), color: F.mix(F.brass, F.ivory, 0.35), width: 0.5, glow: 0)
-        }
-        // Left & right vertical steel seek-head guide tracks along the outer walls of `well`
-        for gx in [well.x + 1.2, well.maxX - 1.2] {
-            F.rod(&out, Point2D(x: gx, y: well.y + 1.0), Point2D(x: gx, y: well.maxY - 1.0), gauge: 1.3, shadows: false)
         }
     }
 
@@ -145,7 +162,17 @@ struct HistoryCrossbar: HistoryWork {
 
     /// A lever on a pin. `rock` is the angle that it swings to each side of `turn`.
     private func latch(_ out: inout PrimitiveEmitter, _ c: Point2D, turn: Float, rock: Float = 0, color: ColorRGBA, rotor: GPURotor = .init(), phase: Float = 0) {
-        let way = SIMD2(sin(turn), -cos(turn)), across = SIMD2(-way.y, way.x), width = min(3, pitch.x * 0.4), half = (length - width) / 2
+        let width = min(3, pitch.x * 0.4)
+        Self.drawLatchLever(&out, at: c, length: length, width: width, turn: turn, rock: rock,
+                            color: color, rotor: rotor, phase: phase, still: still)
+    }
+
+    /// Shared machined pivoting pin-latch lever used by both the closed `HistoryCrossbar` tile and the expanded
+    /// full-scale Crossbar Switchboard so every storage & process relay latch speaks the exact same mechanical language.
+    static func drawLatchLever(_ out: inout PrimitiveEmitter, at c: Point2D, length: Float, width: Float,
+                               turn: Float, rock: Float = 0, color: ColorRGBA,
+                               rotor: GPURotor = .init(), phase: Float = 0, still: Bool = false) {
+        let way = SIMD2(sin(turn), -cos(turn)), across = SIMD2(-way.y, way.x), half = max(0.5, (length - width) / 2)
         func at(_ d: Float) -> Point2D { Point2D(x: c.x + way.x * d, y: c.y + way.y * d) }
         for (ink, w) in [(F.rivetShadow, width + 1.1), (color, width)] {
             guard rock > 0, !still else {
@@ -165,117 +192,42 @@ struct HistoryCrossbar: HistoryWork {
             out.line(from: Point2D(x: at(-half).x + edge.x, y: at(-half).y + edge.y), to: Point2D(x: at(half).x + edge.x, y: at(half).y + edge.y),
                      color: F.mix(color, F.ivory, 0.5), width: 0.7, glow: 0)
         }
-        out.circle(.disk(c, 0.55), fill: F.rivetShadow)
+        out.circle(.disk(c, max(0.55, width * 0.22)), fill: F.rivetShadow)
     }
 
     var parts: [HistoryPart] {
-        let restY = well.maxY - 6.0
-        let lift = SIMD2<Float>(0, headCenter.y - restY)
-        return [
-            HistoryPart("disk.bars", height: 1.4) { drawBars(&$0) },
-            HistoryPart("disk.latches", height: 3) { drawLatches(&$0) },
-            HistoryPart("disk.head", height: 5.5, shift: lift, glides: true) {
-                drawHeroActuatorHead(&$0, at: Point2D(x: well.midX, y: restY), contrast: false, rotating: !still)
-            }
-        ]
+        [HistoryPart("disk.bars", height: 1.4) { drawBars(&$0) }, HistoryPart("disk.latches", height: 3) { drawLatches(&$0) }]
     }
 
-    // MARK: - 1:1 Split Caliber Hero Dual Read/Write Actuator Head Bridge
-
-    /// Rigid outer size (`38.4 × 9.2 pt`) of the machined brass Dual Read/Write Actuator Head Bridge shared 1:1
-    /// between the closed Main Panel `SSD` tile and the opened `SSD` upper gantry rail (`0.00 px` Frame-0 jump!).
-    static let headSize = Size2D(width: 38.4, height: 9.2)
-    /// Live center of the Dual R/W Actuator Head Bridge riding at the active used/free storage boundary inside `well`.
-    var headCenter: Point2D {
-        let frac = min(1, max(0, level ?? 0.5))
-        let y = well.maxY - 6.0 - frac * max(4, well.height - 12.0)
-        return Point2D(x: well.midX, y: y)
-    }
-
-    /// Static snapshot helper used by Split Caliber closed front face (`includeHead: false` lifts the exact rigid
-    /// Dual R/W Actuator Head Bridge while keeping ALL 48 storage cells, live read/write highlights & row bars 100% intact!).
-    func drawStaticSnapshot(_ out: inout PrimitiveEmitter, includeHead: Bool) {
+    /// Static snapshot helper for Split Caliber closed front face.
+    /// When `includeLattice == false` (active `SSD` tile on Frame 0), the recessed socket well, pin sockets,
+    /// non-bloomed guide bars, and all 48 latches remain on the tile while the 6 vertical column bars and
+    /// 6 horizontal row bars lift forward to telescope into the opened Crossbar Switchboard (`0.00 px` Frame-0 match!).
+    func drawStaticSnapshot(_ out: inout PrimitiveEmitter, includeLattice: Bool) {
         var snapshot = self
         snapshot.still = true
-        snapshot.drawBase(&out)
-        snapshot.drawBars(&out)
+        if includeLattice {
+            snapshot.drawBase(&out)
+            snapshot.drawBars(&out)
+            snapshot.drawLatches(&out)
+            return
+        }
+        out.roundedRect(well.expanded(1), fill: F.brassDark, cornerRadius: 2.6, gradient: F.lit(F.brassDark, 0.3, 0.5))
+        out.roundedRect(well, fill: F.rivetShadow, cornerRadius: 1.8)
+        // Exposed top & bottom column socket pins + side row guide slots left behind as the 6x6 brass lattice lifts!
+        for c in 0..<Self.columns {
+            let x = post(c)
+            out.circle(.disk(Point2D(x: x, y: well.y + 1.4), 0.9), fill: F.brassDark)
+            out.circle(.disk(Point2D(x: x, y: well.maxY - 1.4), 0.9), fill: F.brassDark)
+        }
+        let bloomed = Set((0..<6).map { bloomRowIndex($0) })
+        for row in 0..<rows where !bloomed.contains(row) {
+            let y = rowBarY(row)
+            out.line(from: Point2D(x: well.x + 0.8, y: y + 0.7), to: Point2D(x: well.maxX - 0.8, y: y + 0.7),
+                     color: ColorRGBA.black.opacity(0.6), width: 2, glow: 0)
+            out.line(from: Point2D(x: well.x + 0.8, y: y), to: Point2D(x: well.maxX - 0.8, y: y),
+                     color: rowBarColor(row), width: 1.5, glow: 0)
+        }
         snapshot.drawLatches(&out)
-        if includeHead {
-            snapshot.drawHeroActuatorHead(&out, at: headCenter, contrast: false, rotating: false)
-        }
-    }
-
-    /// Rigid 1:1 Machined Brass Dual Read/Write Actuator Head Bridge (`38.4 × 9.2 pt`, `scale == .one`):
-    /// - Left & right bronze rail guide bushings riding on the vertical tracks,
-    /// - Left Emerald `R` Read Stylus Head (copper bobbin + emerald jewel),
-    /// - Center 10-tooth brass seek-pinion gear (`r = 4.6 pt`) + ruby hub jewel,
-    /// - Right Amber `W` Write Stylus Head (copper bobbin + amber jewel).
-    func drawHeroActuatorHead(_ out: inout PrimitiveEmitter, at c: Point2D, contrast: Bool, rotating: Bool = false) {
-        let w = Self.headSize.width
-        let h = Self.headSize.height
-        let halfW = w * 0.5
-        // 1. Cast-iron & brushed-brass horizontal gantry beam
-        let beam = Rect2D(x: c.x - halfW + 2.0, y: c.y - 2.3, width: w - 4.0, height: 4.6)
-        out.roundedRect(beam.expanded(0.5), fill: F.rivetShadow, cornerRadius: 1.0)
-        if contrast {
-            out.roundedRect(beam, fill: F.sootCharcoal, cornerRadius: 0.8, border: F.ivory, borderWidth: 0.7)
-        } else {
-            F.barrel(&out, beam, F.castIron, cornerRadius: 0.8)
-            out.line(from: Point2D(x: beam.x + 1.5, y: beam.y + 0.7),
-                     to: Point2D(x: beam.maxX - 1.5, y: beam.y + 0.7),
-                     color: F.brassBright.opacity(0.72), width: 0.65, glow: 0)
-        }
-
-        // 2. Left & right bronze rail-guide coupling bushings
-        for sign: Float in [-1, 1] {
-            let bx = c.x + sign * (halfW - 1.8)
-            let bush = Rect2D(x: bx - 2.0, y: c.y - 3.2, width: 4.0, height: 6.4)
-            out.roundedRect(bush.expanded(0.35), fill: F.rivetShadow, cornerRadius: 0.7)
-            if contrast {
-                out.roundedRect(bush, fill: F.sootCharcoal, cornerRadius: 0.6, border: F.ivory, borderWidth: 0.6)
-            } else {
-                F.barrel(&out, bush, F.brassBright, cornerRadius: 0.6)
-            }
-        }
-
-        // 3. Left Emerald `R` Read Stylus Head & Right Amber `W` Write Stylus Head
-        for (sign, tint) in [(Float(-1), F.verdigrisBright), (Float(1), F.amberWarm)] {
-            let hx = c.x + sign * 10.6
-            let headCol = contrast ? F.ivory : tint
-            let pod = Rect2D(x: hx - 3.4, y: c.y - h * 0.44, width: 6.8, height: h * 0.88)
-            out.roundedRect(pod.expanded(0.4), fill: F.rivetShadow, cornerRadius: 0.9)
-            if contrast {
-                out.roundedRect(pod, fill: F.sootCharcoal, cornerRadius: 0.7, border: F.ivory, borderWidth: 0.65)
-            } else {
-                F.barrel(&out, pod, F.copper, cornerRadius: 0.7)
-            }
-            out.circle(.disk(Point2D(x: hx, y: c.y), 1.9), fill: F.rivetShadow)
-            out.circle(.disk(Point2D(x: hx, y: c.y), 1.25), fill: headCol)
-            // Tiny downward magnetic/optical read-write stylus nib
-            out.line(from: Point2D(x: hx, y: pod.maxY - 0.3), to: Point2D(x: hx, y: pod.maxY + 1.4),
-                     color: headCol, width: 1.25, glow: 0)
-        }
-
-        // 4. Center 10-tooth machined brass seek-pinion gear (`r = 4.6 pt`)
-        let r: Float = 4.6
-        let drawGear: (inout PrimitiveEmitter) -> Void = { emitter in
-            for i in 0..<10 {
-                let a = Float(i) * (2 * .pi / 10.0)
-                emitter.line(from: .polar(c, r - 0.4, a), to: .polar(c, r + 1.1, a),
-                             color: F.rivetShadow, width: 1.45, glow: 0)
-                emitter.line(from: .polar(c, r - 0.1, a), to: .polar(c, r + 0.9, a),
-                             color: contrast ? F.ivory : F.brassBright, width: 0.75, glow: 0)
-            }
-            emitter.circle(.disk(c, r + 0.35), fill: F.rivetShadow)
-            emitter.circle(.disk(c, r), fill: contrast ? F.sootCharcoal : F.castIron)
-            emitter.circle(.disk(c, r), fill: contrast ? F.ivory : F.brassBright, ringWidth: 1.25)
-            emitter.circle(.disk(c, r * 0.45), fill: F.rivetShadow)
-            F.jewel(&emitter, at: c, radius: 1.25)
-        }
-        if rotating, let rotor = bars.first, rotor.isSpinning {
-            out.rotating(about: c, rotor: rotor, drawGear)
-        } else {
-            drawGear(&out)
-        }
     }
 }

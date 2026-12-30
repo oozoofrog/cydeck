@@ -126,6 +126,13 @@ struct HistorySplitCaliberView: SwiftalView {
         let bayGatePose = open
             ? Transform3D(anchor: centerAnchor)
             : Transform3D(translation: SIMD3(0, 0, -90.0), anchor: centerAnchor)
+        let integralBack = SC.hasIntegralBackSkeleton(zone: zone)
+        let railDeployPose = open
+            ? Transform3D(translation: SIMD3(0, 0, SC.transferRailZ), anchor: centerAnchor)
+            : Transform3D(translation: SIMD3(0, 0, SC.transferRailStowedZ), anchor: centerAnchor)
+        let railRetractPose = open
+            ? Transform3D(translation: SIMD3(0, 0, SC.transferRailStowedZ - SC.transferRailZ), anchor: centerAnchor)
+            : Transform3D(anchor: centerAnchor)
 
         return L10n.withLocale(language.rawValue) {
             ZStack(alignment: .topLeading) {
@@ -149,6 +156,8 @@ struct HistorySplitCaliberView: SwiftalView {
 
                             // 3. Opened zone foreground mechanisms gated behind the opaque rear case plate (`z = -90`)
                             //    while leaves turn, then rising cleanly onto the 9-plate bolted chassis.
+                            //    When `integralBack` is true (`MEM`), static skeleton parts are already bolted to leaf
+                            //    back faces, so only dynamic 5-row gauges & outer gimbal clamps activate post-dock!
                             Surface3D(id: SC.RigLayer.bayGate.id, transform: bayGatePose) {
                                 HistoryProcessBayView(
                                     bay: bay,
@@ -160,9 +169,20 @@ struct HistorySplitCaliberView: SwiftalView {
                                     focusedID: focusedID,
                                     language: language,
                                     splitCaliber: true,
+                                    integralBackSkeleton: integralBack,
                                     onClose: onClose
                                 ).frame(width: size.width, height: size.height)
                             }.frame(width: size.width, height: size.height)
+
+                            // 3b. Physical L-shaped brass transfer rack rail (`z = +62.0` during transit, stowed inside
+                            //     solid 4 pt slabs at `-1.5` at rest) physically linking closed shaft -> opened cradle!
+                            if integralBack {
+                                Surface3D(id: SC.RigLayer.transferRailDeploy.id, transform: railDeployPose) {
+                                    Surface3D(id: SC.RigLayer.transferRailRetract.id, transform: railRetractPose) {
+                                        transferRailCanvas(hero: hero, contrast: contrast)
+                                    }.frame(width: size.width, height: size.height)
+                                }.frame(width: size.width, height: size.height)
+                            }
 
                             // 4. Foreground zone-specific Hero Organ lifting off the clicked closed tile and docking coaxially!
                             Surface3D(id: SC.RigLayer.heroLiftZ.id, transform: heroLiftPose) {
@@ -468,11 +488,6 @@ struct HistorySplitCaliberView: SwiftalView {
                 let r = Rect2D(x: post.run.from, y: y - 3.2, width: post.run.to - post.run.from, height: 6.4)
                 out.roundedRect(r, fill: F.sootCharcoal, cornerRadius: 1.0, border: F.brassDark, borderWidth: 0.6)
             }
-            if !omitHero {
-                let c = Point2D(x: box.x + 28.0, y: box.midY)
-                out.circle(.disk(c, 11.0), fill: F.sootCharcoal)
-                out.circle(.disk(c, 11.0), fill: F.brass, ringWidth: 1.6)
-            }
 
         case .battery:
             let eng = HistoryEngine(frame: box, level: level, hot: level >= 0.8, rotor: GPURotor())
@@ -499,36 +514,64 @@ struct HistorySplitCaliberView: SwiftalView {
         }
     }
 
-    /// Back face of one leaf: real machined cast-iron & brass section of the opened watch mainplate chassis,
-    /// with bolted brass seam coupling flanges along every internal partition edge.
+    /// Back face of one leaf: real machined cast-iron & brass section of the opened watch mainplate chassis.
+    /// When `SC.hasIntegralBackSkeleton(zone:)` is active (`MEM`), the opened machine's actual bolted structural
+    /// skeleton (`busB` ledger cabinet, `busA` fulcrum post, `seed` screw-press tower, `crown` plaque) is mounted
+    /// directly onto the reverse side of the 9 leaves so flipping the leaves physically assembles the machine!
     private func backCellView(_ leaf: SC.Leaf, zone: MetricID, load: Double, contrast: Bool, lowPower: Bool) -> some SwiftalView {
         let size = stage
         let r = leaf.rect
         let frame = HistoryCaliberMachines.frame
+        let integralBack = SC.hasIntegralBackSkeleton(zone: zone)
+        let readings = self.readings
+        let pressureVal = self.pressure
+        let rows = zoneProcesses.rows(for: zone.zoneProcessMetric)
+        let isPrimed = zoneProcesses.isPrimed
+        let socketsFallback = zoneProcesses.networkSocketFallback
+        let still = options.still
+        let language = self.language
+        let focusedCrown = focusedID == "history.bay.close"
         return ZStack(alignment: .topLeading) {
             Canvas(size: Size2D(width: r.width, height: r.height)) { f, out in
                 var full = PrimitiveEmitter(bounds: Rect2D(origin: .zero, size: HistoryBoard.size))
-                HistoryCaliberMachines.drawCaliberFrame(&full, zone: zone, load: load,
-                                                        contrast: contrast, lowPower: lowPower)
-                if !contrast {
-                    let inset = Rect2D(x: r.x + 0.5, y: r.y + 0.5, width: r.width - 1.0, height: r.height - 1.0)
-                    if r.x > frame.x + 2 {
-                        full.line(from: Point2D(x: inset.x, y: inset.y + 3), to: Point2D(x: inset.x, y: inset.maxY - 3),
-                                  color: F.brassDark.opacity(0.65), width: 0.85, glow: 0)
-                        F.rivet(&full, at: Point2D(x: inset.x + 2.5, y: inset.midY), radius: 0.9, cap: F.brass)
+                L10n.withLocale(language.rawValue) {
+                    HistoryCaliberMachines.drawCaliberFrame(&full, zone: zone, load: load,
+                                                            contrast: contrast, lowPower: lowPower)
+                    if !contrast {
+                        // Machined brass coupling flanges & rivets on the cast-iron watch mainplate UNDER the mounted mechanisms
+                        // so plate joints stay crisp without crossing over foreground plaques or process labels.
+                        let inset = Rect2D(x: r.x + 0.5, y: r.y + 0.5, width: r.width - 1.0, height: r.height - 1.0)
+                        if r.x > frame.x + 2 {
+                            full.line(from: Point2D(x: inset.x, y: inset.y + 3), to: Point2D(x: inset.x, y: inset.maxY - 3),
+                                      color: F.brassDark.opacity(0.65), width: 0.85, glow: 0)
+                            F.rivet(&full, at: Point2D(x: inset.x + 2.5, y: inset.midY), radius: 0.9, cap: F.brass)
+                        }
+                        if r.maxX < frame.maxX - 2 {
+                            full.line(from: Point2D(x: inset.maxX, y: inset.y + 3), to: Point2D(x: inset.maxX, y: inset.maxY - 3),
+                                      color: F.brassDark.opacity(0.65), width: 0.85, glow: 0)
+                            F.rivet(&full, at: Point2D(x: inset.maxX - 2.5, y: inset.midY), radius: 0.9, cap: F.brass)
+                        }
+                        if r.y > frame.y + 2 {
+                            full.line(from: Point2D(x: inset.x + 3, y: inset.y), to: Point2D(x: inset.maxX - 3, y: inset.y),
+                                      color: F.brassDark.opacity(0.65), width: 0.85, glow: 0)
+                        }
+                        if r.maxY < frame.maxY - 2 {
+                            full.line(from: Point2D(x: inset.x + 3, y: inset.maxY), to: Point2D(x: inset.maxX - 3, y: inset.maxY),
+                                      color: F.brassDark.opacity(0.65), width: 0.85, glow: 0)
+                        }
                     }
-                    if r.maxX < frame.maxX - 2 {
-                        full.line(from: Point2D(x: inset.maxX, y: inset.y + 3), to: Point2D(x: inset.maxX, y: inset.maxY - 3),
-                                  color: F.brassDark.opacity(0.65), width: 0.85, glow: 0)
-                        F.rivet(&full, at: Point2D(x: inset.maxX - 2.5, y: inset.midY), radius: 0.9, cap: F.brass)
-                    }
-                    if r.y > frame.y + 2 {
-                        full.line(from: Point2D(x: inset.x + 3, y: inset.y), to: Point2D(x: inset.maxX - 3, y: inset.y),
-                                  color: F.brassDark.opacity(0.65), width: 0.85, glow: 0)
-                    }
-                    if r.maxY < frame.maxY - 2 {
-                        full.line(from: Point2D(x: inset.x + 3, y: inset.maxY), to: Point2D(x: inset.maxX - 3, y: inset.maxY),
-                                  color: F.brassDark.opacity(0.65), width: 0.85, glow: 0)
+                    if integralBack {
+                        for part: HistoryCaliberMachines.Part in [.busB, .busA, .seed] {
+                            HistoryCaliberMachines.drawPart(
+                                &full, part: part, zone: zone, rows: rows, readings: readings,
+                                pressure: pressureVal, isPrimed: isPrimed, socketsFallback: socketsFallback,
+                                still: still, contrast: contrast, lowPower: lowPower, splitCaliber: true
+                            )
+                        }
+                        HistoryCaliberMachines.drawCrownHeader(
+                            &full, zone: zone, readings: readings, pressure: pressureVal,
+                            focused: focusedCrown, contrast: contrast, lowPower: lowPower
+                        )
                     }
                 }
                 out.emitTranslated(full, dx: f.x - r.x, dy: f.y - r.y)
@@ -537,6 +580,64 @@ struct HistorySplitCaliberView: SwiftalView {
             .clipped()
             .padding(EdgeInsets(top: r.y, leading: r.x))
         }.frame(width: size.width, height: size.height, alignment: .topLeading)
+    }
+
+    // MARK: - 3b. Physical L-Shaped Brass Transfer Rack Rail (`closedCenter -> corner -> openedCenter`)
+
+    private func transferRailCanvas(hero: SC.HeroKinematics, contrast: Bool) -> some SwiftalView {
+        let size = stage
+        let p0 = hero.closedCenter
+        let corner = Point2D(x: hero.openedCenter.x, y: hero.closedCenter.y)
+        let p1 = hero.openedCenter
+        let metal = contrast ? F.ivory : F.brass
+        let bright = contrast ? F.ivory : F.brassBright
+        return Canvas(size: size) { f, out in
+            var local = PrimitiveEmitter(bounds: Rect2D(origin: .zero, size: size))
+            // 1. Machined cast-iron & brass L-shaped transfer rail spine
+            let railPts = [p0, corner, p1]
+            local.path(railPts, color: F.rivetShadow, width: 7.4)
+            local.path(railPts, color: contrast ? F.sootCharcoal : F.castIron, width: 5.4)
+            local.path(railPts, color: metal, width: 2.2)
+            local.path(railPts, color: bright.opacity(0.75), width: 0.8)
+
+            // 2. Machined rack-and-pinion teeth along Leg 1 (horizontal) meshing with the Hero Organ!
+            let dx = corner.x - p0.x
+            let hSteps = max(2, Int(abs(dx) / 3.6))
+            for i in 1..<hSteps {
+                let tx = p0.x + dx * Float(i) / Float(hSteps)
+                local.line(from: Point2D(x: tx, y: p0.y - 4.4), to: Point2D(x: tx, y: p0.y - 2.2),
+                           color: bright, width: 1.15, glow: 0)
+            }
+
+            // 3. Machined vertical rack-and-pinion teeth along Leg 2 (vertical climb) meshing with the 16-tooth Hero wheel!
+            let dy = p1.y - corner.y
+            let vSteps = max(3, Int(abs(dy) / 3.6))
+            for i in 1..<vSteps {
+                let ty = corner.y + dy * Float(i) / Float(vSteps)
+                local.line(from: Point2D(x: corner.x - 4.4, y: ty), to: Point2D(x: corner.x - 2.2, y: ty),
+                           color: bright, width: 1.15, glow: 0)
+                local.line(from: Point2D(x: corner.x + 2.2, y: ty), to: Point2D(x: corner.x + 4.4, y: ty),
+                           color: metal.opacity(0.85), width: 1.0, glow: 0)
+            }
+
+            // 4. Start clutch collar (`closedCenter`), ruby-jeweled corner miter pivot (`corner`), and docking fork (`openedCenter`)
+            local.circle(.disk(p0, 4.6), fill: F.rivetShadow)
+            local.circle(.disk(p0, 3.6), fill: metal, ringWidth: 1.4)
+            F.jewel(&local, at: p0, radius: 1.3)
+
+            let elbowBox = Rect2D(x: corner.x - 4.4, y: corner.y - 4.4, width: 8.8, height: 8.8)
+            local.chamferRect(elbowBox.expanded(0.4), cut: 1.4, fill: F.rivetShadow)
+            local.chamferRect(elbowBox, cut: 1.2, fill: contrast ? F.sootCharcoal : F.castIron,
+                              border: bright, borderWidth: 0.9)
+            F.jewel(&local, at: corner, radius: 1.6)
+
+            // Open-jaw docking fork cradling `openedCenter`
+            local.circle(.disk(p1, 5.4), fill: F.rivetShadow)
+            local.circle(.disk(p1, 4.4), fill: bright, ringWidth: 1.5)
+            F.jewel(&local, at: p1, radius: 1.5)
+
+            out.emitTranslated(local, dx: f.x, dy: f.y)
+        }.frame(width: size.width, height: size.height)
     }
 
     // MARK: - 4. Foreground Zone-Specific Hero Organs (Drawn at `hero.closedCenter`, Docked at `hero.openedCenter`)

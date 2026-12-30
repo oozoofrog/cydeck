@@ -159,6 +159,76 @@ struct HistorySplitCaliberTests {
             let closeFlights = HistorySplitCaliber.flights(zone: zone, hasBattery: hasBattery, board: b, open: false, at: 0)
             let maxCloseEnd = closeFlights.map { $0.timeline.startTime + Double($0.timeline.duration) }.max() ?? 0
             #expect(maxCloseEnd <= Double(HistorySplitCaliber.closeDuration) + 0.005)
+
+            // Verify physical L-shaped brass transfer rack rail Z-lifecycle:
+            // stowed inside solid 4 pt slabs (`-1.5`) at rest `0.00` & `0.84`, active at `+62.0` during transit `0.30`!
+            let railDeploy = try #require(openFlights[HistorySplitCaliber.RigLayer.transferRailDeploy.id])
+            let railRetract = try #require(openFlights[HistorySplitCaliber.RigLayer.transferRailRetract.id])
+            let zStart = railDeploy.transform(at: 0.0).translation.z + railRetract.transform(at: 0.0).translation.z
+            let zTransit = railDeploy.transform(at: 0.30).translation.z + railRetract.transform(at: 0.30).translation.z
+            let zSettled = railDeploy.transform(at: tEnd).translation.z + railRetract.transform(at: tEnd).translation.z
+            #expect(abs(zStart - HistorySplitCaliber.transferRailStowedZ) < 0.01)
+            #expect(abs(zTransit - HistorySplitCaliber.transferRailZ) < 0.01)
+            #expect(abs(zSettled - HistorySplitCaliber.transferRailStowedZ) < 0.01)
+            #expect(railDeploy.from.scale == .one && railDeploy.to.scale == .one && railDeploy.from.opacity == 1 && railDeploy.to.opacity == 1)
+        }
+    }
+
+    // MARK: - Metal 2x Beat-by-Beat Visual Snapshot Verification for `MEM` Integral Back Skeleton + Transfer Rail
+
+    @Test func renderSplitCaliberMEMBeats() throws {
+        guard let output = ProcessInfo.processInfo.environment["CYDECK_MEM_SNAPSHOTS"], !output.isEmpty else { return }
+        let directory = URL(fileURLWithPath: output)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        var screen = try PanelFixtures.processScreen()
+        screen.panelAppearance = .dem
+        screen.zoneProcesses = ZoneProcessSnapshot(observedAt: Date(), rows: [
+            .memory: [
+                ZoneProcessRow(pid: 4120, name: "swift-frontend", fraction: 0.92, primaryValue: 4_820_000_000),
+                ZoneProcessRow(pid: 65512, name: "CydeckMenu", fraction: 0.56, primaryValue: 1_940_000_000),
+                ZoneProcessRow(pid: 173, name: "WindowServer", fraction: 0.34, primaryValue: 1_120_000_000),
+                ZoneProcessRow(pid: 8821, name: "Chrome", fraction: 0.18, primaryValue: 740_000_000),
+                ZoneProcessRow(pid: 545, name: "tccd", fraction: 0.08, primaryValue: 260_000_000)
+            ]
+        ], isPrimed: true, networkSocketFallback: false)
+        let data = PanelData(screen)
+        var state = SwiftalPanelState(data: data, theme: Theme(options: .init()),
+                                      size: CGSize(width: 360, height: HistoryBoard.panelHeight),
+                                      pinnedPhase: 0, language: .ko)
+        state.historyBay = HistoryBayState(zone: .memory, phase: .open)
+
+        let streams = SwiftalPanelChartStreams(state.data.screen)
+        let root = SwiftalMainPanelView(state: state, streams: streams,
+                                        processes: SwiftalProcessController(state.processState))
+        let viewport = Size2D(width: 360, height: Float(HistoryBoard.panelHeight))
+        let scene = SwiftalEngine(root: root, viewport: viewport, scale: 2, clearColor: .clear).buildSceneSync()
+
+        let scDrive = HistorySplitCaliberDrive()
+        let bayDrive = HistoryProcessBayDrive()
+        let allFlights = scDrive.advance(scene, at: 0) + bayDrive.advance(scene, at: 0)
+        #expect(!allFlights.isEmpty)
+
+        for (tag, clock) in [("00_start_000ms", 0.00),
+                             ("01_wave1_rail_180ms", 0.18),
+                             ("02_tower_formed_340ms", 0.34),
+                             ("03_climb_540ms", 0.54),
+                             ("04_dock_cams_680ms", 0.68),
+                             ("05_settled_860ms", 0.86)] {
+            var overrides: [String: Transform3D] = [:]
+            for f in allFlights { overrides[f.id] = f.transform(at: clock) }
+            let image = try SwiftalSnapshot.render(
+                root: root,
+                viewport: viewport,
+                scale: 2,
+                clearColor: Ink.ground.rgba,
+                streams: [streams.cpu, streams.gpu],
+                animationClock: clock,
+                spatialTransforms: overrides
+            ).image
+            let rep = NSBitmapImageRep(cgImage: image)
+            try #require(rep.representation(using: .png, properties: [:]))
+                .write(to: directory.appendingPathComponent(tag + ".png"))
         }
     }
 

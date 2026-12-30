@@ -39,6 +39,10 @@ enum HistorySplitCaliber {
 
     /// Strict depth-stack planes during transformation (`+Z` toward viewer).
     static let heroCarriageZ: Float = 64.0
+    /// Visible L-shaped brass transfer rack rail plane (`2.0 pt` behind Hero `+64.0`, `>= 2.9 pt` clear of max leaf sweep `59.1`).
+    static let transferRailZ: Float = 62.0
+    /// Stowed inside the solid double-capped 4 pt Pass 1 slabs (`z ∈ [-2.0, +2.0]`) so 100% hardware-occluded at rest!
+    static let transferRailStowedZ: Float = -1.5
     /// Docks coaxially right in front of the opened `.seed` cradle (`+2.90`) & converted `4 pt` slabs (`+2.18`).
     static let heroDockedZ: Float = 3.10
     static let rearSunkDeltaZ: Float = -48.0 // pushes `rear.small` (-18) -> -66.0, `rear.large` (-34) -> -82.0
@@ -51,6 +55,13 @@ enum HistorySplitCaliber {
     static func isActive(zone: MetricID, hasBattery: Bool) -> Bool {
         _ = (zone, hasBattery)
         return true
+    }
+
+    /// True when the zone mounts its opened machine's real structural skeleton (`chassis` + `busA` + `busB` + `seed` + `crown`)
+    /// directly onto the reverse side of the 9 turning leaves AND deploys a physical brass transfer guide rail for its Hero Organ.
+    /// Rolling out on `MEM` first for live owner verification before enabling across the remaining 5 zones.
+    static func hasIntegralBackSkeleton(zone: MetricID) -> Bool {
+        zone == .memory
     }
 
     // MARK: - 9-Leaf Partition Identifiers
@@ -130,6 +141,8 @@ enum HistorySplitCaliber {
         case rearShift
         case rearBurst
         case bayGate
+        case transferRailDeploy
+        case transferRailRetract
         case heroTranslateX
         case heroTranslateY
         case heroLiftZ
@@ -150,6 +163,8 @@ enum HistorySplitCaliber {
             case .rearShift: "rear.shift"
             case .rearBurst: "rear.burst"
             case .bayGate: "bay.gate"
+            case .transferRailDeploy: "rail.deploy"
+            case .transferRailRetract: "rail.retract"
             case .heroTranslateX: "hero.tx"
             case .heroTranslateY: "hero.ty"
             case .heroLiftZ: "hero.tz"
@@ -643,6 +658,25 @@ enum HistorySplitCaliber {
         } else {
             flight(RigLayer.bayGate.id, from: bayGateReady, to: bayGateStowed,
                    start: 0.10, duration: 0.04, curve: .easeInOut)
+        }
+
+        // 2c. Physical L-shaped brass transfer rack rail (strictly `scale == .one, opacity == 1`, hardware-occluded
+        //     inside the solid 4 pt slabs at `z = -1.5` at rest, thrusting out to `z = +62.0` behind the Hero Organ
+        //     during transit, and retracting back into the newly bolted 4 pt chassis on docking!).
+        let railStowed = Transform3D(translation: SIMD3(0, 0, transferRailStowedZ), anchor: centerAnchor)
+        let railActive = Transform3D(translation: SIMD3(0, 0, transferRailZ), anchor: centerAnchor)
+        let railRetractIdle = Transform3D(anchor: centerAnchor)
+        let railRetracted = Transform3D(translation: SIMD3(0, 0, transferRailStowedZ - transferRailZ), anchor: centerAnchor)
+        if open {
+            flight(RigLayer.transferRailDeploy.id, from: railStowed, to: railActive,
+                   start: 0.00, duration: 0.12, curve: .easeOut)
+            flight(RigLayer.transferRailRetract.id, from: railRetractIdle, to: railRetracted,
+                   start: 0.60, duration: 0.08, curve: .easeInOut)
+        } else {
+            flight(RigLayer.transferRailRetract.id, from: railRetracted, to: railRetractIdle,
+                   start: 0.02, duration: 0.10, curve: .easeOut)
+            flight(RigLayer.transferRailDeploy.id, from: railActive, to: railStowed,
+                   start: 0.46, duration: 0.10, curve: .easeInOut)
         }
 
         // 3. Nine disjoint 4 pt double-faced leaves with zone-unique 3-stroke wave & coaxial `+8%` overshoot slam.

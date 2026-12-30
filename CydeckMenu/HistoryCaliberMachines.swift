@@ -621,6 +621,13 @@ enum HistoryCaliberMachines {
                 out.line(from: b, to: c, color: springCol, width: 1.75, glow: 0)
             }
             F.hoop(&out, tower.midX, springBot, 14.5, springCol, light: F.ivory, width: 3.0)
+            if splitCaliber {
+                // Machined recessed brass press-head docking collar centered at `(tower.midX, tower.y + 30.0)`
+                // where the Hero Knurled Bronze Press Wheel bayonets coaxially after climbing the transfer rail!
+                let dockC = Point2D(x: tower.midX, y: tower.y + 30.0)
+                out.circle(.disk(dockC, 14.6), fill: F.rivetShadow)
+                out.circle(.disk(dockC, 14.2), fill: contrast ? F.ivory : F.brassDark, ringWidth: 1.8)
+            }
 
         case .stage(let idx):
             let row = idx < rows.count ? rows[idx] : nil

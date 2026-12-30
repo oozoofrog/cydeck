@@ -327,9 +327,13 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
         case .busA:        return StageWindow(start: 0.52, duration: 0.14, curve: .easeOut)
         case .seed:        return StageWindow(start: 0.54, duration: 0.16, curve: .easeOut)
         case .stage(let i):
-            // MEM stacks bronze cam-weights bottom-up (`4 -> 0`) onto the anvil; all other zones cascade `0 -> 4`.
-            let order = zone == .memory ? (rowCount - 1 - i) : i
-            return StageWindow(start: 0.56 + Float(order) * 0.025, duration: 0.15, curve: .easeOut)
+            // MEM stacks bronze cam-weights bottom-up (`4 -> 0`) onto the anvil strictly as press power docks (`0.58..0.82 s`);
+            // all other zones cascade `0 -> 4`.
+            if zone == .memory {
+                let order = rowCount - 1 - i
+                return StageWindow(start: 0.58 + Float(order) * 0.024, duration: 0.14, curve: .easeOut)
+            }
+            return StageWindow(start: 0.56 + Float(i) * 0.025, duration: 0.15, curve: .easeOut)
         case .chassis:     return StageWindow(start: 0.56, duration: 0.14, curve: .easeOut)
         case .link:        return StageWindow(start: 0.58, duration: 0.14, curve: .easeOut)
         case .hatch:       return StageWindow(start: 0.58, duration: 0.14, curve: .easeOut)

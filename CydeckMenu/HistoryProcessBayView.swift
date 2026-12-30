@@ -19,6 +19,7 @@ struct HistoryProcessBayView: SwiftalView {
     let focusedID: String?
     let language: L10n.Language
     var splitCaliber: Bool = false
+    var integralBackSkeleton: Bool = false
     let onClose: @Sendable () -> Void
 
     private var geometry: HistoryProcessBayGeometry {
@@ -49,9 +50,18 @@ struct HistoryProcessBayView: SwiftalView {
         let crown = HistoryCaliberMachines.crownRect
 
         let splitCaliber = self.splitCaliber
+        let integralBackSkeleton = self.integralBackSkeleton
 
         func draw(_ part: HistoryCaliberMachines.Part) -> @Sendable (inout PrimitiveEmitter) -> Void {
-            { out in
+            if integralBackSkeleton {
+                switch part {
+                case .busB, .busA, .seed:
+                    return { _ in }
+                case .chassis, .stage:
+                    break
+                }
+            }
+            return { out in
                 HistoryCaliberMachines.drawPart(
                     &out,
                     part: part,
@@ -80,11 +90,11 @@ struct HistoryProcessBayView: SwiftalView {
                 }
                 // 2. Recessed octagonal watch mainplate & movement cavity.
                 bayLayer(.chassis, g, still: still, draw(.chassis))
-                // 3. Secondary structural anchor / right mechanical wing.
+                // 3. Secondary structural anchor / right mechanical wing (already bolted to leaf backs when integralBackSkeleton).
                 bayLayer(.busB, g, still: still, draw(.busB))
-                // 4. Primary transmission / left mechanical wing.
+                // 4. Primary transmission / left mechanical wing (already bolted to leaf backs when integralBackSkeleton).
                 bayLayer(.busA, g, still: still, draw(.busA))
-                // 5. Prime-mover seed gliding physically from the clicked B2 tile into its working mount.
+                // 5. Prime-mover seed (already bolted to leaf backs when integralBackSkeleton).
                 bayLayer(.seed, g, still: still, draw(.seed))
                 // 6. Five independent articulated process sub-assemblies cascading along their true kinematic axes.
                 ForEach(0..<HistoryProcessBayGeometry.rowCount, id: \.self) { index in
@@ -94,8 +104,9 @@ struct HistoryProcessBayView: SwiftalView {
                 bayLayer(.hatch, g, still: still) { out in
                     HistoryProcessBayMechanisms.drawTileHatch(&out, geometry: g, contrast: contrast)
                 }
-                // 8. Top engraved hardware nameplate & live reading bridge.
+                // 8. Top engraved hardware nameplate & live reading bridge (already bolted to leaf backs when integralBackSkeleton).
                 bayLayer(.crown, g, still: still) { out in
+                    guard !integralBackSkeleton else { return }
                     HistoryCaliberMachines.drawCrownHeader(
                         &out,
                         zone: zone,

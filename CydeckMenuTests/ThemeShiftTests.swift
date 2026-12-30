@@ -76,6 +76,7 @@ struct ThemeShiftTests {
         #expect(deck.panel.shift?.phase == .leaving && deck.panel.appearance == old)
         #expect(deck.panel.chosenAppearance == next && deck.fixture.model.screen.panelAppearance == next)
         #expect(deck.window.frame == before && !deck.window.hasShadow)
+        await deck.engine?.waitUntilIdle()
         #expect(deck.hasPieces == (old == .dem), "the readings have not changed, but the board is in pieces")
         #expect(AppSettings(model: deck.fixture.model, panel: deck.panel).appearance == next, "the settings show the choice at once")
 
@@ -105,14 +106,17 @@ struct ThemeShiftTests {
         var pictures: UInt64?
         deck.panel.onThemeChange = { [change = deck.panel.onThemeChange, panel = deck.panel] in
             change?()
-            if panel.shift?.isWaiting == true { pictures = view.renderer.metrics.layoutDrivenFrames }
+            if panel.shift?.isWaiting == true {
+                Task { @MainActor in pictures = await view.renderer.metrics.layoutDrivenFrames }
+            }
         }
         deck.panel.chooseAppearance(next)
         try await waitUntil { pictures != nil }
         #expect(deck.panel.shift?.isWaiting != true || view.layer?.opacity == 0)
         try await waitUntil { deck.panel.shift?.isWaiting == false }
         let before = try #require(pictures)
-        #expect(view.layer?.opacity == 1 && view.renderer.metrics.layoutDrivenFrames > before)
+        let after = await view.renderer.metrics.layoutDrivenFrames
+        #expect(view.layer?.opacity == 1 && after > before)
         try await deck.arrives(next)
     }
 
@@ -400,18 +404,18 @@ struct ThemeShiftTests {
         }
     }
 
-    private static func scene(_ screen: ScreenSnapshot, _ assembly: HistoryAssembly?) -> RenderScene {
+    private static func scene(_ screen: ScreenSnapshot, _ assembly: HistoryAssembly?) async -> RenderScene {
         var state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: S.panelWidth, height: HistoryBoard.panelHeight))
         state.assembly = assembly
         state.pinnedPhase = 0
-        return SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
-                             viewport: Size2D(width: Float(S.panelWidth), height: Float(HistoryBoard.panelHeight))).buildSceneSync()
+        return await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
+                             viewport: Size2D(width: Float(S.panelWidth), height: Float(HistoryBoard.panelHeight))).buildScene()
     }
 
     /// Every part of the board belongs to exactly one section, so the last frame of the rise is the board at rest.
-    @Test func thePiecesHoldTheWholeBoardOnce() throws {
+    @Test func thePiecesHoldTheWholeBoardOnce() async throws {
         for (name, screen) in try Self.boards() {
-            let whole = Self.scene(screen, nil), pieces = Self.scene(screen, HistoryAssembly(stands: true))
+            let whole = await Self.scene(screen, nil), pieces = await Self.scene(screen, HistoryAssembly(stands: true))
             let own = pieces.spatialLayers.filter { !$0.id.hasPrefix(HistoryAssembly.prefix) }.map(\.id)
             #expect(Set(own).count == own.count, "\(name)")
             func spoken(_ scene: RenderScene) -> [String] { scene.accessibilityNodes.compactMap(\.identifier).sorted() }
@@ -439,12 +443,12 @@ struct ThemeShiftTests {
         }
     }
 
-    @Test func everyFlightEndsInTimeAndOnTheStandingBoard() throws {
+    @Test func everyFlightEndsInTimeAndOnTheStandingBoard() async throws {
         for (name, screen) in try Self.boards() {
             let board = HistoryBoard(screen.sample)
             for rising in [true, false] {
                 let flights = HistoryAssembly.flights(rising: rising, board: board, bay: false, at: 100)
-                let scene = Self.scene(screen, HistoryAssembly(stands: !rising))
+                let scene = await Self.scene(screen, HistoryAssembly(stands: !rising))
                 #expect(Set(flights.map(\.id)).count == flights.count)
                 let length = rising ? HistoryAssembly.riseDuration : HistoryAssembly.foldDuration
                 let ends = flights.map { $0.timeline.startTime + Double($0.timeline.duration) }

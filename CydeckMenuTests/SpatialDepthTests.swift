@@ -116,15 +116,15 @@ import Testing
 
     // MARK: Scene structure
 
-    @Test func spatialPanelUsesOnlyViewportsSurfacesAndCamerasWithZeroMeshes() throws {
+    @Test func spatialPanelUsesOnlyViewportsSurfacesAndCamerasWithZeroMeshes() async throws {
         let screen = try PanelFixtures.processScreen()
         for blend: Float in [0, 0.22, 0.42, 1] {
             var state = state(screen, blend: blend)
             // The process plane exists only while a tab rises (settled it is flat scroll content).
             state.transitions.processTabReveal = blend == 1 ? 1 : 0.5
-            let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
+            let scene = await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
                                       viewport: Size2D(width: Float(state.size.width), height: Float(state.size.height)))
-                .buildSceneSync()
+                .buildScene()
             #expect(scene.meshes3D.isEmpty)
             #expect(Set(scene.viewports3D.map(\.id)) == [PanelSpatial.viewportID, PanelSpatial.stageViewportID])
             #expect(scene.viewports3D.allSatisfy { $0.depthBuffer == .off })
@@ -140,9 +140,9 @@ import Testing
             #expect(!layers.contains(PanelSpatial.processLayer) && !layers.contains(PanelSpatial.stratumLayer))
             // The process tab body rises on `Z1 PROC` (which mounts no anatomy stage viewport).
             state.stratum = .processes
-            let process = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
+            let process = await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
                                         viewport: Size2D(width: Float(state.size.width), height: Float(state.size.height)))
-                .buildSceneSync()
+                .buildScene()
             #expect(process.meshes3D.isEmpty)
             #expect(Set(process.viewports3D.map(\.id)) == [PanelSpatial.viewportID])
             let processLayers = Set(process.spatialLayers.map(\.id))
@@ -151,31 +151,31 @@ import Testing
         }
     }
 
-    @Test func glassProfilesRespectAccessibility() throws {
+    @Test func glassProfilesRespectAccessibility() async throws {
         let screen = try PanelFixtures.screen()
         for options in [DisplayOptions(increaseContrast: true), DisplayOptions(reduceTransparency: true)] {
             let panel = state(screen, blend: 1, options: options)
-            let scene = SwiftalEngine(root: SwiftalMainPanelView(state: panel, streams: .init(screen)),
+            let scene = await SwiftalEngine(root: SwiftalMainPanelView(state: panel, streams: .init(screen)),
                                       viewport: Size2D(width: Float(panel.size.width), height: Float(panel.size.height)))
-                .buildSceneSync()
+                .buildScene()
             #expect(!scene.primitives.contains { $0.requiresBackdrop })
         }
     }
 
-    @Test func seatLockPulseIsOmittedUnderReduceMotionAndFlatUnderIncreaseContrast() throws {
+    @Test func seatLockPulseIsOmittedUnderReduceMotionAndFlatUnderIncreaseContrast() async throws {
         let screen = try PanelFixtures.screen(formFactor: .macBookPro)
         let displayed = MetricID.allCases.filter { PanelData(screen).display($0) != nil }.count
-        func outlines(_ options: DisplayOptions) -> [RenderPrimitive] {
+        func outlines(_ options: DisplayOptions) async -> [RenderPrimitive] {
             let state = state(screen, blend: 0.42, options: options)
-            let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
+            let scene = await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
                                       viewport: Size2D(width: Float(state.size.width), height: Float(state.size.height)))
-                .buildSceneSync()
+                .buildScene()
             return scene.primitives.filter { $0.kind == .roundedRect && $0.cornerRadius == 1 && $0.fill.a == 0 && $0.borderWidth > 0 }
         }
-        let normal = outlines(.init()), reduced = outlines(.init(reduceMotion: true))
+        let normal = await outlines(.init()), reduced = await outlines(.init(reduceMotion: true))
         #expect(normal.count - reduced.count == displayed)
         #expect(normal.filter { $0.borderWidth == 1 }.count - reduced.filter { $0.borderWidth == 1 }.count == displayed)
-        let contrast = outlines(.init(increaseContrast: true))
+        let contrast = await outlines(.init(increaseContrast: true))
         #expect(contrast.filter { $0.borderWidth == 2 && $0.borderColor == Ink.text.rgba }.count == displayed)
     }
 
@@ -186,7 +186,7 @@ import Testing
         let screen = try PanelFixtures.screen(formFactor: .macMini)
         for language in ["en", "ko"] {
             let toggled = Signal<[AnatomyMode]>([])
-            let actions = SwiftalPanelActions(onSelectAnatomyMode: { mode in toggled.update { $0.append(mode) } })
+            let actions = SwiftalPanelActions(onSelectAnatomyMode: { mode in MainActor.assumeIsolated { toggled.update { $0.append(mode) } } })
             var implants = state(screen, blend: 1)
             implants.language = L10n.Language(language)
             let host = try SwiftalHostView(root: SwiftalMainPanelView(state: implants, actions: actions,
@@ -203,9 +203,9 @@ import Testing
             #expect(host.engine.handleTap(at: center))
             #expect(toggled.value == [.internal])
             // INTERNAL has no aperture target.
-            let internalScene = SwiftalEngine(root: SwiftalMainPanelView(state: state(screen), streams: .init(screen)),
+            let internalScene = await SwiftalEngine(root: SwiftalMainPanelView(state: state(screen), streams: .init(screen)),
                                               viewport: Size2D(width: Float(S.panelWidth), height: Float(S.panelHeight)))
-                .buildSceneSync()
+                .buildScene()
             #expect(!internalScene.accessibilityNodes.contains { $0.identifier == "anatomy.core" })
         }
     }
@@ -251,12 +251,12 @@ import Testing
         let cpu = try #require(scene.accessibilityNodes.first { $0.identifier == "metric.cpu" })
         let probe = Point2D(x: cpu.frame.midX, y: cpu.frame.midY)
         let restingHit = host.engine.hitRegion(at: probe)?.nodeID
-        let targets = panel.extractMorphTargets()
+        let targets = await panel.extractMorphTargets()
 
         let corner = CGPoint(x: panel.size.width, y: 0)
         panel.pointerMoved(corner)
         // `extractMorphTargets` builds a scene synchronously (one pass of its own); measure passes after it.
-        #expect(panel.extractMorphTargets() == targets)
+        #expect(await panel.extractMorphTargets() == targets)
         await host.engine.waitUntilIdle()
         let passes = host.engine.layoutPassCount
         let expected = PanelSpatial.parallaxOffset(pointer: corner, in: panel.size)
@@ -296,16 +296,16 @@ import Testing
         }
     }
 
-    @Test func risingProcessTabStaysClickableAndLandsOnItsFlatLayout() throws {
+    @Test func risingProcessTabStaysClickableAndLandsOnItsFlatLayout() async throws {
         let screen = try PanelFixtures.processScreen()
         let size = Size2D(width: Float(S.panelWidth), height: Float(S.panelHeight))
-        func scene(_ reveal: Float) -> RenderScene {
+        func scene(_ reveal: Float) async -> RenderScene {
             var s = state(screen)
             s.stratum = .processes
             s.transitions.processTabReveal = reveal
-            return SwiftalEngine(root: SwiftalMainPanelView(state: s, streams: .init(screen)), viewport: size).buildSceneSync()
+            return await SwiftalEngine(root: SwiftalMainPanelView(state: s, streams: .init(screen)), viewport: size).buildScene()
         }
-        let settled = scene(1), rising = scene(0.5)
+        let settled = await scene(1), rising = await scene(0.5)
         #expect(!settled.spatialLayers.contains { $0.id == PanelSpatial.processLayer })
         let layer = try #require(rising.spatialLayers.first { $0.id == PanelSpatial.processLayer })
         // Same layout either way: the elevation is a GPU placement, never a relayout of the rows.
@@ -320,34 +320,34 @@ import Testing
             s.transitions.processTabReveal = 0.5
             return s
         }(), streams: .init(screen)), viewport: size)
-        _ = engine.buildSceneSync()
+        _ = await engine.buildScene()
         #expect(engine.hitRegion(at: Point2D(x: row.frame.midX, y: row.frame.midY))?.nodeID == row.id)
     }
 
     // MARK: Inspector
 
-    @Test func inspectorMorphsInPlaceWithoutAHeightJump() throws {
+    @Test func inspectorMorphsInPlaceWithoutAHeightJump() async throws {
         let screen = try PanelFixtures.screen(formFactor: .macBookPro)
         let streams = SwiftalPanelChartStreams(screen)
         var base = state(screen)
-        let heights = try #require(SwiftalMacAnatomySection.inspectorHeights(state: base, streams: streams))
+        let heights = try #require(await SwiftalMacAnatomySection.inspectorHeights(state: base, streams: streams))
         base.transitions.inspectorHeights = heights
-        func height(_ blend: Float) throws -> Float {
+        func height(_ blend: Float) async throws -> Float {
             var s = base
             s.implantBlend = blend
             s.anatomyMode = blend >= 0.5 ? .implants : .internal
             if blend <= 0 || blend >= 1 { s.transitions.inspectorHeights = nil }
-            let scene = SwiftalEngine(root: SwiftalMainPanelView(state: s, streams: streams),
+            let scene = await SwiftalEngine(root: SwiftalMainPanelView(state: s, streams: streams),
                                       viewport: Size2D(width: Float(s.size.width), height: Float(s.size.height)))
-                .buildSceneSync()
+                .buildScene()
             return try #require(scene.accessibilityNodes.first { $0.identifier == "metric.inspector" }).frame.height
         }
-        let (h0, h1, hStart, hEnd) = (try height(0), try height(1), try height(0.001), try height(0.999))
+        let (h0, h1, hStart, hEnd) = (try await height(0), try await height(1), try await height(0.001), try await height(0.999))
         #expect(abs(h0 - heights.x) < 0.01 && abs(h1 - heights.y) < 0.01)
         #expect(abs(hStart - heights.x) < 0.5 && abs(hEnd - heights.y) < 0.5)
-        var last = try height(0)
+        var last = try await height(0)
         for t: Float in stride(from: 0.05, through: 0.95, by: 0.05).map({ Float($0) }) {
-            let h = try height(t)
+            let h = try await height(t)
             #expect(abs(h - last) <= abs(heights.y - heights.x) * 0.2 + 0.5, "t=\(t)")
             last = h
         }
@@ -355,14 +355,14 @@ import Testing
 
     // MARK: Single HUD ↔ Panel bezel
 
-    private func morphState() throws -> SwiftalMorphState {
+    private func morphState() async throws -> SwiftalMorphState {
         let screen = try PanelFixtures.screen()
         let panelData = PanelData(screen)
         let panelSize = CGSize(width: S.panelWidth, height: S.panelHeight)
         let main = SwiftalMainPanelView(state: SwiftalPanelState(data: panelData, size: panelSize, standalone: true),
                                         streams: .init(screen))
-        let targets = MorphTargets.extract(from: SwiftalEngine(root: main, viewport: Size2D(width: Float(panelSize.width),
-                                                                                            height: Float(panelSize.height))).buildSceneSync(),
+        let targets = MorphTargets.extract(from: await SwiftalEngine(root: main, viewport: Size2D(width: Float(panelSize.width),
+                                                                                            height: Float(panelSize.height))).buildScene(),
                                            panelSize: panelSize)
         let hud = OverlayPresentation(screen: screen, agentActiveRecently: false, options: .init())
         let size = hud.estimatedSize()
@@ -384,8 +384,8 @@ import Testing
         }
     }
 
-    @Test func bezelEndpointsAreTheRestingHUDAndTheRestingPanel() throws {
-        let morph = try morphState()
+    @Test func bezelEndpointsAreTheRestingHUDAndTheRestingPanel() async throws {
+        let morph = try await morphState()
         let hud = SwiftalBezelFrame.hud(rect: morph.hudRectInPanel, presentation: morph.hud, theme: morph.theme)
         let panel = SwiftalBezelFrame.panel(rect: morph.panelBounds, strain: morph.panel.strain, theme: morph.theme)
         #expect(morph.bezel(at: 0) == hud && morph.bezel(at: 1) == panel)
@@ -401,8 +401,8 @@ import Testing
             lastRadius = style.cornerRadius
             var state = morph
             state.progress = t
-            let scene = SwiftalEngine(root: SwiftalMorphBackdrop(state: state), viewport: morph.targets.panelSize)
-                .buildSceneSync()
+            let scene = await SwiftalEngine(root: SwiftalMorphBackdrop(state: state), viewport: morph.targets.panelSize)
+                .buildScene()
             let lenses = scene.primitives.filter(\.isWindowGlass)
             #expect(lenses.count == 1)
             let lens = try #require(lenses.first)
@@ -413,7 +413,7 @@ import Testing
         for (t, style) in [(Float(0), hud), (1, panel)] {
             var state = morph
             state.progress = t
-            let scene = SwiftalEngine(root: SwiftalMorphView(state: state), viewport: morph.targets.panelSize).buildSceneSync()
+            let scene = await SwiftalEngine(root: SwiftalMorphView(state: state), viewport: morph.targets.panelSize).buildScene()
             #expect(scene.primitives.contains {
                 $0.kind == .roundedRect && Self.near($0.frame, style.rect, 0.001) && $0.borderColor == style.rim
                     && abs($0.borderWidth - style.borderWidth) < 1e-4 && abs($0.cornerRadius - style.cornerRadius) < 1e-4
@@ -422,13 +422,13 @@ import Testing
         }
     }
 
-    @Test func clearLensTransmitsBackgroundUntilAccessibilityRequiresOpaqueFill() throws {
+    @Test func clearLensTransmitsBackgroundUntilAccessibilityRequiresOpaqueFill() async throws {
         let screen = try PanelFixtures.screen()
         for options in [DisplayOptions(), DisplayOptions(reduceTransparency: true), DisplayOptions(increaseContrast: true)] {
             let streams = SwiftalPanelChartStreams(screen)
             let state = SwiftalPanelState(data: PanelData(screen), theme: Theme(options: options),
                                           size: CGSize(width: 380, height: S.panelHeight), standalone: true)
-            let snapshot = try SwiftalSnapshot.render(root: SwiftalMainPanelView(state: state, streams: streams),
+            let snapshot = try await SwiftalSnapshot.render(root: SwiftalMainPanelView(state: state, streams: streams),
                 viewport: .init(width: 380, height: Float(S.panelHeight)), scale: 2, clearColor: .clear, streams: [streams.cpu, streams.gpu])
             let pixels = NSBitmapImageRep(cgImage: snapshot.image)
             let alpha = try #require(pixels.colorAt(x: 21, y: 730)?.alphaComponent)
@@ -437,13 +437,13 @@ import Testing
         }
     }
 
-    @Test func hudBackdropIsTheSharedBezel() throws {
+    @Test func hudBackdropIsTheSharedBezel() async throws {
         for style in OverlayStyle.allCases {
             var screen = try PanelFixtures.screen()
             screen.overlayOptions.style = style
             let p = OverlayPresentation(screen: screen, agentActiveRecently: true, options: .init())
             let state = SwiftalOverlayState(presentation: p, theme: Theme())
-            let scene = SwiftalEngine(root: SwiftalOverlayHUDView(state: state) {}, viewport: state.viewport).buildSceneSync()
+            let scene = await SwiftalEngine(root: SwiftalOverlayHUDView(state: state) {}, viewport: state.viewport).buildScene()
             let fill = try #require(scene.primitives.first { $0.kind == .glassPanel })
             let rim = try #require(scene.primitives.first { $0.kind == .roundedRect && $0.borderWidth > 0 })
             let expected = SwiftalBezelFrame.hud(rect: fill.frame, presentation: p, theme: Theme())
@@ -463,7 +463,7 @@ import Testing
         #expect(SwiftalBezelFrame.rimColor(worstFault: .critical, options: .init(increaseContrast: true)) == Ink.focus.rgba)
     }
 
-    @Test func hiddenSharedElementsLeaveThePanelWithoutItsOwnBezel() throws {
+    @Test func hiddenSharedElementsLeaveThePanelWithoutItsOwnBezel() async throws {
         let screen = try PanelFixtures.cyberpsychosisScreen()
         let size = Size2D(width: Float(S.panelWidth), height: Float(S.panelHeight))
         let bounds = Rect2D(x: 0, y: 0, width: size.width, height: size.height)
@@ -471,8 +471,8 @@ import Testing
             var state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: S.panelWidth, height: S.panelHeight),
                                           standalone: true)
             state.hideSharedElements = hidden
-            let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)), viewport: size)
-                .buildSceneSync()
+            let scene = await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)), viewport: size)
+                .buildScene()
             let style = SwiftalBezelFrame.panel(rect: bounds, strain: state.data.strain, theme: state.theme)
             let borders = scene.primitives.filter { $0.kind == .roundedRect && $0.borderWidth > 0 && Self.near($0.frame, bounds) }
             #expect(borders.count == (hidden ? 0 : 1))
@@ -485,14 +485,14 @@ import Testing
         }
     }
 
-    @Test func recessedImplantsCoreKeepsInternalDieStatusesVisible() throws {
+    @Test func recessedImplantsCoreKeepsInternalDieStatusesVisible() async throws {
         let docked = AnatomyChoreography(1)
         #expect(docked.dieAlpha == 1)
         #expect(docked.matrixAlpha == 0)
         let screen = try PanelFixtures.screen()
         let size = Size2D(width: Float(S.panelWidth), height: Float(S.panelHeight))
-        let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state(screen, blend: 1), streams: .init(screen)),
-                                  viewport: size).buildSceneSync()
+        let scene = await SwiftalEngine(root: SwiftalMainPanelView(state: state(screen, blend: 1), streams: .init(screen)),
+                                  viewport: size).buildScene()
         let texts = Set(scene.textRuns.map(\.text))
         #expect(!texts.contains("I / O MATRIX"))
         #expect(texts.contains("GPU"))

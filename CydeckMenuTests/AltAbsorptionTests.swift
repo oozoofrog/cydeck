@@ -12,7 +12,7 @@ struct AltAbsorptionTests {
         return data as Data
     }
 
-    @Test func bothPalmsScatterLightButTheFacialShellStaysCrimson() throws {
+    @Test func bothPalmsScatterLightButTheFacialShellStaysCrimson() async throws {
         let palm = SIMD3<Float>(0, 62, 31)
         let toward = SIMD3<Float>(0, -1, 0)
         let red = UpdateRelief.crimson
@@ -28,7 +28,7 @@ struct AltAbsorptionTests {
         let pose = UpdatePose.assembly(in: .init(width: 380, height: 760))
         let view = UpdateArtwork(echo: try #require(UpdateEcho(.ready, reduceMotion: false)), pose: pose,
                                  size: .init(width: 380, height: 760), animated: true, pulse: start)
-        let scene = SwiftalEngine(root: view, viewport: view.size).buildSceneSync()
+        let scene = await SwiftalEngine(root: view, viewport: view.size).buildScene()
         let mesh = try #require(scene.meshes3D.first { $0.id == UpdateRelief.meshID }?.mesh)
         // Every point in the authored facial shell, from forehead to chin,
         // opts out of the moving caustics as well as the baked rim.
@@ -66,25 +66,29 @@ struct AltAbsorptionTests {
     }
 
     @Test(arguments: [false, true])
-    func settledFigureMovesOnlyASmallMinorityOfMarks(compact: Bool) throws {
+    func settledFigureMovesOnlyASmallMinorityOfMarks(compact: Bool) async throws {
         let bounds = Rect2D(width: 320, height: compact ? 48 : 520)
         let pose = compact ? UpdatePose.compact(xray: false, bounds: bounds) : .assembly(in: bounds)
         let echo = try #require(UpdateEcho(.ready, reduceMotion: false))
         let artwork = UpdateArtwork(echo: echo, pose: pose, size: bounds.size, animated: true, pulse: start)
-        let full = SwiftalEngine(root: artwork, viewport: bounds.size, scale: 2).buildSceneSync()
+        let full = await SwiftalEngine(root: artwork, viewport: bounds.size, scale: 2).buildScene()
         var flow = try #require(full.particleAttraction)
         // Isolate the body without disabling the real post-pass lens or the blue light.
+        // Drop the rotating glass prism overlay (which changes its own alpha every frame) and bind the
+        // transplanted flow to the standalone relief scene's root space.
         flow.style.opacity = 0
+        flow.prismTransition = nil
+        flow.scrollGroup = 0
         let body = UpdateRelief(echo: echo, pose: pose, size: bounds.size, animated: true, nativeScale: 1.38)
         let host = SwiftalEngine(root: body, viewport: bounds.size, scale: 2, clearColor: .clear)
-        var scene = host.buildSceneSync()
+        var scene = await host.buildScene()
         scene.particleAttraction = flow
         let renderer = try MetalBackgroundRenderer()
-        func shot(_ elapsed: Double) throws -> Data {
-            try pixels(renderer.renderOffscreen(scene: scene,
+        func shot(_ elapsed: Double) async throws -> Data {
+            try pixels(await renderer.renderOffscreen(scene: scene,
                 animationClock: start + UpdateEcho.assemblyDuration + elapsed))
         }
-        let initial = try shot(0)
+        let initial = try await shot(0)
         if compact {
             let hand = try #require(scene.meshes3D.first { $0.id == UpdateRelief.meshID }?.mesh)
             #expect(hand.reliefInk?.glyphSurfaceOpacity == 0.49)
@@ -96,7 +100,7 @@ struct AltAbsorptionTests {
         let filled = stride(from: 3, to: initial.count, by: 4).filter { initial[$0] > 0 }.count
         #expect(filled > 100)
         for time in [0.25, 0.67, 1.75, 5.125] {
-            let frame = try shot(time)
+            let frame = try await shot(time)
             var moved = 0, changed = 0
             for i in stride(from: 0, to: initial.count, by: 4) {
                 if initial[i+3] != frame[i+3] { moved += 1 }
@@ -114,29 +118,29 @@ struct AltAbsorptionTests {
     }
 
     @Test(arguments: [false, true])
-    func heldMarksConvergeBeforeOneVerticalExposure(compact: Bool) throws {
+    func heldMarksConvergeBeforeOneVerticalExposure(compact: Bool) async throws {
         let bounds = Rect2D(width: 380, height: compact ? 48 : 760)
         var pose = compact ? UpdatePose.compact(xray: false, bounds: bounds) : .assembly(in: bounds)
         pose.focus.x = bounds.midX
         let echo = try #require(UpdateEcho(.ready, reduceMotion: false))
         let view = UpdateArtwork(echo: echo, pose: pose, size: bounds.size, animated: true, pulse: start)
         let host = SwiftalEngine(root: view, viewport: bounds.size, scale: 2, clearColor: .clear)
-        let scene = host.buildSceneSync()
+        let scene = await host.buildScene()
         let cluster = try #require(scene.particleAttraction?.convergence)
         let site = try #require(cluster.offsets.first)
         let cx = Int((pose.focus.x + site.x) * 2), cy = Int((pose.focus.y + site.y) * 2)
         let renderer = try MetalBackgroundRenderer()
         var baseline = scene
         baseline.particleAttraction?.convergence = nil
-        func frame(_ scene: RenderScene, _ age: Double) throws -> CGImage {
-            try renderer.renderOffscreen(scene: scene, animationClock: start + UpdateEcho.assemblyDuration + 3.6 + age)
+        func frame(_ scene: RenderScene, _ age: Double) async throws -> CGImage {
+            try await renderer.renderOffscreen(scene: scene, animationClock: start + UpdateEcho.assemblyDuration + 3.6 + age)
         }
         for idle in [-0.1, 1.7, 8.0] {
-            #expect(try pixels(frame(scene, idle)) == pixels(frame(baseline, idle)))
+            #expect(try await pixels(frame(scene, idle)) == pixels(frame(baseline, idle)))
         }
-        let moving = try frame(scene, 0.58), peak = try frame(scene, 1.32)
-        let before = try pixels(frame(baseline, 0.58)), during = try pixels(moving)
-        let flash = try pixels(peak), unlit = try pixels(frame(baseline, 1.32))
+        let moving = try await frame(scene, 0.58), peak = try await frame(scene, 1.32)
+        let before = try await pixels(frame(baseline, 0.58)), during = try pixels(moving)
+        let flash = try pixels(peak), unlit = try await pixels(frame(baseline, 1.32))
         var freed = 0, landed = 0, upper = 0, lower = 0
         let radius = Int(ceil(cluster.radius * 2))
         for y in 0..<peak.height {
@@ -183,30 +187,30 @@ struct AltAbsorptionTests {
     }
 
     @Test(arguments: [false, true])
-    func afterglowChangesPigmentWithoutMovingMarksOrFillingGaps(compact: Bool) throws {
+    func afterglowChangesPigmentWithoutMovingMarksOrFillingGaps(compact: Bool) async throws {
         let bounds = Rect2D(width: 380, height: compact ? 48 : 760)
         var pose = compact ? UpdatePose.compact(xray: false, bounds: bounds) : .assembly(in: bounds)
         pose.focus.x = bounds.midX
         let echo = try #require(UpdateEcho(.ready, reduceMotion: false))
         let view = UpdateArtwork(echo: echo, pose: pose, size: bounds.size, animated: true, pulse: start)
         let host = SwiftalEngine(root: view, viewport: bounds.size, scale: 2, clearColor: .clear)
-        let scene = host.buildSceneSync()
+        let scene = await host.buildScene()
         let glow = try #require(scene.particleAttraction?.afterglow)
         var plain = scene
         plain.particleAttraction?.afterglow = nil
         let renderer = try MetalBackgroundRenderer()
-        func frame(_ s: RenderScene, _ t: Double) throws -> CGImage {
-            try renderer.renderOffscreen(scene: s, animationClock: start + UpdateEcho.assemblyDuration + t)
+        func frame(_ s: RenderScene, _ t: Double) async throws -> CGImage {
+            try await renderer.renderOffscreen(scene: s, animationClock: start + UpdateEcho.assemblyDuration + t)
         }
         for time in [-1.0, 0, 3.5, 4.92, 8, 16] {
-            let lit = try pixels(frame(scene,time))
-            let base = try pixels(frame(plain,time))
+            let lit = try await pixels(frame(scene,time))
+            let base = try await pixels(frame(plain,time))
             #expect(lit.elementsEqual(base))
         }
         for (i,time) in [1.42, 11.4, 21.8, 37.6, 51.5, 62.7, 265.42].enumerated() {
-            let image = try frame(scene,time)
+            let image = try await frame(scene,time)
             let on = try pixels(image)
-            let off = try pixels(frame(plain,time))
+            let off = try await pixels(frame(plain,time))
             let site = glow.offsets[i == 6 ? 0 : i]
             var alphaChanges = 0, touched = 0, empty = 0, cool = 0, outside = 0
             for j in stride(from: 0, to: on.count, by: 4) {
@@ -233,7 +237,7 @@ struct AltAbsorptionTests {
         #expect(host.layoutPassCount == 1)
     }
 
-    @Test func noSourceColorSurvivesTheOrbitEvenBehindTheHands() throws {
+    @Test func noSourceColorSurvivesTheOrbitEvenBehindTheHands() async throws {
         let size = Size2D(width: 320, height: 400)
         // Use the panel geometry. The study camera magnifies both the body
         // and the cube's orbit beyond the normal bounds of the window.
@@ -241,36 +245,36 @@ struct AltAbsorptionTests {
         let echo = try #require(UpdateEcho(.ready, reduceMotion: false))
         let artwork = UpdateArtwork(echo: echo, pose: pose, size: size, animated: true, pulse: start)
         let engine = SwiftalEngine(root: artwork, viewport: size, scale: 2, clearColor: .clear)
-        let scene = engine.buildSceneSync()
+        let scene = await engine.buildScene()
         let renderer = try MetalBackgroundRenderer()
         let mesh = try #require(scene.meshes3D.first { $0.id == UpdateRelief.meshID })
         #expect(mesh.mesh.reliefInk?.glyphOverlay == true)
         #expect(mesh.mesh.reliefInk?.unit == 0.625)
         #expect(mesh.mesh.reliefInk?.glyphMotion == .tremor(activity: 0.14, intensity: 0.76))
         #expect(scene.particleAttraction?.foregroundMeshID == mesh.id)
-        func render(_ color: ColorRGBA, _ time: Double) throws -> Data {
+        func render(_ color: ColorRGBA, _ time: Double) async throws -> Data {
             var source = scene
             source.clearColor = color
-            return try pixels(renderer.renderOffscreen(scene: source, animationClock: start + time))
+            return try pixels(await renderer.renderOffscreen(scene: source, animationClock: start + time))
         }
         let light = ColorRGBA(hex: 0xffffff), dark = ColorRGBA(hex: 0x061328)
-        let original = try render(light, 0)
-        let mid = try render(light, 5)
-        let held = try render(light, 24)
+        let original = try await render(light, 0)
+        let mid = try await render(light, 5)
+        let held = try await render(light, 24)
         #expect(original != mid && mid != held)
         // After the background has detached, the moving fragments should
         // still carry their own source colors until they reach the orbit.
-        let lightInFlight = try render(light, 4)
-        let darkInFlight = try render(dark, 4)
+        let lightInFlight = try await render(light, 4)
+        let darkInFlight = try await render(dark, 4)
         #expect(lightInFlight != darkInFlight)
         let lightAlpha = stride(from: 3, to: lightInFlight.count, by: 4).map { lightInFlight[$0] }
         let darkAlpha = stride(from: 3, to: darkInFlight.count, by: 4).map { darkInFlight[$0] }
         #expect(lightAlpha.elementsEqual(darkAlpha))
-        #expect(try render(dark, 0) != original)
+        #expect(try await render(dark, 0) != original)
         // Verification holds the red relief and a split blue prism.
         // The core only turns white once the seal has opened.
-        let core = try render(light, 6.4)
-        #expect(try core == render(dark, 6.4))
+        let core = try await render(light, 6.4)
+        #expect(try await core == render(dark, 6.4))
         let width = Int(size.width * 2)
         let cx = Int(pose.focus.x * 2), cy = Int(pose.focus.y * 2)
         let limit = Int(4 * pose.cubeDiameter)
@@ -279,9 +283,9 @@ struct AltAbsorptionTests {
         #expect(core[center+3] < 180)
         #expect(marks.contains { k in abs(k / 4 / width - cy) > limit && core[k+2] > core[k] })
         #expect(marks.contains { k in abs(k / 4 % width - cx) < limit && core[k] > core[k+2] })
-        let unlocked = try render(dark, 6.68)
+        let unlocked = try await render(dark, 6.68)
         #expect(unlocked[center] > 220 && unlocked[center+2] > 220)
-        let forming = try render(dark, 7.25)
+        let forming = try await render(dark, 7.25)
         // A fully formed body should gain cold light inside both palms
         // without filling the transparent gaps to simulate a brighter pose.
         func reflected(_ data: Data) -> Int {
@@ -291,15 +295,15 @@ struct AltAbsorptionTests {
             }
         }
         #expect(reflected(forming) > reflected(core))
-        #expect(try forming == render(light, 7.25))
-        #expect(try render(dark, 24) == held)
-        #expect(try render(.clear, 24) == held)
-        #expect(try render(.clear, 24.25) != held)
+        #expect(try await forming == render(light, 7.25))
+        #expect(try await render(dark, 24) == held)
+        #expect(try await render(.clear, 24) == held)
+        #expect(try await render(.clear, 24.25) != held)
         // Separate the contour's faint tail from any surviving source.
         // The three full-light renders above must still match byte for byte.
         var withoutRim = scene
         disableEdgeLight(&withoutRim)
-        let base = try pixels(renderer.renderOffscreen(scene: withoutRim, animationClock: start + 24))
+        let base = try pixels(await renderer.renderOffscreen(scene: withoutRim, animationClock: start + 24))
         let area = width * Int(size.height * 2)
         try #require(base.count == held.count && held.count == area * 4)
         var clear = 0, clearWithRim = 0, opacity = 0
@@ -325,17 +329,17 @@ struct AltAbsorptionTests {
     }
 
     @Test(arguments: [false, true])
-    func edgeLightFallsOffOutsideTheCrownAndLeavesTheCenterClear(reduced: Bool) throws {
+    func edgeLightFallsOffOutsideTheCrownAndLeavesTheCenterClear(reduced: Bool) async throws {
         let bounds = Rect2D(width: 380, height: 760)
         let pose = UpdatePose.assembly(in: bounds)
         let echo = try #require(UpdateEcho(.ready, reduceMotion: reduced))
         let view = UpdateArtwork(echo: echo, pose: pose, size: bounds.size, animated: true, pulse: start)
-        var scene = SwiftalEngine(root: view, viewport: bounds.size, scale: 2, clearColor: .clear).buildSceneSync()
+        var scene = await SwiftalEngine(root: view, viewport: bounds.size, scale: 2, clearColor: .clear).buildScene()
         let renderer = try MetalBackgroundRenderer()
-        let image = try renderer.renderOffscreen(scene: scene, animationClock: start + 24)
+        let image = try await renderer.renderOffscreen(scene: scene, animationClock: start + 24)
         let lit = try pixels(image)
         disableEdgeLight(&scene)
-        let unlit = try pixels(renderer.renderOffscreen(scene: scene, animationClock: start + 24))
+        let unlit = try pixels(await renderer.renderOffscreen(scene: scene, animationClock: start + 24))
         let scale: Float = reduced ? 1 / UpdateRelief.assemblyScale : 1
         func band(_ lo: Int, _ hi: Int, center: Int) -> Range<Int> {
             func map(_ x: Int) -> Int { center + Int((Float(x - center) * scale).rounded()) }
@@ -372,19 +376,19 @@ struct AltAbsorptionTests {
     }
 
     @Test(arguments: [false, true])
-    func leftShoulderAndCrownStandOutAgainstTheOpenCenter(reduced: Bool) throws {
+    func leftShoulderAndCrownStandOutAgainstTheOpenCenter(reduced: Bool) async throws {
         let bounds = Rect2D(width: 380, height: 760)
         let pose = UpdatePose.assembly(in: bounds)
         let echo = try #require(UpdateEcho(.ready, reduceMotion: reduced))
         let view = UpdateArtwork(echo: echo, pose: pose, size: bounds.size, animated: true, pulse: start)
-        var scene = SwiftalEngine(root: view, viewport: bounds.size, scale: 2, clearColor: .clear).buildSceneSync()
+        var scene = await SwiftalEngine(root: view, viewport: bounds.size, scale: 2, clearColor: .clear).buildScene()
         // Measure glyphs under the original coverage rule. Keep mask semantics
         // active, excluding both surface and soft light from the count.
         let index = try #require(scene.meshes3D.firstIndex { $0.id == UpdateRelief.meshID })
         scene.meshes3D[index].mesh.reliefInk?.glyphSurfaceOpacity = 0
         disableEdgeLight(&scene)
         let renderer = try MetalBackgroundRenderer()
-        let image = try renderer.renderOffscreen(scene: scene, animationClock: start + 24)
+        let image = try await renderer.renderOffscreen(scene: scene, animationClock: start + 24)
         let bytes = try pixels(image)
         // The same 80 px patches as the design reference at 2x. Reduce
         // Motion omits the assembly magnification around the cube.
@@ -418,20 +422,20 @@ struct AltAbsorptionTests {
     }
 
     @Test(arguments: [false, true])
-    func heldFigureConnectsToSpaceWithoutFillingTheVoid(reduced: Bool) throws {
+    func heldFigureConnectsToSpaceWithoutFillingTheVoid(reduced: Bool) async throws {
         let bounds = Rect2D(width: 380, height: 760)
         let pose = UpdatePose.assembly(in: bounds)
         let echo = try #require(UpdateEcho(.ready, reduceMotion: reduced))
         let view = UpdateArtwork(echo: echo, pose: pose, size: bounds.size, animated: true, pulse: start)
         let host = SwiftalEngine(root: view, viewport: bounds.size, scale: 2, clearColor: .clear)
-        let scene = host.buildSceneSync()
+        let scene = await host.buildScene()
         let renderer = try MetalBackgroundRenderer()
         let unit = pose.spread / 150 * (reduced ? 1 : UpdateRelief.assemblyScale) * 2
-        func sample(_ t: Double) throws -> Data {
-            try pixels(renderer.renderOffscreen(scene: scene, animationClock: start + t))
+        func sample(_ t: Double) async throws -> Data {
+            try pixels(await renderer.renderOffscreen(scene: scene, animationClock: start + t))
         }
-        let held = try sample(24)
-        let later = try sample(26)
+        let held = try await sample(24)
+        let later = try await sample(26)
         var cool = 0, near = 0, crest = 0, changed = 0, occupied = 0, area = 0
         var leftGap = 0, rightGap = 0, gapSamples = 0
         // Read BGRA in sculpture coordinates around the emitter. Exclude the
@@ -473,7 +477,7 @@ struct AltAbsorptionTests {
         #expect(host.layoutPassCount == 1)
     }
 
-    @Test func onlyExposedPlanesCanBridgeTheGlyphs() throws {
+    @Test func onlyExposedPlanesCanBridgeTheGlyphs() async throws {
         let bounds = Rect2D(width: 380, height: 760)
         let pose = UpdatePose.assembly(in: bounds)
         let echo = try #require(UpdateEcho(.ready, reduceMotion: false))
@@ -481,13 +485,13 @@ struct AltAbsorptionTests {
         // material parameter on the very same projected, depth-tested mesh.
         let relief = UpdateRelief(echo: echo, pose: pose, size: bounds.size,
                                   animated: false, nativeScale: UpdateRelief.assemblyScale)
-        var scene = SwiftalEngine(root: relief, viewport: bounds.size, scale: 2, clearColor: .clear).buildSceneSync()
+        var scene = await SwiftalEngine(root: relief, viewport: bounds.size, scale: 2, clearColor: .clear).buildScene()
         let renderer = try MetalBackgroundRenderer()
         let index = try #require(scene.meshes3D.firstIndex { $0.id == UpdateRelief.meshID })
-        let image = try renderer.renderOffscreen(scene: scene, animationClock: start)
+        let image = try await renderer.renderOffscreen(scene: scene, animationClock: start)
         let exposed = try pixels(image)
         scene.meshes3D[index].mesh.reliefInk?.glyphSurfaceOpacity = 0
-        let marks = try pixels(renderer.renderOffscreen(scene: scene, animationClock: start))
+        let marks = try pixels(await renderer.renderOffscreen(scene: scene, animationClock: start))
         var changedMarks = 0, solid = 0, maxAlpha: UInt8 = 0
         for i in stride(from: 3, to: marks.count, by: 4) where exposed[i] != marks[i] {
             if marks[i] != 0 { changedMarks += 1 }
@@ -519,14 +523,14 @@ struct AltAbsorptionTests {
         }
     }
 
-    @Test func rearLightStopsAtTheArmEvenBetweenLetters() throws {
+    @Test func rearLightStopsAtTheArmEvenBetweenLetters() async throws {
         let bounds = Rect2D(width: 380, height: 760)
         let pose = UpdatePose.assembly(in: bounds)
         let echo = try #require(UpdateEcho(.ready, reduceMotion: false))
         let view = UpdateArtwork(echo: echo, pose: pose, size: bounds.size, animated: true, pulse: start)
-        var scene = SwiftalEngine(root: view, viewport: bounds.size, scale: 2, clearColor: .clear).buildSceneSync()
+        var scene = await SwiftalEngine(root: view, viewport: bounds.size, scale: 2, clearColor: .clear).buildScene()
         let renderer = try MetalBackgroundRenderer()
-        let original = try pixels(renderer.renderOffscreen(scene: scene, animationClock: start + 24))
+        let original = try pixels(await renderer.renderOffscreen(scene: scene, animationClock: start + 24))
         let index = try #require(scene.meshes3D.firstIndex { $0.id == UpdateRelief.meshID })
         // Switch off the far sheets only. They must be visible beside the
         // arm but unable to light even the empty cells inside its silhouette.
@@ -535,7 +539,7 @@ struct AltAbsorptionTests {
             mesh.vertices[i].emissive = 0
         }
         scene.meshes3D[index].mesh = mesh
-        let dark = try pixels(renderer.renderOffscreen(scene: scene, animationClock: start + 24))
+        let dark = try pixels(await renderer.renderOffscreen(scene: scene, animationClock: start + 24))
         func differences(_ columns: Range<Int>) -> Int {
             var count = 0
             for y in 740..<840 {
@@ -550,7 +554,7 @@ struct AltAbsorptionTests {
         #expect(differences(189..<207) == 0)
     }
 
-    @Test func realPanelAndHUDHoldOnlyTheUpdateForeground() throws {
+    @Test func realPanelAndHUDHoldOnlyTheUpdateForeground() async throws {
         var screen = try PanelFixtures.screen()
         let renderer = try MetalBackgroundRenderer()
         let notice = UpdateNotice(phase: .ready, release: nil, verifiedAt: start)
@@ -560,18 +564,18 @@ struct AltAbsorptionTests {
                                       standalone: true, softwareUpdate: notice, language: .ko)
         let root = SwiftalMainPanelView(state: state, streams: streams)
         let panel = SwiftalEngine(root: root, viewport: size, scale: 2, clearColor: .clear)
-        func check(_ host: SwiftalEngine, _ label: String) throws {
-            let scene = host.buildSceneSync()
+        func check(_ host: SwiftalEngine, _ label: String) async throws {
+            let scene = await host.buildScene()
             let flow = try #require(scene.particleAttraction)
             #expect(flow.foregroundMeshID == UpdateRelief.meshID)
             #expect(flow.pulseStart == start && flow.strength == 1)
             #expect(flow.afterglow != nil)
             #expect(scene.hitRegions.count == 1)
-            func shot(_ elapsed: Double) throws -> CGImage {
-                try renderer.renderOffscreen(scene: scene, streams: [streams.cpu, streams.gpu],
+            func shot(_ elapsed: Double) async throws -> CGImage {
+                try await renderer.renderOffscreen(scene: scene, streams: [streams.cpu, streams.gpu],
                                              animationClock: start + elapsed)
             }
-            let first = try shot(0), last = try shot(24)
+            let first = try await shot(0), last = try await shot(24)
             let held = try pixels(last)
             // Subpixel bloom is not a covered pixel. Bound the integrated
             // opacity and independently reject a veil over the whole window.
@@ -590,7 +594,7 @@ struct AltAbsorptionTests {
                     var control = scene
                     let index = try #require(control.meshes3D.firstIndex { $0.id == UpdateRelief.meshID })
                     control.meshes3D[index].mesh.reliefInk?.glyphSurfaceOpacity = 0
-                    let frame = try renderer.renderOffscreen(scene: control, streams: [streams.cpu, streams.gpu],
+                    let frame = try await renderer.renderOffscreen(scene: control, streams: [streams.cpu, streams.gpu],
                                                              animationClock: start + 24)
                     let data = try #require(NSBitmapImageRep(cgImage: frame).representation(using: .png, properties: [:]))
                     try data.write(to: URL(fileURLWithPath: path).appendingPathComponent("cydeck-panel-control.png"))
@@ -601,33 +605,31 @@ struct AltAbsorptionTests {
                     ("form", 7.18), ("arrive", 7.39), ("settle", 7.62), ("wait", 8), ("held", 24)
                 ]
                 for (suffix, time) in moments {
-                    let frame = try time == 0 ? first : time == 24 ? last : shot(time)
+                    let frame = try await time == 0 ? first : time == 24 ? last : shot(time)
                     let data = try #require(NSBitmapImageRep(cgImage: frame).representation(using: .png, properties: [:]))
                     let file = "cydeck-\(label)-\(suffix).png"
                     try data.write(to: URL(fileURLWithPath: path).appendingPathComponent(file))
                 }
             }
         }
-        try check(panel, "panel")
+        try await check(panel, "panel")
         // Capture a continuous hold using the live view, without simulating
         // a click, installer, or burst. Downsample only when encoding video.
         if let path = ProcessInfo.processInfo.environment["ALT_AFTERGLOW_VIDEO"] {
-            let scene = panel.buildSceneSync()
+            let scene = await panel.buildScene()
             let url = URL(fileURLWithPath: path)
             try Data().write(to: url)
             let recording = try FileHandle(forWritingTo: url)
             defer { try? recording.close() }
             for i in 0..<(15 * 48) {
-                try autoreleasepool {
-                    let time = start + UpdateEcho.assemblyDuration + Double(i) / 48
-                    let frame = try renderer.renderOffscreen(scene: scene, streams: [streams.cpu, streams.gpu],
-                                                             animationClock: time)
-                    try #require(frame.width == 760 && frame.height == 1520 && frame.bytesPerRow == 3040)
-                    try recording.write(contentsOf: pixels(frame))
-                }
+                let time = start + UpdateEcho.assemblyDuration + Double(i) / 48
+                let frame = try await renderer.renderOffscreen(scene: scene, streams: [streams.cpu, streams.gpu],
+                                                         animationClock: time)
+                try #require(frame.width == 760 && frame.height == 1520 && frame.bytesPerRow == 3040)
+                try recording.write(contentsOf: pixels(frame))
             }
         }
-        try exerciseTransition(name: "cydeck", renderer: renderer, streams: streams) { update, tap in
+        try await exerciseTransition(name: "cydeck", renderer: renderer, streams: streams) { update, tap in
             var next = state
             next.softwareUpdate = update
             let view = SwiftalMainPanelView(state: next, actions: .init(onUpdate: tap), streams: streams)
@@ -641,10 +643,10 @@ struct AltAbsorptionTests {
                                                    options: .init())
             #expect(presentation.worstFault == .critical)
             let hud = SwiftalOverlayState(presentation: presentation, theme: Theme(), update: notice)
-            try check(SwiftalEngine(root: SwiftalOverlayHUDView(state: hud), viewport: hud.viewport,
+            try await check(SwiftalEngine(root: SwiftalOverlayHUDView(state: hud), viewport: hud.viewport,
                                     scale: 2, clearColor: .clear), style.rawValue)
             if style == .strip {
-                try exerciseTransition(name: "cydeck-hud", renderer: renderer, streams: streams) { update, tap in
+                try await exerciseTransition(name: "cydeck-hud", renderer: renderer, streams: streams) { update, tap in
                     var next = hud
                     next.update = update
                     return SwiftalEngine(root: SwiftalOverlayHUDView(state: next, onUpdate: tap),
@@ -656,14 +658,14 @@ struct AltAbsorptionTests {
 
     // Exercise the real view roots, routing only the installer callback to a spy.
     private func exerciseTransition(name: String, renderer: MetalBackgroundRenderer, streams: SwiftalPanelChartStreams,
-                                    make: (UpdateNotice, @escaping @Sendable (UpdateNotice) -> Void) -> SwiftalEngine) throws {
+                                    make: (UpdateNotice, @escaping @Sendable (UpdateNotice) -> Void) -> SwiftalEngine) async throws {
         let ready = UpdateNotice(phase: .ready, release: nil, verifiedAt: start)
         var forming = ready
         forming.assembling = true
         let taps = Signal<[UpdateNotice]>([])
         let onTap: @Sendable (UpdateNotice) -> Void = { taps.value.append($0) }
         let early = make(forming, onTap)
-        let initial = early.buildSceneSync()
+        let initial = await early.buildScene()
         let flow = try #require(initial.particleAttraction)
         let point = flow.center
         #expect(flow.timing.absorption == UpdateEcho.assemblyDuration)
@@ -671,7 +673,7 @@ struct AltAbsorptionTests {
         #expect(!initial.accessibilityNodes.contains { $0.identifier == "update.install" })
         #expect(taps.value.isEmpty)
         let active = make(ready, onTap)
-        let orbit = active.buildSceneSync()
+        let orbit = await active.buildScene()
         #expect(active.handleTap(at: point))
         #expect(taps.value == [ready])
         // Hold long enough to see individual highlights rise and settle.
@@ -680,22 +682,22 @@ struct AltAbsorptionTests {
         var outgoing = ready
         outgoing.phase = .installing
         outgoing.transit = .departing(commit: commit, release: release)
-        let leaving = make(outgoing, onTap).buildSceneSync()
+        let leaving = await make(outgoing, onTap).buildScene()
         let arrived = UpdateNotice(phase: .complete, release: nil, transit: .arriving(origin: point, release: release))
-        let incoming = make(arrived, onTap).buildSceneSync()
+        let incoming = await make(arrived, onTap).buildScene()
         #expect(leaving.hitRegions.isEmpty && incoming.hitRegions.isEmpty)
         #expect(leaving.particleAttraction?.center == point && incoming.particleAttraction?.center == point)
         #expect(leaving.particleAttraction?.afterglow == nil && incoming.particleAttraction?.afterglow == nil)
-        func render(_ scene: RenderScene, _ time: Double) throws -> CGImage {
-            try renderer.renderOffscreen(scene: scene, streams: [streams.cpu, streams.gpu], animationClock: time)
+        func render(_ scene: RenderScene, _ time: Double) async throws -> CGImage {
+            try await renderer.renderOffscreen(scene: scene, streams: [streams.cpu, streams.gpu], animationClock: time)
         }
         var destination = incoming
         destination.particleAttraction = nil
         let end = release + ParticleAttraction.burstDuration
-        let landed = try render(incoming, end)
-        #expect(try pixels(landed) == pixels(render(destination, end)))
-        #expect(try pixels(render(incoming, release + 0.36)) != pixels(landed))
-        #expect(try pixels(render(initial, start + UpdateEcho.assemblyDuration)) ==
+        let landed = try await render(incoming, end)
+        #expect(try await pixels(landed) == pixels(render(destination, end)))
+        #expect(try await pixels(render(incoming, release + 0.36)) != pixels(landed))
+        #expect(try await pixels(render(initial, start + UpdateEcho.assemblyDuration)) ==
                     pixels(render(orbit, start + UpdateEcho.assemblyDuration)))
         // Sample the actual GPU clock at 96 Hz. Playing these frames at 24 Hz
         // reveals formation and the later convergence without interpolation.
@@ -708,12 +710,10 @@ struct AltAbsorptionTests {
             let assembled = start + UpdateEcho.assemblyDuration
             let begin = assembled + offset
             for i in 0..<240 {
-                try autoreleasepool {
-                    let time = begin + Double(i) / 96
-                    let frame = try render(time < assembled ? initial : orbit, time)
-                    try #require(frame.bytesPerRow == frame.width * 4)
-                    try recording.write(contentsOf: pixels(frame))
-                }
+                let time = begin + Double(i) / 96
+                let frame = try await render(time < assembled ? initial : orbit, time)
+                try #require(frame.bytesPerRow == frame.width * 4)
+                try recording.write(contentsOf: pixels(frame))
             }
         }
         guard let folder = ProcessInfo.processInfo.environment["ALT_ABSORPTION_VIDEO"] else { return }
@@ -730,20 +730,18 @@ struct AltAbsorptionTests {
         // During handoff the new transparent window is on top of the outgoing
         // one until its first post-release presentation has been acknowledged.
         for index in 0..<(21 * 24) {
-            try autoreleasepool {
-                let time = start + Double(index) / 24
-                let held = time < start + UpdateEcho.assemblyDuration ? initial : orbit
-                let old = time < commit ? held : leaving
-                if time >= release - 1.55 && time < release + 0.65 {
-                    overlap.clear(rect)
-                    overlap.draw(try render(old, time), in: rect)
-                    overlap.draw(try render(incoming, time), in: rect)
-                    try video.write(contentsOf: Data(bytes: try #require(overlap.data), count: w * h * 4))
-                } else {
-                    let frame = try render(time < release ? old : incoming, time)
-                    try #require(frame.bytesPerRow == w * 4)
-                    try video.write(contentsOf: pixels(frame))
-                }
+            let time = start + Double(index) / 24
+            let held = time < start + UpdateEcho.assemblyDuration ? initial : orbit
+            let old = time < commit ? held : leaving
+            if time >= release - 1.55 && time < release + 0.65 {
+                overlap.clear(rect)
+                overlap.draw(try await render(old, time), in: rect)
+                overlap.draw(try await render(incoming, time), in: rect)
+                try video.write(contentsOf: Data(bytes: try #require(overlap.data), count: w * h * 4))
+            } else {
+                let frame = try await render(time < release ? old : incoming, time)
+                try #require(frame.bytesPerRow == w * 4)
+                try video.write(contentsOf: pixels(frame))
             }
         }
     }

@@ -21,13 +21,13 @@ struct UpdateModelTests {
         }
     }
 
-    @MainActor @Test func bothReturningCurlsSurviveTheReadyDissolve() throws {
+    @MainActor @Test func bothReturningCurlsSurviveTheReadyDissolve() async throws {
         let model = try #require(UpdateModel.load())
         let echo = try #require(UpdateEcho(.ready, reduceMotion: false))
         let size = Size2D(width: 320, height: 380)
         let pose = UpdatePose(focus: .init(x: 160, y: 180), spread: 220, side: 48)
         let view = UpdateArtwork(echo: echo, pose: pose, size: size, animated: true)
-        let scene = SwiftalEngine(root: view, viewport: size).buildSceneSync()
+        let scene = await SwiftalEngine(root: view, viewport: size).buildScene()
         let flow = try #require(scene.particleAttraction)
         var outer = SIMD2<Float>.zero
         for anchor in model.anchors {

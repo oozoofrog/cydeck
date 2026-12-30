@@ -26,7 +26,7 @@ extension SwiftalMainPanelView {
     func control(_ id: String, _ title: String, _ w: Float, label: String? = nil,
                          value: String? = nil, help: String? = nil, checked: Bool? = nil,
                          choice: Bool = false, enabled: Bool = true, ink: Ink = .cyan,
-                         action: @escaping @Sendable () -> Void) -> AnySwiftalView {
+                         action: @escaping @MainActor @Sendable () -> Void) -> AnySwiftalView {
         let selected = checked == true
         let color: Ink = enabled ? ink : .muted
         let prefix = choice || checked == nil ? "" : selected ? "☑ " : "☐ "

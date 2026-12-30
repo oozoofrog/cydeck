@@ -855,16 +855,17 @@ struct SwiftalMacAnatomySection: SwiftalView {
 
     /// Natural heights of the INTERNAL (`x`) and IMPLANTS (`y`) inspector cards for this state, measured with a
     /// throwaway engine once per mode switch.
-    static func inspectorHeights(state: SwiftalPanelState, streams: SwiftalPanelChartStreams) -> SIMD2<Float>? {
+    @MainActor
+    static func inspectorHeights(state: SwiftalPanelState, streams: SwiftalPanelChartStreams) async -> SIMD2<Float>? {
         var probe = state
         probe.transitions = .settled
-        func height(_ blend: Float) -> Float? {
+        func height(_ blend: Float) async -> Float? {
             probe.implantBlend = blend
             let view = InspectorProbe(section: SwiftalMacAnatomySection(state: probe, actions: .init(), streams: streams))
-            let scene = SwiftalEngine(root: view, viewport: Size2D(width: probe.contentWidth, height: 2000)).buildSceneSync()
+            let scene = await SwiftalEngine(root: view, viewport: Size2D(width: probe.contentWidth, height: 2000)).buildScene()
             return scene.accessibilityNodes.first { $0.identifier == "metric.inspector" }?.frame.height
         }
-        guard let a = height(0), let b = height(1) else { return nil }
+        guard let a = await height(0), let b = await height(1) else { return nil }
         return SIMD2(a, b)
     }
 

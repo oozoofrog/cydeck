@@ -48,9 +48,9 @@ import Testing
     }
 
     /// Written only when `CYDECK_HISTORY_SNAPSHOTS` names a directory.
-    private func snapshot<V: SwiftalView>(_ root: V, _ viewport: Size2D, _ name: String, clear: ColorRGBA) throws {
+    private func snapshot<V: SwiftalView>(_ root: V, _ viewport: Size2D, _ name: String, clear: ColorRGBA) async throws {
         guard let directory = ProcessInfo.processInfo.environment["CYDECK_HISTORY_SNAPSHOTS"] else { return }
-        let shot = try SwiftalSnapshot.render(root: root, viewport: viewport, scale: 2, clearColor: clear)
+        let shot = try await SwiftalSnapshot.render(root: root, viewport: viewport, scale: 2, clearColor: clear)
         let png = try #require(NSBitmapImageRep(cgImage: shot.image).representation(using: .png, properties: [:]))
         try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent(name + ".png"))
     }
@@ -58,12 +58,12 @@ import Testing
     // MARK: Dialog
 
     @Test(arguments: [L10n.Language.en, .ko])
-    func dialogTextStaysInsideTheWindow(language: L10n.Language) throws {
+    func dialogTextStaysInsideTheWindow(language: L10n.Language) async throws {
         let window = Rect2D(width: dialogViewport.width, height: dialogViewport.height)
         let inset = Float(S.dialogInset)
         for content in try dialogs(language) {
             for mode in Self.dialogOptions {
-                let scene = SwiftalEngine(root: dialog(content, options(mode), language), viewport: dialogViewport).buildSceneSync()
+                let scene = await SwiftalEngine(root: dialog(content, options(mode), language), viewport: dialogViewport).buildScene()
                 #expect(scene.scrollOverflow == 0)
                 try #require(scene.textRuns.count >= 6 + content.details.count - 1)
                 for run in scene.textRuns {
@@ -79,12 +79,12 @@ import Testing
         }
     }
 
-    @Test func dialogButtonsFireOnce() throws {
+    @Test func dialogButtonsFireOnce() async throws {
         nonisolated(unsafe) var fired: [String] = []
         let content = try #require(try dialogs(.en).first)
         let engine = SwiftalEngine(root: dialog(content, cancel: { fired.append("cancel") },
                                                 confirm: { fired.append("confirm") }), viewport: dialogViewport)
-        let scene = engine.buildSceneSync()
+        let scene = await engine.buildScene()
         for (id, expected) in [("dialog.cancel", ["cancel"]), ("dialog.confirm", ["cancel", "confirm"])] {
             let frame = try node(id, in: scene).frame
             #expect(engine.handleTap(at: Point2D(x: frame.midX, y: frame.midY)))
@@ -94,7 +94,7 @@ import Testing
 
     // MARK: TRACE
 
-    @Test func agentChipUsesTheCardInk() throws {
+    @Test func agentChipUsesTheCardInk() async throws {
         let screen = try PanelFixtures.processScreen()
         let tree = try #require(screen.tree)
         var process = SwiftalProcessPanelState()
@@ -102,7 +102,7 @@ import Testing
         let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 320, height: 760), stratum: .processes,
                                       processState: process, pinnedPhase: 0, language: .en)
         let module = SwiftalProcessModuleView(panel: state, controller: .init(process), terminate: { _ in }, jumpToAgent: { _ in })
-        let scene = SwiftalEngine(root: module, viewport: .init(width: 320, height: 1600)).buildSceneSync()
+        let scene = await SwiftalEngine(root: module, viewport: .init(width: 320, height: 1600)).buildScene()
         let chip = try node("process.originAgent", in: scene).frame
         let plate = try #require(scene.primitives.first { $0.kind == .chamferRect && $0.frame == chip })
         let title = try #require(scene.textRuns.first { $0.text.hasPrefix("▸ Agent") })
@@ -113,7 +113,7 @@ import Testing
 
     // MARK: Low Power
 
-    @Test func lowPowerDialogEmitsNoGlassEffectsOrGlow() {
+    @Test func lowPowerDialogEmitsNoGlassEffectsOrGlow() async {
         let dialog = DialogContent(
             title: "Confirm action",
             message: "Low power confirmation test.",
@@ -127,7 +127,7 @@ import Testing
         let view = SwiftalDialogView(content: dialog, theme: Theme(options: options),
                                      size: CGSize(width: S.dialogWidth, height: S.dialogHeight),
                                      cancelLabel: "Cancel", cancel: {}, confirm: {})
-        let scene = SwiftalEngine(root: view, viewport: Size2D(width: Float(S.dialogWidth), height: Float(S.dialogHeight))).buildSceneSync()
+        let scene = await SwiftalEngine(root: view, viewport: Size2D(width: Float(S.dialogWidth), height: Float(S.dialogHeight))).buildScene()
         #expect(!scene.primitives.isEmpty)
         #expect(!scene.primitives.contains { $0.kind == .glassPanel })
         #expect(!scene.primitives.contains { $0.effect != nil })

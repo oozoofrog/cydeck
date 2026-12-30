@@ -192,15 +192,15 @@ struct CRTTransitionTests {
         deck.flushMotion()
     }
 
-    @MainActor @Test func fullPanelShaderChangesHeaderBodyAndFooter() throws {
+    @MainActor @Test func fullPanelShaderChangesHeaderBodyAndFooter() async throws {
         let state = SwiftalPanelState(data: PanelData(try PanelFixtures.screen()),
                                       size: CGSize(width: S.panelWidth, height: S.panelHeight), pinnedPhase: 0)
-        func render(_ effect: CRTScreenEffect) throws -> NSBitmapImageRep {
-            NSBitmapImageRep(cgImage: try PanelFixtures.renderPanel(state, effect: effect))
+        func render(_ effect: CRTScreenEffect) async throws -> NSBitmapImageRep {
+            NSBitmapImageRep(cgImage: try await PanelFixtures.renderPanel(state, effect: effect))
         }
-        let plain = try render(.off)
-        let steady = try render(.screen(glitch: 0, time: 0, options: .init()))
-        let burst = try render(.screen(glitch: CRTMath.launchGlitch(progress: 1.0 / 3),
+        let plain = try await render(.off)
+        let steady = try await render(.screen(glitch: 0, time: 0, options: .init()))
+        let burst = try await render(.screen(glitch: CRTMath.launchGlitch(progress: 1.0 / 3),
                                        time: Float(CRTMath.launchDuration / 3), options: .init()))
         for image in [plain, steady, burst] {
             var yellow = 0
@@ -435,33 +435,33 @@ struct CRTTransitionTests {
         #expect(calls == [1, 2, 3])
     }
 
-    @Test @MainActor func controllerStageRendersIsolatedDotBeforeGoingDark() throws {
+    @Test @MainActor func controllerStageRendersIsolatedDotBeforeGoingDark() async throws {
         let controller = CRTController(now: { 0 })
-        func sample(_ x: Int) throws -> NSColor {
+        func sample(_ x: Int) async throws -> NSColor {
             let root = Swiftal.Canvas { f, out in out.roundedRect(f, fill: Ink.yellow.rgba) }.frame(width: 100, height: 80)
-            let image = try SwiftalSnapshot.render(root: root, viewport: .init(width: 100, height: 80), scale: 1,
+            let image = try await SwiftalSnapshot.render(root: root, viewport: .init(width: 100, height: 80), scale: 1,
                                                   clearColor: Ink.ground.rgba, crtEnvelope: controller.frame.envelope).image
             let pixels = NSBitmapImageRep(cgImage: image)
             return try #require(pixels.colorAt(x: x, y: 40)?.usingColorSpace(.sRGB))
         }
-        let open = try sample(50)
+        let open = try await sample(50)
         #expect(open.redComponent > 0.9)
         #expect(open.blueComponent < 0.1)
         controller.playTurnOff {}
         controller.tick(0.88 * CRTMath.turnOffDuration)
-        let center = try sample(50)
-        let side = try sample(20)
+        let center = try await sample(50)
+        let side = try await sample(20)
         #expect(center.blueComponent > 0.9)
         #expect(side.blueComponent < 0.15)
         controller.tick(CRTMath.turnOffDuration)
-        let dark = try sample(50)
+        let dark = try await sample(50)
         #expect(dark == side)
     }
 
-    @Test @MainActor func staticFramesRenderBeamAndTransformedContent() throws {
+    @Test @MainActor func staticFramesRenderBeamAndTransformedContent() async throws {
         for phase in [CRTPhase.turningOn(progress: 0.4), .turningOff(progress: 0.6)] {
             let root = Swiftal.Canvas { f, out in out.roundedRect(f, fill: Ink.magenta.rgba) }.frame(width: 160, height: 120)
-            let image = try SwiftalSnapshot.render(root: root, viewport: .init(width: 160, height: 120), scale: 1,
+            let image = try await SwiftalSnapshot.render(root: root, viewport: .init(width: 160, height: 120), scale: 1,
                                                   clearColor: Ink.ground.rgba, crtEnvelope: CRTMath.frame(for: phase).envelope).image
             #expect(image.width == 160)
             #expect(image.height == 120)
@@ -474,7 +474,7 @@ struct CRTTransitionTests {
             let raster = try sample(80, 44)
             // Compare at the same position under identical phosphor bloom and scanlines.
             let blank = Swiftal.Canvas { f, out in out.roundedRect(f, fill: Ink.ground.rgba) }.frame(width: 160, height: 120)
-            let reference = try SwiftalSnapshot.render(root: blank, viewport: .init(width: 160, height: 120), scale: 1,
+            let reference = try await SwiftalSnapshot.render(root: blank, viewport: .init(width: 160, height: 120), scale: 1,
                                                        clearColor: Ink.ground.rgba, crtEnvelope: CRTMath.frame(for: phase).envelope)
             let background = try #require(NSBitmapImageRep(cgImage: reference.image).colorAt(x: 80, y: 44)?.usingColorSpace(.sRGB))
             #expect(housing.alphaComponent > 0.99)
@@ -570,7 +570,7 @@ struct CRTTransitionTests {
         #expect(fixture.model.crtEffectEnabled && fixture.model.soundEnabled == initialSound)
     }
 
-    @MainActor @Test func crtToggleFocusDiffersUnderIncreaseContrast() throws {
+    @MainActor @Test func crtToggleFocusDiffersUnderIncreaseContrast() async throws {
         var screen = try PanelFixtures.processScreen()
         let theme = Theme(options: DisplayOptions(increaseContrast: true))
         let size = CGSize(width: 320, height: S.panelHeight)
@@ -581,8 +581,8 @@ struct CRTTransitionTests {
                                          focusedID: nil, pinnedPhase: 0)
             let focused = SwiftalPanelState(data: PanelData(screen), theme: theme, size: size,
                                             focusedID: SwiftalMainPanelView.crtControlID, pinnedPhase: 0)
-            let baseScene = SwiftalEngine(root: SwiftalMainPanelView(state: base, streams: .init(screen)), viewport: vp).buildSceneSync()
-            let focusScene = SwiftalEngine(root: SwiftalMainPanelView(state: focused, streams: .init(screen)), viewport: vp).buildSceneSync()
+            let baseScene = await SwiftalEngine(root: SwiftalMainPanelView(state: base, streams: .init(screen)), viewport: vp).buildScene()
+            let focusScene = await SwiftalEngine(root: SwiftalMainPanelView(state: focused, streams: .init(screen)), viewport: vp).buildScene()
             let crtNode = try #require(focusScene.accessibilityNodes.first { $0.identifier == SwiftalMainPanelView.crtControlID })
             func inCRT(_ p: RenderPrimitive) -> Bool {
                 p.frame.minX >= crtNode.frame.minX - 1 && p.frame.maxX <= crtNode.frame.maxX + 1
@@ -604,11 +604,11 @@ struct CRTTransitionTests {
     }
 
     @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["CYDECK_CRT_PREVIEW_DIR"] != nil))
-    func renderCRTPanelPreviews() throws {
+    func renderCRTPanelPreviews() async throws {
         let dir = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["CYDECK_CRT_PREVIEW_DIR"]), isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         for lang in [L10n.Language.en, .ko] {
-            try L10n.withLocale(lang.rawValue) {
+            try await L10n.withLocale(lang.rawValue) {
                 for width: CGFloat in [320, 380] {
                     for crtOn in [true, false] {
                         var screen = try PanelFixtures.processScreen()
@@ -616,7 +616,7 @@ struct CRTTransitionTests {
                         let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: S.panelHeight),
                                                       stratum: .system, pinnedPhase: 0, standalone: true, language: lang)
                         let effect: CRTScreenEffect = crtOn ? .screen(glitch: 0, time: 0, options: .init()) : .off
-                        let image = try PanelFixtures.renderPanel(state, effect: effect, scale: 2)
+                        let image = try await PanelFixtures.renderPanel(state, effect: effect, scale: 2)
                         let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
                         let name = "cydeck_\(lang.rawValue)_\(Int(width))_crt_\(crtOn ? "on" : "off").png"
                         try png.write(to: dir.appendingPathComponent(name), options: .atomic)
@@ -626,7 +626,7 @@ struct CRTTransitionTests {
             }
         }
         // Crowded 320 pt preview: Back ON + culprit dot + 15 orphans (`▲15`) + CRT ON/OFF.
-        try L10n.withLocale("en") {
+        try await L10n.withLocale("en") {
             let now = Date(timeIntervalSince1970: 650_000_000)
             let ended = LineageIdentity(pid: 90, startToken: "649990000")
             let mib: UInt64 = 1_048_576
@@ -648,7 +648,7 @@ struct CRTTransitionTests {
                 let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 320, height: S.panelHeight),
                                               stratum: .system, canGoBack: true, pinnedPhase: 0, standalone: true, language: .en)
                 let effect: CRTScreenEffect = crtOn ? .screen(glitch: 0, time: 0, options: .init()) : .off
-                let image = try PanelFixtures.renderPanel(state, effect: effect, scale: 2)
+                let image = try await PanelFixtures.renderPanel(state, effect: effect, scale: 2)
                 let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
                 let name = "cydeck_en_320_crowded_back_crt_\(crtOn ? "on" : "off").png"
                 try png.write(to: dir.appendingPathComponent(name), options: .atomic)

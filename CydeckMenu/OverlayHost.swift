@@ -161,6 +161,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
     private var updateOwnsInput: Bool { panel.updateOwnsInput }
     private var expandedFrame: CGRect?
     private var flight: Flight?
+    private var pendingFlight: (@MainActor () -> Void)?
     private var link: CADisplayLink?
     private var observers = Set<AnyCancellable>()
     private var outsideClickMonitor: AnyCancellable?
@@ -219,7 +220,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         let duration: CFTimeInterval
         let bloomScale: CGFloat
         let corner: OverlayCorner
-        let completion: @MainActor () -> Void
+        let completion: @MainActor (Bool) -> Void
     }
 
     /// Animated HUD frame resize (Minimal ↔ X-Ray, agent badge). The window lands on its final frame at once;
@@ -227,7 +228,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
     static let frameAnimationKey = "cydeck.hudFrame"
     var isFrameAnimating: Bool { panel.swiftalHostView?.metalView.layer?.animation(forKey: Self.frameAnimationKey) != nil }
     var hostingView: SwiftalHostView? { panel.swiftalHostView }
-    var isFlightRunning: Bool { flight != nil }
+    var isFlightRunning: Bool { flight != nil || pendingFlight != nil }
     var isMotionRunning: Bool { mode == .compact && (hostingView?.isAnimating ?? false) }
     var currentFanRotors: [GPURotor] { panel.currentFanRotors }
     private var allowsMotion: Bool { !theme.options.reduceMotion && !lowPower && !inactive && !asleep }
@@ -295,7 +296,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         shownAppearance = self.panel.appearance
         self.panel.allowsThemeShift = { [weak self] in
             guard let self else { return false }
-            return self.mode == .expanded && self.flight == nil && self.allowsMotion && !self.updateOwnsInput
+            return self.mode == .expanded && !self.isFlightRunning && self.allowsMotion && !self.updateOwnsInput
         }
         self.panel.onThemeChange = { [weak self] in
             self?.followTheme()
@@ -317,7 +318,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
                     guard let self else { return }
                     self.lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
                     self.panel.lowPower = self.lowPower
-                    if self.lowPower && self.flight != nil { self.completeFlight() }
+                    if self.lowPower && self.isFlightRunning { self.completeFlight() }
                     self.sync()
                 }
             }.store(in: &observers)
@@ -339,7 +340,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
                 }
                 let away = self.asleep || self.inactive
                 // Land first, so that the panel and the HUD hand over their one surface.
-                if away && self.flight != nil { self.completeFlight() }
+                if away && self.isFlightRunning { self.completeFlight() }
                 self.panel.setAway(away)
                 self.sync(reposition: true)
             }
@@ -495,7 +496,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
     func settings(_ theme: Theme) {
         self.theme = theme
         panel.settings(theme)
-        if theme.options.reduceMotion, flight != nil { completeFlight() }
+        if theme.options.reduceMotion, isFlightRunning { completeFlight() }
         if !allowsMotion {
             finishFrameAnimation()
             resetBloomImmediate()
@@ -1095,68 +1096,89 @@ final class DeckHost: NSObject, NSWindowDelegate {
         panel.prepareForHUDExpand()
         panel.open(on: screen, suppressCRTTransition: true)
         let rect = HUDElementGeometry.hudRectInPanel(hudFrame: restHudFrame, panelFrame: panelFrame)
+        let gen = generation
+        let panelViewport = Size2D(width: Float(panelFrame.width), height: Float(panelFrame.height))
 
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        syncDrawableGravity(on: host, corner: corner)
-        clearBloomStateWithoutReposition(on: host)
-        hudFocus.update(pointer: nil, on: host, options: theme.options,
-                        panelHeight: Float(restHudFrame.height), compactHUD: true, animatedExit: false)
-        // Keep the host corner radius aligned with the pure-Swiftal `.glassPanel` bezel from frame 0.
-        host.layer?.cornerRadius = hud.style.cornerRadius
-        host.engine.withBatchedUpdates {
-            // Reconcile panel state and extract morph targets BEFORE resizing the window so the background
-            // MetalFrameDriver cannot race during a multi-ms layout while `drawableSize` is already 760×1520.
-            panel.reconcile()
-            let canFly = allowsMotion && panel.isExposed
-            let flightLayer: SwiftalDeckLayer?
-            if canFly {
-                // Build flight HUD presentation from the panel's exact live snapshot so CPU/GPU/NET values never jump.
-                let syncedHUD: OverlayPresentation
-                if var snapshot = panel.appliedData?.screen {
-                    snapshot.revision = 0
-                    syncedHUD = OverlayPresentation(screen: snapshot, agentActiveRecently: model.agentActiveRecently,
-                                                    options: theme.options)
-                } else {
-                    syncedHUD = hud
-                }
-                let targets = panel.extractMorphTargets()
-                flightLayer = SwiftalDeckLayer(expansion: 0, hud: makeState(syncedHUD, width: restHudFrame.width),
-                                               hudRectInPanel: rect, corner: corner,
-                                               startScale: 1, targets: targets,
-                                               isCollapsing: false)
-            } else {
-                flightLayer = nil
-            }
-            // Guard `MetalFrameDriver` during the window resize (`viewport == .zero` skips drawing the stale
-            // compact scene onto the newly resized panel drawable — prevents the 1-frame vertical stretch).
-            host.metalView.renderer.submit(scene: RenderScene(viewport: .zero, scale: 1))
+        panel.reconcile()
+        let canFly = allowsMotion && panel.isExposed
+        guard canFly else {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            syncDrawableGravity(on: host, corner: corner)
+            clearBloomStateWithoutReposition(on: host)
+            hudFocus.update(pointer: nil, on: host, options: theme.options,
+                            panelHeight: Float(restHudFrame.height), compactHUD: true, animatedExit: false)
+            host.layer?.cornerRadius = hud.style.cornerRadius
             setWindowFrame(panelFrame)
             host.frame = panel.controller.view.bounds
-            if let flightLayer {
-                window.hasShadow = false
-                panel.setDeck(flightLayer)
-            }
-        }
-        guard panel.deck.isFlying else {
             CATransaction.commit()
             settleExpanded()
             return
         }
-        _ = host.engine.buildSceneSync()
-        if let metalLayer = host.metalView.layer as? CAMetalLayer {
-            host.metalView.renderer.render(to: metalLayer)
+        // Build flight HUD presentation from the panel's exact live snapshot so CPU/GPU/NET values never jump.
+        let syncedHUD: OverlayPresentation
+        if var snapshot = panel.appliedData?.screen {
+            snapshot.revision = 0
+            syncedHUD = OverlayPresentation(screen: snapshot, agentActiveRecently: model.agentActiveRecently,
+                                            options: theme.options)
+        } else {
+            syncedHUD = hud
         }
-        // Keep the corner-anchored 1.07× bloom scale across the resize boundary so BOTH the outgoing compact
-        // drawable and incoming panel flight drawable match pixel-for-pixel (0 px 1-frame unscale snap).
-        applyCornerScale(flightBloomScale, corner: corner, on: host)
-        syncHostCornerRadius(for: panel.deck)
-        CATransaction.commit()
-        let gen = generation
         let settle = again { $0.settleExpanded() }
-        startFlight(from: 0, to: 1, duration: Motion.deckExpand, bloomScale: flightBloomScale, corner: corner) { [weak self] in
-            guard self?.generation == gen else { return }
+        pendingFlight = { [weak self] in
+            guard let self, self.generation == gen, self.mode == .expanding else { return }
+            self.generation &+= 1
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            self.syncDrawableGravity(on: host, corner: corner)
+            self.clearBloomStateWithoutReposition(on: host)
+            self.hudFocus.update(pointer: nil, on: host, options: self.theme.options,
+                                 panelHeight: Float(restHudFrame.height), compactHUD: true, animatedExit: false)
+            host.layer?.cornerRadius = hud.style.cornerRadius
+            self.setWindowFrame(panelFrame)
+            host.frame = self.panel.controller.view.bounds
+            CATransaction.commit()
             settle()
+        }
+        Task { @MainActor [weak self] in
+            guard let self, self.generation == gen, self.mode == .expanding else { return }
+            let targets = await self.panel.extractMorphTargets()
+            guard self.generation == gen, self.mode == .expanding else { return }
+            let flightLayer = SwiftalDeckLayer(expansion: 0, hud: self.makeState(syncedHUD, width: restHudFrame.width),
+                                               hudRectInPanel: rect, corner: corner,
+                                               startScale: 1, targets: targets,
+                                               isCollapsing: false)
+            await host.engine.update(viewport: panelViewport) {
+                self.panel.setDeck(flightLayer)
+            } apply: { commit in
+                guard self.generation == gen, self.mode == .expanding else { return }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                self.syncDrawableGravity(on: host, corner: corner)
+                self.clearBloomStateWithoutReposition(on: host)
+                self.hudFocus.update(pointer: nil, on: host, options: self.theme.options,
+                                     panelHeight: Float(restHudFrame.height), compactHUD: true, animatedExit: false)
+                host.layer?.cornerRadius = hud.style.cornerRadius
+                self.window.hasShadow = false
+                self.setWindowFrame(panelFrame)
+                host.frame = self.panel.controller.view.bounds
+                _ = commit()
+                self.applyCornerScale(flightBloomScale, corner: corner, on: host)
+                self.syncHostCornerRadius(for: self.panel.deck)
+                CATransaction.commit()
+            }
+            guard self.generation == gen, self.mode == .expanding, self.panel.deck.isFlying else {
+                if self.generation == gen, self.mode == .expanding {
+                    self.pendingFlight = nil
+                    settle()
+                }
+                return
+            }
+            self.pendingFlight = nil
+            self.startFlight(from: 0, to: 1, duration: Motion.deckExpand, bloomScale: flightBloomScale, corner: corner) { [weak self] _ in
+                guard self?.generation == gen else { return }
+                settle()
+            }
         }
     }
 
@@ -1168,7 +1190,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         let host = panel.swiftalHostView
         if let host {
             host.engine.withBatchedUpdates { panel.setDeck(SwiftalDeckLayer()) }
-            _ = host.engine.buildSceneSync()
+            host.engine.startLayout()
         } else {
             panel.setDeck(SwiftalDeckLayer())
         }
@@ -1244,31 +1266,46 @@ final class DeckHost: NSObject, NSWindowDelegate {
         }
         let departure = model.overlayOptions
         let rect = HUDElementGeometry.hudRectInPanel(hudFrame: target, panelFrame: deckFrame)
-        let targets = panel.extractMorphTargets()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        syncDrawableGravity(on: host, corner: corner)
-        window.hasShadow = false
-        let collapseLayer = SwiftalDeckLayer(expansion: 1, hud: makeState(next, width: target.width),
-                                             hudRectInPanel: rect, corner: corner, targets: targets,
-                                             isCollapsing: true)
-        syncHostCornerRadius(for: collapseLayer)
-        host.engine.withBatchedUpdates {
-            panel.setDeck(collapseLayer)
-        }
-        _ = host.engine.buildSceneSync()
-        CATransaction.commit()
         let gen = generation
-        startFlight(from: 1, to: 0, duration: Motion.deckCollapse) { [weak self] in
-            guard let self, self.generation == gen else { return }
-            // The person can choose another corner during the flight.
+        let finalTarget = target
+        let finalCorner = corner
+        pendingFlight = { [weak self] in
+            guard let self, self.generation == gen, self.mode == .collapsing else { return }
+            self.generation &+= 1
             let moved = self.model.overlayOptions != departure
-            self.landCompact(moved ? self.compactFrame(for: size) ?? target : target, next)
+            self.landCompact(moved ? self.compactFrame(for: size) ?? finalTarget : finalTarget, next, immediate: true)
+        }
+        Task { @MainActor [weak self] in
+            guard let self, self.generation == gen, self.mode == .collapsing else { return }
+            let targets = await self.panel.extractMorphTargets()
+            guard self.generation == gen, self.mode == .collapsing else { return }
+            let collapseLayer = SwiftalDeckLayer(expansion: 1, hud: self.makeState(next, width: finalTarget.width),
+                                                 hudRectInPanel: rect, corner: finalCorner, targets: targets,
+                                                 isCollapsing: true)
+            await host.engine.update {
+                self.panel.setDeck(collapseLayer)
+            } apply: { commit in
+                guard self.generation == gen, self.mode == .collapsing else { return }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                self.syncDrawableGravity(on: host, corner: finalCorner)
+                self.window.hasShadow = false
+                self.syncHostCornerRadius(for: collapseLayer)
+                _ = commit()
+                CATransaction.commit()
+            }
+            guard self.generation == gen, self.mode == .collapsing else { return }
+            self.pendingFlight = nil
+            self.startFlight(from: 1, to: 0, duration: Motion.deckCollapse) { [weak self] immediate in
+                guard let self, self.generation == gen else { return }
+                // The person can choose another corner during the flight.
+                let moved = self.model.overlayOptions != departure
+                self.landCompact(moved ? self.compactFrame(for: size) ?? finalTarget : finalTarget, next, immediate: immediate)
+            }
         }
     }
 
-    private func landCompact(_ target: CGRect, _ departure: OverlayPresentation) {
-        defer { checkpoint() }
+    private func landCompact(_ target: CGRect, _ departure: OverlayPresentation, immediate: Bool = false) {
         stopFlight()
         guard enabled, let host = panel.swiftalHostView ?? panel.attachCompactSurface() else {
             finishHide()
@@ -1277,33 +1314,64 @@ final class DeckHost: NSObject, NSWindowDelegate {
         let changed = departure.isLowPower != lowPower
         let next = changed ? makePresentation() : departure
         let frame = changed ? compactFrame(for: next.estimatedSize()) ?? target : target
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        syncDrawableGravity(on: host, corner: model.overlayOptions.corner)
-        host.engine.withBatchedUpdates {
+        let compactViewport = Size2D(width: Float(frame.width), height: Float(frame.height))
+        let layer = compactLayer(next, width: frame.width)
+
+        func finishCompact() {
+            panel.syncWindowShadow()
+            window.invalidateShadow()
+            window.orderFrontRegardless()
+            hudFocus.resetState()
+            updateCompactEffect(next)
+            reconcileHoverMonitor()
+            checkpoint()
+            runReopen()
+        }
+
+        if immediate || !allowsMotion || !window.isVisible || window.frame == frame {
             panel.endExposureKeepingSurface()
-            host.metalView.renderer.submit(scene: RenderScene(viewport: .zero, scale: 1))
-            setWindowFrame(frame)
             mode = .compact
             origin = .hud
             setExpansion(0)
             presentation = next
             placement = model.overlayOptions
-            panel.setDeck(compactLayer(next, width: frame.width))
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            syncDrawableGravity(on: host, corner: model.overlayOptions.corner)
+            setWindowFrame(frame)
+            host.engine.setViewport(compactViewport)
+            host.engine.withBatchedUpdates { panel.setDeck(layer) }
+            host.engine.startLayout()
+            configureCompactSurface(host, next)
+            CATransaction.commit()
+            finishCompact()
+            return
         }
-        _ = host.engine.buildSceneSync()
-        if let metalLayer = host.metalView.layer as? CAMetalLayer {
-            host.metalView.renderer.render(to: metalLayer)
+
+        let gen = generation
+        Task { @MainActor [weak self] in
+            guard let self, self.generation == gen else { return }
+            await host.engine.update(viewport: compactViewport) {
+                self.panel.setDeck(layer)
+            } apply: { commit in
+                guard self.generation == gen else { return }
+                self.panel.endExposureKeepingSurface()
+                self.mode = .compact
+                self.origin = .hud
+                self.setExpansion(0)
+                self.presentation = next
+                self.placement = self.model.overlayOptions
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                self.syncDrawableGravity(on: host, corner: self.model.overlayOptions.corner)
+                self.setWindowFrame(frame)
+                _ = commit()
+                self.configureCompactSurface(host, next)
+                CATransaction.commit()
+            }
+            guard self.generation == gen, self.mode == .compact else { return }
+            finishCompact()
         }
-        configureCompactSurface(host, next)
-        CATransaction.commit()
-        panel.syncWindowShadow()
-        window.invalidateShadow()
-        window.orderFrontRegardless()
-        hudFocus.resetState()
-        updateCompactEffect(next)
-        reconcileHoverMonitor()
-        runReopen()
     }
 
     /// HUD off: open the full deck anchored under the status item (`expansion = 1`). An outside click closes CYDECK,
@@ -1385,7 +1453,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
 
     private func startFlight(from: Float, to: Float, duration: CFTimeInterval,
                              bloomScale: CGFloat = 1, corner: OverlayCorner = .bottomRight,
-                             completion: @escaping @MainActor () -> Void) {
+                             completion: @escaping @MainActor (Bool) -> Void) {
         stopFlight()
         if let host = panel.swiftalHostView {
             host.animationSuspended = false
@@ -1422,7 +1490,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         CATransaction.setDisableActions(true)
         if let host = panel.swiftalHostView {
             host.engine.withBatchedUpdates { panel.setDeck(layer) }
-            _ = host.engine.buildSceneSync()
+            host.engine.startLayout()
             if flight.bloomScale > 1.0005 {
                 let settle = CGFloat(SwiftalSharedComponents.smoothstep(0, 0.24, value))
                 let s = flight.bloomScale + (1 - flight.bloomScale) * settle
@@ -1433,17 +1501,26 @@ final class DeckHost: NSObject, NSWindowDelegate {
         }
         syncHostCornerRadius(for: layer)
         CATransaction.commit()
-        if raw >= 1 { completeFlight() }
+        if raw >= 1 {
+            stopFlight()
+            flight.completion(false)
+        }
     }
 
     /// Lands the running flight on its endpoint at once (Reduce Motion turned on mid-flight, tests).
     func completeFlight() {
+        if let pending = pendingFlight {
+            pendingFlight = nil
+            pending()
+            return
+        }
         guard let flight else { return }
         stopFlight()
-        flight.completion()
+        flight.completion(true)
     }
 
     private func stopFlight() {
+        pendingFlight = nil
         link?.invalidate()
         link = nil
         if let f = flight, f.bloomScale > 1.0005 {
@@ -1549,7 +1626,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
     /// The theme decides whether a HUD may exist, before `sync()` compares the HUD option.
     private func themeChanged() {
         enabled = wantsHUD
-        if !enabled && flight != nil { completeFlight() }
+        if !enabled && isFlightRunning { completeFlight() }
         guard mode == .expanded else { return }
         followHUD()
         fitPanelWindow()
@@ -1580,49 +1657,36 @@ final class DeckHost: NSObject, NSWindowDelegate {
         let y = max(visible.minY, min(top - size.height, visible.maxY - size.height))
         let targetFrame = CGRect(x: old.minX, y: y, width: size.width, height: size.height)
 
-        if let host, panel.shift == nil {
-            let renderer = host.metalView.renderer
-            let layer = host.metalView.layer as? CAMetalLayer
-            let liveVisible = window.isVisible && layer.map { !$0.bounds.isEmpty } == true
-            // 1. Block future frames with a zero viewport AND drain any in-flight `renderQueue` encode
-            //    that already snapshotted the old-size scene BEFORE mutating `window.frame` or
-            //    `CAMetalLayer.drawableSize`. Otherwise the in-flight old-size scene can acquire a
-            //    newly resized drawable and stretch/squish the watch dial for 1 frame.
-            renderer.submit(scene: RenderScene(viewport: .zero, scale: 1))
-            if liveVisible, let layer {
-                let drainDeadline = GPUMotionClock.now() + 0.016
-                while !renderer.render(to: layer), GPUMotionClock.now() < drainDeadline {
-                    usleep(100)
+        if let host, panel.shift == nil, panel.isExposed, allowsMotion, !panel.lowPower,
+           window.isVisible, window.occlusionState.contains(.visible) {
+            let gen = generation
+            let nextViewport = Size2D(width: Float(size.width), height: Float(size.height))
+            Task { @MainActor [weak self] in
+                guard let self, self.generation == gen, self.mode == .expanded else { return }
+                await host.engine.update(viewport: nextViewport) {
+                    self.panel.syncSurface()
+                } apply: { commit in
+                    guard self.generation == gen, self.mode == .expanded else { return }
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    self.syncDrawableGravity(on: host, corner: .topLeft)
+                    self.setWindowFrame(targetFrame)
+                    host.frame = self.panel.controller.view.bounds
+                    self.syncDrawableGravity(on: host, corner: .topLeft)
+                    _ = commit()
+                    CATransaction.commit()
                 }
+                if self.window.hasShadow { self.window.invalidateShadow() }
+                self.checkpoint()
             }
-            // 2. Commit and flush the window/layer resize transaction FIRST while `.topLeft` pins the
-            //    old-size frontbuffer 1:1 at the top (transparent below when growing, cleanly clipped
-            //    when shrinking). Flushing before presenting the resized drawable prevents
-            //    `presentsWithTransaction == false` from presenting a taller drawable into stale bounds.
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            syncDrawableGravity(on: host, corner: .topLeft)
-            host.engine.withBatchedUpdates {
-                setWindowFrame(targetFrame)
-                host.frame = panel.controller.view.bounds
-                syncDrawableGravity(on: host, corner: .topLeft)
-                panel.syncSurface()
-            }
-            CATransaction.commit()
-            if liveVisible { CATransaction.flush() }
-            // 3. Synchronously lay out and submit the exact resized scene (starting GPU flights at `now`).
-            //    On a live visible window, `submit(scene:)` wakes `MetalFrameDriver` at 120 Hz so the
-            //    driver encodes the resized frame at its monotonic `CADisplayLink.targetTimestamp`.
-            _ = host.engine.buildSceneSync(viewport: Size2D(width: Float(size.width), height: Float(size.height)))
-            if !liveVisible, let layer {
-                _ = renderer.render(to: layer)
-            }
+            return
         } else {
-            // A theme change shows only its point now, and waits for the new scene without the main thread.
+            // A theme change, hidden/occluded panel, or still mode resizes synchronously without waiting for an async scene pass.
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             syncDrawableGravity(on: host, corner: .topLeft)
             setWindowFrame(targetFrame)
+            host?.frame = panel.controller.view.bounds
             panel.syncSurface()
             CATransaction.commit()
         }

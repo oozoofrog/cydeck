@@ -162,7 +162,7 @@ extension CyberStrainTests {
     }
 
     @MainActor @Test(arguments: [CGFloat(320), 380])
-    func sealDrawsNoOverloadVFXAndKeepsEveryReadingTruthful(width: CGFloat) throws {
+    func sealDrawsNoOverloadVFXAndKeepsEveryReadingTruthful(width: CGFloat) async throws {
         var screen = try PanelFixtures.cyberpsychosisScreen()
         let data = PanelData(screen)
         try #require(OverloadCascade(data.strain).stage == 4)
@@ -176,15 +176,15 @@ extension CyberStrainTests {
                                             tearRect: tear, ice: .damp)
         #expect(dampCRT.furyVignette < 0.95 && rawCRT.furyVignette >= 0.95 && rawCRT.furyVignette <= 1)
 
-        func scene(_ ice: ICEShieldLevel, _ stratum: PanelStratum) -> RenderScene {
+        func scene(_ ice: ICEShieldLevel, _ stratum: PanelStratum) async -> RenderScene {
             screen.iceShield = ice
             let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: 760),
                                           stratum: stratum, pinnedPhase: 0.37, standalone: true)
-            return SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
-                                 viewport: Size2D(width: Float(width), height: 760)).buildSceneSync()
+            return await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
+                                 viewport: Size2D(width: Float(width), height: 760)).buildScene()
         }
         for stratum in [PanelStratum.system, .processes] {
-            let sealed = scene(.seal, stratum), standard = scene(.standard, stratum)
+            let sealed = await scene(.seal, stratum), standard = await scene(.standard, stratum)
             #expect(Self.count(sealed.primitives, [.ember, .arc, .shockwave, .jitterOutline, .sparks]) == 0, "\(stratum)")
             #expect(Self.count(standard.primitives, [.ember, .arc]) > 0, "\(stratum)")
             // Every number, label and its color (fault inks, PSY, `OVR <score>`, the cause line) is identical.

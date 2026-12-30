@@ -41,9 +41,9 @@ struct HistoryPlinthTests {
         SwiftalMainPanelView(state: state, streams: .init(state.data.screen), processes: SwiftalProcessController(process))
     }
 
-    private static func scene(_ state: SwiftalPanelState, _ process: SwiftalProcessPanelState = .init()) -> RenderScene {
-        SwiftalEngine(root: root(state, process), viewport: .init(width: Float(state.size.width), height: Float(state.size.height)),
-                      scale: 2, clearColor: .clear).buildSceneSync()
+    private static func scene(_ state: SwiftalPanelState, _ process: SwiftalProcessPanelState = .init()) async -> RenderScene {
+        await SwiftalEngine(root: root(state, process), viewport: .init(width: Float(state.size.width), height: Float(state.size.height)),
+                      scale: 2, clearColor: .clear).buildScene()
     }
 
     /// Every screen in the states that change its layout.
@@ -93,8 +93,8 @@ struct HistoryPlinthTests {
     // MARK: - Option 2 Outer Watch-Case Physical Appendages (Zero Bottom Key Rail)
 
     @Test(arguments: [CGFloat(320), 360, 380], [L10n.Language.ko, .en])
-    func threeOuterCasePodsMountCleanlyWithoutOverlapOrClipping(width: CGFloat, language: L10n.Language) throws {
-        let scene = Self.scene(try Self.state(nil, language: language, width: width))
+    func threeOuterCasePodsMountCleanlyWithoutOverlapOrClipping(width: CGFloat, language: L10n.Language) async throws {
+        let scene = await Self.scene(try Self.state(nil, language: language, width: width))
         let keys = try HistoryPlinthScreen.allCases.map { try Self.node("history.key." + $0.rawValue, scene) }
         #expect(keys.count == 3)
         for key in keys {
@@ -117,8 +117,8 @@ struct HistoryPlinthTests {
 
     /// The board and its 3 outer case pods do not shift when a 240 pt bay opens underneath.
     @Test(arguments: HistoryPlinthScreen.allCases)
-    func theBoardStaysWhereItIs(_ screen: HistoryPlinthScreen) throws {
-        let closed = Self.scene(try Self.state(nil)), open = Self.scene(try Self.state(screen))
+    func theBoardStaysWhereItIs(_ screen: HistoryPlinthScreen) async throws {
+        let closed = await Self.scene(try Self.state(nil)), open = await Self.scene(try Self.state(screen))
         for id in ["history.b1"] + MetricID.allCases.map({ "history.b2." + $0.rawValue }) + HistoryPlinthScreen.allCases.map({ "history.key." + $0.rawValue }) {
             #expect(try Self.node(id, closed).frame == Self.node(id, open).frame, "\(id)")
         }
@@ -126,7 +126,7 @@ struct HistoryPlinthTests {
         #expect(try Self.node("history.key." + screen.rawValue, open).isSelected)
     }
 
-    @Test func aRedFlagNamesTheScreenThatWaits() throws {
+    @Test func aRedFlagNamesTheScreenThatWaits() async throws {
         let data = PanelData(try PanelFixtures.processScreen()), calm = PanelData(try PanelFixtures.screen())
         var armed = SwiftalProcessPanelState()
         #expect(HistoryPlinthScreen.trace.wantsAttention(data, armed) && !HistoryPlinthScreen.trace.wantsAttention(calm, armed))
@@ -136,14 +136,14 @@ struct HistoryPlinthTests {
         #expect(HistoryPlinthScreen.alerts.wantsAttention(data, armed) && !HistoryPlinthScreen.alerts.wantsAttention(calm, armed))
         // The flag is not only a colour.
         let words = L10n.withLocale("en") { L10n.text("fault.warn") }
-        let keys = Self.scene(try Self.state(.trace, process: armed), armed).accessibilityNodes.filter { $0.identifier?.hasPrefix("history.key.") == true }
+        let keys = await Self.scene(try Self.state(.trace, process: armed), armed).accessibilityNodes.filter { $0.identifier?.hasPrefix("history.key.") == true }
         #expect(keys.count == 3 && keys.allSatisfy { $0.label?.hasSuffix(words) == true }, "\(keys.map(\.label))")
     }
 
     @Test(arguments: [L10n.Language.ko, .en, .ja, .de], [CGFloat(320), 360, 380])
-    func plinthKeysUseDiegeticEnglishEngravingsAndLocalizedAccessibility(_ language: L10n.Language, width: CGFloat) throws {
+    func plinthKeysUseDiegeticEnglishEngravingsAndLocalizedAccessibility(_ language: L10n.Language, width: CGFloat) async throws {
         let calm = try PanelFixtures.screen()
-        let scene = Self.scene(try Self.state(nil, snapshot: calm, language: language, width: width))
+        let scene = await Self.scene(try Self.state(nil, snapshot: calm, language: language, width: width))
         let layout = HistoryCasePodsLayout(panelWidth: Float(width), boardTop: HistoryPlinth.boardTop)
         let podRects = [layout.procPod, layout.agentPod, layout.alertPod]
         let podRuns = scene.textRuns.filter { run in
@@ -197,7 +197,7 @@ struct HistoryPlinthTests {
         #expect(ratio(HistoryFoundry.amber, HistoryFoundry.rivetShadow) >= 4.5)
     }
 
-    @Test func lowPowerEmitsZeroShadowsOrGlowAcrossPodsAndAll240PtBays() throws {
+    @Test func lowPowerEmitsZeroShadowsOrGlowAcrossPodsAndAll240PtBays() async throws {
         let full = try PanelFixtures.processScreen()
         let procState = Self.heaviest(full.tree)
         var orphanState = procState
@@ -224,7 +224,7 @@ struct HistoryPlinthTests {
         for (modeName, options) in modes {
             for (name, screen, process) in cases {
                 let panelState = try Self.state(screen, snapshot: full, process: process, options: options, language: .ko, width: 380)
-                let scene = Self.scene(panelState, process)
+                let scene = await Self.scene(panelState, process)
                 if let screen {
                     let h = HistoryPlinth.bayHeight(screen: screen, process: process, data: panelState.data)
                     let bayView = HistoryPlinthView(panel: panelState, state: HistoryPlinthState(screen: screen),
@@ -233,8 +233,8 @@ struct HistoryPlinthTests {
                                                         appearance: .dem, summary: panelState.data.collaboration,
                                                         cues: panelState.collaborationCues, options: options, pinnedPhase: panelState.pinnedPhase
                                                     ))
-                    let bayScene = SwiftalEngine(root: bayView, viewport: Size2D(width: HistoryPlinth.bayWidth, height: h),
-                                                 scale: 2, clearColor: .clear).buildSceneSync()
+                    let bayScene = await SwiftalEngine(root: bayView, viewport: Size2D(width: HistoryPlinth.bayWidth, height: h),
+                                                 scale: 2, clearColor: .clear).buildScene()
                     #expect(!bayScene.primitives.isEmpty, "\(modeName) \(name) emitted no bay primitives")
                     #expect(!bayScene.primitives.contains { $0.kind == .shadow }, "\(modeName) \(name) emitted drop shadow in bay")
                     #expect(!bayScene.primitives.contains { $0.glowRadius > 0 }, "\(modeName) \(name) emitted glow in bay")
@@ -253,7 +253,7 @@ struct HistoryPlinthTests {
         }
     }
 
-    @Test func upperBoardIronPlateKeepsShadowParityInIncreaseContrast() throws {
+    @Test func upperBoardIronPlateKeepsShadowParityInIncreaseContrast() async throws {
         var out = PrimitiveEmitter(bounds: Rect2D(width: 80, height: 40))
         HistoryFoundry.ironPlate(&out, [Rect2D(x: 4, y: 4, width: 40, height: 20)], contrast: true)
         #expect(out.primitives.contains { $0.kind == .shadow }, "H1: ironPlate with default shadows=true must keep shadow in IC for upper-board parity")
@@ -263,13 +263,13 @@ struct HistoryPlinthTests {
         #expect(!suppressed.primitives.contains { $0.kind == .shadow })
 
         // Verify the closed DEM upper board still emits ironPlate shadows in IC mode.
-        let icClosed = Self.scene(try Self.state(nil, options: .init(increaseContrast: true)))
+        let icClosed = await Self.scene(try Self.state(nil, options: .init(increaseContrast: true)))
         let upperShadows = icClosed.primitives.filter { $0.kind == .shadow }
         #expect(!upperShadows.isEmpty, "H1: upper DEM board must preserve ironPlate shadow primitives in IC mode")
     }
 
     @Test(arguments: [CGFloat(320), 360, 380])
-    func unified240PtBayChassisAlignsExactlyWithProcessBay(_ width: CGFloat) throws {
+    func unified240PtBayChassisAlignsExactlyWithProcessBay(_ width: CGFloat) async throws {
         let full = try PanelFixtures.processScreen()
         let expectedX = (Float(width) - HistoryProcessBayGeometry.bayWidth) / 2
         let expectedMaxX = expectedX + HistoryProcessBayGeometry.bayWidth
@@ -289,21 +289,21 @@ struct HistoryPlinthTests {
                                                 appearance: .dem, summary: panelState.data.collaboration,
                                                 cues: panelState.collaborationCues, options: .init(), pinnedPhase: panelState.pinnedPhase
                                             ))
-            let bayScene = SwiftalEngine(root: bayView, viewport: Size2D(width: HistoryPlinth.bayWidth, height: h),
-                                         scale: 2, clearColor: .clear).buildSceneSync()
+            let bayScene = await SwiftalEngine(root: bayView, viewport: Size2D(width: HistoryPlinth.bayWidth, height: h),
+                                         scale: 2, clearColor: .clear).buildScene()
             #expect(!bayScene.textRuns.isEmpty, "\(screen) emitted no bay text at \(width)")
             #expect(bayScene.textRuns.contains { $0.text == "수납" }, "\(screen) missing flush copper 수납 latch")
             for run in bayScene.textRuns {
                 #expect(run.frame.x >= -0.5 && run.frame.maxX <= HistoryProcessBayGeometry.bayWidth + 0.5,
                         "\(screen) '\(run.text)' escaped 240 pt bay at \(width)")
             }
-            let fullScene = Self.scene(panelState, process)
+            let fullScene = await Self.scene(panelState, process)
             let plinthVP = try #require(fullScene.viewports3D.first { $0.id == "history.plinth" })
             #expect(abs(plinthVP.frame.x - expectedX) < 0.5 && abs(plinthVP.frame.maxX - expectedMaxX) < 0.5)
         }
     }
 
-    @Test func alertThresholdWireAlignsVerticallyAcrossControlRowAndAllFiveStrikerRows() throws {
+    @Test func alertThresholdWireAlignsVerticallyAcrossControlRowAndAllFiveStrikerRows() async throws {
         let full = try PanelFixtures.processScreen()
         var ringing = SwiftalProcessPanelState()
         ringing.metric = .cpu
@@ -317,7 +317,7 @@ struct HistoryPlinthTests {
         let expectedWireX = scaleLeft + (scaleRight - scaleLeft) * place
 
         // 1) Animated path: non-optional stopbar spatial layer + continuous wire aligned to lead-screw nut.
-        let scene = Self.scene(try Self.state(.alerts, snapshot: full, process: ringing, language: .ko, width: 380), ringing)
+        let scene = await Self.scene(try Self.state(.alerts, snapshot: full, process: ringing, language: .ko, width: 380), ringing)
         let stopbarLayer = try #require(scene.spatialLayers.first { $0.id == HistoryGlideDrive.prefix + "stopbar" },
                                         "animated ALERT must mount stopbar spatial layer")
         let offsetX = stopbarLayer.declared.translation.x
@@ -330,7 +330,7 @@ struct HistoryPlinthTests {
         // 2) M4: Stationary paths (lowPower & reduceMotion) draw the continuous golden wire ON TOP of all 5 opaque row wells!
         let alertBayTop = HistoryPlinth.inPlaceTop(bayHeight: HistoryPlinth.bayHeight(screen: .alerts, process: ringing, data: PanelData(full)))
         for options in [DisplayOptions(lowPower: true), DisplayOptions(reduceMotion: true)] {
-            let stillScene = Self.scene(try Self.state(.alerts, snapshot: full, process: ringing, options: options, language: .ko, width: 380), ringing)
+            let stillScene = await Self.scene(try Self.state(.alerts, snapshot: full, process: ringing, options: options, language: .ko, width: 380), ringing)
             let rowWellsLastIdx = try #require(stillScene.primitives.lastIndex {
                 $0.kind == .roundedRect && $0.fill == HistoryFoundry.rivetShadow
                     && $0.frame.y >= alertBayTop + HistoryPlinth.firstRowY + HistoryPlinth.rowPitch * 4
@@ -362,8 +362,8 @@ struct HistoryPlinthTests {
                                                cues: lowState.collaborationCues, options: lowState.theme.options,
                                                pinnedPhase: lowState.pinnedPhase
                                            ))
-        let lowScene = SwiftalEngine(root: lowBayView, viewport: Size2D(width: HistoryPlinth.bayWidth, height: lowBayH),
-                                     scale: 2, clearColor: .clear).buildSceneSync()
+        let lowScene = await SwiftalEngine(root: lowBayView, viewport: Size2D(width: HistoryPlinth.bayWidth, height: lowBayH),
+                                     scale: 2, clearColor: .clear).buildScene()
         let row2Top = HistoryPlinth.firstRowY + HistoryPlinth.rowPitch
         let row2Bot = row2Top + HistoryPlinth.rowHeight
         let localScaleLeft = rC.x + 15.0
@@ -389,7 +389,7 @@ struct HistoryPlinthTests {
         for metric in OriginMetric.allCases {
             var mState = ringing
             mState.metric = metric
-            let mScene = Self.scene(try Self.state(.alerts, snapshot: full, process: mState, language: .ko, width: 320), mState)
+            let mScene = await Self.scene(try Self.state(.alerts, snapshot: full, process: mState, language: .ko, width: 320), mState)
             let marks = HistoryStopBar.marks(metric)
             let texts = Set(mScene.textRuns.map(\.text))
             #expect(texts.contains(try #require(marks.first?.text)), "scale min endpoint missing for \(metric)")
@@ -408,7 +408,7 @@ struct HistoryPlinthTests {
 
     /// AGENT outer pod warning state remains visually distinct from idle & active with localized accessibility suffix.
     @Test(arguments: [L10n.Language.en, .ko])
-    func agentPodWarningDiffersFromIdleAndActiveAcrossAllStates(_ language: L10n.Language) throws {
+    func agentPodWarningDiffersFromIdleAndActiveAcrossAllStates(_ language: L10n.Language) async throws {
         let base = try PanelFixtures.processScreen()
         var idleSnap = base
         idleSnap.agents = []
@@ -429,10 +429,10 @@ struct HistoryPlinthTests {
         let warnWord = L10n.withLocale(language.rawValue) { L10n.text("fault.warn") }
         let agentTitle = L10n.withLocale(language.rawValue) { HistoryPlinthScreen.agents.title }
 
-        func agentPod(snapshot: ScreenSnapshot, selected: Bool, contrast: Bool) throws -> (primitives: [RenderPrimitive], node: AccessibilityNode) {
+        func agentPod(snapshot: ScreenSnapshot, selected: Bool, contrast: Bool) async throws -> (primitives: [RenderPrimitive], node: AccessibilityNode) {
             let panelState = try Self.state(selected ? .agents : nil, snapshot: snapshot, process: process,
                                             options: .init(reduceMotion: true, increaseContrast: contrast), language: language)
-            let scene = Self.scene(panelState, process)
+            let scene = await Self.scene(panelState, process)
             let node = try Self.node("history.key.agents", scene)
             let inside = scene.primitives.filter { p in
                 p.frame.midX >= node.frame.x - 1 && p.frame.midX <= node.frame.maxX + 1
@@ -443,9 +443,9 @@ struct HistoryPlinthTests {
 
         for selected in [false, true] {
             for contrast in [false, true] {
-                let idle = try agentPod(snapshot: idleSnap, selected: selected, contrast: contrast)
-                let active = try agentPod(snapshot: activeSnap, selected: selected, contrast: contrast)
-                let warn = try agentPod(snapshot: warnSnap, selected: selected, contrast: contrast)
+                let idle = try await agentPod(snapshot: idleSnap, selected: selected, contrast: contrast)
+                let active = try await agentPod(snapshot: activeSnap, selected: selected, contrast: contrast)
+                let warn = try await agentPod(snapshot: warnSnap, selected: selected, contrast: contrast)
                 #expect(!idle.primitives.isEmpty && !active.primitives.isEmpty && !warn.primitives.isEmpty)
                 #expect(active.primitives != idle.primitives, "M8: active AGENT pod must differ visually from idle")
                 #expect(warn.primitives != idle.primitives)
@@ -461,8 +461,8 @@ struct HistoryPlinthTests {
         unfocusedState.focusedID = nil
         var focusedState = unfocusedState
         focusedState.focusedID = "history.key.agents"
-        let unfocusedScene = Self.scene(unfocusedState, process)
-        let focusedScene = Self.scene(focusedState, process)
+        let unfocusedScene = await Self.scene(unfocusedState, process)
+        let focusedScene = await Self.scene(focusedState, process)
         let aNode = try Self.node("history.key.agents", unfocusedScene)
         let uPrims = unfocusedScene.primitives.filter { $0.frame.midX >= aNode.frame.x - 1 && $0.frame.midX <= aNode.frame.maxX + 1 && $0.frame.midY >= aNode.frame.y - 1 && $0.frame.midY <= aNode.frame.maxY + 1 }
         let fPrims = focusedScene.primitives.filter { $0.frame.midX >= aNode.frame.x - 1 && $0.frame.midX <= aNode.frame.maxX + 1 && $0.frame.midY >= aNode.frame.y - 1 && $0.frame.midY <= aNode.frame.maxY + 1 }
@@ -472,8 +472,8 @@ struct HistoryPlinthTests {
     // MARK: - Words
 
     @Test(arguments: L10n.Language.allCases)
-    func everyTextHasRoom(_ language: L10n.Language) throws {
-        let board = Set(Self.scene(try Self.state(nil, language: language)).textRuns.map(\.text))
+    func everyTextHasRoom(_ language: L10n.Language) async throws {
+        let board = Set(await Self.scene(try Self.state(nil, language: language)).textRuns.map(\.text))
         let stowText = L10n.withLocale(language.rawValue) { L10n.text("bay.stow") }
         let expectedTopGone = L10n.withLocale(language.rawValue) {
             HistoryScalesView.visibleGoneText(forWidth: HistoryPlinth.centerWidth - 23)
@@ -488,8 +488,8 @@ struct HistoryPlinthTests {
                                                     appearance: .dem, summary: panelState.data.collaboration,
                                                     cues: panelState.collaborationCues, options: .init(), pinnedPhase: panelState.pinnedPhase
                                                 ))
-                let bayRuns = SwiftalEngine(root: bayView, viewport: Size2D(width: HistoryPlinth.bayWidth, height: h),
-                                            scale: 2, clearColor: .clear).buildSceneSync().textRuns
+                let bayRuns = await SwiftalEngine(root: bayView, viewport: Size2D(width: HistoryPlinth.bayWidth, height: h),
+                                            scale: 2, clearColor: .clear).buildScene().textRuns
                 #expect(!bayRuns.isEmpty, "\(language) \(width) \(view.name): bay must emit visible text runs")
                 #expect(bayRuns.contains { $0.text == stowText && !$0.text.contains("…") },
                         "\(language) \(width) \(view.name): missing exact non-truncated stow text \(stowText)")
@@ -523,30 +523,30 @@ struct HistoryPlinthTests {
 
     // MARK: - Everything of the CYDECK screens is there
 
-    @Test func theTraceScreenHasDrilldownInlineTraceAndLeftovers() throws {
+    @Test func theTraceScreenHasDrilldownInlineTraceAndLeftovers() async throws {
         let snapshot = try PanelFixtures.processScreen()
         // 1. Fresh top-level 5-group view
-        let topIDs = Set(Self.identifiers(Self.scene(try Self.state(.trace, snapshot: snapshot), .init())))
+        let topIDs = Set(Self.identifiers(await Self.scene(try Self.state(.trace, snapshot: snapshot), .init())))
         #expect(topIDs.isSuperset(of: OriginMetric.allCases.map { "process.sort." + $0.rawValue }))
         #expect(topIDs.isSuperset(of: ["history.leftovers", "history.plinth.close", "process.tree.agents"]))
 
         // 2. Drilled-down child view + tucked inline trace strip
         let drilled = Self.heaviest(snapshot.tree)
-        let drillIDs = Set(Self.identifiers(Self.scene(try Self.state(.trace, snapshot: snapshot, process: drilled), drilled)))
+        let drillIDs = Set(Self.identifiers(await Self.scene(try Self.state(.trace, snapshot: snapshot, process: drilled), drilled)))
         #expect(drillIDs.isSuperset(of: OriginMetric.allCases.flatMap { ["process.sort." + $0.rawValue, "process.inspector." + $0.rawValue] }))
         #expect(drillIDs.isSuperset(of: ["history.proc.back", "process.inspector", "process.originAgent", "history.plinth.close"]))
 
         // 3. Leftovers 5-row cut-hook view
         var orphan = drilled
         orphan.tab = .orphan
-        let left = Set(Self.identifiers(Self.scene(try Self.state(.trace, snapshot: snapshot, process: orphan), orphan)))
+        let left = Set(Self.identifiers(await Self.scene(try Self.state(.trace, snapshot: snapshot, process: orphan), orphan)))
         let rows = try #require(snapshot.orphans?.processes)
         #expect(left.isSuperset(of: rows.map(\.terminationFocusID) + ["orphan.title", "orphan.record", "history.leftovers"]))
     }
 
-    @Test func theAgentScreenHasSingleRightControlAndContextMenuDisconnect() throws {
+    @Test func theAgentScreenHasSingleRightControlAndContextMenuDisconnect() async throws {
         let state = try Self.state(.agents)
-        let ids = Set(Self.identifiers(Self.scene(state)))
+        let ids = Set(Self.identifiers(await Self.scene(state)))
         for target in AgentTarget.allCases { #expect(ids.contains(PanelFocus.row(target).id)) }
         func action(_ target: AgentTarget, _ key: String) -> String { L10n.withLocale("en") { PanelFocus.action(target, L10n.text(key)).id } }
         // Connected Claude Code shows load odometer (`agent.trace.claudeCode`, NOT a disconnect button wall);
@@ -560,17 +560,20 @@ struct HistoryPlinthTests {
         #expect(!ids.contains(action(.codex, "agent.disconnect") + ".remove"), "zero stacked 2-button walls on drift row")
     }
 
-    @Test func theAlertScreenHasLeadScrewDialAndAlignedStrikerRows() throws {
+    @Test func theAlertScreenHasLeadScrewDialAndAlignedStrikerRows() async throws {
         var process = SwiftalProcessPanelState()
         let controls = ["process.decrease", "process.threshold", "process.increase", "process.alerts"] + OriginMetric.allCases.map { "process.sort." + $0.rawValue }
-        #expect(Set(Self.identifiers(Self.scene(try Self.state(.alerts, process: process), process))).isSuperset(of: controls + ["process.alerts.state"]))
+        let baseAlertScene = await Self.scene(try Self.state(.alerts, process: process), process)
+        #expect(Set(Self.identifiers(baseAlertScene)).isSuperset(of: controls + ["process.alerts.state"]))
         process.alerts = true
-        #expect(Self.identifiers(Self.scene(try Self.state(.alerts, process: process), process)).contains("alerts.trace"), "a ringing bell leads to its process")
-        let koScene = Self.scene(try Self.state(.alerts, process: process, language: .ko), process)
+        let ringingAlertScene = await Self.scene(try Self.state(.alerts, process: process), process)
+        #expect(Self.identifiers(ringingAlertScene).contains("alerts.trace"), "a ringing bell leads to its process")
+        let koScene = await Self.scene(try Self.state(.alerts, process: process, language: .ko), process)
         let koState = try Self.node("process.alerts.state", koScene)
         #expect(koState.label?.contains("외 1개") == true && koState.label?.contains("클라이언트") == false, "\(koState.label ?? "-")")
         (process.alertMessage, process.offerSettings) = ("alerts.allow", true)
-        #expect(Set(Self.identifiers(Self.scene(try Self.state(.alerts, process: process), process))).isSuperset(of: ["process.settings", "process.alerts.message"]))
+        let msgAlertScene = await Self.scene(try Self.state(.alerts, process: process), process)
+        #expect(Set(Self.identifiers(msgAlertScene)).isSuperset(of: ["process.settings", "process.alerts.message"]))
     }
 
     @Test func plinthLinesWrapsCJKWithEmbeddedLatinWithoutTruncating() {
@@ -771,12 +774,12 @@ struct HistoryPlinthTests {
 
     // MARK: - Motion
 
-    @Test func theLeavesSwingOnceForEachChange() throws {
+    @Test func theLeavesSwingOnceForEachChange() async throws {
         let drive = HistoryPlinthDrive()
-        func fly(_ screen: HistoryPlinthScreen?, _ phase: HistoryPlinthState.Phase = .open, at now: Double) throws -> [SpatialTransition] {
-            drive.advance(Self.scene(try Self.state(screen, phase: phase)), at: now)
+        func fly(_ screen: HistoryPlinthScreen?, _ phase: HistoryPlinthState.Phase = .open, at now: Double) async throws -> [SpatialTransition] {
+            drive.advance(await Self.scene(try Self.state(screen, phase: phase)), at: now)
         }
-        let open = try fly(.trace, at: 10)
+        let open = try await fly(.trace, at: 10)
         let byID = Dictionary(uniqueKeysWithValues: open.map { ($0.id, $0) })
         let link = try #require(byID[HistoryPlinthLayer.link.id])
         let body = try #require(byID[HistoryPlinthLayer.body.id])
@@ -795,14 +798,15 @@ struct HistoryPlinthTests {
         #expect(headL.transform(at: 10).rotationEuler.y < -3.0 && headL.transform(at: 12).rotationEuler.y == 0)
         #expect(headR.transform(at: 10).rotationEuler.y > 3.0 && headR.transform(at: 12).rotationEuler.y == 0)
 
-        #expect(try fly(.trace, at: 12).isEmpty, "a new reading starts nothing")
-        let swapFold = try fly(.trace, .swapping, at: 13)
+        let steadyTrace = try await fly(.trace, at: 12)
+        #expect(steadyTrace.isEmpty, "a new reading starts nothing")
+        let swapFold = try await fly(.trace, .swapping, at: 13)
         #expect(swapFold.contains { $0.id == HistoryPlinth.body } && swapFold.contains { $0.id == HistoryPlinthLayer.link.id })
-        let nextOpen = try fly(.agents, at: 14)
+        let nextOpen = try await fly(.agents, at: 14)
         #expect(nextOpen.contains { $0.id == HistoryPlinth.body } && nextOpen.contains { $0.id == HistoryPlinthLayer.rowLeft(0).id })
 
         // Reverse-order fold on close: wings fold inward BEFORE the core spine retracts and linkage stows.
-        let half = try fly(.agents, .closing, at: 16)
+        let half = try await fly(.agents, .closing, at: 16)
         let foldByID = Dictionary(uniqueKeysWithValues: half.map { ($0.id, $0) })
         let foldRow4R = try #require(foldByID[HistoryPlinthLayer.rowRight(4).id])
         let foldHeadL = try #require(foldByID[HistoryPlinthLayer.headLeft.id])
@@ -818,16 +822,18 @@ struct HistoryPlinthTests {
         let midHeadYaw = foldHeadL.transform(at: sampleTime).rotationEuler.y
         #expect(midBodyZ < -1 && midBodyZ > -25)
         #expect(midHeadYaw < -0.05 && midHeadYaw > HistoryProcessBayGeometry.leftWingFoldedYaw + 0.05)
-        let back = Dictionary(uniqueKeysWithValues: try fly(.agents, at: sampleTime).map { ($0.id, $0) })
+        let back = Dictionary(uniqueKeysWithValues: try await fly(.agents, at: sampleTime).map { ($0.id, $0) })
         #expect(abs((back[HistoryPlinthLayer.body.id]?.transform(at: sampleTime).translation.z ?? 0) - midBodyZ) < 0.01)
         #expect(abs((back[HistoryPlinthLayer.headLeft.id]?.transform(at: sampleTime).rotationEuler.y ?? 0) - midHeadYaw) < 0.01)
 
-        #expect(try fly(nil, at: 18).isEmpty)
-        #expect(try fly(.alerts, at: 19).contains { $0.id == HistoryPlinthLayer.rowRight(5).id }, "ALERT unfolds all 6 mechanical rows")
+        let closedFly = try await fly(nil, at: 18)
+        #expect(closedFly.isEmpty)
+        let alertsFly = try await fly(.alerts, at: 19)
+        #expect(alertsFly.contains { $0.id == HistoryPlinthLayer.rowRight(5).id }, "ALERT unfolds all 6 mechanical rows")
     }
 
     @Test(arguments: HistoryPlinthScreen.allCases)
-    func plinthDeclaredPosesStayInvariantToDynamicBayHeight(_ screen: HistoryPlinthScreen) throws {
+    func plinthDeclaredPosesStayInvariantToDynamicBayHeight(_ screen: HistoryPlinthScreen) async throws {
         var snapshot = try PanelFixtures.processScreen()
         var processA = SwiftalProcessPanelState()
         var processB = SwiftalProcessPanelState()
@@ -841,12 +847,12 @@ struct HistoryPlinthTests {
             processB.alertMessage = "alerts.allow"
             processB.offerSettings = true
         }
-        let sceneA = Self.scene(try Self.state(screen, snapshot: snapshot, process: processA), processA)
+        let sceneA = await Self.scene(try Self.state(screen, snapshot: snapshot, process: processA), processA)
         var snapshotB = snapshot
         if screen == .agents {
             snapshotB.recordingError = "disk full"
         }
-        let sceneB = Self.scene(try Self.state(screen, snapshot: snapshotB, process: processB), processB)
+        let sceneB = await Self.scene(try Self.state(screen, snapshot: snapshotB, process: processB), processB)
         let layersA = Dictionary(sceneA.spatialLayers.filter { $0.id.hasPrefix(HistoryPlinthLayer.prefix) }.map { ($0.id, $0.declared) }) { $1 }
         let layersB = Dictionary(sceneB.spatialLayers.filter { $0.id.hasPrefix(HistoryPlinthLayer.prefix) }.map { ($0.id, $0.declared) }) { $1 }
         #expect(layersA[HistoryPlinthLayer.body.id] != nil)
@@ -858,9 +864,9 @@ struct HistoryPlinthTests {
     }
 
     @Test(arguments: HistoryPlinthScreen.allCases)
-    func aStillPanelHasNoMovingPart(_ screen: HistoryPlinthScreen) throws {
+    func aStillPanelHasNoMovingPart(_ screen: HistoryPlinthScreen) async throws {
         let process = Self.heaviest(try PanelFixtures.processScreen().tree)
-        let scene = Self.scene(try Self.state(screen, options: .init(reduceMotion: true)), process)
+        let scene = await Self.scene(try Self.state(screen, options: .init(reduceMotion: true)), process)
         #expect(HistoryPlinthDrive().advance(scene, at: 1).isEmpty && HistoryGlideDrive().advance(scene, at: 1).isEmpty)
         #expect(!scene.spatialLayers.contains { $0.id.hasPrefix(HistoryGlideDrive.prefix) || $0.id.hasPrefix(HistoryPlinthLayer.prefix) })
         #expect(HistoryPlinth.state(in: scene)?.screen == screen)
@@ -872,7 +878,7 @@ struct HistoryPlinthTests {
         defer { live.close() }
         let host = try #require(live.panel.swiftalHostView)
         live.panel.togglePlinth(screen)
-        // Immediately after open, window height and latest scene viewport already match the target size (no stale 280 pt viewport pass).
+        await host.engine.waitUntilIdle()
         let scene = try #require(host.engine.latestScene)
         #expect(abs(CGFloat(scene.viewport.height) - live.window.frame.height) < 0.5,
                 "\(screen): scene viewport \(scene.viewport.height) must match resized window \(live.window.frame.height)")
@@ -887,12 +893,12 @@ struct HistoryPlinthTests {
         #expect(host.metalView.layer?.contentsGravity == .topLeft)
     }
 
-    @Test func linkageDeclaredPoseMatchesAcrossScreensAndFooterIsNotNestedInBody() throws {
+    @Test func linkageDeclaredPoseMatchesAcrossScreensAndFooterIsNotNestedInBody() async throws {
         var declaredLinks: [HistoryPlinthScreen: Transform3D] = [:]
         for screen in HistoryPlinthScreen.allCases {
             var snapshot = try PanelFixtures.processScreen()
             if screen == .agents { snapshot.recordingError = "disk full" }
-            let scene = Self.scene(try Self.state(screen, snapshot: snapshot))
+            let scene = await Self.scene(try Self.state(screen, snapshot: snapshot))
             let linkLayer = try #require(scene.spatialLayers.first { $0.id == HistoryPlinthLayer.link.id })
             let bodyLayer = try #require(scene.spatialLayers.first { $0.id == HistoryPlinthLayer.body.id })
             declaredLinks[screen] = linkLayer.declared
@@ -916,19 +922,20 @@ struct HistoryPlinthTests {
     }
 
     /// A new reading moves the parts that show it. The machine does not start again.
-    @Test func aNewReadingMovesTheRods() throws {
+    @Test func aNewReadingMovesTheRods() async throws {
         let glides = HistoryGlideDrive()
         var snapshot = try PanelFixtures.processScreen()
         var process = SwiftalProcessPanelState()
         process.thresholds = [.cpu: 85]
-        _ = glides.advance(Self.scene(try Self.state(.alerts, snapshot: snapshot), process), at: 1)
-        #expect(glides.advance(Self.scene(try Self.state(.alerts, snapshot: snapshot), process), at: 2).isEmpty)
+        _ = glides.advance(await Self.scene(try Self.state(.alerts, snapshot: snapshot), process), at: 1)
+        let steadyGlide = glides.advance(await Self.scene(try Self.state(.alerts, snapshot: snapshot), process), at: 2)
+        #expect(steadyGlide.isEmpty)
         process.thresholds = [.cpu: 400]
-        let moved = glides.advance(Self.scene(try Self.state(.alerts, snapshot: snapshot), process), at: 3).map(\.id)
+        let moved = glides.advance(await Self.scene(try Self.state(.alerts, snapshot: snapshot), process), at: 3).map(\.id)
         #expect(moved == [HistoryGlideDrive.prefix + "stopbar"], "\(moved)")
         snapshot.registrations[.antigravity] = .init(state: .installed)
-        _ = glides.advance(Self.scene(try Self.state(.agents), process), at: 4)
-        let closed = glides.advance(Self.scene(try Self.state(.agents, snapshot: snapshot), process), at: 5).map(\.id)
+        _ = glides.advance(await Self.scene(try Self.state(.agents), process), at: 4)
+        let closed = glides.advance(await Self.scene(try Self.state(.agents, snapshot: snapshot), process), at: 5).map(\.id)
         #expect(closed == [HistoryGlideDrive.prefix + "dog" + AgentTarget.antigravity.rawValue], "\(closed)")
     }
 
@@ -1094,7 +1101,7 @@ struct HistoryPlinthTests {
                 capturedMenu = menu
                 return true
             }
-            let scene = host.engine.buildSceneSync()
+            let scene = await host.engine.buildScene()
             let rowID = PanelFocus.row(target).id
             let rowNode = try #require(scene.accessibilityNodes.first { $0.identifier == rowID })
             #expect(rowNode.role == .button && rowNode.focusID == rowID,
@@ -1284,7 +1291,7 @@ struct HistoryPlinthTests {
         #expect(live.panel.activeHistoryPlinth?.screen == .trace && !HistoryScales(tree, process).isChosen)
         #expect(process.selected == nil && process.drilledGroupID == nil && process.goneTarget != nil,
                 "H4: failed token check must retain distinct goneTarget and never substitute bare PID")
-        let scene = try #require(live.panel.swiftalHostView).engine.buildSceneSync(), words = L10n.text("plinth.gone")
+        let scene = try await #require(live.panel.swiftalHostView).engine.buildScene(), words = L10n.text("plinth.gone")
         let expectedVisible = HistoryScalesView.visibleGoneText(forWidth: HistoryPlinth.centerWidth - 23)
         #expect(scene.accessibilityNodes.contains { $0.identifier == "process.gone" && $0.label?.contains(words) == true })
         #expect(scene.textRuns.contains { $0.frame.y >= HistoryPlinth.top && $0.text == expectedVisible && !$0.text.contains("…") })
@@ -1322,7 +1329,7 @@ struct HistoryPlinthTests {
                 let state = try Self.state(.alerts, snapshot: full, process: initial, options: .init(reduceMotion: true), language: .ko, width: width)
                 let root = SwiftalMainPanelView(state: state, streams: .init(state.data.screen), processes: controller)
                 let engine = SwiftalEngine(root: root, viewport: .init(width: Float(width), height: Float(state.size.height)), scale: 2, clearColor: .clear)
-                let built = engine.buildSceneSync()
+                let built = await engine.buildScene()
 
                 // Strictly disjoint hit zones: decrease | threshold | increase
                 let dec = try Self.node("process.decrease", built)
@@ -1426,7 +1433,7 @@ struct HistoryPlinthTests {
         await host.engine.waitUntilIdle()
         #expect(live.panel.processController.state.peek().metric == .cpu)
         #expect(live.panel.processController.state.peek().threshold == seededCPU)
-        let liveScene = host.engine.buildSceneSync()
+        let liveScene = await host.engine.buildScene()
         let liveTrack = try Self.node("process.threshold", liveScene)
 
         // 5a) Begin scrub via pointer, then hit Escape mid-drag -> rolls back and rejects late .ended!
@@ -1468,7 +1475,7 @@ struct HistoryPlinthTests {
     }
 
     @Test(arguments: [0, 4, 5, 6])
-    func h3LeftoversComposesLiveAndUnmatchedResultsBeforePagingWithIndividualAX(liveCount: Int) throws {
+    func h3LeftoversComposesLiveAndUnmatchedResultsBeforePagingWithIndividualAX(liveCount: Int) async throws {
         var snap = try PanelFixtures.processScreen()
         let baseReport = try #require(snap.orphans)
         let seed = try #require(baseReport.processes.first)
@@ -1496,7 +1503,7 @@ struct HistoryPlinthTests {
             var process = SwiftalProcessPanelState()
             process.tab = .orphan
             process.page = page
-            let scene = Self.scene(try Self.state(.trace, snapshot: snap, process: process, language: .en, width: 380), process)
+            let scene = await Self.scene(try Self.state(.trace, snapshot: snap, process: process, language: .en, width: 380), process)
             // Inspect RAW AX identifier occurrences (not Set-deduped!) so duplicates are caught immediately.
             let rawIDs = Self.identifiers(scene)
             #expect(rawIDs.filter { $0 == "orphan.coverage" }.count == 1, "M8: orphan.coverage must appear exactly once")
@@ -1527,7 +1534,7 @@ struct HistoryPlinthTests {
             ]
             var p = SwiftalProcessPanelState()
             p.tab = .orphan
-            let cScene = Self.scene(try Self.state(.trace, snapshot: collideSnap, process: p, language: .en, width: 380), p)
+            let cScene = await Self.scene(try Self.state(.trace, snapshot: collideSnap, process: p, language: .en, width: 380), p)
             let cRawIDs = Self.identifiers(cScene)
             #expect(cRawIDs.filter { $0 == "orphan.result.9901.alpha" }.count == 1)
             #expect(cRawIDs.filter { $0 == "orphan.result.9901.beta" }.count == 1)
@@ -1630,7 +1637,7 @@ struct HistoryPlinthTests {
             let fullGone = L10n.withLocale(language.rawValue) { L10n.text("plinth.gone") }
             let expectedPaged = L10n.withLocale(language.rawValue) { HistoryScalesView.visibleGoneText(forWidth: pagedWidth) }
             for width: CGFloat in [320, 380] {
-                let pagedGoneScene = Self.scene(try Self.state(.trace, snapshot: sixSnap, process: paged, language: language, width: width), paged)
+                let pagedGoneScene = await Self.scene(try Self.state(.trace, snapshot: sixSnap, process: paged, language: language, width: width), paged)
                 let nextBtn = try Self.node("history.page", pagedGoneScene)
                 let goneAX = try Self.node("process.gone", pagedGoneScene)
                 #expect(goneAX.label?.contains(fullGone) == true, "H4 (\(language) \(width)): AX must retain full plinth.gone")
@@ -1662,7 +1669,7 @@ struct HistoryPlinthTests {
             $0.expanded.insert(parentID)
         }
         await host.engine.waitUntilIdle()
-        let page0Scene = host.engine.buildSceneSync()
+        let page0Scene = await host.engine.buildScene()
         let pageBtn = try Self.node("history.page", page0Scene)
         #expect(host.engine.handleTap(at: Point2D(x: pageBtn.frame.midX, y: pageBtn.frame.midY)))
         #expect(liveNav.panel.processController.state.peek().page == 1 && liveNav.panel.processController.state.peek().selected == nil)
@@ -1688,7 +1695,7 @@ struct HistoryPlinthTests {
         #expect(host.onKeyDown?(rightEvent) == true)
         #expect(liveNav.panel.processController.state.peek().drilledGroupID == child5ID)
         await host.engine.waitUntilIdle()
-        let drilledScene = host.engine.buildSceneSync()
+        let drilledScene = await host.engine.buildScene()
         let backBtn = try Self.node("history.proc.back", drilledScene)
         #expect(host.engine.handleTap(at: Point2D(x: backBtn.frame.midX, y: backBtn.frame.midY)))
         #expect(liveNav.panel.processController.state.peek().drilledGroupID == parentID)
@@ -1735,7 +1742,7 @@ struct HistoryPlinthTests {
         }
     }
 
-    @Test func adr0017Phase2BayKinematicsAndGlides() throws {
+    @Test func adr0017Phase2BayKinematicsAndGlides() async throws {
         let full = try PanelFixtures.processScreen()
 
         // 1. AGENT: per-agent client wheel speed differentiates disconnected (0), idle connected (0.15), and busy (> 0.5),
@@ -1745,7 +1752,7 @@ struct HistoryPlinthTests {
         let idleRate = HistoryClutchView.clientWheelRate(turns: true, sessions: 0, cpuPercent: 0, still: false)
         let busyRate = HistoryClutchView.clientWheelRate(turns: true, sessions: 3, cpuPercent: 45, still: false)
         #expect(abs(idleRate - 0.15) < 0.01 && busyRate > 0.5 && busyRate > idleRate * 3)
-        let agentScene = Self.scene(try Self.state(.agents, snapshot: full))
+        let agentScene = await Self.scene(try Self.state(.agents, snapshot: full))
         let agentWormFlows = agentScene.primitives.filter { $0.isFlowPoint && $0.frame.y >= HistoryPlinth.top }
         #expect(agentWormFlows.count >= 4, "AGENT vertical worm shaft must animate helical progression on GPU")
 
@@ -1753,13 +1760,13 @@ struct HistoryPlinthTests {
         //    and live ALERT bay exposes GPU-gliding striker hammer layers (`history.glide.stopbar.rod.*`).
         var unarmed = Self.heaviest(full.tree)
         unarmed.alerts = false
-        let alertScene = Self.scene(try Self.state(.alerts, snapshot: full, process: unarmed), unarmed)
+        let alertScene = await Self.scene(try Self.state(.alerts, snapshot: full, process: unarmed), unarmed)
         let rodLayers = alertScene.spatialLayers.filter { $0.id.hasPrefix(HistoryGlideDrive.prefix + "stopbar.rod.") }
         #expect(!rodLayers.isEmpty, "ALERT striker plungers must glide via HistoryGlideDrive")
         let bodyLayer = try #require(alertScene.spatialLayers.first { $0.id == HistoryPlinthLayer.body.id })
         #expect(rodLayers.allSatisfy { $0.parentGroup == bodyLayer.groupId })
         // Check static unarmed threshold assembly places safety clamp above firstStrikerY (never at Row 2 trough).
-        let stillUnarmed = Self.scene(try Self.state(.alerts, snapshot: full, process: unarmed, options: .init(reduceMotion: true)), unarmed)
+        let stillUnarmed = await Self.scene(try Self.state(.alerts, snapshot: full, process: unarmed, options: .init(reduceMotion: true)), unarmed)
         let row2ClampY = HistoryPlinth.top + (HistoryPlinth.firstRowY + HistoryPlinth.rowPitch) + 1.5 * HistoryPlinth.rowPitch
         let strayRow2Clamp = stillUnarmed.primitives.filter {
             $0.kind == .chamferRect && abs($0.frame.width - 8.0) < 0.2 && abs($0.frame.height - 4.8) < 0.2
@@ -1775,7 +1782,7 @@ struct HistoryPlinthTests {
         let fullPoise = HistoryScalesView.poiseGeometry(in: chamber, share: 1.0)
         #expect(midPoise.wx - lowPoise.wx >= 6.0, "1.4 % vs 13.4 % poise separation must be >= 6 pt, got \(midPoise.wx - lowPoise.wx)")
         #expect(fullPoise.tilt - HistoryScalesView.poiseGeometry(in: chamber, share: 0).tilt >= 9.0)
-        let procScene = Self.scene(try Self.state(.trace, snapshot: full))
+        let procScene = await Self.scene(try Self.state(.trace, snapshot: full))
         let scaleLayers = procScene.spatialLayers.filter { $0.id.hasPrefix(HistoryGlideDrive.prefix + "scale.") }
         #expect(!scaleLayers.isEmpty, "PROC steelyard poises must glide via HistoryGlideDrive")
     }
@@ -1820,23 +1827,23 @@ struct HistoryPlinthTests {
         }
     }
 
-    @Test func m7ClosedAlertPodHasFourNonColorStatesInIncreaseContrastAndAllPodsExposeLocalizedAXValue() throws {
+    @Test func m7ClosedAlertPodHasFourNonColorStatesInIncreaseContrastAndAllPodsExposeLocalizedAXValue() async throws {
         let full = try PanelFixtures.processScreen()
-        func alertPodPrims(alerts: Bool, threshold: Double, alertMessage: String? = nil) throws -> [RenderPrimitive] {
+        func alertPodPrims(alerts: Bool, threshold: Double, alertMessage: String? = nil) async throws -> [RenderPrimitive] {
             var p = SwiftalProcessPanelState()
             p.metric = .cpu
             p.alerts = alerts
             p.thresholds[.cpu] = threshold
             p.alertMessage = alertMessage
-            let scene = Self.scene(try Self.state(nil, snapshot: full, process: p, options: .init(reduceMotion: true, increaseContrast: true), language: .ko, width: 380), p)
+            let scene = await Self.scene(try Self.state(nil, snapshot: full, process: p, options: .init(reduceMotion: true, increaseContrast: true), language: .ko, width: 380), p)
             let box = HistoryCasePodsLayout(panelWidth: 380, boardTop: HistoryPlinth.boardTop).alertPod
             return scene.primitives.filter { $0.frame.midX >= box.x && $0.frame.midX <= box.maxX && $0.frame.midY >= box.y && $0.frame.midY <= box.maxY }
         }
 
-        let off = try alertPodPrims(alerts: false, threshold: 85)
-        let armedQuiet = try alertPodPrims(alerts: true, threshold: 1600)
-        let warning = try alertPodPrims(alerts: false, threshold: 85, alertMessage: "alerts.allow")
-        let ringing = try alertPodPrims(alerts: true, threshold: 85)
+        let off = try await alertPodPrims(alerts: false, threshold: 85)
+        let armedQuiet = try await alertPodPrims(alerts: true, threshold: 1600)
+        let warning = try await alertPodPrims(alerts: false, threshold: 85, alertMessage: "alerts.allow")
+        let ringing = try await alertPodPrims(alerts: true, threshold: 85)
 
         #expect(!off.isEmpty && !armedQuiet.isEmpty && !warning.isEmpty && !ringing.isEmpty)
         #expect(off != armedQuiet, "M7: off vs armed-quiet ALERT pod must differ geometrically in Increase Contrast")
@@ -1845,7 +1852,7 @@ struct HistoryPlinthTests {
         // M7: All 3 closed pods expose non-nil localized AX `.value` across active, idle (0 peers, complete scan), AND incomplete scan!
         var armed = SwiftalProcessPanelState()
         armed.alerts = true
-        let activeScene = Self.scene(try Self.state(nil, snapshot: full, process: armed, language: .ko, width: 380), armed)
+        let activeScene = await Self.scene(try Self.state(nil, snapshot: full, process: armed, language: .ko, width: 380), armed)
         for screen in HistoryPlinthScreen.allCases {
             let pod = try Self.node("history.key." + screen.rawValue, activeScene)
             #expect(pod.value?.isEmpty == false, "M7: active closed \(screen) pod must expose localized AX value")
@@ -1855,7 +1862,7 @@ struct HistoryPlinthTests {
         idleSnap.agents = []
         idleSnap.collaboration = CollaborationSnapshot(bootID: "idle-m7", peers: [], activePeerCount: 0, omittedPeers: 0,
                                                        impulses: [], omittedImpulses: 0, targets: [], registryAvailable: true, scanComplete: true)
-        let idleScene = Self.scene(try Self.state(nil, snapshot: idleSnap, process: .init(), language: .ko, width: 380), .init())
+        let idleScene = await Self.scene(try Self.state(nil, snapshot: idleSnap, process: .init(), language: .ko, width: 380), .init())
         let idleAgentPod = try Self.node("history.key.agents", idleScene)
         #expect(idleAgentPod.value == L10n.withLocale("ko") { L10n.text("agent.idle") },
                 "M7: idle closed AGENT pod must expose localized agent.idle fallback, got \(idleAgentPod.value ?? "nil")")
@@ -1863,7 +1870,7 @@ struct HistoryPlinthTests {
         var incompleteSnap = idleSnap
         incompleteSnap.collaboration = CollaborationSnapshot(bootID: "inc-m7", peers: [], activePeerCount: 0, omittedPeers: 0,
                                                              impulses: [], omittedImpulses: 0, targets: [], registryAvailable: true, scanComplete: false)
-        let incScene = Self.scene(try Self.state(nil, snapshot: incompleteSnap, process: .init(), language: .ko, width: 380), .init())
+        let incScene = await Self.scene(try Self.state(nil, snapshot: incompleteSnap, process: .init(), language: .ko, width: 380), .init())
         let incAgentPod = try Self.node("history.key.agents", incScene)
         #expect(incAgentPod.value?.isEmpty == false, "M7: incomplete-scan closed AGENT pod must expose non-empty localized AX value")
     }
@@ -2001,36 +2008,36 @@ struct HistoryPlinthTests {
 
     // MARK: - Pictures (only with CYDECK_PLINTH_SNAPSHOTS)
 
-    @Test func renderPlinthSnapshots() throws {
+    @Test func renderPlinthSnapshots() async throws {
         guard let output = ProcessInfo.processInfo.environment["CYDECK_PLINTH_SNAPSHOTS"], !output.isEmpty else { return }
         let directory = URL(fileURLWithPath: output)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        func render(_ state: SwiftalPanelState, _ process: SwiftalProcessPanelState, to name: String) throws {
+        func render(_ state: SwiftalPanelState, _ process: SwiftalProcessPanelState, to name: String) async throws {
             let streams = SwiftalPanelChartStreams(state.data.screen)
-            let image = try SwiftalSnapshot.render(root: SwiftalMainPanelView(state: state, streams: streams, processes: SwiftalProcessController(process)),
+            let image = try await SwiftalSnapshot.render(root: SwiftalMainPanelView(state: state, streams: streams, processes: SwiftalProcessController(process)),
                                                    viewport: Size2D(width: Float(state.size.width), height: Float(state.size.height)), scale: 3,
                                                    clearColor: Ink.ground.rgba, streams: [streams.cpu, streams.gpu], animationClock: 0.4).image
             try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(to: directory.appendingPathComponent(name + ".png"))
         }
         for language in [L10n.Language.ko, .en] {
             for view in try Self.views(language) {
-                try render(try Self.state(view.screen, snapshot: view.snapshot, language: language), view.process, to: "\(language.rawValue)-\(view.name)")
+                try await render(try Self.state(view.screen, snapshot: view.snapshot, language: language), view.process, to: "\(language.rawValue)-\(view.name)")
             }
         }
         for view in try Self.views(.en) where ["trace", "left", "agents", "alerts-ring"].contains(view.name) {
-            try render(try Self.state(view.screen, snapshot: view.snapshot, options: .init(reduceMotion: true, increaseContrast: true)), view.process, to: "contrast-\(view.name)")
-            try render(try Self.state(view.screen, snapshot: view.snapshot, language: .de, width: 320), view.process, to: "de320-\(view.name)")
+            try await render(try Self.state(view.screen, snapshot: view.snapshot, options: .init(reduceMotion: true, increaseContrast: true)), view.process, to: "contrast-\(view.name)")
+            try await render(try Self.state(view.screen, snapshot: view.snapshot, language: .de, width: 320), view.process, to: "de320-\(view.name)")
         }
-        try render(try Self.state(nil, language: .ko), .init(), to: "closed")
+        try await render(try Self.state(nil, language: .ko), .init(), to: "closed")
     }
 
-    @Test func renderPlinthPreviewSnapshots() throws {
+    @Test func renderPlinthPreviewSnapshots() async throws {
         guard let output = ProcessInfo.processInfo.environment["CYDECK_PLINTH_PREVIEW"], !output.isEmpty else { return }
         let directory = URL(fileURLWithPath: output)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        func render(_ state: SwiftalPanelState, _ process: SwiftalProcessPanelState, to name: String) throws {
+        func render(_ state: SwiftalPanelState, _ process: SwiftalProcessPanelState, to name: String) async throws {
             let streams = SwiftalPanelChartStreams(state.data.screen)
-            let image = try SwiftalSnapshot.render(root: SwiftalMainPanelView(state: state, streams: streams, processes: SwiftalProcessController(process)),
+            let image = try await SwiftalSnapshot.render(root: SwiftalMainPanelView(state: state, streams: streams, processes: SwiftalProcessController(process)),
                                                    viewport: Size2D(width: Float(state.size.width), height: Float(state.size.height)), scale: 2,
                                                    clearColor: Ink.ground.rgba, streams: [streams.cpu, streams.gpu], animationClock: 0.4).image
             try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(to: directory.appendingPathComponent(name + ".png"))
@@ -2039,11 +2046,11 @@ struct HistoryPlinthTests {
         var calm = try PanelFixtures.screen()
         calm.agents = []
         calm.registrations = Dictionary(uniqueKeysWithValues: AgentTarget.allCases.map { ($0, .init(state: .installed)) })
-        try render(try Self.state(nil, snapshot: calm, language: .ko), .init(), to: "dem_plinth_after_rest_ko")
+        try await render(try Self.state(nil, snapshot: calm, language: .ko), .init(), to: "dem_plinth_after_rest_ko")
 
         // 2. PROC key depressed / unfolded screen open, Korean locale.
         let full = try PanelFixtures.processScreen()
-        try render(try Self.state(.trace, snapshot: full, language: .ko), Self.heaviest(full.tree), to: "dem_plinth_after_open_proc_ko")
+        try await render(try Self.state(.trace, snapshot: full, language: .ko), Self.heaviest(full.tree), to: "dem_plinth_after_open_proc_ko")
 
         // 3. Active agent (emerald) + ringing alert (crimson) jewel indicators, Korean locale.
         var alerting = full
@@ -2051,15 +2058,15 @@ struct HistoryPlinthTests {
         alerting.registrations = Dictionary(uniqueKeysWithValues: AgentTarget.allCases.map { ($0, .init(state: .installed)) })
         var armed = Self.heaviest(alerting.tree)
         armed.alerts = true
-        try render(try Self.state(nil, snapshot: alerting, language: .ko), armed, to: "dem_plinth_after_alerts_ko")
+        try await render(try Self.state(nil, snapshot: alerting, language: .ko), armed, to: "dem_plinth_after_alerts_ko")
 
         // 4. 320 pt narrow check, English locale.
-        try render(try Self.state(nil, snapshot: calm, language: .en, width: 320), .init(), to: "dem_plinth_after_320_en")
+        try await render(try Self.state(nil, snapshot: calm, language: .en, width: 320), .init(), to: "dem_plinth_after_320_en")
 
         // 5. Increase Contrast + keyboard focus check.
         var icState = try Self.state(nil, snapshot: alerting, options: .init(reduceMotion: true, increaseContrast: true), language: .ko)
         icState.focusedID = "history.key.agents"
-        try render(icState, armed, to: "dem_plinth_after_ic_focus_ko")
+        try await render(icState, armed, to: "dem_plinth_after_ic_focus_ko")
 
         // 6. M1 Repair Pass 1 visual proof: open AGENT with registration warning (no active agents) under Increase Contrast & standard.
         var agentWarn = full
@@ -2067,13 +2074,13 @@ struct HistoryPlinthTests {
         agentWarn.orphans = OrphanReport(observedAt: Date(), coverageSince: nil, coverageGaps: 0, processes: [])
         agentWarn.registrations = Dictionary(uniqueKeysWithValues: AgentTarget.allCases.map { ($0, .init(state: .installed)) })
         agentWarn.registrations[.codex] = .init(state: .pathUpdateNeeded(registered: "/old/cydeck"))
-        try render(try Self.state(.agents, snapshot: agentWarn, options: .init(reduceMotion: true, increaseContrast: true), language: .ko),
+        try await render(try Self.state(.agents, snapshot: agentWarn, options: .init(reduceMotion: true, increaseContrast: true), language: .ko),
                    .init(), to: "dem_plinth_after_open_agent_warn_ic_ko")
-        try render(try Self.state(.agents, snapshot: agentWarn, language: .ko),
+        try await render(try Self.state(.agents, snapshot: agentWarn, language: .ko),
                    .init(), to: "dem_plinth_after_open_agent_warn_ko")
     }
 
-    @Test func renderMechanicalPreviewSnapshots() throws {
+    @Test func renderMechanicalPreviewSnapshots() async throws {
         guard let output = ProcessInfo.processInfo.environment["CYDECK_DEM_MECH_PREVIEW"], !output.isEmpty else { return }
         let directory = URL(fileURLWithPath: output)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -2081,9 +2088,9 @@ struct HistoryPlinthTests {
             let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
             try png.write(to: directory.appendingPathComponent(name + ".png"))
         }
-        func render(_ state: SwiftalPanelState, _ process: SwiftalProcessPanelState, to name: String, cropYRange: ClosedRange<CGFloat>? = nil) throws {
+        func render(_ state: SwiftalPanelState, _ process: SwiftalProcessPanelState, to name: String, cropYRange: ClosedRange<CGFloat>? = nil) async throws {
             let streams = SwiftalPanelChartStreams(state.data.screen)
-            let image = try SwiftalSnapshot.render(root: SwiftalMainPanelView(state: state, streams: streams, processes: SwiftalProcessController(process)),
+            let image = try await SwiftalSnapshot.render(root: SwiftalMainPanelView(state: state, streams: streams, processes: SwiftalProcessController(process)),
                                                    viewport: Size2D(width: Float(state.size.width), height: Float(state.size.height)), scale: 2,
                                                    clearColor: Ink.ground.rgba, streams: [streams.cpu, streams.gpu], animationClock: 0.4).image
             try writePNG(image, to: name)
@@ -2104,7 +2111,7 @@ struct HistoryPlinthTests {
         calm.registrations = Dictionary(uniqueKeysWithValues: AgentTarget.allCases.map { ($0, .init(state: .installed)) })
 
         // 1. Closed resting bar (PROC / AGENT / ALERT all idle, ko, 380pt)
-        try render(try Self.state(nil, snapshot: calm, language: .ko, width: 380), .init(),
+        try await render(try Self.state(nil, snapshot: calm, language: .ko, width: 380), .init(),
                    to: "01_closed_rest_ko", cropYRange: 235...280)
 
         // 2. Closed active/warning bar (PROC orphan warning + AGENT active + ALERT ringing, ko, 380pt)
@@ -2112,18 +2119,18 @@ struct HistoryPlinthTests {
         activeWarn.registrations = Dictionary(uniqueKeysWithValues: AgentTarget.allCases.map { ($0, .init(state: .installed)) })
         var armed = Self.heaviest(activeWarn.tree)
         armed.alerts = true
-        try render(try Self.state(nil, snapshot: activeWarn, language: .ko, width: 380), armed,
+        try await render(try Self.state(nil, snapshot: activeWarn, language: .ko, width: 380), armed,
                    to: "02_closed_active_warn_ko", cropYRange: 235...280)
 
         // 3. Open PROC (culprit + orphan badge + detail plate, ko, 380pt)
         let procState = Self.heaviest(full.tree)
-        try render(try Self.state(.trace, snapshot: full, language: .ko, width: 380), procState,
+        try await render(try Self.state(.trace, snapshot: full, language: .ko, width: 380), procState,
                    to: "03_open_proc_ko", cropYRange: 240...516)
 
         // 3b. Open PROC leftovers / orphan bay (ko, 380pt)
         var orphanState = procState
         orphanState.tab = .orphan
-        try render(try Self.state(.trace, snapshot: full, language: .ko, width: 380), orphanState,
+        try await render(try Self.state(.trace, snapshot: full, language: .ko, width: 380), orphanState,
                    to: "03b_open_proc_leftovers_ko", cropYRange: 240...516)
 
         // 3c. Open PROC leftovers with full-heat (h=1.0) weight + 2 unmatched error lines (H2 + M3 verification)
@@ -2146,31 +2153,31 @@ struct HistoryPlinthTests {
                 AppModel.TerminationResult(pid: 12345, name: "node",
                                            message: L10n.withLocale("ko") { L10n.text("termination.ancestor") }, isError: true)
             ]
-            try render(try Self.state(.trace, snapshot: hotLeft, language: .ko, width: 380), orphanState,
+            try await render(try Self.state(.trace, snapshot: hotLeft, language: .ko, width: 380), orphanState,
                        to: "03c_open_proc_leftovers_hot_err_ko", cropYRange: 240...516)
         }
 
         // 4. Open AGENT (running + path-changed warning + connected rows + ticker log, ko, 380pt)
-        try render(try Self.state(.agents, snapshot: full, language: .ko, width: 380), procState,
+        try await render(try Self.state(.agents, snapshot: full, language: .ko, width: 380), procState,
                    to: "04_open_agent_ko", cropYRange: 240...516)
 
         // 5. Open ALERT active/ringing (ko, 380pt)
         var ringing = Self.heaviest(full.tree)
         ringing.alerts = true
-        try render(try Self.state(.alerts, snapshot: full, language: .ko, width: 380), ringing,
+        try await render(try Self.state(.alerts, snapshot: full, language: .ko, width: 380), ringing,
                    to: "05_open_alert_ringing_ko", cropYRange: 240...516)
 
         // 6. Open ALERT quiet/empty armed (ko, 380pt)
         var quiet = Self.heaviest(full.tree)
         quiet.alerts = true
         quiet.thresholds = [.cpu: 1600]
-        try render(try Self.state(.alerts, snapshot: full, language: .ko, width: 380), quiet,
+        try await render(try Self.state(.alerts, snapshot: full, language: .ko, width: 380), quiet,
                    to: "06_open_alert_quiet_ko", cropYRange: 240...516)
 
         // 6b. Open ALERT unarmed/clamped safety lock-bar (ko, 380pt)
         var unarmed = Self.heaviest(full.tree)
         unarmed.alerts = false
-        try render(try Self.state(.alerts, snapshot: full, language: .ko, width: 380), unarmed,
+        try await render(try Self.state(.alerts, snapshot: full, language: .ko, width: 380), unarmed,
                    to: "06b_open_alert_unarmed_ko", cropYRange: 240...516)
 
         // 6c. Open ALERT unarmed with 4 saturated disk rods (M1 + M2 verification)
@@ -2187,21 +2194,21 @@ struct HistoryPlinthTests {
         unarmedSat.metric = .disk
         unarmedSat.alerts = false
         unarmedSat.thresholds = [.disk: 1024]
-        try render(try Self.state(.alerts, snapshot: satDisk, language: .ko, width: 380), unarmedSat,
+        try await render(try Self.state(.alerts, snapshot: satDisk, language: .ko, width: 380), unarmedSat,
                    to: "06c_open_alert_unarmed_sat4_ko", cropYRange: 240...516)
 
         // 7-9. Narrow 320pt open PROC, AGENT, ALERT
-        try render(try Self.state(.trace, snapshot: full, language: .ko, width: 320), procState, to: "07_narrow_320_proc_ko")
-        try render(try Self.state(.agents, snapshot: full, language: .ko, width: 320), procState, to: "08_narrow_320_agent_ko")
-        try render(try Self.state(.alerts, snapshot: full, language: .en, width: 320), ringing, to: "09_narrow_320_alert_en")
+        try await render(try Self.state(.trace, snapshot: full, language: .ko, width: 320), procState, to: "07_narrow_320_proc_ko")
+        try await render(try Self.state(.agents, snapshot: full, language: .ko, width: 320), procState, to: "08_narrow_320_agent_ko")
+        try await render(try Self.state(.alerts, snapshot: full, language: .en, width: 320), ringing, to: "09_narrow_320_alert_en")
 
         // 10. Increase Contrast + keyboard focus (open AGENT warning + key states)
         var icState = try Self.state(.agents, snapshot: full, options: .init(reduceMotion: true, increaseContrast: true), language: .ko, width: 380)
         icState.focusedID = "history.key.agents"
-        try render(icState, ringing, to: "10_ic_focus_agent_warn_ko", cropYRange: 240...516)
+        try await render(icState, ringing, to: "10_ic_focus_agent_warn_ko", cropYRange: 240...516)
     }
 
-    @Test func renderPlinthOpenSequenceSnapshots() throws {
+    @Test func renderPlinthOpenSequenceSnapshots() async throws {
         guard let output = ProcessInfo.processInfo.environment["CYDECK_PLINTH_MOTION_SHOTS"], !output.isEmpty else { return }
         let directory = URL(fileURLWithPath: output)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -2215,14 +2222,14 @@ struct HistoryPlinthTests {
             let panelState = try Self.state(screen, snapshot: full, process: process, language: .ko, width: 360)
             let root = Self.root(panelState, process)
             let vp = Size2D(width: Float(panelState.size.width), height: Float(panelState.size.height))
-            let baseScene = SwiftalEngine(root: root, viewport: vp, scale: 2, clearColor: .clear).buildSceneSync()
+            let baseScene = await SwiftalEngine(root: root, viewport: vp, scale: 2, clearColor: .clear).buildScene()
             let drive = HistoryPlinthDrive()
             let flights = drive.advance(baseScene, at: 0)
             let streams = SwiftalPanelChartStreams(panelState.data.screen)
             for (idx, t) in times.enumerated() {
                 var overrides: [String: Transform3D] = [:]
                 for flight in flights { overrides[flight.id] = flight.transform(at: t) }
-                let image = try SwiftalSnapshot.render(
+                let image = try await SwiftalSnapshot.render(
                     root: SwiftalMainPanelView(state: panelState, streams: streams, processes: SwiftalProcessController(process)),
                     viewport: vp, scale: 2, clearColor: Ink.ground.rgba,
                     streams: [streams.cpu, streams.gpu], animationClock: t,

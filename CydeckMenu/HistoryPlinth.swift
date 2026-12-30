@@ -1384,9 +1384,9 @@ extension HistoryPlinthDrawing {
 
     func hitZone(id: String, label: String, rect: Rect2D, help: String? = nil,
                  role: AccessibilityRole = .button, isSelected: Bool = false, isEnabled: Bool = true,
-                 onAdjust: (@Sendable (Int) -> Void)? = nil,
-                 onRightClick: (@Sendable (Point2D, KeyModifiers) -> Void)? = nil,
-                 action: @escaping @Sendable () -> Void) -> AnySwiftalView {
+                 onAdjust: (@MainActor @Sendable (Int) -> Void)? = nil,
+                 onRightClick: (@MainActor @Sendable (Point2D, KeyModifiers) -> Void)? = nil,
+                 action: @escaping @MainActor @Sendable () -> Void) -> AnySwiftalView {
         let base = Canvas(size: Size2D(width: rect.width, height: rect.height)) { _, _ in }
             .frame(width: rect.width, height: rect.height)
             .onTap { if isEnabled { action() } }
@@ -1405,7 +1405,7 @@ extension HistoryPlinthDrawing {
             .accessibility(identifier: id, label: label, help: help, role: .staticText), box.x, box.y)
     }
 
-    func stowHitZone(onClose: @escaping @Sendable () -> Void) -> AnySwiftalView {
+    func stowHitZone(onClose: @escaping @MainActor @Sendable () -> Void) -> AnySwiftalView {
         hitZone(id: "history.plinth.close", label: L10n.text("plinth.stowLabel"),
                 rect: HistoryPlinth.headerRightRect, help: "Esc", action: onClose)
     }
@@ -1421,7 +1421,7 @@ struct HistorySwitch: SwiftalView {
     var contrast = false
     var focused = false
     let label: String
-    let action: @Sendable () -> Void
+    let action: @MainActor @Sendable () -> Void
 
     var body: some SwiftalView {
         let (on, sizeOverride, enabled, contrast, focused, action) = (on, sizeOverride, enabled, contrast, focused, action)

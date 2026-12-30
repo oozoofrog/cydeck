@@ -34,12 +34,12 @@ struct UpdateSignalTests {
         #expect(position(start + 501.61) == 1)
     }
 
-    @Test func panelAndHUDGatherBeforeVerification() throws {
+    @Test func panelAndHUDGatherBeforeVerification() async throws {
         let renderer = try MetalBackgroundRenderer()
         let screen = try PanelFixtures.screen()
         let streams = SwiftalPanelChartStreams(screen)
         let offer = UpdateRelease(version: "9.0.0", bytes: 14_000_000, digest: "test")
-        func check(_ label: String, make: (UpdateNotice) -> SwiftalEngine) throws {
+        func check(_ label: String, make: (UpdateNotice) -> SwiftalEngine) async throws {
             let hint = UpdateNotice(phase: .checking, release: nil, signalAt: start)
             let download = UpdateNotice(phase: .downloading(53), release: offer, signalAt: start)
             let waiting = UpdateNotice(phase: .verifying, release: offer, signalAt: start)
@@ -47,17 +47,17 @@ struct UpdateSignalTests {
                                        signalAt: start, assembling: true)
             var ready = forming
             ready.assembling = false
-            let checking = make(hint).buildSceneSync()
-            let busy = make(download).buildSceneSync()
-            let sealed = make(waiting).buildSceneSync()
-            let launching = make(forming).buildSceneSync()
-            let final = make(ready).buildSceneSync()
+            let checking = await make(hint).buildScene()
+            let busy = await make(download).buildScene()
+            let sealed = await make(waiting).buildScene()
+            let launching = await make(forming).buildScene()
+            let final = await make(ready).buildScene()
             for scene in [checking, busy, sealed, launching] {
                 #expect(scene.hitRegions.isEmpty)
                 #expect(!scene.accessibilityNodes.contains { $0.identifier == "update.install" })
             }
-            let early = make(UpdateNotice(phase: .downloading(49), release: offer, signalAt: start)).buildSceneSync()
-            let half = make(UpdateNotice(phase: .downloading(50), release: offer, signalAt: start)).buildSceneSync()
+            let early = await make(UpdateNotice(phase: .downloading(49), release: offer, signalAt: start)).buildScene()
+            let half = await make(UpdateNotice(phase: .downloading(50), release: offer, signalAt: start)).buildScene()
             let before = try #require(early.particleAttraction?.timing.absorptionLimit)
             let contact = try #require(half.particleAttraction?.timing.absorptionLimit)
             #expect(before < contact)
@@ -76,8 +76,8 @@ struct UpdateSignalTests {
             #expect(launching.particleAttraction?.pulseStart == forming.assemblyStart)
             #expect(final.accessibilityNodes.contains { $0.identifier == "update.install" })
 
-            func shot(_ scene: RenderScene, _ t: Double, _ name: String) throws -> Data {
-                let frame = try renderer.renderOffscreen(scene: scene, streams: [streams.cpu, streams.gpu],
+            func shot(_ scene: RenderScene, _ t: Double, _ name: String) async throws -> Data {
+                let frame = try await renderer.renderOffscreen(scene: scene, streams: [streams.cpu, streams.gpu],
                                                          animationClock: start + t)
                 if let path = ProcessInfo.processInfo.environment["CYDECK_SIGNAL_SHOTS"] {
                     let png = try #require(NSBitmapImageRep(cgImage: frame).representation(using: .png, properties: [:]))
@@ -88,18 +88,18 @@ struct UpdateSignalTests {
             func coverage(_ data: Data) -> Int {
                 stride(from: 3, to: data.count, by: 4).reduce(0) { $0 + Int(data[$1]) }
             }
-            let first = try shot(checking, 0, "0")
-            let incoming = try shot(checking, 1, "1")
-            let mid = try shot(busy, 2.5, "2")
-            let atContact = try shot(busy, 5, "3")
-            let recoil = make(UpdateNotice(phase: .downloading(79), release: offer, signalAt: start)).buildSceneSync()
-            let late = try shot(recoil, 5.35, "recoil")
-            let held = try shot(sealed, 9, "4")
-            let breathing = try shot(sealed, 9.5, "pulse")
+            let first = try await shot(checking, 0, "0")
+            let incoming = try await shot(checking, 1, "1")
+            let mid = try await shot(busy, 2.5, "2")
+            let atContact = try await shot(busy, 5, "3")
+            let recoil = await make(UpdateNotice(phase: .downloading(79), release: offer, signalAt: start)).buildScene()
+            let late = try await shot(recoil, 5.35, "recoil")
+            let held = try await shot(sealed, 9, "4")
+            let breathing = try await shot(sealed, 9.5, "pulse")
             #expect(held != breathing)
-            let resumed = try shot(launching, 10, "5")
-            _ = try shot(launching, 10.75, "6")
-            let settled = try shot(final, 12, "7")
+            let resumed = try await shot(launching, 10, "5")
+            _ = try await shot(launching, 10.75, "6")
+            let settled = try await shot(final, 12, "7")
             // The first effect bends existing pixels, including their alpha.
             #expect(incoming != first && coverage(incoming) > coverage(first) * 9 / 10)
             #expect(coverage(mid) < coverage(first))
@@ -119,27 +119,28 @@ struct UpdateSignalTests {
             var departing = accepted
             departing.phase = .restarting
             departing.transit = .departing(commit: click, release: release)
-            let installing = make(accepted).buildSceneSync()
-            let returning = make(departing).buildSceneSync()
-            let receiving = make(UpdateNotice(phase: .complete, release: offer,
-                                             transit: .arriving(origin: focus, release: release))).buildSceneSync()
+            let installing = await make(accepted).buildScene()
+            let returning = await make(departing).buildScene()
+            let receiving = await make(UpdateNotice(phase: .complete, release: offer,
+                                             transit: .arriving(origin: focus, release: release))).buildScene()
             for scene in [installing, returning, receiving] {
                 #expect(scene.hitRegions.isEmpty)
                 #expect(scene.particleAttraction?.center == focus)
                 #expect(!scene.accessibilityNodes.contains { $0.identifier == "update.install" })
             }
-            let taken = try shot(installing, 12.52, "taken")
-            let receding = try shot(returning, 13.95, "return")
-            let withdrawn = try shot(returning, 14.61, "gone")
+            let taken = try await shot(installing, 12.52, "taken")
+            let receding = try await shot(returning, 13.95, "return")
+            let withdrawn = try await shot(returning, 14.61, "gone")
             #expect(coverage(taken) > coverage(receding) && coverage(receding) > coverage(withdrawn))
             #expect(coverage(withdrawn) == 0)
-            let pen = try shot(receiving, 14.7, "pen")
-            let opening = try shot(receiving, 16.4, "opening")
-            let restored = try shot(receiving, 17.81, "restored")
+            let pen = try await shot(receiving, 14.7, "pen")
+            let opening = try await shot(receiving, 16.4, "opening")
+            let restored = try await shot(receiving, 17.81, "restored")
             #expect(coverage(pen) < coverage(opening) && coverage(opening) < coverage(restored))
             var normal = receiving
             normal.particleAttraction = nil
-            #expect(try restored == shot(normal, 17.81, "live"))
+            let liveFrame = try await shot(normal, 17.81, "live")
+            #expect(restored == liveFrame)
 
             let light = try #require(receiving.particleAttraction?.prismTransition?.rayField)
             #expect(light.tilePixels == 4)
@@ -149,12 +150,12 @@ struct UpdateSignalTests {
                 : .overlay(options: .init(), launching: false, overdrive: false)
             // Compare simultaneous live frames, including moving rotors and
             // curved panel edges. Even a dim wash outside the core must fail.
-            func differences(at t: Double) throws -> SIMD2<Int> {
-                func raster(_ scene: RenderScene) throws -> CGImage {
-                    try renderer.renderOffscreen(scene: scene, streams: [streams.cpu, streams.gpu],
+            func differences(at t: Double) async throws -> SIMD2<Int> {
+                func raster(_ scene: RenderScene) async throws -> CGImage {
+                    try await renderer.renderOffscreen(scene: scene, streams: [streams.cpu, streams.gpu],
                                                  screenEffect: effect, animationClock: release+t)
                 }
-                let target = try raster(normal), actual = try raster(receiving)
+                let target = try await raster(normal), actual = try await raster(receiving)
                 let a = try #require(actual.dataProvider?.data)
                 let b = try #require(target.dataProvider?.data)
                 let x0 = Int(focus.x * receiving.scale), y0 = Int(focus.y * receiving.scale)
@@ -173,16 +174,18 @@ struct UpdateSignalTests {
                     return delta
                 }
             }
-            let line = try differences(at: 2.78)
-            let point = try differences(at: 3.01)
+            let line = try await differences(at: 2.78)
+            let point = try await differences(at: 3.01)
             #expect(line.x > 2*line.y && line.x < 64 && line.y < 16)
             #expect(point.x > 0 && point.x <= 16 && point.y <= 16)
-            #expect(try differences(at: 3.19) == .zero)
-            #expect(try differences(at: 3.2) == .zero)
+            let settledEarly = try await differences(at: 3.19)
+            let settledFinal = try await differences(at: 3.2)
+            #expect(settledEarly == .zero)
+            #expect(settledFinal == .zero)
 
             // The backdrop belongs to the writer. In the app the unpainted region stays clear.
             func capture(_ path: String, _ id: String, frames: Int,
-                         paint: (Int, CGContext, CGRect) throws -> Void) throws {
+                         paint: (Int, CGContext, CGRect) async throws -> Void) async throws {
                 let width = Int(final.viewport.width * 2), height = Int(final.viewport.height * 2)
                 let name = "\(id)-\(width)x\(height).bgra"
                 let file = URL(fileURLWithPath: path).appendingPathComponent(name)
@@ -196,12 +199,10 @@ struct UpdateSignalTests {
                 let box = CGRect(x: 0, y: 0, width: width, height: height)
                 let buffer = try #require(canvas.data)
                 for i in 0..<frames {
-                    try autoreleasepool {
-                        canvas.setFillColor(red: 2/255, green: 3/255, blue: 7/255, alpha: 1)
-                        canvas.fill(box)
-                        try paint(i, canvas, box)
-                        try writer.write(contentsOf: Data(bytesNoCopy: buffer, count: width*height*4, deallocator: .none))
-                    }
+                    canvas.setFillColor(red: 2/255, green: 3/255, blue: 7/255, alpha: 1)
+                    canvas.fill(box)
+                    try await paint(i, canvas, box)
+                    try writer.write(contentsOf: Data(bytesNoCopy: buffer, count: width*height*4, deallocator: .none))
                 }
             }
 
@@ -215,8 +216,8 @@ struct UpdateSignalTests {
                         scene.particleAttraction?.prismTransition?.drawing = pen
                     }
                     let name = pen.map { String(describing: $0) } ?? "tiles"
-                    try capture(path, "\(label)-\(name)", frames: 240) { i, canvas, box in
-                        let frame = try renderer.renderOffscreen(scene: scene, streams: [streams.cpu, streams.gpu],
+                    try await capture(path, "\(label)-\(name)", frames: 240) { i, canvas, box in
+                        let frame = try await renderer.renderOffscreen(scene: scene, streams: [streams.cpu, streams.gpu],
                                                                  screenEffect: effect,
                                                                  animationClock: release - 0.45 + Double(i)/60)
                         canvas.draw(frame, in: box)
@@ -231,7 +232,7 @@ struct UpdateSignalTests {
                 var timeline = UpdateMotion(origin: start, limit: 0.0625)
                 var last = hint
                 var live = checking
-                try capture(path, label, frames: 18 * 30) { i, canvas, box in
+                try await capture(path, label, frames: 18 * 30) { i, canvas, box in
                     let t = Double(i)/30
                     let now = start + t
                     if t >= 0.5 && t < 12 {
@@ -244,17 +245,17 @@ struct UpdateSignalTests {
                                                 verifiedAt: phase == .ready ? start+8.3 : nil,
                                                 signalAt: start, motion: timeline,
                                                 assembling: phase == .ready && now < timeline.origin + UpdateEcho.assemblyDuration)
-                        if next != last { live = make(next).buildSceneSync(); last = next }
+                        if next != last { live = await make(next).buildScene(); last = next }
                     } else if t >= 12 {
                         live = t < 13.05 ? installing : returning
                     }
                     if t < 14.6 {
-                        let old = try renderer.renderOffscreen(scene: live, streams: [streams.cpu, streams.gpu],
+                        let old = try await renderer.renderOffscreen(scene: live, streams: [streams.cpu, streams.gpu],
                                                                animationClock: now)
                         canvas.draw(old, in: box)
                     }
                     if t >= 13.05 {
-                        let new = try receiver.renderOffscreen(scene: receiving, streams: [streams.cpu, streams.gpu],
+                        let new = try await receiver.renderOffscreen(scene: receiving, streams: [streams.cpu, streams.gpu],
                                                               animationClock: now)
                         canvas.draw(new, in: box)
                     }
@@ -263,7 +264,7 @@ struct UpdateSignalTests {
 
         }
         for width: CGFloat in [320, 380] {
-            try check("panel-\(Int(width))") { notice in
+            try await check("panel-\(Int(width))") { notice in
                 let state = SwiftalPanelState(data: PanelData(screen), size: .init(width: width, height: 760),
                                               standalone: true, softwareUpdate: notice, language: .ko)
                 let root = SwiftalMainPanelView(state: state, streams: streams)
@@ -274,7 +275,7 @@ struct UpdateSignalTests {
             var sample = screen
             sample.overlayOptions.style = style
             let presentation = OverlayPresentation(screen: sample, agentActiveRecently: true, options: .init())
-            try check(style.rawValue) { notice in
+            try await check(style.rawValue) { notice in
                 let state = SwiftalOverlayState(presentation: presentation, theme: Theme(), update: notice)
                 return SwiftalEngine(root: SwiftalOverlayHUDView(state: state), viewport: state.viewport, scale: 2, clearColor: .clear)
             }

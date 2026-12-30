@@ -540,6 +540,7 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
         }.frame(width: size.width, height: size.height, alignment: .topLeading))
     }
 
+    @MainActor
     private func selectMetric(_ current: OriginMetric, _ delta: Int) {
         let all = OriginMetric.allCases, idx = (all.firstIndex(of: current) ?? 0) + delta
         guard all.indices.contains(idx) else { return }

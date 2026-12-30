@@ -6,7 +6,7 @@ import Testing
 @testable import CydeckMenu
 
 struct ProcessModuleTests {
-    @MainActor @Test func expandedTraceRowsExtendTheCRTPanelScrollRange() throws {
+    @MainActor @Test func expandedTraceRowsExtendTheCRTPanelScrollRange() async throws {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let processes = (1...32).map { index in
             ProcessTree.FixtureProcess(pid: Int32(100 + index), ppid: 1, name: "node-\(index)",
@@ -17,15 +17,17 @@ struct ProcessModuleTests {
         var screen = try PanelFixtures.processScreen()
         screen.tree = tree
         for width: CGFloat in [320, 380] {
-            func height(expanded: Bool) -> Float {
+            func height(expanded: Bool) async -> Float {
                 var state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: 760),
                                               stratum: .processes)
                 state.processState.tab = .trace
                 state.processState.expanded = expanded ? ["unknown", "other"] : []
                 let panel = SwiftalMainPanelView(state: state, streams: .init(screen))
-                return SwiftalEngine(root: panel, viewport: .init(width: Float(width), height: 760)).buildSceneSync().scrollOverflow
+                return await SwiftalEngine(root: panel, viewport: .init(width: Float(width), height: 760)).buildScene().scrollOverflow
             }
-            #expect(height(expanded: true) > height(expanded: false) + 240)
+            let expandedHeight = await height(expanded: true)
+            let collapsedHeight = await height(expanded: false)
+            #expect(expandedHeight > collapsedHeight + 240)
         }
     }
 

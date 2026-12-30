@@ -412,26 +412,38 @@ public enum CydeckAppEntry {
             FileHandle.standardError.write(Data("Usage: --render-fixtures DIRECTORY [--locale \(L10n.Language.allCases.map(\.rawValue).joined(separator: "|"))]\n".utf8))
             exit(2)
         }
-        do {
-            try PanelFixtures.render(to: URL(fileURLWithPath: arguments[2], isDirectory: true), language: language)
-            exit(0)
-        } catch {
-            FileHandle.standardError.write(Data("\(error)\n".utf8))
-            exit(1)
+        let app = NSApplication.shared
+        let dir = URL(fileURLWithPath: arguments[2], isDirectory: true)
+        Task { @MainActor in
+            do {
+                try await PanelFixtures.render(to: dir, language: language)
+                exit(0)
+            } catch {
+                FileHandle.standardError.write(Data("\(error)\n".utf8))
+                exit(1)
+            }
         }
+        app.run()
+        exit(1)
     }
     if arguments.dropFirst().first == "--render-unified" {
         guard arguments.count == 3 else {
             FileHandle.standardError.write(Data("Usage: --render-unified DIRECTORY\n".utf8))
             exit(2)
         }
-        do {
-            try PanelFixtures.renderUnifiedSnapshots(to: URL(fileURLWithPath: arguments[2], isDirectory: true))
-            exit(0)
-        } catch {
-            FileHandle.standardError.write(Data("\(error)\n".utf8))
-            exit(1)
+        let app = NSApplication.shared
+        let dir = URL(fileURLWithPath: arguments[2], isDirectory: true)
+        Task { @MainActor in
+            do {
+                try await PanelFixtures.renderUnifiedSnapshots(to: dir)
+                exit(0)
+            } catch {
+                FileHandle.standardError.write(Data("\(error)\n".utf8))
+                exit(1)
+            }
         }
+        app.run()
+        exit(1)
     }
     if arguments.dropFirst().first == "--render-demo" {
         let language = arguments.count == 5 && arguments[3] == "--locale"
@@ -440,13 +452,19 @@ public enum CydeckAppEntry {
             FileHandle.standardError.write(Data("Usage: --render-demo DIRECTORY [--locale \(L10n.Language.allCases.map(\.rawValue).joined(separator: "|"))]\n".utf8))
             exit(2)
         }
-        do {
-            try PanelFixtures.renderDemoFrames(to: URL(fileURLWithPath: arguments[2], isDirectory: true), language: language)
-            exit(0)
-        } catch {
-            FileHandle.standardError.write(Data("\(error)\n".utf8))
-            exit(1)
+        let app = NSApplication.shared
+        let dir = URL(fileURLWithPath: arguments[2], isDirectory: true)
+        Task { @MainActor in
+            do {
+                try await PanelFixtures.renderDemoFrames(to: dir, language: language)
+                exit(0)
+            } catch {
+                FileHandle.standardError.write(Data("\(error)\n".utf8))
+                exit(1)
+            }
         }
+        app.run()
+        exit(1)
     }
     let app = NSApplication.shared
     // Xcode hosts menu tests in the app. Don't start a second sampler or status item.
@@ -509,7 +527,7 @@ private enum PanelBenchmark {
                 streams.update(sample)
                 let submitted = CACurrentMediaTime()
                 await host.engine.waitUntilIdle()
-                let metrics = try host.metalView.renderer.measureSubmittedFrame(animationClock: time)
+                let metrics = try await host.metalView.renderer.measureSubmittedFrame(animationClock: time)
                 guard metrics.primitiveCount > 0 else { throw Failure.emptyFrame }
                 if i > 8 {
                     if host.engine.layoutPassCount != before { layout += (host.engine.latestScene?.layoutDurationUs ?? 0) / 1000 }

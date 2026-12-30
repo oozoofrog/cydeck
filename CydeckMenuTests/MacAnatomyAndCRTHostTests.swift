@@ -164,11 +164,11 @@ struct MacAnatomyAndCRTHostTests {
         #expect(count == 3)
     }
 
-    @MainActor @Test func renderedBlueprintsDifferInsideTheCenterColumn() throws {
+    @MainActor @Test func renderedBlueprintsDifferInsideTheCenterColumn() async throws {
         var images = Set<Data>()
         for factor in [MacFormFactor.macMini, .macBookPro, .macStudio, .iMac] {
             let data = PanelData(try PanelFixtures.screen(formFactor: factor))
-            let image = try anatomyImage(data)
+            let image = try await anatomyImage(data)
             #expect(image.width == 348 && image.height == 196)
             // The strain gauge (26 + 4 pt) shifts the columns: 95 pt slots leave the schematic at x 125..<253.
             #expect(MacAnatomyLayout.columns(for: 348) == (26, 95))
@@ -183,11 +183,11 @@ struct MacAnatomyAndCRTHostTests {
     }
 }
 
-func anatomyImage(_ data: PanelData, options: DisplayOptions = .init(), phase: Double = 0) throws -> CGImage {
+func anatomyImage(_ data: PanelData, options: DisplayOptions = .init(), phase: Double = 0) async throws -> CGImage {
     let state = SwiftalPanelState(data: data, theme: Theme(options: options),
                                   size: CGSize(width: 380, height: 760), pinnedPhase: phase)
     let root = SwiftalMainPanelView(state: state, streams: .init(data.screen))
-    let result = try SwiftalSnapshot.render(root: root, viewport: .init(width: 380, height: 760), scale: 1)
+    let result = try await SwiftalSnapshot.render(root: root, viewport: .init(width: 380, height: 760), scale: 1)
     let gauge = try #require(result.scene.accessibilityNodes.first { $0.identifier == "strain.gauge" })
     return try #require(result.image.cropping(to: CGRect(x: CGFloat(gauge.frame.x.rounded()),
                                                         y: CGFloat(gauge.frame.y.rounded()), width: 348, height: 196)))
@@ -205,19 +205,21 @@ extension MacAnatomyAndCRTHostTests {
         let rotor = try #require(scene.primitives.first { $0.motion.isAnimated })
         let region = CGRect(x: CGFloat(rotor.motion.pivot.x) - 10, y: CGFloat(rotor.motion.pivot.y) - 10,
                             width: 20, height: 20)
-        func pixels(_ time: Double) throws -> Data {
-            let image = try host.metalView.renderer.renderOffscreen(scene: scene,
+        func pixels(_ time: Double) async throws -> Data {
+            let image = try await host.metalView.renderer.renderOffscreen(scene: scene,
                 screenEffect: .screen(glitch: 0, time: 0, options: .init()), animationClock: time)
             let crop = try #require(image.cropping(to: region.applying(.init(scaleX: CGFloat(scene.scale), y: CGFloat(scene.scale)))))
             let bitmap = NSBitmapImageRep(cgImage: crop)
             return try #require(bitmap.representation(using: .png, properties: [:]))
         }
-        #expect(try pixels(0) != pixels(0.16))
+        let p0 = try await pixels(0)
+        let p1 = try await pixels(0.16)
+        #expect(p0 != p1)
     }
 
-    @Test func swiftalPanelSnapshotMatrix() throws {
+    @Test func swiftalPanelSnapshotMatrix() async throws {
         for locale in ["ko", "en"] {
-            try L10n.withLocale(locale) {
+            try await L10n.withLocale(locale) {
                 for factor in MacFormFactor.allCases {
                     let normal = try PanelFixtures.screen(formFactor: factor)
                     // Keep all three warnings without the critical pressure of the overdrive fixture.
@@ -233,35 +235,33 @@ extension MacAnatomyAndCRTHostTests {
                             let state = SwiftalPanelState(data: data, size: CGSize(width: width, height: 760), pinnedPhase: 0.37)
                             let root = SwiftalMainPanelView(state: state, streams: .init(screen))
                             let viewport = Size2D(width: Float(width), height: 760)
-                            try autoreleasepool {
-                                let flat = try SwiftalSnapshot.render(root: root, viewport: viewport, scale: 1)
-                                let crt = try SwiftalSnapshot.render(root: root, viewport: viewport, scale: 1,
-                                                                    screenEffect: .cyberpunkCRT(highContrast: false))
-                                #expect(flat.metrics.glyphCount > 0)
-                                #expect(flat.image.dataProvider?.data as Data? != crt.image.dataProvider?.data as Data?)
-                                let scene = flat.scene
-                                let nodes = scene.accessibilityNodes
-                                #expect(nodes.filter { $0.focusID?.hasPrefix("metric.") == true }.count == 6)
-                                #expect(nodes.contains { $0.label == data.strain.accessibilityLabel })
-                                // No banner: warnings live on the `Z0 SYS` rail dot and the inspector cause line.
-                                #expect(!nodes.contains { $0.identifier == "panel.warnings" || $0.identifier == "panel.warningBar" })
-                                #expect(nodes.contains { $0.identifier == "inspector.cause" })
-                                #expect(nodes.contains { $0.identifier == "chart.cpu" && $0.frame.maxY <= scene.scrollViewport.maxY })
-                                #expect(nodes.allSatisfy { $0.frame.x >= 0 && $0.frame.maxX <= viewport.width })
-                                #expect(!scene.primitives.contains { $0.motion.isAnimated || ($0.effect?.speed ?? 0) != 0 })
-                                let labels = scene.textRuns.map(\.text)
-                                // The fixed Z-depth rail replaces the old `// SYSTEM` eyebrow: Z0 SYS is the selected stratum.
-                                // `Z0` reads `OVR` in cyberpsychosis (`OVR 91`), `SYS` otherwise.
-                                let badges = SwiftalMainPanelView.RailBadges(data)
-                                #expect(PanelStratum.allCases.allSatisfy { labels.contains(SwiftalMainPanelView.railTag($0, badges)) })
-                                #expect(nodes.contains { $0.identifier == PanelStratum.system.focusID && $0.isSelected })
-                                #expect(nodes.contains { $0.identifier == "panel.header" && $0.label?.contains(L10n.text("stratum.system")) == true })
-                                #expect(labels.contains(data.hardwareContext(.cpu)))
-                                #expect(data.inspectorLines(.cpu).allSatisfy(labels.contains))
-                                let rail = nodes.first { $0.identifier == PanelStratum.system.focusID }?.label ?? ""
-                                #expect(data.warnings.allSatisfy { rail.contains($0.text) })
-                                #expect(data.hardwareAlerts.allSatisfy { rail.contains($0.text) })
-                            }
+                            let flat = try await SwiftalSnapshot.render(root: root, viewport: viewport, scale: 1)
+                            let crt = try await SwiftalSnapshot.render(root: root, viewport: viewport, scale: 1,
+                                                                screenEffect: .cyberpunkCRT(highContrast: false))
+                            #expect(flat.metrics.glyphCount > 0)
+                            #expect(flat.image.dataProvider?.data as Data? != crt.image.dataProvider?.data as Data?)
+                            let scene = flat.scene
+                            let nodes = scene.accessibilityNodes
+                            #expect(nodes.filter { $0.focusID?.hasPrefix("metric.") == true }.count == 6)
+                            #expect(nodes.contains { $0.label == data.strain.accessibilityLabel })
+                            // No banner: warnings live on the `Z0 SYS` rail dot and the inspector cause line.
+                            #expect(!nodes.contains { $0.identifier == "panel.warnings" || $0.identifier == "panel.warningBar" })
+                            #expect(nodes.contains { $0.identifier == "inspector.cause" })
+                            #expect(nodes.contains { $0.identifier == "chart.cpu" && $0.frame.maxY <= scene.scrollViewport.maxY })
+                            #expect(nodes.allSatisfy { $0.frame.x >= 0 && $0.frame.maxX <= viewport.width })
+                            #expect(!scene.primitives.contains { $0.motion.isAnimated || ($0.effect?.speed ?? 0) != 0 })
+                            let labels = scene.textRuns.map(\.text)
+                            // The fixed Z-depth rail replaces the old `// SYSTEM` eyebrow: Z0 SYS is the selected stratum.
+                            // `Z0` reads `OVR` in cyberpsychosis (`OVR 91`), `SYS` otherwise.
+                            let badges = SwiftalMainPanelView.RailBadges(data)
+                            #expect(PanelStratum.allCases.allSatisfy { labels.contains(SwiftalMainPanelView.railTag($0, badges)) })
+                            #expect(nodes.contains { $0.identifier == PanelStratum.system.focusID && $0.isSelected })
+                            #expect(nodes.contains { $0.identifier == "panel.header" && $0.label?.contains(L10n.text("stratum.system")) == true })
+                            #expect(labels.contains(data.hardwareContext(.cpu)))
+                            #expect(data.inspectorLines(.cpu).allSatisfy(labels.contains))
+                            let rail = nodes.first { $0.identifier == PanelStratum.system.focusID }?.label ?? ""
+                            #expect(data.warnings.allSatisfy { rail.contains($0.text) })
+                            #expect(data.hardwareAlerts.allSatisfy { rail.contains($0.text) })
                         }
                     }
                 }
@@ -277,8 +277,8 @@ extension MacAnatomyAndCRTHostTests {
                 let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: 600))
                 let selected = Signal<[MetricID]>([])
                 let quits = Signal(0)
-                let actions = SwiftalPanelActions(onSelectMetric: { id in selected.update { $0.append(id) } },
-                                                  onQuit: { quits.value += 1 })
+                let actions = SwiftalPanelActions(onSelectMetric: { id in MainActor.assumeIsolated { selected.update { $0.append(id) } } },
+                                                  onQuit: { MainActor.assumeIsolated { quits.value += 1 } })
                 let root = SwiftalMainPanelView(state: state, actions: actions, streams: .init(screen))
                 let host = try SwiftalHostView(root: root, context: context)
                 host.frame.size = state.size
@@ -340,7 +340,7 @@ extension MacAnatomyAndCRTHostTests {
             let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 320, height: S.panelHeight - 112), selectedMetric: metric)
             let streams = SwiftalPanelChartStreams(screen)
             let selected = Signal<MetricID?>(nil)
-            let root = SwiftalMainPanelView(state: state, actions: .init(onSelectMetric: { selected.value = $0 }),
+            let root = SwiftalMainPanelView(state: state, actions: .init(onSelectMetric: { id in MainActor.assumeIsolated { selected.value = id } }),
                                             streams: streams)
             let host = try SwiftalHostView(root: root, context: context)
             host.frame.size = state.size
@@ -357,24 +357,28 @@ extension MacAnatomyAndCRTHostTests {
             #expect(slot.streamID == (metric == .cpu ? streams.cpu.id : streams.gpu.id))
             #expect(slot.frame.maxY <= scene.scrollViewport.maxY)
             func pixels(_ time: Double, _ transition: CRTTransition? = nil, offset: Float = 0,
-                        scroll: ScrollTransition? = nil) throws -> Data {
-                let image = try renderer.renderOffscreen(scene: scene, transition: transition,
+                        scroll: ScrollTransition? = nil) async throws -> Data {
+                let image = try await renderer.renderOffscreen(scene: scene, transition: transition,
                                                          scrollTransition: scroll, scrollOffsetY: offset, animationClock: time)
                 return try #require(image.dataProvider?.data) as Data
             }
-            let initial = try pixels(0)
-            #expect(try pixels(0.2) != initial)
+            let initial = try await pixels(0)
+            let movedFrame = try await pixels(0.2)
+            #expect(movedFrame != initial)
             if metric == .cpu { screen.cpuHistory = screen.gpuHistory } else { screen.gpuHistory = screen.cpuHistory }
             streams.update(screen)
-            let updated = try pixels(0)
+            let updated = try await pixels(0)
             #expect(updated != initial)
-            #expect(try pixels(0) == updated)
+            let repeated = try await pixels(0)
+            #expect(repeated == updated)
             for kind in [CRTTransitionKind.powerOn, .glitch, .powerOff] {
                 let transition = CRTMath.transition(kind)
                 host.playCRTTransition(transition)
                 let mid = transition.timeline.startTime + Double(transition.timeline.duration) / 2
-                #expect(try pixels(mid, transition) != pixels(mid))
-                _ = try renderer.measureSubmittedFrame()
+                let withTransition = try await pixels(mid, transition)
+                let withoutTransition = try await pixels(mid)
+                #expect(withTransition != withoutTransition)
+                _ = try await renderer.measureSubmittedFrame()
             }
             host.stopCRTTransition()
             let fixed = scene.accessibilityNodes.filter { $0.identifier == "panel.header" || $0.identifier == "panel.quit" }
@@ -392,11 +396,14 @@ extension MacAnatomyAndCRTHostTests {
             #expect(host.scrollOverflow >= 60)
             let scroll = ScrollTransition(from: 0, to: 60, timeline: GPUTimeline(startTime: 0, duration: 1))
             host.playScrollTransition(scroll)
-            #expect(try pixels(0.5, scroll: scroll) == pixels(0.5, offset: 30))
+            let scrolledTransition = try await pixels(0.5, scroll: scroll)
+            let scrolledOffset = try await pixels(0.5, offset: 30)
+            #expect(scrolledTransition == scrolledOffset)
             host.setScrollOffsetY(0)
             host.scrollBy(deltaY: 50)
             #expect(host.scrollOffsetY == 50)
-            #expect(try pixels(0, offset: 50) != updated)
+            let offset50 = try await pixels(0, offset: 50)
+            #expect(offset50 != updated)
             let cpu = try #require(scene.accessibilityNodes.first { $0.identifier == "metric.cpu" })
             #expect(host.engine.handleTap(at: Point2D(x: cpu.frame.midX, y: cpu.frame.midY - 50)))
             #expect(selected.value == .cpu)
@@ -431,19 +438,19 @@ extension MacAnatomyAndCRTHostTests {
         #expect(streams.cpu.snapshotNormalized().values.isEmpty)
     }
 
-    @Test func swiftalInspectorsFollowSelectionAndUnavailableTelemetry() throws {
+    @Test func swiftalInspectorsFollowSelectionAndUnavailableTelemetry() async throws {
         var screen = try PanelFixtures.screen(formFactor: .macStudio)
         screen.sample?.unavailable = ["gpu", "disk"]
         let data = PanelData(screen)
         let streams = SwiftalPanelChartStreams(screen)
         var state = SwiftalPanelState(data: data, size: CGSize(width: 320, height: 700))
-        func scene() -> RenderScene {
+        func scene() async -> RenderScene {
             let root = SwiftalMainPanelView(state: state, streams: streams)
-            return SwiftalEngine(root: root, viewport: Size2D(width: 320, height: 700)).buildSceneSync()
+            return await SwiftalEngine(root: root, viewport: Size2D(width: 320, height: 700)).buildScene()
         }
         for id in MetricID.allCases {
             state.selectedMetric = id
-            let current = scene()
+            let current = await scene()
             let inspector = try #require(current.accessibilityNodes.first { $0.identifier == "metric.inspector" })
             let label = try #require(inspector.label)
             let metric = try #require(data.display(id))
@@ -462,14 +469,14 @@ extension MacAnatomyAndCRTHostTests {
         }
         screen.sample = nil
         state.data = PanelData(screen)
-        let loading = scene()
+        let loading = await scene()
         #expect(loading.textRuns.contains { $0.text == L10n.text("metric.loading") })
         #expect(!loading.accessibilityNodes.contains { $0.identifier?.hasPrefix("metric.") == true })
     }
 
-    @Test func swiftalImplantsModeZeroHeightJumpAndSharedInspector() throws {
+    @Test func swiftalImplantsModeZeroHeightJumpAndSharedInspector() async throws {
         for locale in ["en", "ko"] {
-            try L10n.withLocale(locale) {
+            try await L10n.withLocale(locale) {
                 let screen = try PanelFixtures.screen(formFactor: .macMini)
                 let data = PanelData(screen)
                 let streams = SwiftalPanelChartStreams(screen)
@@ -481,10 +488,10 @@ extension MacAnatomyAndCRTHostTests {
                     let implantsState = SwiftalPanelState(data: data, size: CGSize(width: width, height: 760),
                                                           anatomyMode: .implants, selectedImplant: .dock,
                                                           implantBlend: 1, pinnedPhase: 0.37)
-                    let internalScene = SwiftalEngine(root: SwiftalMainPanelView(state: internalState, streams: streams),
-                                                      viewport: viewport).buildSceneSync()
-                    let implantsScene = SwiftalEngine(root: SwiftalMainPanelView(state: implantsState, streams: streams),
-                                                      viewport: viewport).buildSceneSync()
+                    let internalScene = await SwiftalEngine(root: SwiftalMainPanelView(state: internalState, streams: streams),
+                                                      viewport: viewport).buildScene()
+                    let implantsScene = await SwiftalEngine(root: SwiftalMainPanelView(state: implantsState, streams: streams),
+                                                      viewport: viewport).buildScene()
 
                     let intGauge = try #require(internalScene.accessibilityNodes.first { $0.identifier == "strain.gauge" })
                     let impGauge = try #require(implantsScene.accessibilityNodes.first { $0.identifier == "strain.gauge" })
@@ -518,8 +525,8 @@ extension MacAnatomyAndCRTHostTests {
                         slots: ImplantSlotID.allCases.map { .vacant($0) }
                     )
                     vacantState.data = PanelData(emptyScreen)
-                    let vacantScene = SwiftalEngine(root: SwiftalMainPanelView(state: vacantState, streams: streams),
-                                                    viewport: viewport).buildSceneSync()
+                    let vacantScene = await SwiftalEngine(root: SwiftalMainPanelView(state: vacantState, streams: streams),
+                                                    viewport: viewport).buildScene()
                     let vacantInspector = try #require(vacantScene.accessibilityNodes.first { $0.identifier == "metric.inspector" })
                     #expect(vacantInspector.label?.contains(L10n.text("implant.vacant")) == true)
                 }
@@ -533,8 +540,8 @@ extension MacAnatomyAndCRTHostTests {
         let toggled = Signal<[AnatomyMode]>([])
         let picked = Signal<[ImplantSlotID]>([])
         let actions = SwiftalPanelActions(
-            onSelectAnatomyMode: { mode in toggled.update { $0.append(mode) } },
-            onSelectImplant: { slot in picked.update { $0.append(slot) } }
+            onSelectAnatomyMode: { mode in MainActor.assumeIsolated { toggled.update { $0.append(mode) } } },
+            onSelectImplant: { slot in MainActor.assumeIsolated { picked.update { $0.append(slot) } } }
         )
         let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 380, height: 760),
                                       anatomyMode: .internal, selectedImplant: .dock, implantBlend: 0)

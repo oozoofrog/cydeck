@@ -1135,7 +1135,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
     private func flatButton(_ id: String, _ title: String, _ w: Float, height h: Float = 26,
                             selected: Bool = false, enabled: Bool = true,
                             ink: ColorRGBA? = nil, label: String? = nil, help: String? = nil,
-                            action: @escaping @Sendable () -> Void) -> some SwiftalView {
+                            action: @escaping @MainActor @Sendable () -> Void) -> some SwiftalView {
         let border = !enabled ? (selected ? palette.activeBorder.opacity(0.65) : palette.muted)
             : selected ? palette.activeBorder : (ink ?? palette.border)
         let fill = !enabled ? palette.buttonFill : selected ? palette.selectedFill : palette.buttonFill
@@ -1166,7 +1166,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
 
     private func flatIconButton(_ id: String, _ symbol: String, label: String,
                                 selected: Bool = false, width w: Float = 26, height h: Float = 44,
-                                action: @escaping @Sendable () -> Void) -> some SwiftalView {
+                                action: @escaping @MainActor @Sendable () -> Void) -> some SwiftalView {
         return Canvas { f, out in
             out.chamferRect(f, cut: 3, fill: selected ? palette.selectedFill : palette.buttonFill,
                             border: selected ? palette.activeBorder : palette.border,

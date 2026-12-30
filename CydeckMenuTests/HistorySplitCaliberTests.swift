@@ -176,7 +176,7 @@ struct HistorySplitCaliberTests {
 
     // MARK: - Metal 2x Beat-by-Beat Visual Snapshot Verification for `MEM` Integral Back Skeleton + Transfer Rail
 
-    @Test func renderSplitCaliberMEMBeats() throws {
+    @Test func renderSplitCaliberMEMBeats() async throws {
         guard let output = ProcessInfo.processInfo.environment["CYDECK_MEM_SNAPSHOTS"], !output.isEmpty else { return }
         let directory = URL(fileURLWithPath: output)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -202,7 +202,7 @@ struct HistorySplitCaliberTests {
         let closedStreams = SwiftalPanelChartStreams(closedState.data.screen)
         let closedRoot = SwiftalMainPanelView(state: closedState, streams: closedStreams,
                                               processes: SwiftalProcessController(closedState.processState))
-        let closedImage = try SwiftalSnapshot.render(
+        let closedImage = try await SwiftalSnapshot.render(
             root: closedRoot, viewport: viewport, scale: 2, clearColor: Ink.ground.rgba,
             streams: [closedStreams.cpu, closedStreams.gpu], animationClock: 0
         ).image
@@ -217,7 +217,7 @@ struct HistorySplitCaliberTests {
         let streams = SwiftalPanelChartStreams(state.data.screen)
         let root = SwiftalMainPanelView(state: state, streams: streams,
                                         processes: SwiftalProcessController(state.processState))
-        let scene = SwiftalEngine(root: root, viewport: viewport, scale: 2, clearColor: .clear).buildSceneSync()
+        let scene = await SwiftalEngine(root: root, viewport: viewport, scale: 2, clearColor: .clear).buildScene()
 
         let scDrive = HistorySplitCaliberDrive()
         let bayDrive = HistoryProcessBayDrive()
@@ -232,7 +232,7 @@ struct HistorySplitCaliberTests {
                              ("05_settled_860ms", 0.86)] {
             var overrides: [String: Transform3D] = [:]
             for f in allFlights { overrides[f.id] = f.transform(at: clock) }
-            let image = try SwiftalSnapshot.render(
+            let image = try await SwiftalSnapshot.render(
                 root: root,
                 viewport: viewport,
                 scale: 2,
@@ -249,7 +249,7 @@ struct HistorySplitCaliberTests {
 
     // MARK: - Metal 2x Beat-by-Beat Visual Snapshot Verification for `CPU` Twin Hoist Rail + 1:1 Leibniz Drum
 
-    @Test func renderSplitCaliberCPUBeats() throws {
+    @Test func renderSplitCaliberCPUBeats() async throws {
         guard let output = ProcessInfo.processInfo.environment["CYDECK_CPU_SNAPSHOTS"], !output.isEmpty else { return }
         let directory = URL(fileURLWithPath: output)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -274,7 +274,7 @@ struct HistorySplitCaliberTests {
         let closedStreams = SwiftalPanelChartStreams(closedState.data.screen)
         let closedRoot = SwiftalMainPanelView(state: closedState, streams: closedStreams,
                                               processes: SwiftalProcessController(closedState.processState))
-        let closedImage = try SwiftalSnapshot.render(
+        let closedImage = try await SwiftalSnapshot.render(
             root: closedRoot, viewport: viewport, scale: 2, clearColor: Ink.ground.rgba,
             streams: [closedStreams.cpu, closedStreams.gpu], animationClock: 0
         ).image
@@ -289,7 +289,7 @@ struct HistorySplitCaliberTests {
         let streams = SwiftalPanelChartStreams(state.data.screen)
         let root = SwiftalMainPanelView(state: state, streams: streams,
                                         processes: SwiftalProcessController(state.processState))
-        let scene = SwiftalEngine(root: root, viewport: viewport, scale: 2, clearColor: .clear).buildSceneSync()
+        let scene = await SwiftalEngine(root: root, viewport: viewport, scale: 2, clearColor: .clear).buildScene()
 
         let scDrive = HistorySplitCaliberDrive()
         let bayDrive = HistoryProcessBayDrive()
@@ -304,7 +304,7 @@ struct HistorySplitCaliberTests {
                              ("05_settled_860ms", 0.86)] {
             var overrides: [String: Transform3D] = [:]
             for f in allFlights { overrides[f.id] = f.transform(at: clock) }
-            let image = try SwiftalSnapshot.render(
+            let image = try await SwiftalSnapshot.render(
                 root: root,
                 viewport: viewport,
                 scale: 2,
@@ -321,7 +321,7 @@ struct HistorySplitCaliberTests {
 
     // MARK: - Metal 2x Beat-by-Beat Visual Snapshot Verification for `GPU` Optical Bayonet + 1:1 Leica Iris
 
-    @Test func renderSplitCaliberGPUBeats() throws {
+    @Test func renderSplitCaliberGPUBeats() async throws {
         guard let output = ProcessInfo.processInfo.environment["CYDECK_GPU_SNAPSHOTS"], !output.isEmpty else { return }
         let directory = URL(fileURLWithPath: output)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -346,7 +346,7 @@ struct HistorySplitCaliberTests {
         let closedStreams = SwiftalPanelChartStreams(closedState.data.screen)
         let closedRoot = SwiftalMainPanelView(state: closedState, streams: closedStreams,
                                               processes: SwiftalProcessController(closedState.processState))
-        let closedImage = try SwiftalSnapshot.render(
+        let closedImage = try await SwiftalSnapshot.render(
             root: closedRoot, viewport: viewport, scale: 2, clearColor: Ink.ground.rgba,
             streams: [closedStreams.cpu, closedStreams.gpu], animationClock: 0
         ).image
@@ -361,7 +361,7 @@ struct HistorySplitCaliberTests {
         let streams = SwiftalPanelChartStreams(state.data.screen)
         let root = SwiftalMainPanelView(state: state, streams: streams,
                                         processes: SwiftalProcessController(state.processState))
-        let scene = SwiftalEngine(root: root, viewport: viewport, scale: 2, clearColor: .clear).buildSceneSync()
+        let scene = await SwiftalEngine(root: root, viewport: viewport, scale: 2, clearColor: .clear).buildScene()
 
         let scDrive = HistorySplitCaliberDrive()
         let bayDrive = HistoryProcessBayDrive()
@@ -376,7 +376,7 @@ struct HistorySplitCaliberTests {
                              ("05_settled_860ms", 0.86)] {
             var overrides: [String: Transform3D] = [:]
             for f in allFlights { overrides[f.id] = f.transform(at: clock) }
-            let image = try SwiftalSnapshot.render(
+            let image = try await SwiftalSnapshot.render(
                 root: root,
                 viewport: viewport,
                 scale: 2,
@@ -393,7 +393,7 @@ struct HistorySplitCaliberTests {
 
     // MARK: - Metal 2x Beat-by-Beat Visual Snapshot Verification for `SSD` -90° Turntable Cartridge + Solenoid Switchboard
 
-    @Test func renderSplitCaliberSSDBeats() throws {
+    @Test func renderSplitCaliberSSDBeats() async throws {
         guard let output = ProcessInfo.processInfo.environment["CYDECK_SSD_SNAPSHOTS"], !output.isEmpty else { return }
         let directory = URL(fileURLWithPath: output)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -418,7 +418,7 @@ struct HistorySplitCaliberTests {
         let closedStreams = SwiftalPanelChartStreams(closedState.data.screen)
         let closedRoot = SwiftalMainPanelView(state: closedState, streams: closedStreams,
                                               processes: SwiftalProcessController(closedState.processState))
-        let closedImage = try SwiftalSnapshot.render(
+        let closedImage = try await SwiftalSnapshot.render(
             root: closedRoot, viewport: viewport, scale: 2, clearColor: Ink.ground.rgba,
             streams: [closedStreams.cpu, closedStreams.gpu], animationClock: 0
         ).image
@@ -433,7 +433,7 @@ struct HistorySplitCaliberTests {
         let streams = SwiftalPanelChartStreams(state.data.screen)
         let root = SwiftalMainPanelView(state: state, streams: streams,
                                         processes: SwiftalProcessController(state.processState))
-        let scene = SwiftalEngine(root: root, viewport: viewport, scale: 2, clearColor: .clear).buildSceneSync()
+        let scene = await SwiftalEngine(root: root, viewport: viewport, scale: 2, clearColor: .clear).buildScene()
 
         let scDrive = HistorySplitCaliberDrive()
         let bayDrive = HistoryProcessBayDrive()
@@ -448,7 +448,7 @@ struct HistorySplitCaliberTests {
                              ("05_settled_860ms", 0.86)] {
             var overrides: [String: Transform3D] = [:]
             for f in allFlights { overrides[f.id] = f.transform(at: clock) }
-            let image = try SwiftalSnapshot.render(
+            let image = try await SwiftalSnapshot.render(
                 root: root,
                 viewport: viewport,
                 scale: 2,
@@ -463,7 +463,7 @@ struct HistorySplitCaliberTests {
         }
     }
 
-    @Test func renderSplitCaliberNETBeats() throws {
+    @Test func renderSplitCaliberNETBeats() async throws {
         guard let output = ProcessInfo.processInfo.environment["CYDECK_NET_SNAPSHOTS"], !output.isEmpty else { return }
         let directory = URL(fileURLWithPath: output)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -488,7 +488,7 @@ struct HistorySplitCaliberTests {
         let closedStreams = SwiftalPanelChartStreams(closedState.data.screen)
         let closedRoot = SwiftalMainPanelView(state: closedState, streams: closedStreams,
                                               processes: SwiftalProcessController(closedState.processState))
-        let closedImage = try SwiftalSnapshot.render(
+        let closedImage = try await SwiftalSnapshot.render(
             root: closedRoot, viewport: viewport, scale: 2, clearColor: Ink.ground.rgba,
             streams: [closedStreams.cpu, closedStreams.gpu], animationClock: 0
         ).image
@@ -503,7 +503,7 @@ struct HistorySplitCaliberTests {
         let streams = SwiftalPanelChartStreams(state.data.screen)
         let root = SwiftalMainPanelView(state: state, streams: streams,
                                         processes: SwiftalProcessController(state.processState))
-        let scene = SwiftalEngine(root: root, viewport: viewport, scale: 2, clearColor: .clear).buildSceneSync()
+        let scene = await SwiftalEngine(root: root, viewport: viewport, scale: 2, clearColor: .clear).buildScene()
 
         let scDrive = HistorySplitCaliberDrive()
         let bayDrive = HistoryProcessBayDrive()
@@ -518,7 +518,7 @@ struct HistorySplitCaliberTests {
                              ("05_settled_860ms", 0.86)] {
             var overrides: [String: Transform3D] = [:]
             for f in allFlights { overrides[f.id] = f.transform(at: clock) }
-            let image = try SwiftalSnapshot.render(
+            let image = try await SwiftalSnapshot.render(
                 root: root,
                 viewport: viewport,
                 scale: 2,
@@ -533,7 +533,7 @@ struct HistorySplitCaliberTests {
         }
     }
 
-    @Test func renderSplitCaliberPWRBeats() throws {
+    @Test func renderSplitCaliberPWRBeats() async throws {
         guard let output = ProcessInfo.processInfo.environment["CYDECK_PWR_SNAPSHOTS"], !output.isEmpty else { return }
         let directory = URL(fileURLWithPath: output)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -559,7 +559,7 @@ struct HistorySplitCaliberTests {
         let closedStreams = SwiftalPanelChartStreams(closedState.data.screen)
         let closedRoot = SwiftalMainPanelView(state: closedState, streams: closedStreams,
                                               processes: SwiftalProcessController(closedState.processState))
-        let closedImage = try SwiftalSnapshot.render(
+        let closedImage = try await SwiftalSnapshot.render(
             root: closedRoot, viewport: viewport, scale: 2, clearColor: Ink.ground.rgba,
             streams: [closedStreams.cpu, closedStreams.gpu], animationClock: 0
         ).image
@@ -574,7 +574,7 @@ struct HistorySplitCaliberTests {
         let streams = SwiftalPanelChartStreams(state.data.screen)
         let root = SwiftalMainPanelView(state: state, streams: streams,
                                         processes: SwiftalProcessController(state.processState))
-        let scene = SwiftalEngine(root: root, viewport: viewport, scale: 2, clearColor: .clear).buildSceneSync()
+        let scene = await SwiftalEngine(root: root, viewport: viewport, scale: 2, clearColor: .clear).buildScene()
 
         let scDrive = HistorySplitCaliberDrive()
         let bayDrive = HistoryProcessBayDrive()
@@ -589,7 +589,7 @@ struct HistorySplitCaliberTests {
                              ("05_settled_860ms", 0.86)] {
             var overrides: [String: Transform3D] = [:]
             for f in allFlights { overrides[f.id] = f.transform(at: clock) }
-            let image = try SwiftalSnapshot.render(
+            let image = try await SwiftalSnapshot.render(
                 root: root,
                 viewport: viewport,
                 scale: 2,
@@ -606,7 +606,7 @@ struct HistorySplitCaliberTests {
 
     // MARK: - Metal 2x 6-Zone Visual Snapshot Verification (Mid-Flight + Dock Spark + Settled)
 
-    @Test func renderSplitCaliberAllSixZones() throws {
+    @Test func renderSplitCaliberAllSixZones() async throws {
         guard let output = ProcessInfo.processInfo.environment["CYDECK_SPLIT_SNAPSHOTS"], !output.isEmpty else { return }
         let directory = URL(fileURLWithPath: output)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -636,7 +636,7 @@ struct HistorySplitCaliberTests {
             let streams = SwiftalPanelChartStreams(state.data.screen)
             let root = SwiftalMainPanelView(state: state, streams: streams,
                                             processes: SwiftalProcessController(state.processState))
-            let scene = SwiftalEngine(root: root, viewport: viewport, scale: 2, clearColor: .clear).buildSceneSync()
+            let scene = await SwiftalEngine(root: root, viewport: viewport, scale: 2, clearColor: .clear).buildScene()
 
             let scDrive = HistorySplitCaliberDrive()
             let bayDrive = HistoryProcessBayDrive()
@@ -646,7 +646,7 @@ struct HistorySplitCaliberTests {
             for (tag, clock) in [("mid_260ms", 0.26), ("dock_720ms", 0.72), ("settled_860ms", 0.86)] {
                 var overrides: [String: Transform3D] = [:]
                 for f in allFlights { overrides[f.id] = f.transform(at: clock) }
-                let image = try SwiftalSnapshot.render(
+                let image = try await SwiftalSnapshot.render(
                     root: root,
                     viewport: viewport,
                     scale: 2,

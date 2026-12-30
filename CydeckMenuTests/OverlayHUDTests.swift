@@ -307,7 +307,7 @@ struct OverlayHUDTests {
         #expect(project(screen, reduced: true).sparkPhase == SparkGeometry.restingPhase)
     }
 
-    @Test func aggregateOverdriveSparksEvenWithoutIndividualFaults() throws {
+    @MainActor @Test func aggregateOverdriveSparksEvenWithoutIndividualFaults() async throws {
         var screen = try PanelFixtures.screen()
         screen.sample?.cpu.usagePercent = 82
         screen.sample?.gpu?.usagePercent = 82
@@ -319,7 +319,7 @@ struct OverlayHUDTests {
         let state = SwiftalOverlayState(presentation: hud, theme: Theme())
         let engine = SwiftalEngine(root: SwiftalOverlayHUDView(state: state), viewport: state.viewport)
         // Direction 3: the HUD rim sparks take the blazing `.ember` path.
-        #expect(engine.buildSceneSync().primitives.contains { $0.effect?.kind == .ember })
+        #expect(await engine.buildScene().primitives.contains { $0.effect?.kind == .ember })
     }
 
     @MainActor @Test func deckPanelIsFloatingNonactivatingAndAlwaysInteractive() {
@@ -392,7 +392,7 @@ struct OverlayHUDTests {
         #expect(subviews == [deck.panel.controller.view])
         #expect(!subviews.contains { $0 is NSVisualEffectView })
         #expect(!subviews.contains { $0 is NSGlassEffectView })
-        let initialGlass = try #require(metal.engine.buildSceneSync().primitives.first { $0.kind == .glassPanel })
+        let initialGlass = try #require(await metal.engine.buildScene().primitives.first { $0.kind == .glassPanel })
         #expect(initialGlass.isWindowGlass && initialGlass.glassProfile == .macOSClear)
         #expect(initialGlass.cornerRadius == 16 && initialGlass.param0 > 0 && initialGlass.param1 < 1)
         #expect(initialGlass.param2 > 0 && initialGlass.param3 > 0 && initialGlass.requiresBackdrop)
@@ -403,12 +403,12 @@ struct OverlayHUDTests {
         // without acquiring panel activity or exposing the open-panel action.
         let hudFrame = window.frame
         deck.panel.softwareUpdate = .init(phase: .ready, release: nil)
-        let notified = metal.engine.buildSceneSync()
+        let notified = await metal.engine.buildScene()
         #expect(notified.spatialLayers.contains { $0.id == "update.cube" })
         #expect(notified.hitRegions.count == 1 && window.frame == hudFrame)
         #expect(notified.accessibilityNodes.contains { $0.identifier == "update.install" })
         deck.panel.softwareUpdate = nil
-        #expect(!metal.engine.buildSceneSync().spatialLayers.contains { $0.id == "update.cube" })
+        #expect(await !metal.engine.buildScene().spatialLayers.contains { $0.id == "update.cube" })
         #expect(acquisitions == 0 && gate.ticket() == nil)
 
         var strip = saved
@@ -416,7 +416,7 @@ struct OverlayHUDTests {
         model.setOverlayOptions(strip)
         #expect(project(model.screen).style == .strip)
         #expect(metal.layer?.cornerRadius == 14 && window.frame.height == 48)
-        let stripGlass = try #require(metal.engine.buildSceneSync().primitives.first { $0.kind == .glassPanel })
+        let stripGlass = try #require(await metal.engine.buildScene().primitives.first { $0.kind == .glassPanel })
         #expect(stripGlass.cornerRadius == 14 && stripGlass.param0 > 0)
         model.setOverlayOptions(saved)
         #expect(gate.ticket() == nil && acquisitions == 0)
@@ -439,7 +439,7 @@ struct OverlayHUDTests {
         model.setOverlayOptions(saved)
         let replacement = try #require(deck.hostingView)
         #expect(replacement !== metal && replacement.window === window)
-        let opaqueScene = replacement.engine.buildSceneSync()
+        let opaqueScene = await replacement.engine.buildScene()
         #expect(opaqueScene.clearColor == Ink.ground.rgba)
         #expect(!opaqueScene.primitives.contains { $0.isWindowGlass })
         #expect(opaqueScene.primitives.contains {
@@ -448,14 +448,14 @@ struct OverlayHUDTests {
         deck.settings(Theme(options: .init(reduceMotion: true)))
         model.setOverlayOptions(strip)
         #expect(deck.hostingView === replacement)
-        let clearScene = replacement.engine.buildSceneSync()
+        let clearScene = await replacement.engine.buildScene()
         #expect(clearScene.clearColor == .clear)
         let clearGlass = try #require(clearScene.primitives.first { $0.kind == .glassPanel })
         #expect(clearGlass.cornerRadius == 14 && clearGlass.param0 > 0 && clearGlass.param1 < 1 && clearGlass.requiresBackdrop)
         #expect(gate.ticket() == nil && acquisitions == 0)
     }
 
-    @MainActor @Test func hudIsOneOpenPanelButtonWithoutLockGripOrHoverChrome() throws {
+    @MainActor @Test func hudIsOneOpenPanelButtonWithoutLockGripOrHoverChrome() async throws {
         for style in OverlayStyle.allCases {
             var screen = try PanelFixtures.screen()
             screen.overlayOptions.style = style
@@ -463,7 +463,7 @@ struct OverlayHUDTests {
             let taps = Signal(0)
             let engine = SwiftalEngine(root: SwiftalOverlayHUDView(state: state, onOpenPanel: { taps.value += 1 }),
                                        viewport: state.viewport)
-            let scene = engine.buildSceneSync()
+            let scene = await engine.buildScene()
             #expect(!scene.textRuns.contains { $0.text == "↗" || $0.text == "Lock" || $0.text.contains("⠿") })
             #expect(scene.hitRegions.count == 1)
             let hit = try #require(scene.hitRegions.first?.frame)
@@ -480,7 +480,7 @@ struct OverlayHUDTests {
             let updated = SwiftalOverlayHUDView(state: signal, onOpenPanel: { taps.value += 1 },
                                                 onUpdate: { _ in installs.value += 1 })
             let notified = SwiftalEngine(root: updated, viewport: signal.viewport)
-            let preview = notified.buildSceneSync()
+            let preview = await notified.buildScene()
             #expect(preview.hitRegions.count == 1 && preview.hitRegions.first?.frame != hit)
             #expect(preview.textRuns.map(\.text) == scene.textRuns.map(\.text))
             #expect(preview.spatialLayers.contains { $0.id == "update.cube" })
@@ -500,7 +500,7 @@ struct OverlayHUDTests {
         }
     }
 
-    @MainActor @Test func updateFollowsOneReversiblePathAndOnlyInstallsAtRest() throws {
+    @MainActor @Test func updateFollowsOneReversiblePathAndOnlyInstallsAtRest() async throws {
         for style in OverlayStyle.allCases {
             var screen = try PanelFixtures.screen()
             screen.overlayOptions.style = style
@@ -512,7 +512,7 @@ struct OverlayHUDTests {
             var state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 380, height: 760))
             state.softwareUpdate = UpdateNotice(phase: .ready, verifiedAt: 0)
             func panel() -> SwiftalMainPanelView { SwiftalMainPanelView(state: state, streams: streams) }
-            let settled = SwiftalEngine(root: panel(), viewport: viewport).buildSceneSync()
+            let settled = await SwiftalEngine(root: panel(), viewport: viewport).buildScene()
             let hit = try #require(settled.accessibilityNodes.first { $0.identifier == "update.install" })
             let targets = MorphTargets.extract(from: settled, panelSize: state.size)
             state.hideSharedElements = true
@@ -520,7 +520,7 @@ struct OverlayHUDTests {
             for t: Float in [0, 0.25, 0.5, 0.75, 1, 0.5] {
                 let layer = SwiftalDeckLayer(expansion: t, hud: hud, hudRectInPanel: rect, targets: targets)
                 let root = SwiftalDeckView(layer: layer, panel: panel())
-                let scene = SwiftalEngine(root: root, viewport: viewport).buildSceneSync()
+                let scene = await SwiftalEngine(root: root, viewport: viewport).buildScene()
                 let cubes = scene.spatialLayers.filter { $0.id == "update.cube" }
                 #expect(cubes.count == 1)
                 #expect(!scene.accessibilityNodes.contains { $0.identifier == "update.install" })
@@ -539,7 +539,7 @@ struct OverlayHUDTests {
             state.transitions.updateFrom = state.updatePose().moved(x: 40, y: 0)
             state.stratum = .processes
             state.transitions.stratumReveal = 0.5
-            let turning = SwiftalEngine(root: panel(), viewport: viewport).buildSceneSync()
+            let turning = await SwiftalEngine(root: panel(), viewport: viewport).buildScene()
             let cube = try #require(turning.spatialLayers.first { $0.id == "update.cube" })
             #expect(cube.frame.midY == hit.frame.midY && hit.frame.midY == viewport.height / 2)
             #expect(!turning.accessibilityNodes.contains { $0.identifier == "update.install" })
@@ -576,7 +576,7 @@ struct OverlayHUDTests {
         #expect(window.frame.midX < visible.midX && window.frame.midY > visible.midY, "\(window.frame) in \(visible)")
     }
 
-    @MainActor @Test func staticCompactHandStaysLeftOfMetricCells() throws {
+    @MainActor @Test func staticCompactHandStaysLeftOfMetricCells() async throws {
         for style in OverlayStyle.allCases {
             for count in 1...MenuBarMetric.allCases.count {
                 for badge in [false, true] {
@@ -585,7 +585,7 @@ struct OverlayHUDTests {
                     screen.menuBarOptions = MenuBarOptions(metrics: Array(MenuBarMetric.allCases.prefix(count)))
                     screen.overlayOptions.style = style
                     let state = SwiftalOverlayState(presentation: project(screen), theme: Theme(options: .init(reduceMotion: true)), update: .init(phase: .ready, release: nil))
-                    let scene = SwiftalEngine(root: SwiftalOverlayHUDView(state: state), viewport: state.viewport).buildSceneSync()
+                    let scene = await SwiftalEngine(root: SwiftalOverlayHUDView(state: state), viewport: state.viewport).buildScene()
                     let cube = try #require(scene.spatialLayers.first { $0.id == "update.cube" })
                     let tags = state.presentation.cells.map { $0.metric.tag }
                     let metrics = scene.textRuns.filter { run in run.frame.maxY <= 21 && tags.contains { run.text.hasPrefix($0) } }
@@ -642,7 +642,7 @@ struct OverlayHUDTests {
         let host = try #require(panel.swiftalHostView)
         let id = PanelSpatial.coreLayer
         await host.engine.waitUntilIdle()
-        let scene = host.engine.buildSceneSync()
+        let scene = await host.engine.buildScene()
         let board = try #require(scene.spatialLayers.first { $0.id == id && $0.viewportID == HistoryBoard.viewportID })
         let passes = host.engine.layoutPassCount
         #expect(board.declared.rotationEuler == .zero)
@@ -668,10 +668,11 @@ struct OverlayHUDTests {
         #expect(host.spatialTransform(forLayer: id) == board.declared)
     }
 
-    @MainActor @Test func updateRestoresCompactSurfaceWithoutOpeningPanel() throws {
+    @MainActor @Test func updateRestoresCompactSurfaceWithoutOpeningPanel() async throws {
         let options = OverlayHUDOptions(isEnabled: true, corner: .topLeft, offsetX: 35, offsetY: 15, style: .strip)
         let fixture = try DeckFixture(options: options)
         defer { fixture.tearDown() }
+        try await waitUntil { fixture.model.screen.sample != nil }
         let original = DeckHost(model: fixture.model, theme: Theme(), window: TestHUDPanel())
         original.restore()
         let frame = original.window.frame
@@ -684,18 +685,18 @@ struct OverlayHUDTests {
             let arrival = deck.restoreUpdate(request)
             if !display.reduceMotion && display.gutterEffects {
                 #expect(arrival == focus)
-                let scene = try #require(deck.hostingView?.engine.buildSceneSync())
+                let scene = try #require(await deck.hostingView?.engine.buildScene())
                 #expect(scene.hitRegions.isEmpty && scene.particleAttraction != nil)
                 deck.toggle(statusItemFrame: nil, screen: nil)
             } else {
                 #expect(arrival == nil)
-                #expect(deck.hostingView?.engine.buildSceneSync().particleAttraction == nil)
+                #expect(await deck.hostingView?.engine.buildScene().particleAttraction == nil)
                 deck.restore()
             }
             #expect(deck.mode == .compact && deck.window.frame == frame)
             #expect(!deck.panel.isExposed && !deck.isFlightRunning)
             deck.panel.softwareUpdate = .init(phase: .complete, release: nil)
-            let restored = try #require(deck.hostingView?.engine.buildSceneSync())
+            let restored = try #require(await deck.hostingView?.engine.buildScene())
             #expect(restored.accessibilityNodes.contains { $0.identifier == SwiftalOverlayHUDView.accessibilityID })
         }
     }
@@ -715,7 +716,7 @@ struct OverlayHUDTests {
         try await waitUntil { window.isVisible && deck.hostingView != nil }
         let host = try #require(deck.hostingView)
         await host.engine.waitUntilIdle()
-        let preview = host.engine.buildSceneSync()
+        let preview = await host.engine.buildScene()
         #expect(!preview.spatialLayers.contains { $0.id == "update.cube" })
         #expect(!preview.meshes3D.contains { $0.id == UpdateRelief.meshID })
         let point = CGPoint(x: window.frame.width / 2, y: window.frame.height / 2)
@@ -763,7 +764,7 @@ struct OverlayHUDTests {
             let glowTransform = try #require(host.engine.spatialTransform(forLayer: "update.glow"))
             for (name, scene) in [("verifying", preview), ("ready", ready), ("hover", ready)] {
                 let transforms = name == "hover" ? ["update.cube": cubeTransform, "update.glow": glowTransform] : [:]
-                let image = try host.metalView.renderer.renderOffscreen(scene: scene, animationClock: 22,
+                let image = try await host.metalView.renderer.renderOffscreen(scene: scene, animationClock: 22,
                                                                          spatialTransforms: transforms)
                 let data = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
                 let surface = hud ? "hud" : "main"
@@ -778,7 +779,7 @@ struct OverlayHUDTests {
             host.engine.spatialTransform(forLayer: "update.glow")?.opacity == 0
         }
         deck.settings(Theme(options: .init(reduceMotion: true)))
-        let still = host.engine.buildSceneSync()
+        let still = await host.engine.buildScene()
         let stillButton = try #require(still.accessibilityNodes.first { $0.identifier == "update.install" })
         try hover(CGPoint(x: CGFloat(stillButton.frame.midX), y: CGFloat(stillButton.frame.midY)))
         #expect(host.engine.spatialTransform(forLayer: "update.cube")?.scale.x == 1)
@@ -830,14 +831,14 @@ struct OverlayHUDTests {
         let original = window.frame
         deck.presentUpdate()
         deck.panel.softwareUpdate = .init(phase: .checking, release: nil)
-        #expect(host.engine.buildSceneSync().accessibilityNodes.contains { $0.identifier == "update.status" })
+        #expect(await host.engine.buildScene().accessibilityNodes.contains { $0.identifier == "update.status" })
         deck.panel.softwareUpdate = .init(phase: .downloading(45), release: nil)
-        let downloading = host.engine.buildSceneSync()
+        let downloading = await host.engine.buildScene()
         #expect(downloading.textRuns.contains { $0.text.contains("45%") })
         #expect(downloading.hitRegions.isEmpty)
         let failure = UpdateNotice(phase: .unavailable, release: nil)
         deck.panel.softwareUpdate = failure
-        let scene = host.engine.buildSceneSync()
+        let scene = await host.engine.buildScene()
         let retry = try #require(scene.accessibilityNodes.first { $0.identifier == "update.retry" })
         var requests: [UpdateNotice] = []
         deck.panel.onUpdate = { requests.append($0) }
@@ -883,14 +884,14 @@ struct OverlayHUDTests {
         try send(.leftMouseDown, mid)
         deck.panel.softwareUpdate = .init(phase: .downloading(95), release: nil)
         try send(.leftMouseUp, mid)
-        #expect(host.engine.buildSceneSync().hitRegions.isEmpty)
+        #expect(await host.engine.buildScene().hitRegions.isEmpty)
         #expect(!window.isMovableByWindowBackground)
         deck.handlePointerMoved(mid)
         deck.toggle(statusItemFrame: nil, screen: nil)
         #expect(window.frame == hudFrame && deck.mode == .compact)
         try send(.leftMouseDown, mid)
         deck.panel.softwareUpdate = .init(phase: .ready, release: nil)
-        let scene = host.engine.buildSceneSync()
+        let scene = await host.engine.buildScene()
         let box = try #require(scene.accessibilityNodes.first { $0.identifier == "update.install" }?.frame)
         let cube = CGPoint(x: hudFrame.minX + CGFloat(box.midX), y: hudFrame.maxY - CGFloat(box.midY))
         try send(.leftMouseUp, cube)
@@ -992,6 +993,7 @@ struct OverlayHUDTests {
         let host = try #require(deck.hostingView)
         deck.expand()
         #expect(deck.mode == .expanding && deck.isFlightRunning)
+        try await waitUntil { !window.hasShadow && window.frame.size == deck.panel.size }
         // The frame changes once, to the panel frame, before the first flight frame; no shadow during flight.
         let panelFrame = window.frame
         #expect(panelFrame.size == deck.panel.size && panelFrame.contains(hudFrame) && !window.hasShadow,
@@ -1007,14 +1009,14 @@ struct OverlayHUDTests {
         #expect(deck.mode == .expanded && deck.expansion == 1 && window.hasShadow && window.frame == panelFrame)
         #expect(!deck.panel.deck.isFlying && deck.hostingView === host)
         deck.collapse()
-        try await waitUntil { deck.isFlightRunning || deck.mode == .compact }
+        try await waitUntil { (!window.hasShadow && deck.panel.deck.isFlying) || deck.mode == .compact }
         #expect(window.frame == panelFrame && !window.hasShadow)
         deck.completeFlight()
         #expect(deck.mode == .compact && window.frame == hudFrame && window.hasShadow && deck.hostingView === host,
                 "\(deck.mode) \(window.frame) vs \(hudFrame)")
     }
 
-    @MainActor @Test func sharedElementFlightRendersBetweenLiveEndpoints() throws {
+    @MainActor @Test func sharedElementFlightRendersBetweenLiveEndpoints() async throws {
         let sampleScreen = try PanelFixtures.screen()
         let panelData = PanelData(sampleScreen)
         let panelSize = CGSize(width: S.panelWidth, height: S.panelHeight)
@@ -1022,7 +1024,7 @@ struct OverlayHUDTests {
         let viewport = Size2D(width: Float(panelSize.width), height: Float(panelSize.height))
         let mainView = SwiftalMainPanelView(state: SwiftalPanelState(data: panelData, size: panelSize, standalone: true),
                                             streams: panelStreams)
-        let mainScene = SwiftalEngine(root: mainView, viewport: viewport).buildSceneSync()
+        let mainScene = await SwiftalEngine(root: mainView, viewport: viewport).buildScene()
         let targets = MorphTargets.extract(from: mainScene, panelSize: panelSize)
         #expect(targets.metricRects.count == MetricID.allCases.count)
         #expect(targets.schematicRect.width > 60 && targets.gaugeRect.height > 100)
@@ -1042,11 +1044,11 @@ struct OverlayHUDTests {
         #expect(morphState.bezel(at: 1).rect == morphState.panelBounds && morphState.bezel(at: 1).cornerRadius == 12)
         // Non-shared chrome stays hidden until 0.58 (after moving cards clear the mode buttons) and is fully in at 0.94.
         #expect(morphState.chromeAlpha(at: 0.58) == 0 && morphState.chromeAlpha(at: 0.94) == 1)
-        let atStart = try SwiftalSnapshot.render(root: SwiftalMorphView(state: morphState), viewport: targets.panelSize, clearColor: .clear)
+        let atStart = try await SwiftalSnapshot.render(root: SwiftalMorphView(state: morphState), viewport: targets.panelSize, clearColor: .clear)
         morphState.progress = 0.5
-        let atMid = try SwiftalSnapshot.render(root: SwiftalMorphView(state: morphState), viewport: targets.panelSize, clearColor: .clear)
+        let atMid = try await SwiftalSnapshot.render(root: SwiftalMorphView(state: morphState), viewport: targets.panelSize, clearColor: .clear)
         morphState.progress = 1
-        let atEnd = try SwiftalSnapshot.render(root: SwiftalMorphView(state: morphState), viewport: targets.panelSize, clearColor: .clear)
+        let atEnd = try await SwiftalSnapshot.render(root: SwiftalMorphView(state: morphState), viewport: targets.panelSize, clearColor: .clear)
         #expect(atStart.metrics.primitiveCount > 0 && atMid.metrics.primitiveCount > 0 && atEnd.metrics.primitiveCount > 0)
         #expect(atEnd.metrics.glyphCount > atStart.metrics.glyphCount)
         let startData = try #require(atStart.image.dataProvider?.data) as Data
@@ -1056,13 +1058,13 @@ struct OverlayHUDTests {
 
         // The one deck view is exactly the HUD at 0 and exactly the panel at 1.
         let hudState = SwiftalOverlayState(presentation: hudPres, theme: Theme())
-        let compact = SwiftalEngine(root: SwiftalDeckView(layer: SwiftalDeckLayer(expansion: 0, hud: hudState), panel: nil),
-                                    viewport: hudState.viewport).buildSceneSync()
-        let hudOnly = SwiftalEngine(root: SwiftalOverlayHUDView(state: hudState), viewport: hudState.viewport).buildSceneSync()
+        let compact = await SwiftalEngine(root: SwiftalDeckView(layer: SwiftalDeckLayer(expansion: 0, hud: hudState), panel: nil),
+                                    viewport: hudState.viewport).buildScene()
+        let hudOnly = await SwiftalEngine(root: SwiftalOverlayHUDView(state: hudState), viewport: hudState.viewport).buildScene()
         #expect(compact.textRuns.map(\.text) == hudOnly.textRuns.map(\.text))
         #expect(compact.textRuns.map(\.frame) == hudOnly.textRuns.map(\.frame))
-        let settled = SwiftalEngine(root: SwiftalDeckView(layer: SwiftalDeckLayer(), panel: mainView), viewport: viewport)
-            .buildSceneSync()
+        let settled = await SwiftalEngine(root: SwiftalDeckView(layer: SwiftalDeckLayer(), panel: mainView), viewport: viewport)
+            .buildScene()
         #expect(settled.textRuns.map(\.text) == mainScene.textRuns.map(\.text))
         #expect(settled.textRuns.map(\.frame) == mainScene.textRuns.map(\.frame))
         #expect(settled.accessibilityNodes.map(\.identifier) == mainScene.accessibilityNodes.map(\.identifier))
@@ -1082,24 +1084,27 @@ struct OverlayHUDTests {
                 [s.activeRendererCount, s.atlasBytes, s.depthTextureBytes, s.meshBufferBytes]
             }
             // Parallel suites may still be releasing their own surfaces: wait for the whole context to go idle.
-            try await waitUntil(seconds: 15) { bytes(context.resourceSnapshot()) == [0, 0, 0, 0] }
+            try await waitUntil(seconds: 15) { bytes(await context.resourceSnapshot()) == [0, 0, 0, 0] }
             for _ in 0..<100 {
                 // Yield between synchronous open/close bursts so timing-sensitive parallel suites keep their turns.
                 try await Task.sleep(for: .milliseconds(10))
                 weak var retired: SwiftalHostView?
-                try autoreleasepool {
+                do {
                     deck.toggle(statusItemFrame: nil, screen: nil)
                     #expect(deck.mode == .expanded && deck.origin == .menuBar && window.isVisible && deck.expansion == 1)
                     let host = try #require(deck.hostingView)
                     retired = host
                     #expect(deck.panel.isExposed && host.window === window)
-                    _ = host.engine.buildSceneSync()
+                    _ = await host.engine.buildScene()
                     deck.toggle(statusItemFrame: nil, screen: nil)
                     #expect(deck.mode == .hidden && !window.isVisible && deck.hostingView == nil && !deck.panel.isExposed)
                 }
-                try await waitUntil(seconds: 10) { retired == nil && bytes(context.resourceSnapshot()) == [0, 0, 0, 0] }
+                try await waitUntil(seconds: 10) {
+                    guard retired == nil else { return false }
+                    return bytes(await context.resourceSnapshot()) == [0, 0, 0, 0]
+                }
             }
-            let settled = context.resourceSnapshot()
+            let settled = await context.resourceSnapshot()
             #expect(settled.activeRendererCount == 0 && settled.depthTextureBytes == 0)
             #expect(settled.meshBufferBytes == 0 && settled.atlasBytes == 0)
             print("100 hidden-deck cycles with the HUD off: renderers \(settled.activeRendererCount), depth "
@@ -1107,7 +1112,7 @@ struct OverlayHUDTests {
         }
     }
 
-    @MainActor @Test func swiftalHUDUsesBundledFontsClearCornersAndOneOpenPanelHitRegion() throws {
+    @MainActor @Test func swiftalHUDUsesBundledFontsClearCornersAndOneOpenPanelHitRegion() async throws {
         // SwiftPM runs tests from an xctest bundle beside the app resource bundle.
         if PanelFonts.shared.bundle == nil {
             let directory = Bundle(for: DeckHost.self).bundleURL.deletingLastPathComponent()
@@ -1121,7 +1126,7 @@ struct OverlayHUDTests {
             let state = SwiftalOverlayState(presentation: p, theme: Theme())
             let taps = Signal(0)
             let view = SwiftalOverlayHUDView(state: state) { taps.value += 1 }
-            let result = try SwiftalSnapshot.render(root: view, viewport: state.viewport, clearColor: .clear)
+            let result = try await SwiftalSnapshot.render(root: view, viewport: state.viewport, clearColor: .clear)
             #expect(result.metrics.glyphCount > 0)
             let pixels = NSBitmapImageRep(cgImage: result.image)
             for x in [0, result.image.width - 1] {
@@ -1131,7 +1136,7 @@ struct OverlayHUDTests {
             }
             let driver = CRTScreenDriver(curvature: 0)
             driver.configure(enabled: true, options: .init(), overdrive: false)
-            let flat = try SwiftalSnapshot.render(root: view, viewport: state.viewport, clearColor: .clear,
+            let flat = try await SwiftalSnapshot.render(root: view, viewport: state.viewport, clearColor: .clear,
                                                   screenEffect: driver.effect).image
             let capsule = NSBitmapImageRep(cgImage: flat)
             for x in [1, flat.width - 2] {
@@ -1145,7 +1150,7 @@ struct OverlayHUDTests {
                 #expect(NSFont(name: name, size: 10)?.fontName == name)
             }
             let engine = SwiftalEngine(root: view, viewport: state.viewport)
-            let scene = engine.buildSceneSync()
+            let scene = await engine.buildScene()
             let button = try #require(scene.hitRegions.first?.frame)
             #expect(scene.hitRegions.count == 1 && button.width == state.viewport.width && button.height == state.viewport.height)
             #expect(engine.handleTap(at: Point2D(x: 10, y: 10)))
@@ -1165,28 +1170,31 @@ struct OverlayHUDTests {
         let renderer = host.metalView.renderer
         let context = try SwiftalMetalContext.shared()
         #expect(renderer.context === context)
-        #expect(context.resourceSnapshot().usedPrecompiledLibrary)
+        #expect(await context.resourceSnapshot().usedPrecompiledLibrary)
         let scene = try #require(host.engine.latestScene)
         #expect(scene.primitives.contains { $0.effect?.kind == .ember })
-        func pixels(_ time: Double, _ transition: CRTTransition? = nil) throws -> Data {
-            let image = try renderer.renderOffscreen(scene: scene, transition: transition, animationClock: time)
+        func pixels(_ time: Double, _ transition: CRTTransition? = nil) async throws -> Data {
+            let image = try await renderer.renderOffscreen(scene: scene, transition: transition, animationClock: time)
             return try #require(image.dataProvider?.data) as Data
         }
-        let baseline = try pixels(0)
-        #expect(try pixels(0.2) != baseline)
+        let baseline = try await pixels(0)
+        let moved = try await pixels(0.2)
+        #expect(moved != baseline)
         for kind in [CRTTransitionKind.powerOn, .glitch, .powerOff] {
             let transition = CRTMath.transition(kind)
             host.playCRTTransition(transition)
             let start = transition.timeline.startTime
             let mid = start + Double(transition.timeline.duration) * 0.5
-            #expect(try pixels(mid, transition) != pixels(mid))
-            _ = try renderer.measureSubmittedFrame()
+            let withTransition = try await pixels(mid, transition)
+            let withoutTransition = try await pixels(mid)
+            #expect(withTransition != withoutTransition)
+            _ = try await renderer.measureSubmittedFrame()
         }
         host.stopCRTTransition()
         var pinned = state
         pinned.sparkPhaseOverride = 0.37
         let fixture = SwiftalEngine(root: SwiftalOverlayHUDView(state: pinned), viewport: pinned.viewport)
-        #expect(!fixture.buildSceneSync().primitives.contains { $0.effect?.kind.isAdditiveVFX == true || $0.effect?.kind == .sparks })
+        #expect(await !fixture.buildScene().primitives.contains { $0.effect?.kind.isAdditiveVFX == true || $0.effect?.kind == .sparks })
         await host.engine.waitUntilIdle()
         #expect(host.engine.layoutPassCount == passes)
     }
@@ -1268,7 +1276,7 @@ struct OverlayHUDTests {
         #expect(panel.isVisible && host.transition == nil)
         #expect(host.hostingView === view && view.window === panel)
         #expect(view.engine.layoutPassCount == reopened)
-        let live = view.resourceSnapshot()
+        let live = await view.resourceSnapshot()
         #expect(live.intermediateTextureBytes > 0 && live.geometryBufferBytes > 0 && live.glyphBufferBytes > 0)
         model.setOverlayOptions(OverlayHUDOptions())
         #expect(host.isMotionRunning && host.transition == .powerOff)
@@ -1492,13 +1500,13 @@ struct OverlayHUDTests {
             let element = try #require(children.first { $0.accessibilityIdentifier() == "panel.pin" })
             try #require(element.accessibilityPerformPress())
         }
-        let pinnedScene = host.engine.buildSceneSync()
+        let pinnedScene = await host.engine.buildScene()
         let pinNode = try #require(pinnedScene.accessibilityNodes.first { $0.identifier == "panel.pin" })
         #expect(pinNode.isSelected)
         try await pressPin()
         try await waitUntil { fixture.model.overlayOptions.surfaceLock == .auto }
         await host.engine.waitUntilIdle()
-        let unpinnedScene = host.engine.buildSceneSync()
+        let unpinnedScene = await host.engine.buildScene()
         let unpinnedNode = try #require(unpinnedScene.accessibilityNodes.first { $0.identifier == "panel.pin" })
         #expect(!unpinnedNode.isSelected)
         try await pressPin()
@@ -1510,8 +1518,8 @@ struct OverlayHUDTests {
         let actions = SwiftalPanelActions(onClose: {})
         let noHudState = SwiftalPanelState(data: PanelData(disabled), size: CGSize(width: S.panelWidth, height: S.panelHeight),
                                            standalone: true)
-        let noHudScene = SwiftalEngine(root: SwiftalMainPanelView(state: noHudState, actions: actions, streams: .init(disabled)),
-                                       viewport: .init(width: Float(S.panelWidth), height: Float(S.panelHeight))).buildSceneSync()
+        let noHudScene = await SwiftalEngine(root: SwiftalMainPanelView(state: noHudState, actions: actions, streams: .init(disabled)),
+                                       viewport: .init(width: Float(S.panelWidth), height: Float(S.panelHeight))).buildScene()
         #expect(!noHudScene.accessibilityNodes.contains { $0.identifier == "panel.pin" })
     }
 
@@ -1576,7 +1584,9 @@ struct OverlayHUDTests {
         deck.advanceBloom(to: CACurrentMediaTime() + 0.5)
         let swollenScale = deck.bloomScale
         deck.expand()
-        #expect(deck.mode == .expanding && deck.panel.deck.isFlying && deck.bloomScale == 1)
+        #expect(deck.mode == .expanding && deck.isFlightRunning)
+        try await waitUntil { !window.hasShadow && window.frame.size == deck.panel.size }
+        #expect(deck.panel.deck.isFlying && deck.bloomScale == 1)
         #expect(abs(CGFloat(deck.panel.deck.hudRectInPanel.width) - restFrame.width) < 1)
         #expect(abs((host.layer?.transform.m11 ?? 0) - swollenScale) < 1e-4)
         deck.completeFlight()
@@ -1585,7 +1595,7 @@ struct OverlayHUDTests {
 
         // Collapse enters flight immediately at expansion == 1 with isFlying == true.
         deck.collapse()
-        try await waitUntil { deck.isFlightRunning }
+        try await waitUntil { deck.panel.deck.isFlying }
         #expect(deck.panel.deck.isFlying)
         deck.completeFlight()
         #expect(deck.mode == .compact && window.frame == restFrame)

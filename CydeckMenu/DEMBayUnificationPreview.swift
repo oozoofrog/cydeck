@@ -535,15 +535,15 @@ final class DEMBayUnificationHost {
     }
 
     @discardableResult
-    func buildSceneSync(viewport: Size2D? = nil, scale: Float = 2) -> RenderScene {
+    func buildScene(viewport: Size2D? = nil, scale: Float = 2) async -> RenderScene {
         let state = store.currentState
         let vp = viewport ?? Size2D(width: Float(state.width), height: Float(state.totalHeight))
-        return host.engine.buildSceneSync(viewport: vp, scale: scale)
+        return await host.engine.buildScene(viewport: vp, scale: scale)
     }
 
     @discardableResult
-    func tapAccessibilityControl(id: String) -> Bool {
-        let scene = buildSceneSync()
+    func tapAccessibilityControl(id: String) async -> Bool {
+        let scene = await buildScene()
         guard let node = scene.accessibilityNodes.first(where: { $0.identifier == id }) else {
             return false
         }
@@ -564,10 +564,10 @@ enum DEMBayUnificationHostFactory {
         return host
     }
 
-    static func renderMetal(_ state: DEMBayUnificationState) throws -> CGImage {
+    static func renderMetal(_ state: DEMBayUnificationState) async throws -> CGImage {
         let root = DEMBayUnificationView(state: state)
         let vp = Size2D(width: Float(state.width), height: Float(state.totalHeight))
-        return try SwiftalSnapshot.render(
+        return try await SwiftalSnapshot.render(
             root: root,
             viewport: vp,
             scale: 2,
@@ -576,10 +576,10 @@ enum DEMBayUnificationHostFactory {
         ).image
     }
 
-    static func buildScene(_ state: DEMBayUnificationState) -> RenderScene {
+    static func buildScene(_ state: DEMBayUnificationState) async -> RenderScene {
         let root = DEMBayUnificationView(state: state)
         let vp = Size2D(width: Float(state.width), height: Float(state.totalHeight))
-        return SwiftalEngine(root: root, viewport: vp, scale: 2, clearColor: .clear).buildSceneSync()
+        return await SwiftalEngine(root: root, viewport: vp, scale: 2, clearColor: .clear).buildScene()
     }
 
     static func makePreviewNSView(configure: (inout DEMBayUnificationState) -> Void = { _ in }) -> NSView {

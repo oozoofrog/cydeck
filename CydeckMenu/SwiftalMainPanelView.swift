@@ -408,7 +408,7 @@ struct SwiftalMainPanelView: SwiftalView {
         bootTime = elapsed
         let ticks = Array(stride(from: Motion.glyphInterval, to: deadline, by: Motion.glyphInterval)) + [deadline]
         let now = Proc.nowNs()
-        Task.detached { [weak elapsed] in
+        Task { @MainActor [weak elapsed] in
             for tick in ticks where tick > start {
                 try? await sleep(untilNs: now + UInt64((tick - start) * 1e9), tolerance: .milliseconds(1))
                 guard let elapsed else { return }

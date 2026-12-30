@@ -87,7 +87,7 @@ struct PanelTransitionTests {
     }
 
     @Test(arguments: [320, 380])
-    func headerTargetsActivateExactlyOnce(width: Int) throws {
+    func headerTargetsActivateExactlyOnce(width: Int) async throws {
         var screen = try PanelFixtures.screen()
         screen.overlayOptions = .init(isEnabled: true)
         nonisolated(unsafe) var events: [String] = []
@@ -97,7 +97,7 @@ struct PanelTransitionTests {
         let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: 760), standalone: true)
         let engine = SwiftalEngine(root: SwiftalMainPanelView(state: state, actions: actions, streams: .init(screen)),
                                    viewport: Size2D(width: Float(width), height: 760))
-        let scene = engine.buildSceneSync()
+        let scene = await engine.buildScene()
         for id in ["panel.pin", "panel.close"] {
             let nodes = scene.accessibilityNodes.filter { $0.identifier == id }
             try #require(nodes.count == 1)
@@ -345,47 +345,47 @@ extension PanelLifecycleTests {
 }
 
 extension ProcessModuleTests {
-    @Test func processTabPillSlidesAndOrphanCardRevealsWithPulse() throws {
+    @MainActor @Test func processTabPillSlidesAndOrphanCardRevealsWithPulse() async throws {
         _ = PanelFonts.shared
         let screen = try PanelFixtures.processScreen()
-        func scene(_ edit: (inout SwiftalPanelState) -> Void) -> RenderScene {
+        func scene(_ edit: (inout SwiftalPanelState) -> Void) async -> RenderScene {
             var state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 380, height: 1400), stratum: .processes)
             edit(&state)
-            return SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
-                                 viewport: Size2D(width: 380, height: 1400)).buildSceneSync()
+            return await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
+                                 viewport: Size2D(width: 380, height: 1400)).buildScene()
         }
         func pills(_ scene: RenderScene) -> [RenderPrimitive] {
             scene.primitives.filter { $0.kind == .chamferRect && $0.fill == Ink.yellow.rgba && $0.frame.height == 24 }
         }
-        let resting = try #require(pills(scene { _ in }).first)
-        let sliding = try #require(pills(scene { $0.transitions.processTabPosition = 1.5 }).first)
+        let resting = try #require(pills(await scene { _ in }).first)
+        let sliding = try #require(pills(await scene { $0.transitions.processTabPosition = 1.5 }).first)
         // The tabs are pinned `Z1` chrome spanning the full content width.
         let width = (380 - 2 * Float(S.panelInset) - 6) / 3
         #expect(abs((sliding.frame.x - resting.frame.x) - 1.5 * (width + 3)) < 0.01)
-        let tabs = scene { _ in }.accessibilityNodes.filter { $0.identifier?.hasPrefix("process.tab.") == true }
+        let tabs = await scene { _ in }.accessibilityNodes.filter { $0.identifier?.hasPrefix("process.tab.") == true }
         #expect(tabs.count == 3 && tabs.filter(\.isSelected).count == 1)
         // ORPHAN danger card: fury pulse accent along its edge, revealed with a fade + slide.
-        let settled = scene { _ in }
+        let settled = await scene { _ in }
         #expect(settled.primitives.contains { $0.effect?.kind == .pulse && $0.fill == Ink.fury.rgba })
         let card = try #require(settled.accessibilityNodes.first { $0.identifier == "orphan.card" })
-        let revealing = scene { $0.transitions.orphanReveal = 0.5 }
+        let revealing = await scene { $0.transitions.orphanReveal = 0.5 }
         let moved = try #require(revealing.accessibilityNodes.first { $0.identifier == "orphan.card" })
         #expect(moved.frame.y > card.frame.y && moved.frame.height == card.frame.height)
-        let contrast = scene { $0.theme = Theme(options: .init(increaseContrast: true)) }
+        let contrast = await scene { $0.theme = Theme(options: .init(increaseContrast: true)) }
         #expect(!contrast.primitives.contains { $0.effect?.kind == .pulse && $0.fill == Ink.fury.rgba })
     }
 }
 
 extension MacAnatomyAndCRTHostTests {
-    @Test func modeBarPillGlidesWhileBothRadioTargetsStayAccessible() throws {
+    @MainActor @Test func modeBarPillGlidesWhileBothRadioTargetsStayAccessible() async throws {
         _ = PanelFonts.shared
         let screen = try PanelFixtures.screen(warning: true)
-        func scene(_ blend: Float, _ edit: (inout SwiftalPanelState) -> Void = { _ in }) -> RenderScene {
+        func scene(_ blend: Float, _ edit: (inout SwiftalPanelState) -> Void = { _ in }) async -> RenderScene {
             var state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 380, height: 760),
                                           anatomyMode: blend >= 0.5 ? .implants : .internal, implantBlend: blend)
             edit(&state)
-            return SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
-                                 viewport: Size2D(width: 380, height: 760)).buildSceneSync()
+            return await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
+                                 viewport: Size2D(width: 380, height: 760)).buildScene()
         }
         func pill(_ scene: RenderScene) -> RenderPrimitive? {
             guard let bar = scene.accessibilityNodes.first(where: { $0.identifier == "panel.mode.internal" })
@@ -397,14 +397,17 @@ extension MacAnatomyAndCRTHostTests {
                 return dy < 0.5 && p.fill.a == 1 && p.fill == p.borderColor
             }
         }
-        let start = try #require(pill(scene(0)))
-        let middle = try #require(pill(scene(0.5)))
-        let end = try #require(pill(scene(1)))
+        let startScene = await scene(0)
+        let midScene = await scene(0.5)
+        let endScene = await scene(1)
+        let start = try #require(pill(startScene))
+        let middle = try #require(pill(midScene))
+        let end = try #require(pill(endScene))
         #expect(start.fill == Ink.cyan.rgba && end.fill == Ink.magenta.rgba)
         #expect(middle.frame.x > start.frame.x && middle.frame.x < end.frame.x)
         #expect(abs(middle.fill.r - (Ink.cyan.rgba.r + Ink.magenta.rgba.r) / 2) < 0.01)
         for blend: Float in [0, 0.5, 1] {
-            let nodes = scene(blend).accessibilityNodes
+            let nodes = await scene(blend).accessibilityNodes
             let internalMode = try #require(nodes.first { $0.identifier == "panel.mode.internal" })
             let implants = try #require(nodes.first { $0.identifier == "panel.mode.implants" })
             #expect(internalMode.role == .radioButton && implants.role == .radioButton)
@@ -412,25 +415,26 @@ extension MacAnatomyAndCRTHostTests {
         }
 
         // No warning banner anywhere on Z0: the alerts live on the rail dot and the inspector cause line.
-        #expect(!scene(0).accessibilityNodes.contains { $0.identifier == "panel.warnings" || $0.identifier == "panel.warningBar" })
-        #expect(scene(0).accessibilityNodes.contains { $0.identifier == "inspector.cause" })
+        #expect(!startScene.accessibilityNodes.contains { $0.identifier == "panel.warnings" || $0.identifier == "panel.warningBar" })
+        #expect(startScene.accessibilityNodes.contains { $0.identifier == "inspector.cause" })
 
         // Inspector morph keeps a constant card height while its content settles.
-        let settledInspector = try #require(scene(0).accessibilityNodes.first { $0.identifier == "metric.inspector" })
-        let morphing = try #require(scene(0) {
+        let settledInspector = try #require(startScene.accessibilityNodes.first { $0.identifier == "metric.inspector" })
+        let morphScene = await scene(0) {
             $0.transitions.inspectorTransition = 0.4
             $0.transitions.inspectorColor = Ink.magenta.rgba
-        }.accessibilityNodes.first { $0.identifier == "metric.inspector" })
+        }
+        let morphing = try #require(morphScene.accessibilityNodes.first { $0.identifier == "metric.inspector" })
         #expect(morphing.frame == settledInspector.frame)
 
         // Selection pulse: a crisp energy dot travels along the selected leader.
-        let pulse = scene(0) {
+        let pulse = await scene(0) {
             $0.transitions.selectionPulse = 0.5
             $0.transitions.previousMetric = .gpu
         }
         let dots = pulse.primitives.filter { $0.kind == .circle && abs($0.frame.width - 4.4) < 0.01 }
         #expect(dots.count == 1)
-        #expect(!scene(0).primitives.contains { $0.kind == .circle && abs($0.frame.width - 4.4) < 0.01 })
+        #expect(!startScene.primitives.contains { $0.kind == .circle && abs($0.frame.width - 4.4) < 0.01 })
     }
 
     @MainActor @Test func demThemeRunsZeroTransitionTimerLayoutPassesOnTelemetryAndSelection() async throws {

@@ -30,6 +30,7 @@ final class SwiftalProcessController: @unchecked Sendable {
         self.changed = changed
     }
 
+    @MainActor
     func update(focus: String? = nil, _ edit: (inout SwiftalProcessPanelState) -> Void) {
         let old = state.peek()
         var next = old
@@ -56,11 +57,15 @@ final class SwiftalProcessController: @unchecked Sendable {
     }
 
     /// Calls `change` on the main actor after every change, until the result is released.
+    @MainActor
     func observe(_ change: @escaping @MainActor () -> Void) -> AnyCancellable {
-        let subscription = state.subscribe { _ in Task { @MainActor in change() } }
-        return AnyCancellable { subscription.cancel() }
+        let subscription = state.subscribe { _ in change() }
+        return AnyCancellable {
+            Task { @MainActor in subscription.cancel() }
+        }
     }
 
+    @MainActor
     func adjust(_ steps: Int) {
         update(focus: "process.threshold") {
             if let tx = $0.scrubTransaction {
@@ -72,6 +77,7 @@ final class SwiftalProcessController: @unchecked Sendable {
         }
     }
 
+    @MainActor
     func setThreshold(_ value: Double) {
         update(focus: "process.threshold") {
             if $0.scrubTransaction != nil {
@@ -84,6 +90,7 @@ final class SwiftalProcessController: @unchecked Sendable {
 
     /// Aborts any in-flight `ALERT` lead-screw scrub (e.g., on Escape, leaving `ALERT`, metric switch, or host teardown),
     /// restoring the exact pre-drag threshold without persisting to `defaults` and bumping generation to reject late phases.
+    @MainActor
     func abortScrub() {
         let old = state.peek()
         guard let tx = old.scrubTransaction else { return }
@@ -102,7 +109,7 @@ final class SwiftalProcessController: @unchecked Sendable {
 
     /// Returns a per-drag-capture `.onDrag` handler that binds a unique `gestureID` at `.began` and forwards
     /// that exact ID into subsequent `.changed`, `.ended`, and `.cancelled` callbacks from the same capture.
-    func makeScrubHandler(metric: OriginMetric, fallbackWidth: Float) -> @Sendable (PointerEvent) -> Void {
+    func makeScrubHandler(metric: OriginMetric, fallbackWidth: Float) -> @MainActor @Sendable (PointerEvent) -> Void {
         let box = ScrubCaptureBox()
         return { [weak self] event in
             guard let self else { return }
@@ -124,6 +131,7 @@ final class SwiftalProcessController: @unchecked Sendable {
     }
 
     /// Allocates a fresh unique `gestureID` and starts a new lead-screw scrub transaction.
+    @MainActor
     @discardableResult
     func beginScrub(fraction: Float, metric: OriginMetric) -> UInt64 {
         let nextID = state.peek().scrubGeneration &+ 1
@@ -135,6 +143,7 @@ final class SwiftalProcessController: @unchecked Sendable {
     /// Keyed by `(metric, gestureID)`: `.began` aborts & restores any prior transaction's true origin first (even for
     /// the same metric) before opening the fresh capture; `.changed`/`.ended`/`.cancelled` require the exact matching
     /// active `gestureID`, rejecting late callbacks from superseded or aborted captures.
+    @MainActor
     func scrubThreshold(phase: PointerPhase, fraction: Float, metric: OriginMetric, gestureID: UInt64) {
         let clampedFrac = fraction.isFinite ? min(1, max(0, fraction)) : 0
         let mapped = ThresholdStepper.clamp(HistoryStopBar.value(at: clampedFrac, metric), metric)
@@ -188,6 +197,7 @@ final class SwiftalProcessController: @unchecked Sendable {
         }
     }
 
+    @MainActor
     func toggleAlerts() {
         guard !state.peek().requesting else { return }
         update {
@@ -214,6 +224,7 @@ final class SwiftalProcessController: @unchecked Sendable {
         host?.setFocus(id: consent.row.terminationFocusID)
     }
 
+    @MainActor
     func activate(_ item: TreeItem, tree: ProcessTree, disclosure: Bool = false) {
         let target = item.link ? item.pids.first.flatMap { tree.nodes[$0]?.identity } ?? item.id : item.id
         update(focus: "process.tree." + target) {
@@ -304,7 +315,7 @@ final class SwiftalProcessController: @unchecked Sendable {
                                        filter: value.filter, expanded: value.expanded).items
             let key = id.dropFirst(id.hasPrefix("process.tree.") ? "process.tree.".count : "process.disclose.".count)
             guard let index = rows.firstIndex(where: { $0.id == key }) else { return false }
-            func move(to row: TreeItem) {
+            @MainActor func move(to row: TreeItem) {
                 update(focus: "process.tree." + row.id) { $0.selected = row.id }
             }
             let item = rows[index]
@@ -449,10 +460,12 @@ struct SwiftalProcessModuleView: SwiftalView {
         return options[min(options.count - 1, max(0, index + delta))]
     }
 
+    @MainActor
     private func selectMetric(_ metric: OriginMetric) {
         controller.update(focus: "process.sort." + metric.rawValue) { $0.metric = metric }
     }
 
+    @MainActor
     private func selectTab(_ tab: ProcessTab) {
         controller.update(focus: "process.tab." + tab.rawValue) { $0.tab = tab }
     }
@@ -474,8 +487,8 @@ struct SwiftalProcessModuleView: SwiftalView {
     private func chip(_ id: String, _ title: String, _ w: Float, selected: Bool = false, label: String,
                       ink: Ink = .cyan, count: Int = 0, role: AccessibilityRole = .radioButton,
                       enabled: Bool = true, help: String? = nil, backdrop: Bool = true, covered: Bool? = nil,
-                      adjust: (@Sendable (Int) -> Void)? = nil,
-                      action: @escaping @Sendable () -> Void) -> AnySwiftalView {
+                      adjust: (@MainActor @Sendable (Int) -> Void)? = nil,
+                      action: @escaping @MainActor @Sendable () -> Void) -> AnySwiftalView {
         let on = selected && role == .radioButton
         let dark = covered ?? on
         let foreground: Ink = !enabled ? .muted : dark ? .ground : role == .radioButton ? .text : ink
@@ -652,6 +665,7 @@ struct SwiftalProcessModuleView: SwiftalView {
         })
     }
 
+    @MainActor
     private func selectFilter(_ key: String) {
         controller.update(focus: "process.filter." + key) {
             guard $0.filter != key else { return }

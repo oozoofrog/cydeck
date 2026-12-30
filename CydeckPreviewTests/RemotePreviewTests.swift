@@ -113,8 +113,8 @@ struct RemotePreviewTests {
         try await wait { ended != nil || viewer.contentViewController?.view.layer?.contents != nil }
         #expect(ended == nil, "The connection ended before the first frame")
         let remote = try #require(viewer.contentViewController?.view)
-        func tap(_ id: String) throws {
-            let scene = host.engine.buildSceneSync()
+        func tap(_ id: String) async throws {
+            let scene = await host.engine.buildScene()
             guard let rect = scene.accessibilityNodes.first(where: { $0.identifier == id })?.frame else {
                 throw CocoaError(.featureUnsupported)
             }
@@ -128,9 +128,9 @@ struct RemotePreviewTests {
                 else { remote.mouseUp(with: event) }
             }
         }
-        try tap("embedded.choice.1.4")
+        try await tap("embedded.choice.1.4")
         try await wait { studio.source.lowLoadStage?.phase == .fanStopped }
-        try tap("embedded.choice.2.1")
+        try await tap("embedded.choice.2.1")
         try await wait { studio.panel?.appearance == .cydeck }
         // CYDECK is taller than the DEM board. Taps follow the shape of the last frame, so wait for a new one.
         window.contentView?.layoutSubtreeIfNeeded()
@@ -142,7 +142,7 @@ struct RemotePreviewTests {
                 : CGSize(width: (contents as! CGImage).width, height: (contents as! CGImage).height)
             return abs(size.height / size.width - host.bounds.height / host.bounds.width) < 0.02
         }
-        try tap("embedded.choice.0.1")
+        try await tap("embedded.choice.0.1")
         try await wait { studio.mode == .recorded }
         #expect(studio.panel?.swiftalHostView === host)
         #expect(offer() == nil)

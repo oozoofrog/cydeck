@@ -76,9 +76,9 @@ import os
         return state
     }
 
-    private func scene(_ state: SwiftalPanelState) -> RenderScene {
+    private func scene(_ state: SwiftalPanelState) async -> RenderScene {
         let root = SwiftalMainPanelView(state: state, streams: .init(state.data.screen))
-        return SwiftalEngine(root: root, viewport: .init(width: Float(state.size.width), height: Float(state.size.height))).buildSceneSync()
+        return await SwiftalEngine(root: root, viewport: .init(width: Float(state.size.width), height: Float(state.size.height))).buildScene()
     }
 
     private func press(_ host: SwiftalHostView, _ id: String, sourceLocation: SourceLocation = #_sourceLocation) async throws {
@@ -152,7 +152,7 @@ import os
         for metric in MetricID.allCases {
             var s = state(processScreen, .system)
             s.selectedMetric = metric
-            let chip = scene(s).accessibilityNodes.first { $0.identifier == "inspector.trace" }
+            let chip = await scene(s).accessibilityNodes.first { $0.identifier == "inspector.trace" }
             #expect((chip != nil) == [.cpu, .memory, .disk].contains(metric), "\(metric)")
             #expect((metric.originMetric != nil) == [.cpu, .memory, .disk].contains(metric))
         }
@@ -282,7 +282,7 @@ import os
         panel.crt.snapOpen()
         panel.attachExposedContent(from: source.eraseToAnyPublisher())
         let host = try #require(panel.swiftalHostView)
-        let rail = host.engine.buildSceneSync()
+        let rail = await host.engine.buildScene()
         #expect(!rail.accessibilityNodes.contains { $0.identifier == "stratum.history" })
         #expect(!rail.textRuns.contains { $0.text.contains("DEM") || $0.text.contains("HIS") })
         try await press(host, "panel.settings")
@@ -296,13 +296,13 @@ import os
         #expect(!panel.handleShortcut(try Self.key("[", .command)))
         #expect(!panel.handleShortcut(try Self.key("\t", keyCode: 48, .control)))
         #expect(panel.stratum == .system && panel.appearance == .dem)
-        #expect(host.engine.buildSceneSync().accessibilityNodes.compactMap(\.identifier) == DeusExBoardTests.identifiers)
+        #expect(await host.engine.buildScene().accessibilityNodes.compactMap(\.identifier) == DeusExBoardTests.identifiers)
         #expect(panel.handleShortcut(try Self.key(",", .command)))
         #expect(settingsOpened == 2)
         panel.chooseAppearance(.cydeck)
         #expect(panel.stratum == .system && panel.appearance == .cydeck)
         #expect(defaults.string(forKey: "panelAppearance") == "cydeck")
-        #expect(host.engine.buildSceneSync().accessibilityNodes.contains { $0.identifier == "panel.header" })
+        #expect(await host.engine.buildScene().accessibilityNodes.contains { $0.identifier == "panel.header" })
     }
 
     // MARK: 3. HUD re-entry and the Z0 return
@@ -325,7 +325,7 @@ import os
         let (fresh, freshHost) = try make("fresh", reduceMotion: true)
         defer { fresh.close() }
         await freshHost.engine.waitUntilIdle()
-        let restTargets = fresh.extractMorphTargets()
+        let restTargets = await fresh.extractMorphTargets()
         // The no-scene fallback matches the live Z0 layout (header + Z-depth rail + mode bar).
         let fallback = MorphTargets.extract(from: nil, panelSize: fresh.size)
         #expect(abs(fallback.gaugeRect.y - restTargets.gaugeRect.y) <= 1, "\(fallback.gaugeRect) vs \(restTargets.gaugeRect)")
@@ -340,7 +340,7 @@ import os
             panel.prepareForHUDExpand()
             #expect(panel.stratum == .system && panel.breadcrumbs.isEmpty)
             #expect(panel.currentTransitions.stratumReveal == 1)
-            #expect(panel.extractMorphTargets() == restTargets, "\(away)")
+            #expect(await panel.extractMorphTargets() == restTargets, "\(away)")
             await host.engine.waitUntilIdle()
             #expect(host.engine.latestScene?.scrollRegions.map(\.id) == [PanelStratum.system.scrollRegion])
             #expect(panel.scrollOffset(for: .system) == 0)
@@ -358,8 +358,12 @@ import os
             var calls = 0
             panel.returnToSystemStratum {
                 calls += 1
-                landed = (panel.stratum, panel.currentTransitions.stratumReveal,
-                          host.engine.latestScene?.scrollRegions.map(\.id) ?? [], panel.extractMorphTargets())
+                let stratum = panel.stratum
+                let reveal = panel.currentTransitions.stratumReveal
+                let regions = host.engine.latestScene?.scrollRegions.map(\.id) ?? []
+                Task { @MainActor in
+                    landed = (stratum, reveal, regions, await panel.extractMorphTargets())
+                }
             }
             #expect(landed == nil, "\(away) snapped")
             #expect(panel.stratum == .system)
@@ -397,8 +401,8 @@ import os
     // MARK: 4. Small screens
 
     @Test(arguments: ["en", "ko"], [CGFloat(320), 380])
-    func everyStratumFitsSmallScreens(language: String, width: CGFloat) throws {
-        try L10n.withLocale(language) {
+    func everyStratumFitsSmallScreens(language: String, width: CGFloat) async throws {
+        try await L10n.withLocale(language) {
             let screen = try Self.crowdedScreen()
             let tree = try #require(screen.tree)
             let agent = try #require(tree.nodes[400])
@@ -417,7 +421,7 @@ import os
                 cases.append(("ORPHAN×15", orphans))
                 for (name, state) in cases {
                     let label = "\(language) \(Int(width))×\(Int(height)) \(name)"
-                    let scene = scene(state)
+                    let scene = await scene(state)
                     let viewport = scene.viewport
                     let nodes = scene.accessibilityNodes
                     // Fixed chrome: header, the full rail and the footer stay on screen.
@@ -454,7 +458,7 @@ import os
             }
             // `Z0` is zero-scroll at 760 pt without warnings.
             let calm = try PanelFixtures.processScreen()
-            #expect(scene(state(calm, .system, width: width)).scrollOverflow == 0, "\(language) \(Int(width))")
+            #expect(await scene(state(calm, .system, width: width)).scrollOverflow == 0, "\(language) \(Int(width))")
         }
     }
 
@@ -488,7 +492,7 @@ import os
         await host.engine.waitUntilIdle()
         let corner = CGPoint(x: panel.size.width, y: 0)
         let expected = PanelSpatial.parallaxOffset(pointer: corner, in: panel.size)
-        _ = panel.extractMorphTargets()
+        _ = await panel.extractMorphTargets()
         await host.engine.waitUntilIdle()
         var passes = host.engine.layoutPassCount
         panel.pointerMoved(corner)
@@ -521,10 +525,10 @@ import os
                                                        _ model: AppModel) async throws {
         let context = try SwiftalMetalContext.shared()
         try await waitUntil {
-            let snapshot = context.resourceSnapshot()
+            let snapshot = await context.resourceSnapshot()
             return snapshot.activeRendererCount == 0 && snapshot.atlasBytes == 0
         }
-        let baseline = context.resourceSnapshot()
+        let baseline = await context.resourceSnapshot()
         let bodies = PanelStratum.allCases
         for cycle in 0..<100 {
             let body = bodies[cycle % bodies.count]
@@ -539,17 +543,17 @@ import os
             // timing-sensitive tests in parallel suites (hover dwell, transition polls) keep getting turns.
             try await Task.sleep(for: .milliseconds(20))
             weak var retired: SwiftalHostView?
-            try autoreleasepool {
+            do {
                 panel.open(on: nil)
                 panel.crt.snapOpen()
                 panel.attachExposedContent(from: source.eraseToAnyPublisher())
                 let host = try #require(panel.swiftalHostView)
                 retired = host
                 panel.selectStratum(body, animated: false)
-                let scene = host.engine.buildSceneSync()
+                let scene = await host.engine.buildScene()
                 #expect(scene.scrollRegions.map(\.id) == [body.scrollRegion], "\(body)")
-                _ = try host.metalView.renderer.renderOffscreen(scene: scene, screenEffect: .off)
-                let live = host.resourceSnapshot()
+                _ = try await host.metalView.renderer.renderOffscreen(scene: scene, screenEffect: .off)
+                let live = await host.resourceSnapshot()
                 try #require(live.geometryBufferBytes > 0 && live.glyphBufferBytes > 0)
                 #expect(scene.meshes3D.isEmpty && live.depthTextureBytes == 0, "\(body)")
                 // Swiftal 0.10 reports the spatial transform table under meshBufferBytes.
@@ -562,21 +566,26 @@ import os
                     panel.selectStratum(.system, animated: false)
                     model.setPanelAppearance(.dem)
                     source.send(source.value)
-                    let history = host.engine.buildSceneSync()
+                    let history = await host.engine.buildScene()
                     #expect(history.meshes3D.map(\.id) == DeusExBoardTests.meshes)
-                    _ = try host.metalView.renderer.renderOffscreen(scene: history, screenEffect: .off)
-                    #expect(host.resourceSnapshot().meshBufferBytes > 0)
+                    _ = try await host.metalView.renderer.renderOffscreen(scene: history, screenEffect: .off)
+                    #expect(await host.resourceSnapshot().meshBufferBytes > 0)
                     model.setPanelAppearance(.cydeck)
                 }
                 panel.close()
             }
             // Every byte comes back; only the shared pipeline cache may warm up (it is never per panel).
-            func released() -> Bool { retired == nil && Self.bytes(context.resourceSnapshot()) == Self.bytes(baseline) }
+            func released() async -> Bool {
+                guard retired == nil else { return false }
+                return Self.bytes(await context.resourceSnapshot()) == Self.bytes(baseline)
+            }
             let deadline = ContinuousClock.now + .seconds(3)
-            while !released(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
-            try #require(released(), "cycle \(cycle) \(body): \(context.resourceSnapshot()) vs \(baseline)")
+            while !(await released()), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+            let finalSnapshot = await context.resourceSnapshot()
+            let isReleased = await released()
+            try #require(isReleased, "cycle \(cycle) \(body): \(finalSnapshot) vs \(baseline)")
         }
-        let settled = context.resourceSnapshot()
+        let settled = await context.resourceSnapshot()
         #expect(settled.depthTextureBytes == 0 && settled.meshBufferBytes == 0 && settled.atlasBytes == 0)
         print("100 strata cycles; depth \(settled.depthTextureBytes) B, mesh \(settled.meshBufferBytes) B, "
               + "atlas \(settled.atlasBytes) B")
@@ -585,7 +594,7 @@ import os
     // MARK: 6. Localization across strata
 
     @Test(arguments: ["en", "ko"], [CGFloat(320), 380])
-    func strataCopyIsLocalizedAndFits(language: String, width: CGFloat) throws {
+    func strataCopyIsLocalizedAndFits(language: String, width: CGFloat) async throws {
         let keys = ["stratum.system", "stratum.processes", "stratum.agents", "rail.warnings", "rail.back", "rail.help",
                     "rail.strain", "inspector.nominal", "glance.title", "glance.hint", "inspector.trace",
                     "inspector.traceLabel", "origin.agentJump", "agent.traceLabel"]
@@ -595,11 +604,11 @@ import os
             #expect(en != key && ko != key && !en.isEmpty && !ko.isEmpty, "\(key)")
             #expect(en.components(separatedBy: "%@").count == ko.components(separatedBy: "%@").count, "\(key)")
         }
-        try L10n.withLocale(language) {
+        try await L10n.withLocale(language) {
             let screen = try Self.warningScreen()
             for body in PanelStratum.allCases {
                 let label = "\(language) \(Int(width)) \(body)"
-                let scene = scene(state(screen, body, width: width))
+                let scene = await scene(state(screen, body, width: width))
                 let viewport = scene.viewport
                 // Compact tags are language-neutral; full titles are spoken.
                 for stratum in PanelStratum.allCases {
@@ -640,37 +649,37 @@ extension StrataNavigationTests {
     /// Writes the six strata review snapshots (2×, real `SwiftalMainPanelView`) when
     /// `CYDECK_STRATA_SNAPSHOTS=<directory>` is set; skipped otherwise.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CYDECK_STRATA_SNAPSHOTS"] != nil))
-    func renderStrataSnapshots() throws {
+    func renderStrataSnapshots() async throws {
         let path = try #require(ProcessInfo.processInfo.environment["CYDECK_STRATA_SNAPSHOTS"])
         let directory = URL(fileURLWithPath: path, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        func write(_ name: String, _ state: SwiftalPanelState, offset: Float = 0) throws {
-            let image = try PanelFixtures.renderPanel(state, offset: offset, scale: 2)
+        func write(_ name: String, _ state: SwiftalPanelState, offset: Float = 0) async throws {
+            let image = try await PanelFixtures.renderPanel(state, offset: offset, scale: 2)
             #expect(image.width == Int(state.size.width * 2) && image.height == Int(state.size.height * 2))
             let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
             try png.write(to: directory.appendingPathComponent(name), options: .atomic)
             print(directory.appendingPathComponent(name).path)
         }
-        try L10n.withLocale("en") {
+        try await L10n.withLocale("en") {
             let calm = try PanelFixtures.processScreen()
-            try write("01_z0_sys_internal.png", state(calm, .system))
+            try await write("01_z0_sys_internal.png", state(calm, .system))
             var implants = state(calm, .system)
             implants.anatomyMode = .implants
             implants.implantBlend = 1
             implants.selectedImplant = .dock
-            try write("02_z0_sys_implants.png", implants)
+            try await write("02_z0_sys_implants.png", implants)
             // TRACE with the culprit revealed, scrolled so its origin inspector (and the L2 chip) is in view.
             let warned = try Self.warningScreen()
             let trace = state(warned, .processes)
-            let traceScene = scene(trace)
+            let traceScene = await scene(trace)
             let chip = try #require(traceScene.accessibilityNodes.first { $0.identifier == "process.originAgent" })
             let region = try #require(traceScene.scrollRegions.first)
             let offset = min(region.maxOffset.y, max(0, chip.frame.maxY + 12 - region.viewport.maxY))
-            try write("03_z1_proc_trace.png", trace, offset: offset)
-            try write("04_z2_agt_origin.png", state(calm, .agents))
+            try await write("03_z1_proc_trace.png", trace, offset: offset)
+            try await write("04_z2_agt_origin.png", state(calm, .agents))
         }
-        try L10n.withLocale("ko") {
-            try write("06_z0_sys_ko_320.png", state(try PanelFixtures.processScreen(), .system, width: 320))
+        try await L10n.withLocale("ko") {
+            try await write("06_z0_sys_ko_320.png", state(try PanelFixtures.processScreen(), .system, width: 320))
         }
     }
 }
@@ -690,7 +699,7 @@ enum SharedGPUBaseline {
         let context = try SwiftalMetalContext.shared()
         var idleSince = ContinuousClock.now
         try await waitUntil(seconds: 15) {
-            if context.resourceSnapshot().activeRendererCount != 0 { idleSince = .now }
+            if await context.resourceSnapshot().activeRendererCount != 0 { idleSince = .now }
             return ContinuousClock.now - idleSince >= .milliseconds(100)
         }
         try await body()
@@ -712,8 +721,8 @@ extension StrataNavigationTests {
     /// off `Z0` the deck carries the load (crimson rim, corner embers, rim crackle, rail pulse, hot grid) with zero
     /// layout shift; Reduce Motion keeps only the static color and number, Increase Contrast only crisp borders.
     @Test(arguments: ["en", "ko"], [CGFloat(320), 380])
-    func overloadReadoutFitsAndTheDeckCarriesTheLoadOffZ0(language: String, width: CGFloat) throws {
-        try L10n.withLocale(language) {
+    func overloadReadoutFitsAndTheDeckCarriesTheLoadOffZ0(language: String, width: CGFloat) async throws {
+        try await L10n.withLocale(language) {
             let label = "\(language) \(Int(width))"
             let measure = CoreTextMeasurer.shared
             for back in [false, true] {
@@ -740,8 +749,8 @@ extension StrataNavigationTests {
             let data = PanelData(cyber)
             try #require(data.deckLoad == .cyberpsychosis && OverloadCascade(data.strain).stage == 4)
             let score = "\(data.strain.score)"
-            let z0 = scene(deckState(cyber, .system, width: width))
-            let z1 = scene(deckState(cyber, .processes, width: width))
+            let z0 = await scene(deckState(cyber, .system, width: width))
+            let z1 = await scene(deckState(cyber, .processes, width: width))
             let crimson = SwiftalBezelFrame.criticalRim
             func sysRect(_ scene: RenderScene) throws -> Rect2D {
                 try #require(scene.accessibilityNodes.first { $0.identifier == PanelStratum.system.focusID }).frame
@@ -784,7 +793,7 @@ extension StrataNavigationTests {
             // 0 pt layout shift: every rail target and every Z1 row keeps its frame between calm and overload.
             var calm = cyber
             calm.sample = try PanelFixtures.screen().sample
-            let calmZ1 = scene(deckState(calm, .processes, width: width))
+            let calmZ1 = await scene(deckState(calm, .processes, width: width))
             // (The footer status text is sized to its own words, "Normal" vs "Overload", and is not compared.)
             let fixed: Set<String> = ["panel.header", "panel.settings", "panel.pin", "panel.close", "panel.githubStar", "panel.quit"]
             func frames(_ scene: RenderScene) -> [String: Rect2D] {
@@ -798,7 +807,7 @@ extension StrataNavigationTests {
                     "\(label) \(calmFrames.filter { hotFrames[$0.key] != $0.value }.keys.sorted())")
 
             // Reduce Motion: no sparks, bolts, pulse or vignette; the static crimson color and the number stay.
-            let reduced = scene(deckState(cyber, .processes, width: width, options: .init(reduceMotion: true)))
+            let reduced = await scene(deckState(cyber, .processes, width: width, options: .init(reduceMotion: true)))
             #expect(cornerEmbers(reduced) == 0 && rimArcs(reduced) == 0 && pulses(reduced) == 0, "\(label)")
             #expect(!reduced.primitives.contains { $0.effect?.kind == .arc }, "\(label)")
             #expect(reduced.primitives.contains { $0.borderColor == crimson }, "\(label)")
@@ -808,7 +817,7 @@ extension StrataNavigationTests {
             #expect(reducedCRT.furyVignette == 0 && reducedCRT.blackwall == 0, "\(label)")
 
             // Increase Contrast: zero glow, vignette, embers or bolts; the readout badge has a crisp 2 pt border.
-            let contrast = scene(deckState(cyber, .processes, width: width, options: .init(increaseContrast: true)))
+            let contrast = await scene(deckState(cyber, .processes, width: width, options: .init(increaseContrast: true)))
             #expect(!contrast.primitives.contains { [.ember, .arc, .pulse, .grid, .shimmer].contains($0.effect?.kind) }, "\(label)")
             let sys = try sysRect(contrast)
             #expect(contrast.primitives.contains { $0.borderWidth == 2 && $0.fill == crimson && inside($0.frame, sys) }, "\(label)")
@@ -823,7 +832,7 @@ extension StrataNavigationTests {
     /// Water-filling gives `PROC` room from `SYS` and `AGT` so every tag fits untruncated, `tag`, `dot` and `badge`
     /// stay strictly disjoint, counts ≥ 100 cap visually at `▲99+`, and VoiceOver keeps the exact full orphan count.
     @Test(arguments: [CGFloat(320), 380])
-    func crowdedRailFitsBackCulpritAndMultiDigitOrphansWithoutOverlap(width: CGFloat) throws {
+    func crowdedRailFitsBackCulpritAndMultiDigitOrphansWithoutOverlap(width: CGFloat) async throws {
         let measure = CoreTextMeasurer.shared
         let contentWidth = Float(width - 2 * S.panelInset)
         for back in [false, true] {
@@ -875,12 +884,12 @@ extension StrataNavigationTests {
         }
 
         // Render-scene verification on the real crowded fixture with Back, culprit dot and 15 orphans active together.
-        try L10n.withLocale("en") {
+        try await L10n.withLocale("en") {
             var crowded = try PanelFixtures.processScreen()
             crowded.orphans = try Self.crowdedScreen().orphans
             var panelState = state(crowded, .processes, width: width)
             panelState.canGoBack = true
-            let rendered = scene(panelState)
+            let rendered = await scene(panelState)
             let procNode = try #require(rendered.accessibilityNodes.first { $0.identifier == PanelStratum.processes.focusID })
             let procTag = try #require(rendered.textRuns.first { $0.text == "PROC" && $0.frame.minX >= procNode.frame.minX - 0.5 && $0.frame.maxX <= procNode.frame.maxX + 0.5 })
             let procBadge = try #require(rendered.textRuns.first { $0.text == "▲15" && $0.frame.minX >= procNode.frame.minX - 0.5 && $0.frame.maxX <= procNode.frame.maxX + 0.5 })

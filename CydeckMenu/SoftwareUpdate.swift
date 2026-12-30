@@ -417,7 +417,7 @@ final class SoftwareUpdate {
         func waitForFrame(after time: Double) async -> Bool {
             for _ in 0..<120 {
                 if let renderer = panel?.swiftalHostView?.metalView.renderer,
-                   renderer.lastPresentedClock > time { return true }
+                   await renderer.lastPresentedClock > time { return true }
                 if stopping || Task.isCancelled { return false }
                 try? await Task.sleep(for: .milliseconds(40))
             }

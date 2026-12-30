@@ -391,9 +391,9 @@ func toolLabelsMatchBaseline(input: (tool: String, detail: String?, label: Strin
     let confirmations = Signal<[AgentTarget]>([])
     let retries = Signal(0)
     let callbacks = SwiftalPanelActions(
-        perform: { action, _ in actions.update { $0.append(action) } },
-        confirm: { target in confirmations.update { $0.append(target) } },
-        refreshRegistrations: { retries.value += 1 })
+        perform: { action, _ in MainActor.assumeIsolated { actions.update { $0.append(action) } } },
+        confirm: { target in MainActor.assumeIsolated { confirmations.update { $0.append(target) } } },
+        refreshRegistrations: { MainActor.assumeIsolated { retries.value += 1 } })
     let panel = try await ProcessHarness(screen, actions: callbacks, stratum: .agents)
     for target in AgentTarget.allCases {
         let key = PanelFocus.row(target).id
@@ -413,7 +413,7 @@ func toolLabelsMatchBaseline(input: (tool: String, detail: String?, label: Strin
     screen.recentCalls = Array(repeating: screen.recentCalls[0], count: 12)
     let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 320, height: 600), stratum: .agents)
     let root = SwiftalMainPanelView(state: state, streams: .init(screen))
-    let scene = SwiftalEngine(root: root, viewport: .init(width: 320, height: 600)).buildSceneSync()
+    let scene = await SwiftalEngine(root: root, viewport: .init(width: 320, height: 600)).buildScene()
     let ids = scene.accessibilityNodes.compactMap(\.identifier)
     #expect(!ids.contains("agent.action.codex") && !ids.contains("agent.action.cursor"))
     #expect(scene.primitives.filter { $0.effect?.kind == .pulse && ($0.effect?.speed ?? 0) > 0 }.count >= 2)

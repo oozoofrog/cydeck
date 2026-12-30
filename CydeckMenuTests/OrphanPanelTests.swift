@@ -211,7 +211,7 @@ struct OrphanPanelTests {
         let id = "orphan.\(candidate.pid).\(candidate.startToken)"
         let captured = Signal<[OrphanReport.Row]>([])
         let harness = try await ProcessHarness(screen, actions: .init(onTerminateOrphan: { row in
-            captured.update { $0.append(row) }
+            MainActor.assumeIsolated { captured.update { $0.append(row) } }
         }))
         for tab in ProcessTab.allCases {
             if tab != .scan { try await harness.press("process.tab." + tab.rawValue) }

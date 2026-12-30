@@ -28,10 +28,13 @@ enum DeusExPreviewFixtures {
             let root = SwiftalMainPanelView(state: state, streams: .init(state.data.screen))
             let host = try SwiftalHostView(root: root, clearColor: .clear, context: SwiftalMetalContext.shared())
             let viewport = Size2D(width: Float(state.size.width), height: Float(state.size.height))
-            let scene = host.engine.buildSceneSync(viewport: viewport, scale: 2)
             host.wantsLayer = true
             host.layer?.contentsGravity = .resizeAspect
-            host.layer?.contents = try host.metalView.renderer.renderOffscreen(scene: scene)
+            Task { @MainActor [weak host] in
+                guard let host else { return }
+                let scene = await host.engine.buildScene(viewport: viewport, scale: 2)
+                host.layer?.contents = try? await host.metalView.renderer.renderOffscreen(scene: scene)
+            }
             return host
         } catch {
             return NSTextField(wrappingLabelWithString: error.localizedDescription)

@@ -91,21 +91,21 @@ struct HistoryCaliberMorphTests {
         return state
     }
 
-    private static func scene(_ state: SwiftalPanelState) -> RenderScene {
+    private static func scene(_ state: SwiftalPanelState) async -> RenderScene {
         let streams = SwiftalPanelChartStreams(state.data.screen)
         let view = SwiftalMainPanelView(state: state, streams: streams,
                                         processes: SwiftalProcessController(state.processState))
-        return SwiftalEngine(root: view,
+        return await SwiftalEngine(root: view,
                              viewport: Size2D(width: Float(state.size.width), height: Float(state.size.height)),
-                             scale: 2, clearColor: .clear).buildSceneSync()
+                             scale: 2, clearColor: .clear).buildScene()
     }
 
-    @Test func allNinePanelsTransformInPlaceWithinWatchFootprint() throws {
+    @Test func allNinePanelsTransformInPlaceWithinWatchFootprint() async throws {
         // Every B2 tile stays at exact 280 pt closed watch height (zero separate lower panel).
         for zone in MetricID.allCases {
             let s = try Self.makeState(zone: zone)
             #expect(s.size.height == HistoryBoard.panelHeight, "\(zone) should stay at 280 pt")
-            let rendered = Self.scene(s)
+            let rendered = await Self.scene(s)
             #expect(HistoryCaliberParting.parseMarker(from: rendered)?.target == .zone(zone))
             #expect(HistoryProcessBayDrive.parseMarker(from: rendered)?.zone == zone)
             let bayVP = try #require(rendered.viewports3D.first { $0.id == HistoryBoard.viewportID })
@@ -115,19 +115,19 @@ struct HistoryCaliberMorphTests {
         for screen in HistoryPlinthScreen.allCases {
             let s = try Self.makeState(plinth: screen)
             #expect(s.size.height == HistoryBoard.panelHeight, "\(screen) standard state should stay at 280 pt")
-            let rendered = Self.scene(s)
+            let rendered = await Self.scene(s)
             #expect(HistoryCaliberParting.parseMarker(from: rendered)?.target == .pod(screen))
             #expect(HistoryPlinth.state(in: rendered)?.screen == screen)
         }
     }
 
-    @Test func partingDrivePreservesRigidBodyInvariantsAndSelectedOriginContinuity() throws {
+    @Test func partingDrivePreservesRigidBodyInvariantsAndSelectedOriginContinuity() async throws {
         let drive = HistoryPartingDrive()
         let splitDrive = HistorySplitCaliberDrive()
 
         // Selecting CPU drives Architecture C (Split Caliber): 9 double-faced leaves + foreground Hero Organ,
         // preserving rigid-body scale == .one and opacity == 1 on all solid layers.
-        let cpuScene = Self.scene(try Self.makeState(zone: .cpu))
+        let cpuScene = await Self.scene(try Self.makeState(zone: .cpu))
         let cpuSplitFlights = splitDrive.advance(cpuScene, at: 1.0)
         #expect(!cpuSplitFlights.isEmpty)
         for f in cpuSplitFlights where !f.id.contains("spark") {
@@ -136,7 +136,7 @@ struct HistoryCaliberMorphTests {
         }
         // Selecting PROC pod keeps the PROC pod anchored under the cursor (`translation == .zero`, 0-pt click-close!)
         // while parting all 8 board parts cleanly behind the workbench via `HistoryPartingDrive`.
-        let procScene = Self.scene(try Self.makeState(plinth: .trace))
+        let procScene = await Self.scene(try Self.makeState(plinth: .trace))
         let procFlights = drive.advance(procScene, at: 2.0)
         #expect(procFlights.count == HistoryPartingLayer.boardCases.count)
         for f in procFlights {
@@ -151,21 +151,21 @@ struct HistoryCaliberMorphTests {
         #expect(abs(closeNode.frame.height - HistoryCaliberMachines.frame.height) < 1.0)
     }
 
-    @Test func stillModeEmitsZeroAnimatedPartingLayers() throws {
-        let s = Self.scene(try Self.makeState(zone: .gpu, options: .init(reduceMotion: true)))
+    @Test func stillModeEmitsZeroAnimatedPartingLayers() async throws {
+        let s = await Self.scene(try Self.makeState(zone: .gpu, options: .init(reduceMotion: true)))
         #expect(s.spatialLayers.filter { $0.id.hasPrefix(HistoryPartingLayer.prefix) }.isEmpty)
         let drive = HistoryPartingDrive()
         #expect(drive.advance(s, at: 1.0).isEmpty)
     }
 
-    @Test func renderMorphSnapshots() throws {
+    @Test func renderMorphSnapshots() async throws {
         guard let output = ProcessInfo.processInfo.environment["CYDECK_MORPH_SNAPSHOTS"], !output.isEmpty else { return }
         let directory = URL(fileURLWithPath: output)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
-        func capture(_ name: String, state: SwiftalPanelState) throws {
+        func capture(_ name: String, state: SwiftalPanelState) async throws {
             let streams = SwiftalPanelChartStreams(state.data.screen)
-            let image = try SwiftalSnapshot.render(
+            let image = try await SwiftalSnapshot.render(
                 root: SwiftalMainPanelView(state: state, streams: streams,
                                            processes: SwiftalProcessController(state.processState)),
                 viewport: Size2D(width: Float(state.size.width), height: Float(state.size.height)),
@@ -175,18 +175,18 @@ struct HistoryCaliberMorphTests {
                 .write(to: directory.appendingPathComponent(name + ".png"))
         }
 
-        try capture("00_closed_watch", state: try Self.makeState())
-        try capture("01_morph_cpu", state: try Self.makeState(zone: .cpu))
-        try capture("02_morph_mem", state: try Self.makeState(zone: .memory))
-        try capture("03_morph_gpu", state: try Self.makeState(zone: .gpu))
-        try capture("04_morph_ssd", state: try Self.makeState(zone: .disk))
-        try capture("05_morph_net", state: try Self.makeState(zone: .network))
-        try capture("06_morph_bat", state: try Self.makeState(zone: .battery))
-        try capture("07_morph_proc", state: try Self.makeState(plinth: .trace))
-        try capture("08_morph_agent", state: try Self.makeState(plinth: .agents))
+        try await capture("00_closed_watch", state: try Self.makeState())
+        try await capture("01_morph_cpu", state: try Self.makeState(zone: .cpu))
+        try await capture("02_morph_mem", state: try Self.makeState(zone: .memory))
+        try await capture("03_morph_gpu", state: try Self.makeState(zone: .gpu))
+        try await capture("04_morph_ssd", state: try Self.makeState(zone: .disk))
+        try await capture("05_morph_net", state: try Self.makeState(zone: .network))
+        try await capture("06_morph_bat", state: try Self.makeState(zone: .battery))
+        try await capture("07_morph_proc", state: try Self.makeState(plinth: .trace))
+        try await capture("08_morph_agent", state: try Self.makeState(plinth: .agents))
         var alarm = SwiftalProcessPanelState()
         alarm.alerts = true
-        try capture("09_morph_alert", state: try Self.makeState(plinth: .alerts, process: alarm))
-        try capture("10_morph_cpu_320", state: try Self.makeState(zone: .cpu, language: .en, width: 320))
+        try await capture("09_morph_alert", state: try Self.makeState(plinth: .alerts, process: alarm))
+        try await capture("10_morph_cpu_320", state: try Self.makeState(zone: .cpu, language: .en, width: 320))
     }
 }

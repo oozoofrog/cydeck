@@ -617,7 +617,7 @@ import Swiftal
         }
 
         if target == .demBayUnify {
-            _ = bayUnifyHost?.buildSceneSync()
+            Task { @MainActor [weak self] in _ = await self?.bayUnifyHost?.buildScene() }
         } else {
             if compact { setCompact(false, animated: false) }
             if target != .panel {
@@ -626,7 +626,7 @@ import Swiftal
             }
             if let panel {
                 if target == .panel { panel.selectStratum(.system, animated: false) }
-                _ = panel.swiftalHostView?.engine.buildSceneSync()
+                panel.swiftalHostView?.engine.startLayout()
             }
         }
         updateBar()
@@ -653,7 +653,10 @@ import Swiftal
 
     @objc private func scrubSliderChanged() {
         stopTour()
-        scrubTransition(to: Float(scrubSlider.doubleValue / 100.0))
+        let expansion = Float(scrubSlider.doubleValue / 100.0)
+        Task { @MainActor [weak self] in
+            await self?.scrubTransition(to: expansion)
+        }
     }
 
     private func exitScrubIfNeeded() {
@@ -666,7 +669,7 @@ import Swiftal
         }
     }
 
-    func scrubTransition(to expansion: Float, isCollapsing: Bool? = nil) {
+    func scrubTransition(to expansion: Float, isCollapsing: Bool? = nil) async {
         let clamped = min(1, max(0, expansion))
         stopTour()
         flight?.invalidate()
@@ -681,8 +684,13 @@ import Swiftal
         let collapsing = isCollapsing ?? (clamped < lastScrubExpansion)
         lastScrubExpansion = clamped
         isScrubbingTransition = true
-        let targets = scrubTargets ?? panel.extractMorphTargets()
-        scrubTargets = targets
+        let targets: MorphTargets
+        if let cached = scrubTargets {
+            targets = cached
+        } else {
+            targets = await panel.extractMorphTargets()
+            scrubTargets = targets
+        }
         let hud = overlay(panel)
         let size = hud.viewport
         let rect = Rect2D(
@@ -826,14 +834,19 @@ import Swiftal
         let size = hud.viewport
         let rect = Rect2D(x: (Float(viewport.width) - size.width) / 2,
                           y: (Float(viewport.height) - size.height) / 2, width: size.width, height: size.height)
-        panel.setDeck(SwiftalDeckLayer(expansion: value ? 1 : 0, hud: hud, hudRectInPanel: rect,
-                                       corner: source.screen.overlayOptions.corner,
-                                       targets: panel.extractMorphTargets(),
-                                       isCollapsing: value))
-        flightStart = GPUMotionClock.now()
-        let link = window.displayLink(target: self, selector: #selector(stepFlight(_:)))
-        flight = link
-        link.add(to: .main, forMode: .common)
+        Task { @MainActor [weak self] in
+            guard let self, self.panel === panel, self.compact == value else { return }
+            let targets = await panel.extractMorphTargets()
+            guard self.panel === panel, self.compact == value, let window = self.view.window else { return }
+            panel.setDeck(SwiftalDeckLayer(expansion: value ? 1 : 0, hud: hud, hudRectInPanel: rect,
+                                           corner: self.source.screen.overlayOptions.corner,
+                                           targets: targets,
+                                           isCollapsing: value))
+            self.flightStart = GPUMotionClock.now()
+            let link = window.displayLink(target: self, selector: #selector(self.stepFlight(_:)))
+            self.flight = link
+            link.add(to: .main, forMode: .common)
+        }
     }
 
     @objc private func stepFlight(_ link: CADisplayLink) {
@@ -1118,8 +1131,8 @@ import Swiftal
         let currentCPU = source.screen.sample.map { Int($0.cpu.usagePercent.rounded()) }
         if currentCPU != jump.from {
             source.applySyntheticMetrics(cpu: Double(jump.from), gpu: Double(jump.from))
-            _ = panel?.swiftalHostView?.engine.buildSceneSync()
             numericJumpTask = Task { @MainActor [weak self] in
+                _ = await self?.panel?.swiftalHostView?.engine.buildScene()
                 do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
                 guard let self, !Task.isCancelled else { return }
                 self.source.applySyntheticMetrics(cpu: Double(jump.to), gpu: Double(jump.to))
@@ -1131,7 +1144,7 @@ import Swiftal
                                    "Numeric Δ: \(jump.from)% → \(jump.to)%")
     }
 
-    func applyNumericJumpSync(_ index: Int) {
+    func applyNumericJumpSync(_ index: Int) async {
         stopTour()
         cancelUpdateTasks()
         numericJumpTask?.cancel()
@@ -1144,7 +1157,7 @@ import Swiftal
         let jump = Self.numericJumps[index % Self.numericJumps.count]
         numericJumpIndex = (index + 1) % Self.numericJumps.count
         source.applySyntheticMetrics(cpu: Double(jump.from), gpu: Double(jump.from))
-        _ = panel?.swiftalHostView?.engine.buildSceneSync()
+        _ = await panel?.swiftalHostView?.engine.buildScene()
         source.applySyntheticMetrics(cpu: Double(jump.to), gpu: Double(jump.to))
         caption.stringValue = text("숫자 Δ: \(jump.from)% → \(jump.to)%",
                                    "Numeric Δ: \(jump.from)% → \(jump.to)%")

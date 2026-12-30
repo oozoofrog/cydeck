@@ -37,7 +37,7 @@ import Testing
             let panel = try #require(studio.panel)
             let host = try #require(panel.swiftalHostView)
             #expect(host.isDescendant(of: studio.view))
-            let scene = host.engine.buildSceneSync()
+            let scene = await host.engine.buildScene()
             #expect(!scene.accessibilityNodes.isEmpty || !scene.textRuns.isEmpty)
             switch step {
             case .overview:
@@ -104,7 +104,7 @@ import Testing
         #expect(UserDefaults.standard.string(forKey: "panelAppearance") == before)
     }
 
-    @Test func transitionScrubCoversBothDirectionsAndIgnoresDEM() throws {
+    @Test func transitionScrubCoversBothDirectionsAndIgnoresDEM() async throws {
         _ = NSApplication.shared
         #expect(abs(CydeckStudioController.flightExpansion(raw: 0.5, collapsing: true) - 0.125) < 0.0001)
         #expect(abs(CydeckStudioController.flightExpansion(raw: 0.5, collapsing: false) - 0.875) < 0.0001)
@@ -118,7 +118,7 @@ import Testing
         let host = try #require(panel.swiftalHostView)
 
         #expect(panel.appearance == .dem)
-        studio.scrubTransition(to: 0.5)
+        await studio.scrubTransition(to: 0.5)
         studio.setCompact(true, animated: false)
         #expect(!panel.deck.isFlying && !panel.deck.isCompact && !studio.compact)
 
@@ -126,12 +126,12 @@ import Testing
         let stops: [Float] = [0.0, 0.25, 0.55, 0.85, 1.0]
         for collapsing in [true, false] {
             for stop in stops {
-                studio.scrubTransition(to: stop, isCollapsing: collapsing)
+                await studio.scrubTransition(to: stop, isCollapsing: collapsing)
                 studio.view.layoutSubtreeIfNeeded()
                 #expect(panel.deck.isFlying)
                 #expect(panel.deck.expansion == stop)
                 #expect(panel.deck.isCollapsing == collapsing)
-                let scene = host.engine.buildSceneSync()
+                let scene = await host.engine.buildScene()
                 #expect(!scene.primitives.isEmpty || !scene.meshes3D.isEmpty || !scene.textRuns.isEmpty)
             }
         }
@@ -158,19 +158,19 @@ import Testing
         let host = try #require(panel.swiftalHostView)
         let reduceMotion = DisplayOptions.current.reduceMotion
 
-        func assertActiveSurface() {
+        func assertActiveSurface() async {
             #expect(host.layer?.cornerRadius == 0)
             if !reduceMotion {
                 #expect(host.frameRatePolicy == .capped(60))
             }
-            let scene = host.engine.buildSceneSync()
+            let scene = await host.engine.buildScene()
             #expect(!scene.primitives.isEmpty || !scene.meshes3D.isEmpty || !scene.textRuns.isEmpty)
         }
 
         // .checking
         studio.selectUpdateScenario(.checking)
         #expect(panel.softwareUpdate?.phase == .checking)
-        assertActiveSurface()
+        await assertActiveSurface()
 
         // .available
         studio.applyUpdateNotice(UpdateNotice(
@@ -184,7 +184,7 @@ import Testing
             assembling: false
         ))
         #expect(panel.softwareUpdate?.phase == .available)
-        assertActiveSurface()
+        await assertActiveSurface()
 
         // .downloading(45)
         studio.applyUpdateNotice(UpdateNotice(
@@ -196,7 +196,7 @@ import Testing
             receivedBytes: Int64(Double(StudioSamples.previewRelease.bytes) * 0.45)
         ))
         #expect(panel.softwareUpdate?.phase == .downloading(45))
-        assertActiveSurface()
+        await assertActiveSurface()
 
         // .offline
         studio.applyUpdateNotice(UpdateNotice(
@@ -208,7 +208,7 @@ import Testing
             receivedBytes: Int64(Double(StudioSamples.previewRelease.bytes) * 0.45)
         ))
         #expect(panel.softwareUpdate?.phase == .offline)
-        assertActiveSurface()
+        await assertActiveSurface()
 
         // .downloading(92)
         studio.applyUpdateNotice(UpdateNotice(
@@ -220,21 +220,21 @@ import Testing
             receivedBytes: Int64(Double(StudioSamples.previewRelease.bytes) * 0.92)
         ))
         #expect(panel.softwareUpdate?.phase == .downloading(92))
-        assertActiveSurface()
+        await assertActiveSurface()
 
         // .verifying
         studio.selectUpdateScenario(.verifying)
         #expect(panel.softwareUpdate?.phase == .verifying)
-        assertActiveSurface()
+        await assertActiveSurface()
 
         // .ready + focusable update.install + simulated onUpdate
         studio.selectUpdateScenario(.ready)
         let ready = try #require(panel.softwareUpdate)
         #expect(ready.phase == .ready)
         #expect(ready.canInstall)
-        assertActiveSurface()
+        await assertActiveSurface()
         await host.engine.waitUntilIdle()
-        let readyScene = host.engine.buildSceneSync()
+        let readyScene = await host.engine.buildScene()
         #expect(readyScene.accessibilityNodes.contains { $0.identifier == "update.install" && $0.focusID == "update.install" })
         let children = try #require(host.metalView.accessibilityChildren() as? [NSAccessibilityElement])
         let installElement = try #require(children.first { $0.accessibilityIdentifier() == "update.install" }, "missing update.install")
@@ -244,12 +244,12 @@ import Testing
         }
         #expect(panel.softwareUpdate?.phase == .installing)
         #expect(panel.softwareUpdate?.transit != nil)
-        assertActiveSurface()
+        await assertActiveSurface()
 
         // .complete
         studio.selectUpdateScenario(.complete)
         #expect(panel.softwareUpdate?.phase == .complete)
-        assertActiveSurface()
+        await assertActiveSurface()
 
         // .off
         studio.selectUpdateScenario(.off)
@@ -290,7 +290,7 @@ import Testing
         #expect(host.bounds.height == panel.controller.view.bounds.height)
         // The deck gives up the menu's height: together they fill the space the deck alone used to fill.
         #expect(panel.controller.view.frame.height == 844 - CydeckStudioController.topClearance - CydeckStudioController.bottomClearance)
-        let scene = host.engine.buildSceneSync()
+        let scene = await host.engine.buildScene()
         for row in bar.rows.indices {
             for index in bar.rows[row].choices.indices {
                 #expect(scene.accessibilityNodes.contains { $0.identifier == "embedded.choice.\(row).\(index)" })
@@ -340,7 +340,7 @@ import Testing
         try await wait(.lowPower)
         #expect(panel.lowPower)
         #expect(panel.loadTier == .stasis)
-        let lowPowerPanelScene = host.engine.buildSceneSync()
+        let lowPowerPanelScene = await host.engine.buildScene()
         #expect(lowPowerPanelScene.accessibilityNodes.contains { $0.identifier == "lowPower.summary" })
         #expect(lowPowerPanelScene.meshes3D.isEmpty)
         panel.onEmbeddedChoice?(1, StudioLowLoad.Hold.medium.rawValue)
@@ -355,7 +355,7 @@ import Testing
         #expect(hud.theme.options.load == .active)
         #expect((0...LoadPace.nominal).contains(hud.theme.options.pace))
         #expect(panel.controller.view.frame.height == CGFloat(hud.viewport.height) + CydeckStudioController.barHeight)
-        #expect(host.engine.buildSceneSync().accessibilityNodes.contains { $0.identifier == "embedded.choice.1.0" })
+        #expect(await host.engine.buildScene().accessibilityNodes.contains { $0.identifier == "embedded.choice.1.0" })
         panel.onEmbeddedChoice?(1, StudioLowLoad.Hold.lowPower.rawValue)
         try await wait(.lowPower)
         #expect(panel.deck.hud?.theme.options.load == .stasis)
@@ -363,7 +363,7 @@ import Testing
         #expect(panel.deck.hud?.presentation.isLowPower == true)
         #expect(panel.deck.hud?.viewport == Size2D(width: 248, height: 32))
         #expect(panel.controller.view.frame.height == 32 + CydeckStudioController.barHeight)
-        #expect(host.engine.buildSceneSync().accessibilityNodes.contains {
+        #expect(await host.engine.buildScene().accessibilityNodes.contains {
             $0.identifier == SwiftalOverlayHUDView.accessibilityID && $0.label?.contains(L10n.text("lowPower.badge")) == true
         })
 
@@ -396,7 +396,7 @@ import Testing
         for _ in 0..<40 where !panel.lowPower { try await Task.sleep(for: .milliseconds(25)) }
         #expect(panel.lowPower && panel.appearance == .dem)
         await host.engine.waitUntilIdle()
-        let board = host.engine.buildSceneSync()
+        let board = await host.engine.buildScene()
         #expect(board.accessibilityNodes.contains { $0.identifier == "history.b1" })
         #expect(!board.primitives.contains { $0.motion.isAnimated })
         #expect(host.frameRatePolicy == .onDemand)
@@ -409,7 +409,7 @@ import Testing
         #expect(studio.source.lowLoadStage?.phase == .lowPower)
         try await Task.sleep(for: .milliseconds(50))
         #expect(panel.lowPower)
-        let panelScene = host.engine.buildSceneSync()
+        let panelScene = await host.engine.buildScene()
         #expect(panelScene.accessibilityNodes.contains { $0.identifier == "lowPower.summary" })
         #expect(panelScene.meshes3D.isEmpty)
         #expect(host.frameRatePolicy == .onDemand)
@@ -430,20 +430,20 @@ import Testing
         #expect(panel.deck.isCompact)
         #expect(panel.deck.hud?.presentation.isLowPower == true)
         #expect(panel.deck.hud?.viewport == Size2D(width: 248, height: 32))
-        let hudScene = host.engine.buildSceneSync()
+        let hudScene = await host.engine.buildScene()
         #expect(hudScene.textRuns.contains { $0.text.contains("45%") })
         #expect(host.frameRatePolicy == .onDemand)
         #expect(host.layer?.cornerRadius == 0)
 
         studio.selectUpdateScenario(.off)
         #expect(panel.softwareUpdate == nil)
-        let idleHudScene = host.engine.buildSceneSync()
+        let idleHudScene = await host.engine.buildScene()
         #expect(idleHudScene.accessibilityNodes.contains {
             $0.identifier == SwiftalOverlayHUDView.accessibilityID && $0.label?.contains(L10n.text("lowPower.badge")) == true
         })
     }
 
-    @Test func numericDeltaCyclesSyntheticJumpsInSampleMode() throws {
+    @Test func numericDeltaCyclesSyntheticJumpsInSampleMode() async throws {
         _ = NSApplication.shared
         let before = UserDefaults.standard.string(forKey: "panelAppearance")
         let studio = CydeckStudioController()
@@ -456,11 +456,11 @@ import Testing
 
         let expected = [80.0, 85.0, 89.0, 23.0]
         for (index, target) in expected.enumerated() {
-            studio.applyNumericJumpSync(index)
+            await studio.applyNumericJumpSync(index)
             let sample = try #require(studio.source.screen.sample)
             #expect(sample.cpu.usagePercent == target)
             #expect(sample.gpu?.usagePercent == target)
-            let scene = host.engine.buildSceneSync()
+            let scene = await host.engine.buildScene()
             #expect(!scene.accessibilityNodes.isEmpty || !scene.textRuns.isEmpty)
         }
         #expect(UserDefaults.standard.string(forKey: "panelAppearance") == before)

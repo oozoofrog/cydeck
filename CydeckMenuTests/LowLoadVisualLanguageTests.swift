@@ -57,10 +57,10 @@ struct LowLoadVisualLanguageTests {
     }
 
     private func hudScene(_ options: DisplayOptions, style: OverlayStyle = .xray,
-                          fanRPM: Double? = nil) throws -> RenderScene {
+                          fanRPM: Double? = nil) async throws -> RenderScene {
         let state = try hudState(options, style: style, fanRPM: fanRPM)
-        return SwiftalEngine(root: SwiftalOverlayHUDView(state: state), viewport: state.viewport, scale: 2,
-                             clearColor: .clear).buildSceneSync()
+        return await SwiftalEngine(root: SwiftalOverlayHUDView(state: state), viewport: state.viewport, scale: 2,
+                             clearColor: .clear).buildScene()
     }
 
     /// The renderer's own rule for a scene that never lets the display link rest.
@@ -107,14 +107,16 @@ struct LowLoadVisualLanguageTests {
     }
 
     @Test(arguments: OverlayStyle.allCases)
-    func lowLoadKeepsTheLoopAndOnlyStasisLocksIt(style: OverlayStyle) throws {
+    func lowLoadKeepsTheLoopAndOnlyStasisLocksIt(style: OverlayStyle) async throws {
         if style == .xray {
             // The fan keeps its full-rate loop at every pace. Lower load is never fewer frames.
             for pace in [0, 4, LoadPace.nominal] {
-                #expect(endless(try hudScene(options(.active, pace: pace), style: style, fanRPM: 1100)))
+                let activeScene = try await hudScene(options(.active, pace: pace), style: style, fanRPM: 1100)
+                #expect(endless(activeScene))
             }
         }
-        #expect(!endless(try hudScene(options(.stasis), style: style, fanRPM: 1800)))
+        let stasisScene = try await hudScene(options(.stasis), style: style, fanRPM: 1800)
+        #expect(!endless(stasisScene))
     }
 
     // MARK: - Hosts
@@ -256,7 +258,7 @@ struct LowLoadVisualLanguageTests {
     }
 
     @Test(arguments: PanelAppearance.allCases)
-    func panelOverrideYieldsToFlightAndSuspension(_ appearance: PanelAppearance) throws {
+    func panelOverrideYieldsToFlightAndSuspension(_ appearance: PanelAppearance) async throws {
         let fixture = try ThemeHostFixture(appearance)
         defer { fixture.tearDown() }
         let panel = PanelHost(id: "fps", model: fixture.model, theme: Theme(),
@@ -270,7 +272,7 @@ struct LowLoadVisualLanguageTests {
         #expect(host.frameRatePolicy == .capped(45))
         if appearance == .cydeck {
             panel.setDeck(SwiftalDeckLayer(expansion: 0.5, hud: try hudState(options(.active)),
-                                           targets: panel.extractMorphTargets()))
+                                           targets: await panel.extractMorphTargets()))
             #expect(host.frameRatePolicy == .capped(120))
             panel.setDeck(SwiftalDeckLayer())
             #expect(host.frameRatePolicy == .capped(45))
@@ -353,7 +355,7 @@ struct LowLoadVisualLanguageTests {
     /// Optional 18-second film of the HUD (`CYDECK_LOW_LOAD_FILM=<directory>`), as PNG frames at
     /// 60 fps: a busy Mac comes to rest and its fan and works slow down, a spike speeds them up, then stasis.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CYDECK_LOW_LOAD_FILM"] != nil))
-    func filmLoadFallingAndRising() throws {
+    func filmLoadFallingAndRising() async throws {
         let root = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["CYDECK_LOW_LOAD_FILM"]))
         let renderer = try MetalBackgroundRenderer()
         // One telemetry sample per second: CPU %, GPU %, fan RPM.
@@ -385,10 +387,10 @@ struct LowLoadVisualLanguageTests {
                             at: Double(second))
                 let state = SwiftalOverlayState(presentation: presentation, theme: Theme(options: tier),
                                                 fanRotors: bank.rotors)
-                scene = SwiftalEngine(root: SwiftalOverlayHUDView(state: state), viewport: state.viewport, scale: 3,
-                                         clearColor: RGB(hex: 0x10131A).rgba).buildSceneSync()
+                scene = await SwiftalEngine(root: SwiftalOverlayHUDView(state: state), viewport: state.viewport, scale: 3,
+                                         clearColor: RGB(hex: 0x10131A).rgba).buildScene()
             }
-            let image = try renderer.renderOffscreen(scene: try #require(scene), animationClock: time)
+            let image = try await renderer.renderOffscreen(scene: try #require(scene), animationClock: time)
             let data = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
             try data.write(to: directory.appendingPathComponent(String(format: "frame-%04d.png", frame)))
         }

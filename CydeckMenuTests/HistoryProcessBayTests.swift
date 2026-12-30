@@ -95,10 +95,10 @@ struct HistoryProcessBayTests {
         return state
     }
 
-    private func scene(_ state: SwiftalPanelState) -> RenderScene {
-        SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(state.data.screen)),
+    private func scene(_ state: SwiftalPanelState) async -> RenderScene {
+        await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(state.data.screen)),
                       viewport: .init(width: Float(state.size.width), height: Float(state.size.height)),
-                      scale: 2, clearColor: .clear).buildSceneSync()
+                      scale: 2, clearColor: .clear).buildScene()
     }
 
     // MARK: - 1. Pure Telemetry Builder & Parsers
@@ -173,10 +173,10 @@ struct HistoryProcessBayTests {
         }
     }
 
-    @Test func bayDriveSchedulesFourStageUnfoldReverseFoldAndNeverRestartsOnLiveTelemetry() throws {
+    @Test func bayDriveSchedulesFourStageUnfoldReverseFoldAndNeverRestartsOnLiveTelemetry() async throws {
         let drive = HistoryProcessBayDrive()
         let opened = try bayState(zone: .memory, phase: .open)
-        let openScene = scene(opened)
+        let openScene = await scene(opened)
 
         // Bounded fixed 12 articulated full-caliber layer IDs (`hatch`, `chassis`, `seed`, `busA`, `busB`, `stage(0..4)`, `link`, `crown`).
         let bayLayers = openScene.spatialLayers.filter { $0.id.hasPrefix(HistoryProcessBayLayer.prefix) }
@@ -207,7 +207,7 @@ struct HistoryProcessBayTests {
         #expect(drive.advance(openScene, at: t0 + 0.5).isEmpty)
 
         // Closing reverses exact order: crown -> link -> stage(0..4) -> seed -> busB (retracting before bay.gate drops).
-        let closingScene = scene(try bayState(zone: .memory, phase: .closing))
+        let closingScene = await scene(try bayState(zone: .memory, phase: .closing))
         let fold = drive.advance(closingScene, at: t0 + 2.0)
         #expect(fold.count == HistoryProcessBayLayer.allCases.count)
         let fByID = Dictionary(uniqueKeysWithValues: fold.map { ($0.id, $0) })
@@ -221,9 +221,9 @@ struct HistoryProcessBayTests {
             < #require(fByID[HistoryProcessBayLayer.busB.id]).timeline.startTime)
     }
 
-    @Test func b2ProcessBayDocksFlatInStationaryViewportAndRoutesPTOStepClearOfTiles() throws {
+    @Test func b2ProcessBayDocksFlatInStationaryViewportAndRoutesPTOStepClearOfTiles() async throws {
         let s = try bayState(zone: .cpu, formFactor: .macBookPro, language: .ko, width: 360)
-        let built = scene(s)
+        let built = await scene(s)
         // In-place B2 bay shares `HistoryBoard.viewportID`'s hardware depth buffer (`258 × 248 pt`) so the parting
         // dial shutters (`z >= 0.0`) strictly occlude the recessed caliber cavity (`z in [-27.5, -0.5]`) with zero pop.
         let boardVP = try #require(built.viewports3D.first { $0.id == HistoryBoard.viewportID })
@@ -241,10 +241,10 @@ struct HistoryProcessBayTests {
         #expect(HistoryProcessBayGeometry.stowedZ + HistoryProcessBayGeometry.tierStackDepth * 5 > -34)
     }
 
-    @Test func stillBoardEmitsZeroAnimatedBayLayersOrPrimitives() throws {
+    @Test func stillBoardEmitsZeroAnimatedBayLayersOrPrimitives() async throws {
         for options in [DisplayOptions(reduceMotion: true), DisplayOptions(lowPower: true)] {
             let s = try bayState(zone: .cpu, options: options)
-            let built = scene(s)
+            let built = await scene(s)
             #expect(!built.spatialLayers.contains { $0.id.hasPrefix(HistoryProcessBayLayer.prefix) })
             #expect(!built.primitives.contains { $0.motion.isAnimated })
         }
@@ -272,7 +272,7 @@ struct HistoryProcessBayTests {
     }
 
     @Test(arguments: [1, 3, 5])
-    func netSocketFallbackRendersFivePlugboardsAndZeroPneumaticInstruments(rowCount: Int) throws {
+    func netSocketFallbackRendersFivePlugboardsAndZeroPneumaticInstruments(rowCount: Int) async throws {
         var screen = try PanelFixtures.screen(formFactor: .macBookPro)
         screen.panelAppearance = .dem
         let socketRows = (0..<rowCount).map { i in
@@ -289,7 +289,7 @@ struct HistoryProcessBayTests {
             snapshot: screen.zoneProcesses, pressure: nil, options: state.theme.options,
             focusedID: nil, language: .ko, onClose: {}
         )
-        let built = SwiftalEngine(root: bayView, viewport: HistoryProcessBayGeometry.expandedStageSize, scale: 2, clearColor: .clear).buildSceneSync()
+        let built = await SwiftalEngine(root: bayView, viewport: HistoryProcessBayGeometry.expandedStageSize, scale: 2, clearColor: .clear).buildScene()
         // Zero pneumatic arrows (`↓` / `↑`) anywhere in the full-caliber NET machine.
         let bayArrows = built.textRuns.filter { $0.text == "↓" || $0.text == "↑" }
         #expect(bayArrows.isEmpty, "P2-M1: socket fallback must not emit pneumatic direction arrows for nil rows (rowCount=\(rowCount))")
@@ -312,11 +312,11 @@ struct HistoryProcessBayTests {
         }
     }
 
-    @Test func netEmptyPrimedSocketFallbackAndUnprimedTrafficUseDistinctInstruments() throws {
+    @Test func netEmptyPrimedSocketFallbackAndUnprimedTrafficUseDistinctInstruments() async throws {
         var screen = try PanelFixtures.screen(formFactor: .macBookPro)
         screen.panelAppearance = .dem
 
-        func bayOnlyScene(_ snap: ZoneProcessSnapshot) throws -> RenderScene {
+        func bayOnlyScene(_ snap: ZoneProcessSnapshot) async throws -> RenderScene {
             var s = screen
             s.zoneProcesses = snap
             let data = PanelData(s)
@@ -328,11 +328,11 @@ struct HistoryProcessBayTests {
                 board: HistoryBoard(s.sample), readings: state.readings, snapshot: snap, pressure: nil,
                 options: state.theme.options, focusedID: nil, language: .ko, onClose: {}
             )
-            return SwiftalEngine(root: view, viewport: HistoryProcessBayGeometry.expandedStageSize, scale: 2, clearColor: .clear).buildSceneSync()
+            return await SwiftalEngine(root: view, viewport: HistoryProcessBayGeometry.expandedStageSize, scale: 2, clearColor: .clear).buildScene()
         }
 
         // 1. Primed-empty socket fallback (`rows: []`, `networkSocketFallback: true`) -> 50 unlit jack bezels, 0 lit jacks, 0 arrows.
-        let fbScene = try bayOnlyScene(ZoneProcessSnapshot(observedAt: Date(), rows: [.network: []], isPrimed: true, networkSocketFallback: true))
+        let fbScene = try await bayOnlyScene(ZoneProcessSnapshot(observedAt: Date(), rows: [.network: []], isPrimed: true, networkSocketFallback: true))
         let fbArrows = fbScene.textRuns.filter { $0.text == "↓" || $0.text == "↑" }
         let fbBezels = fbScene.primitives.filter {
             $0.kind == .circle && abs($0.frame.width - 6.2) < 0.15
@@ -344,7 +344,7 @@ struct HistoryProcessBayTests {
                 "P2-M1: 0-hit primed socket fallback must render 50 unlit jack bezels and 0 arrows (arrows=\(fbArrows.count), bezels=\(fbBezels.count), lit=\(fbLit.count))")
 
         // 2. Unprimed/non-fallback empty (`rows: []`, `networkSocketFallback: false`) -> pneumatic tubes (0 jack bezels, 10 arrows).
-        let trScene = try bayOnlyScene(ZoneProcessSnapshot(observedAt: Date(), rows: [.network: []], isPrimed: false, networkSocketFallback: false))
+        let trScene = try await bayOnlyScene(ZoneProcessSnapshot(observedAt: Date(), rows: [.network: []], isPrimed: false, networkSocketFallback: false))
         let trArrows = trScene.textRuns.filter { $0.text == "↓" || $0.text == "↑" }
         let trBezels = trScene.primitives.filter {
             $0.kind == .circle && abs($0.frame.width - 6.2) < 0.15
@@ -443,7 +443,7 @@ struct HistoryProcessBayTests {
         #expect(Set(staticCapsules.map { Int($0.frame.midX.rounded()) }).count >= 3, "P2-M3 NET: still capsules must stagger horizontally")
     }
 
-    @Test func lowPowerAndIncreaseContrastEmitZeroShadowsOrGlowAcrossAllSevenBays() throws {
+    @Test func lowPowerAndIncreaseContrastEmitZeroShadowsOrGlowAcrossAllSevenBays() async throws {
         let zones: [(String, MetricID, MacFormFactor)] = MetricID.allCases.map { ($0.rawValue, $0, .macBookPro) }
             + [("pwr", .battery, .macMini)]
         let modes: [(String, DisplayOptions)] = [
@@ -469,7 +469,7 @@ struct HistoryProcessBayTests {
                     onClose: {}
                 )
                 let stage = HistoryProcessBayGeometry.expandedStageSize
-                let built = SwiftalEngine(root: view, viewport: stage, scale: 2, clearColor: .clear).buildSceneSync()
+                let built = await SwiftalEngine(root: view, viewport: stage, scale: 2, clearColor: .clear).buildScene()
                 #expect(!built.primitives.isEmpty, "\(modeName) \(label) emitted no bay primitives")
                 let upperCrown = built.primitives.filter { $0.frame.y < HistoryProcessBayGeometry.bayTop }
                 #expect(!upperCrown.isEmpty, "M8: \(modeName) \(label) must also validate upper crown & chassis primitives")
@@ -482,10 +482,10 @@ struct HistoryProcessBayTests {
     // MARK: - 3. Rendering & Text Legibility Across All 6 B2 Zones
 
     @Test(arguments: MetricID.allCases, [L10n.Language.ko, .en])
-    func everyZoneProcessBayRendersWithoutOverflowOrClipping(_ zone: MetricID, language: L10n.Language) throws {
+    func everyZoneProcessBayRendersWithoutOverflowOrClipping(_ zone: MetricID, language: L10n.Language) async throws {
         for formFactor in [MacFormFactor.macBookPro, .macMini] {
             let s = try bayState(zone: zone, formFactor: formFactor, language: language, width: 320)
-            let built = scene(s)
+            let built = await scene(s)
             #expect(built.accessibilityNodes.contains { $0.identifier == "history.bay.close" })
             #expect(built.accessibilityNodes.contains { $0.identifier == "history.bay.row.0" })
             for run in built.textRuns {
@@ -495,10 +495,10 @@ struct HistoryProcessBayTests {
         }
     }
 
-    @Test func processBayCanvasRespectsPanelLanguageOutsideCallerLocale() throws {
-        try L10n.withLocale("en") {
+    @Test func processBayCanvasRespectsPanelLanguageOutsideCallerLocale() async throws {
+        try await L10n.withLocale("en") {
             let s = try bayState(zone: .cpu, formFactor: .macBookPro, language: .ko, width: 360)
-            let texts = Set(scene(s).textRuns.map(\.text))
+            let texts = Set(await scene(s).textRuns.map(\.text))
             let koSubtitle = L10n.withLocale("ko") { HistoryProcessBayMechanisms.mechanismSubtitle(.cpu, hasBattery: true) }
             let enSubtitle = L10n.withLocale("en") { HistoryProcessBayMechanisms.mechanismSubtitle(.cpu, hasBattery: true) }
             #expect(texts.contains(koSubtitle), "expected Korean crown subtitle '\(koSubtitle)' in \(texts)")
@@ -570,22 +570,22 @@ struct HistoryProcessBayTests {
 
     // MARK: - 5. Visual Snapshot Exporter (Gated by CYDECK_BAY_SNAPSHOTS)
 
-    @Test func renderProcessBaySnapshots() throws {
+    @Test func renderProcessBaySnapshots() async throws {
         guard let output = ProcessInfo.processInfo.environment["CYDECK_BAY_SNAPSHOTS"], !output.isEmpty else { return }
         let directory = URL(fileURLWithPath: output)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
-        func render(_ state: SwiftalPanelState, time: Double? = nil, to name: String) throws {
+        func render(_ state: SwiftalPanelState, time: Double? = nil, to name: String) async throws {
             let streams = SwiftalPanelChartStreams(state.data.screen)
             let root = SwiftalMainPanelView(state: state, streams: streams)
             let vp = Size2D(width: Float(state.size.width), height: Float(state.size.height))
             var overrides: [String: Transform3D] = [:]
             if let time {
-                let built = SwiftalEngine(root: root, viewport: vp, scale: 2, clearColor: .clear).buildSceneSync()
+                let built = await SwiftalEngine(root: root, viewport: vp, scale: 2, clearColor: .clear).buildScene()
                 let flights = HistoryProcessBayDrive().advance(built, at: 0)
                 for f in flights { overrides[f.id] = f.transform(at: time) }
             }
-            let image = try SwiftalSnapshot.render(
+            let image = try await SwiftalSnapshot.render(
                 root: root, viewport: vp, scale: 2, clearColor: Ink.ground.rgba,
                 streams: [streams.cpu, streams.gpu], animationClock: time ?? 0.4,
                 spatialTransforms: overrides
@@ -596,15 +596,15 @@ struct HistoryProcessBayTests {
 
         // 1. Settled snapshots of all 6 B2 zones (plus desktop PWR & NET socket fallback).
         for zone in MetricID.allCases {
-            try render(try bayState(zone: zone, formFactor: .macBookPro, language: .ko), to: "bay-\(zone.rawValue).png")
+            try await render(try bayState(zone: zone, formFactor: .macBookPro, language: .ko), to: "bay-\(zone.rawValue).png")
         }
-        try render(try bayState(zone: .battery, formFactor: .macMini, language: .ko), to: "bay-pwr.png")
-        try render(try bayState(zone: .network, formFactor: .macBookPro, language: .ko, socketsFallback: true), to: "bay-network-sockets.png")
+        try await render(try bayState(zone: .battery, formFactor: .macMini, language: .ko), to: "bay-pwr.png")
+        try await render(try bayState(zone: .network, formFactor: .macBookPro, language: .ko, socketsFallback: true), to: "bay-network-sockets.png")
 
         // 2. 4-stage Transformer unfolding sequence from MEM (left tile) and CPU (center tile)!
         for (tag, t) in [("s1-hatch", 0.16), ("s2-drop-slide", 0.36), ("s3-cascade-wings", 0.68), ("s4-open", 1.08)] {
-            try render(try bayState(zone: .memory, formFactor: .macBookPro, language: .ko), time: t, to: "xf-mem-\(tag).png")
-            try render(try bayState(zone: .cpu, formFactor: .macBookPro, language: .ko), time: t, to: "xf-cpu-\(tag).png")
+            try await render(try bayState(zone: .memory, formFactor: .macBookPro, language: .ko), time: t, to: "xf-mem-\(tag).png")
+            try await render(try bayState(zone: .cpu, formFactor: .macBookPro, language: .ko), time: t, to: "xf-cpu-\(tag).png")
         }
     }
 }

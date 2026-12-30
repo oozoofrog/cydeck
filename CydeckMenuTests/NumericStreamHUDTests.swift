@@ -110,10 +110,10 @@ struct NumericStreamHUDTests {
 
         let initialScene = try #require(host.engine.latestScene)
         #expect(initialScene.numericTextSlots.count == 3)
-        let img1 = try host.metalView.renderer.renderOffscreen(scene: initialScene)
+        let img1 = try await host.metalView.renderer.renderOffscreen(scene: initialScene)
         let layoutsBefore = host.engine.layoutPassCount
-        for _ in 0..<3 { _ = try host.metalView.renderer.measureSubmittedFrame() }
-        let baseline = host.metalView.renderer.metrics
+        for _ in 0..<3 { _ = try await host.metalView.renderer.measureSubmittedFrame() }
+        let baseline = await host.metalView.renderer.metrics
 
         // 20 live telemetry ticks in Low-Power HUD must trigger 0 layout passes & 0 CoreText shapes.
         for tick in 1...20 {
@@ -127,11 +127,11 @@ struct NumericStreamHUDTests {
             let hud = SwiftalOverlayState(presentation: pres, theme: theme, availableWidth: pres.estimatedSize().width)
             panelHost.setDeck(SwiftalDeckLayer(expansion: 0, hud: hud, corner: .bottomRight))
             await host.engine.waitUntilIdle()
-            _ = try host.metalView.renderer.measureSubmittedFrame()
+            _ = try await host.metalView.renderer.measureSubmittedFrame()
         }
 
-        let after = host.metalView.renderer.metrics
-        let img2 = try host.metalView.renderer.renderOffscreen(scene: initialScene)
+        let after = await host.metalView.renderer.metrics
+        let img2 = try await host.metalView.renderer.renderOffscreen(scene: initialScene)
         #expect(host.engine.layoutPassCount == layoutsBefore)
         #expect(after.shapedLineMisses == baseline.shapedLineMisses)
         #expect(after.glyphRasterMisses == baseline.glyphRasterMisses)
@@ -151,7 +151,7 @@ struct NumericStreamHUDTests {
 
         // Retiring surface releases GPU resources to 0 bytes.
         await host.releaseResources(.allRecreatable)
-        let released = host.resourceSnapshot()
+        let released = await host.resourceSnapshot()
         #expect(released.glyphBufferBytes == 0)
         #expect(released.atlasBytes == 0)
     }
@@ -199,10 +199,10 @@ struct NumericStreamHUDTests {
 
         let initialScene = try #require(host.engine.latestScene)
         #expect(initialScene.numericTextSlots.count >= pres1.cells.count)
-        let img1 = try host.metalView.renderer.renderOffscreen(scene: initialScene)
+        let img1 = try await host.metalView.renderer.renderOffscreen(scene: initialScene)
         let layoutsBefore = host.engine.layoutPassCount
-        for _ in 0..<3 { _ = try host.metalView.renderer.measureSubmittedFrame() }
-        let baseline = host.metalView.renderer.metrics
+        for _ in 0..<3 { _ = try await host.metalView.renderer.measureSubmittedFrame() }
+        let baseline = await host.metalView.renderer.metrics
 
         // Steady-state numeric ticks within the same 5-segment & 7-segment bucket must run 0 layout passes.
         for tick in 1...12 {
@@ -217,11 +217,11 @@ struct NumericStreamHUDTests {
             let hud = SwiftalOverlayState(presentation: pres, theme: theme, availableWidth: pres.estimatedSize().width)
             panelHost.setDeck(SwiftalDeckLayer(expansion: 0, hud: hud, corner: .bottomRight))
             await host.engine.waitUntilIdle()
-            _ = try host.metalView.renderer.measureSubmittedFrame()
+            _ = try await host.metalView.renderer.measureSubmittedFrame()
         }
 
-        let after = host.metalView.renderer.metrics
-        let img2 = try host.metalView.renderer.renderOffscreen(scene: initialScene)
+        let after = await host.metalView.renderer.metrics
+        let img2 = try await host.metalView.renderer.renderOffscreen(scene: initialScene)
         #expect(host.engine.layoutPassCount == layoutsBefore)
         #expect(after.shapedLineMisses == baseline.shapedLineMisses)
         #expect(after.glyphRasterMisses == baseline.glyphRasterMisses)
@@ -270,10 +270,10 @@ struct NumericStreamHUDTests {
 
         let initialScene = try #require(host.engine.latestScene)
         #expect(initialScene.numericTextSlots.count >= 8)
-        let img1 = try host.metalView.renderer.renderOffscreen(scene: initialScene)
+        let img1 = try await host.metalView.renderer.renderOffscreen(scene: initialScene)
         let layoutsBefore = host.engine.layoutPassCount
-        for _ in 0..<3 { _ = try host.metalView.renderer.measureSubmittedFrame() }
-        let baseline = host.metalView.renderer.metrics
+        for _ in 0..<3 { _ = try await host.metalView.renderer.measureSubmittedFrame() }
+        let baseline = await host.metalView.renderer.metrics
 
         // Numeric ticks where bar pixel widths & process identities stay identical (telemetry temp, net KB/s, top process CPU).
         for tick in 1...15 {
@@ -291,11 +291,11 @@ struct NumericStreamHUDTests {
             nextScreen.topProcesses = nextSample.topProcesses ?? nextScreen.topProcesses
             subject.send(nextScreen)
             await host.engine.waitUntilIdle()
-            _ = try host.metalView.renderer.measureSubmittedFrame()
+            _ = try await host.metalView.renderer.measureSubmittedFrame()
         }
 
-        let after = host.metalView.renderer.metrics
-        let img2 = try host.metalView.renderer.renderOffscreen(scene: initialScene)
+        let after = await host.metalView.renderer.metrics
+        let img2 = try await host.metalView.renderer.renderOffscreen(scene: initialScene)
         #expect(host.engine.layoutPassCount == layoutsBefore)
         #expect(after.shapedLineMisses == baseline.shapedLineMisses)
         #expect(after.glyphRasterMisses == baseline.glyphRasterMisses)
@@ -303,7 +303,7 @@ struct NumericStreamHUDTests {
         #expect(rgbaBytes(img1) != rgbaBytes(img2))
 
         await host.releaseResources(.allRecreatable)
-        let released = host.resourceSnapshot()
+        let released = await host.resourceSnapshot()
         #expect(released.glyphBufferBytes == 0)
         #expect(released.atlasBytes == 0)
     }

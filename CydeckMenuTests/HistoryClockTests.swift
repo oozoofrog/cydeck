@@ -21,9 +21,9 @@ struct HistoryClockTests {
         return state
     }
 
-    private func scene(_ state: SwiftalPanelState) -> RenderScene {
-        SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(state.data.screen)),
-                      viewport: .init(width: 360, height: Float(HistoryBoard.panelHeight))).buildSceneSync()
+    private func scene(_ state: SwiftalPanelState) async -> RenderScene {
+        await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(state.data.screen)),
+                      viewport: .init(width: 360, height: Float(HistoryBoard.panelHeight))).buildScene()
     }
 
     private func clock(_ minute: Int) -> HistoryClock { HistoryClock(center: Point2D(x: 20, y: 20), radius: 16, minute: minute) }
@@ -67,8 +67,8 @@ struct HistoryClockTests {
         for tile in board.packages.values { #expect(c.y + r <= Float(tile.minY)) }
     }
 
-    @Test func theSecondHandTurnsOnceAMinuteWithoutNewFlights() throws {
-        let drive = HistoryClockDrive(), board = scene(try state())
+    @Test func theSecondHandTurnsOnceAMinuteWithoutNewFlights() async throws {
+        let drive = HistoryClockDrive(), board = await scene(try state())
         let flight = try #require(drive.advance(board, at: 100, seconds: 15).first)
         #expect(flight.id == HistoryClock.second && flight.timeline.repeats && flight.timeline.duration == 60 && flight.timeline.curve == .linear)
         #expect(abs(flight.transform(at: 100).rotationEuler.z - .pi / 2) < 1e-3)
@@ -77,16 +77,16 @@ struct HistoryClockTests {
         let woken = try #require(drive.advance(board, at: 170, seconds: 50).first)
         #expect(abs(woken.transform(at: 170).rotationEuler.z - 50 / 60 * 2 * .pi) < 1e-3)
         // A new fan count moves the clock, and Swiftal then drops the flight.
-        #expect(drive.advance(scene(try state(fans: 1)), at: 171, seconds: 51).count == 1)
+        #expect(drive.advance(await scene(try state(fans: 1)), at: 171, seconds: 51).count == 1)
         // The loop ends with its layer.
-        let still = scene(try state(options: .init(reduceMotion: true)))
+        let still = await scene(try state(options: .init(reduceMotion: true)))
         #expect(drive.advance(still, at: 172, seconds: 52).map(\.timeline.repeats) == [false])
         #expect(drive.advance(still, at: 173, seconds: 53).isEmpty)
     }
 
     @Test(arguments: [DisplayOptions(), DisplayOptions(reduceMotion: true), DisplayOptions(load: .stasis, lowPower: true)])
-    func everyBoardShowsAndSpeaksTheTime(_ options: DisplayOptions) throws {
-        let first = scene(try state(minute: 608, options: options)), next = scene(try state(minute: 609, options: options))
+    func everyBoardShowsAndSpeaksTheTime(_ options: DisplayOptions) async throws {
+        let first = await scene(try state(minute: 608, options: options)), next = await scene(try state(minute: 609, options: options))
         func hand(_ scene: RenderScene) throws -> Float {
             try #require(scene.spatialLayers.first { $0.id.hasSuffix("clock.minute") }).declared.rotationEuler.z
         }
@@ -95,7 +95,7 @@ struct HistoryClockTests {
         #expect(first.accessibilityNodes.first { $0.identifier == "history.b1" }?.label?.hasSuffix("10:08") == true)
         #expect(try state(minute: 608) != state(minute: 609))
         // Even on a fanless Mac without per-core telemetry, VoiceOver still speaks the clock time.
-        let bare = scene(try state(fans: 0, clusters: false, minute: 608, options: options))
+        let bare = await scene(try state(fans: 0, clusters: false, minute: 608, options: options))
         let spoken = try #require(bare.accessibilityNodes.first { $0.identifier == "history.b1" })
         #expect(spoken.label == "10:08" && spoken.frame.width > 0 && spoken.frame.height > 0)
     }

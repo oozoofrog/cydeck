@@ -13,12 +13,12 @@ import UniformTypeIdentifiers
 @Suite(.serialized)
 @MainActor
 struct DEMBayUnificationPreviewTests {
-    private static func renderMetal(_ state: DEMBayUnificationState) throws -> CGImage {
-        try DEMBayUnificationHostFactory.renderMetal(state)
+    private static func renderMetal(_ state: DEMBayUnificationState) async throws -> CGImage {
+        try await DEMBayUnificationHostFactory.renderMetal(state)
     }
 
-    private static func buildScene(_ state: DEMBayUnificationState) -> RenderScene {
-        DEMBayUnificationHostFactory.buildScene(state)
+    private static func buildScene(_ state: DEMBayUnificationState) async -> RenderScene {
+        await DEMBayUnificationHostFactory.buildScene(state)
     }
 
     private static func savePNG(_ image: CGImage, to url: URL) throws {
@@ -31,7 +31,7 @@ struct DEMBayUnificationPreviewTests {
     // MARK: - 1. Production Option 2 Geometry Parity Across 320 / 360 / 380 pt
 
     @Test(arguments: [CGFloat(320), 360, 380])
-    func productionOption2PodsAndUnified240PtBaysStayInBounds(_ width: CGFloat) throws {
+    func productionOption2PodsAndUnified240PtBaysStayInBounds(_ width: CGFloat) async throws {
         let expectedBayX = (Float(width) - HistoryProcessBayGeometry.bayWidth) / 2
         let expectedBayMaxX = expectedBayX + HistoryProcessBayGeometry.bayWidth
 
@@ -41,7 +41,7 @@ struct DEMBayUnificationPreviewTests {
         closed.width = width
         closed.showModeBar = false
         #expect(closed.totalHeight == HistoryBoard.panelHeight)
-        let closedScene = Self.buildScene(closed)
+        let closedScene = await Self.buildScene(closed)
         let podIDs = ["history.key.trace", "history.key.agents", "history.key.alerts"]
         for id in podIDs {
             let node = try #require(closedScene.accessibilityNodes.first { $0.identifier == id }, "missing pod \(id)")
@@ -56,7 +56,7 @@ struct DEMBayUnificationPreviewTests {
             state.mode = mode
             state.width = width
             state.showModeBar = false
-            let fullScene = Self.buildScene(state)
+            let fullScene = await Self.buildScene(state)
             let plinthVP = try #require(fullScene.viewports3D.first { $0.id == "history.plinth" })
             #expect(abs(plinthVP.frame.x - expectedBayX) < 0.5 && abs(plinthVP.frame.maxX - expectedBayMaxX) < 0.5,
                     "\(mode) viewport escaped 240 pt bay at \(width)")
@@ -73,8 +73,8 @@ struct DEMBayUnificationPreviewTests {
                                                 appearance: .dem, summary: data.collaboration,
                                                 cues: panelState.collaborationCues, options: state.options, pinnedPhase: 0
                                             ))
-            let bayTextRuns = SwiftalEngine(root: bayView, viewport: Size2D(width: HistoryPlinth.bayWidth, height: bayH),
-                                            scale: 2, clearColor: .clear).buildSceneSync().textRuns
+            let bayTextRuns = await SwiftalEngine(root: bayView, viewport: Size2D(width: HistoryPlinth.bayWidth, height: bayH),
+                                            scale: 2, clearColor: .clear).buildScene().textRuns
             #expect(!bayTextRuns.isEmpty, "\(mode) emitted no bay text")
             #expect(bayTextRuns.contains { $0.text == "수납" }, "\(mode) @ \(width): missing localized Korean 수납 button")
             for run in bayTextRuns {
@@ -88,7 +88,7 @@ struct DEMBayUnificationPreviewTests {
 
     // MARK: - 2. Low Power & Increase Contrast Zero-Shadow / Zero-Glow Invariant
 
-    @Test func lowPowerAndIncreaseContrastEmitZeroShadowsOrGlowOnPodsAndBays() {
+    @Test func lowPowerAndIncreaseContrastEmitZeroShadowsOrGlowOnPodsAndBays() async {
         let variants: [(String, DisplayOptions)] = [
             ("lowPower", DisplayOptions(lowPower: true)),
             ("increaseContrast", DisplayOptions(increaseContrast: true))
@@ -99,7 +99,7 @@ struct DEMBayUnificationPreviewTests {
                 state.mode = mode
                 state.options = opts
                 state.showModeBar = false
-                let scene = Self.buildScene(state)
+                let scene = await Self.buildScene(state)
                 // M8: Validate each outer watch-case pod individually (non-empty!) AND the bay below.
                 let layout = HistoryCasePodsLayout(panelWidth: Float(state.width), boardTop: HistoryPlinth.boardTop)
                 for (podName, r) in [("proc", layout.procPod), ("agent", layout.agentPod), ("alert", layout.alertPod)] {
@@ -127,16 +127,16 @@ struct DEMBayUnificationPreviewTests {
                                                       appearance: .dem, summary: data.collaboration,
                                                       cues: panelState.collaborationCues, options: opts, pinnedPhase: 0
                                                   ))
-                        bayPrims = SwiftalEngine(root: v, viewport: Size2D(width: HistoryPlinth.bayWidth, height: h),
-                                                 scale: 2, clearColor: .clear).buildSceneSync().primitives
+                        bayPrims = await SwiftalEngine(root: v, viewport: Size2D(width: HistoryPlinth.bayWidth, height: h),
+                                                 scale: 2, clearColor: .clear).buildScene().primitives
                     case .refCPU, .refMEM:
                         let zone: MetricID = mode == .refCPU ? .cpu : .memory
                         let v = HistoryProcessBayView(bay: HistoryBayState(zone: zone, phase: .open, generation: 1),
                                                       board: HistoryBoard(snap.sample), readings: panelState.readings,
                                                       snapshot: snap.zoneProcesses, pressure: nil, options: opts,
                                                       focusedID: nil, language: state.language, onClose: {})
-                        bayPrims = SwiftalEngine(root: v, viewport: HistoryProcessBayGeometry.expandedStageSize,
-                                                 scale: 2, clearColor: .clear).buildSceneSync().primitives
+                        bayPrims = await SwiftalEngine(root: v, viewport: HistoryProcessBayGeometry.expandedStageSize,
+                                                 scale: 2, clearColor: .clear).buildScene().primitives
                     case .closed:
                         bayPrims = []
                     }
@@ -159,7 +159,7 @@ struct DEMBayUnificationPreviewTests {
         defer { host.retireSurface() }
 
         func tap(_ id: String, until check: @escaping @MainActor () -> Bool) async throws {
-            let tapped = host.tapAccessibilityControl(id: id)
+            let tapped = await host.tapAccessibilityControl(id: id)
             #expect(tapped, "expected interactive control \(id)")
             for _ in 0..<50 {
                 if check() { return }
@@ -170,7 +170,7 @@ struct DEMBayUnificationPreviewTests {
 
         // Click non-CPU/MEM B2 tile (GPU) -> opens real GPU bay without falsely highlighting CPU radio button!
         try await tap("history.b2.gpu") { store.currentState.activeZone == .gpu }
-        let gpuScene = host.buildSceneSync()
+        let gpuScene = await host.buildScene()
         let cpuRadio = try #require(gpuScene.accessibilityNodes.first { $0.identifier == "unify.mode.refCPU" })
         #expect(!cpuRadio.isSelected, "L1: GPU bay must NOT highlight CPU radio button")
         // Click outer watch-case PROC pod -> opens 240 pt PROC bay
@@ -186,7 +186,7 @@ struct DEMBayUnificationPreviewTests {
 
     // MARK: - 4. Production Option 2 2x Metal Visual Export (Marker- or Env-Gated)
 
-    @Test func exportProductionOption2MetalSnapshotsWhenRequested() throws {
+    @Test func exportProductionOption2MetalSnapshotsWhenRequested() async throws {
         let marker = "/Volumes/InternalFast/build/cydeck-dem-opt2-prod-preview/.export-now"
         let outputDir: String
         if let env = ProcessInfo.processInfo.environment["CYDECK_DEM_OPT2_PROD_PREVIEW"], !env.isEmpty {
@@ -199,10 +199,10 @@ struct DEMBayUnificationPreviewTests {
         let dir = URL(fileURLWithPath: outputDir, isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
-        func renderPanel(_ name: String, state: SwiftalPanelState, process: SwiftalProcessPanelState = .init()) throws {
+        func renderPanel(_ name: String, state: SwiftalPanelState, process: SwiftalProcessPanelState = .init()) async throws {
             let streams = SwiftalPanelChartStreams(state.data.screen)
             let root = SwiftalMainPanelView(state: state, streams: streams, processes: SwiftalProcessController(process))
-            let img = try SwiftalSnapshot.render(
+            let img = try await SwiftalSnapshot.render(
                 root: root,
                 viewport: Size2D(width: Float(state.size.width), height: Float(state.size.height)),
                 scale: 2,
@@ -267,18 +267,18 @@ struct DEMBayUnificationPreviewTests {
         procTop.thresholds[.cpu] = 85
 
         // 1. Closed board (380 KO, 320 KO, 380 EN, Low Power, Increase Contrast)
-        try renderPanel("01_closed_380_ko.png", state: try makePanel(width: 380, language: .ko, process: procTop), process: procTop)
-        try renderPanel("02_closed_320_ko.png", state: try makePanel(width: 320, language: .ko, process: procTop), process: procTop)
-        try renderPanel("03_closed_380_en.png", state: try makePanel(width: 380, language: .en, process: procTop), process: procTop)
-        try renderPanel("04_closed_380_lowpower.png", state: try makePanel(width: 380, language: .ko, options: .init(lowPower: true), process: procTop), process: procTop)
-        try renderPanel("05_closed_380_ic.png", state: try makePanel(width: 380, language: .ko, options: .init(increaseContrast: true), process: procTop), process: procTop)
+        try await renderPanel("01_closed_380_ko.png", state: try makePanel(width: 380, language: .ko, process: procTop), process: procTop)
+        try await renderPanel("02_closed_320_ko.png", state: try makePanel(width: 320, language: .ko, process: procTop), process: procTop)
+        try await renderPanel("03_closed_380_en.png", state: try makePanel(width: 380, language: .en, process: procTop), process: procTop)
+        try await renderPanel("04_closed_380_lowpower.png", state: try makePanel(width: 380, language: .ko, options: .init(lowPower: true), process: procTop), process: procTop)
+        try await renderPanel("05_closed_380_ic.png", state: try makePanel(width: 380, language: .ko, options: .init(increaseContrast: true), process: procTop), process: procTop)
 
         // 2. Open CPU tile bay (380 KO — verify clean sole-bridge coupling with zero HistoryKeyRail ghost gap)
-        try renderPanel("06_open_cpu_bay_380_ko.png", state: try makePanel(bay: .cpu, width: 380, language: .ko, process: procTop), process: procTop)
+        try await renderPanel("06_open_cpu_bay_380_ko.png", state: try makePanel(bay: .cpu, width: 380, language: .ko, process: procTop), process: procTop)
 
         // 3. Open PROC (top-level 5-group, drilled-down + inline trace, leftovers) at 380 KO + 320 KO
-        try renderPanel("07_proc_top_380_ko.png", state: try makePanel(screen: .trace, width: 380, language: .ko, process: procTop), process: procTop)
-        try renderPanel("08_proc_top_320_ko.png", state: try makePanel(screen: .trace, width: 320, language: .ko, process: procTop), process: procTop)
+        try await renderPanel("07_proc_top_380_ko.png", state: try makePanel(screen: .trace, width: 380, language: .ko, process: procTop), process: procTop)
+        try await renderPanel("08_proc_top_320_ko.png", state: try makePanel(screen: .trace, width: 320, language: .ko, process: procTop), process: procTop)
 
         var procDrill = procTop
         procDrill.drilledGroupID = "agents"
@@ -289,19 +289,19 @@ struct DEMBayUnificationPreviewTests {
             procDrill.drilledGroupID = path.expand.last
             procDrill.expanded.formUnion(path.expand)
         }
-        try renderPanel("09_proc_drill_380_ko.png", state: try makePanel(screen: .trace, width: 380, language: .ko, process: procDrill), process: procDrill)
-        try renderPanel("10_proc_drill_320_ko.png", state: try makePanel(screen: .trace, width: 320, language: .ko, process: procDrill), process: procDrill)
+        try await renderPanel("09_proc_drill_380_ko.png", state: try makePanel(screen: .trace, width: 380, language: .ko, process: procDrill), process: procDrill)
+        try await renderPanel("10_proc_drill_320_ko.png", state: try makePanel(screen: .trace, width: 320, language: .ko, process: procDrill), process: procDrill)
 
         var procLeft = procTop
         procLeft.tab = .orphan
-        try renderPanel("11_proc_leftovers_380_ko.png", state: try makePanel(screen: .trace, width: 380, language: .ko, process: procLeft), process: procLeft)
-        try renderPanel("12_proc_leftovers_320_ko.png", state: try makePanel(screen: .trace, width: 320, language: .ko, process: procLeft), process: procLeft)
+        try await renderPanel("11_proc_leftovers_380_ko.png", state: try makePanel(screen: .trace, width: 380, language: .ko, process: procLeft), process: procLeft)
+        try await renderPanel("12_proc_leftovers_320_ko.png", state: try makePanel(screen: .trace, width: 320, language: .ko, process: procLeft), process: procLeft)
 
         // 4. Open AGENT (connected + drift + conflict + ticker + unknown client) at 380 KO, 320 KO, 380 EN, Increase Contrast
-        try renderPanel("13_agent_380_ko.png", state: try makePanel(screen: .agents, width: 380, language: .ko, includeUnknown: true, process: procTop), process: procTop)
-        try renderPanel("14_agent_320_ko.png", state: try makePanel(screen: .agents, width: 320, language: .ko, includeUnknown: true, process: procTop), process: procTop)
-        try renderPanel("15_agent_380_en.png", state: try makePanel(screen: .agents, width: 380, language: .en, includeUnknown: true, process: procTop), process: procTop)
-        try renderPanel("16_agent_380_ic.png", state: try makePanel(screen: .agents, width: 380, language: .ko, options: .init(increaseContrast: true), includeUnknown: true, process: procTop), process: procTop)
+        try await renderPanel("13_agent_380_ko.png", state: try makePanel(screen: .agents, width: 380, language: .ko, includeUnknown: true, process: procTop), process: procTop)
+        try await renderPanel("14_agent_320_ko.png", state: try makePanel(screen: .agents, width: 320, language: .ko, includeUnknown: true, process: procTop), process: procTop)
+        try await renderPanel("15_agent_380_en.png", state: try makePanel(screen: .agents, width: 380, language: .en, includeUnknown: true, process: procTop), process: procTop)
+        try await renderPanel("16_agent_380_ic.png", state: try makePanel(screen: .agents, width: 380, language: .ko, options: .init(increaseContrast: true), includeUnknown: true, process: procTop), process: procTop)
 
         // 5. Open ALERT (ringing, quiet, unarmed) at 380 KO + 320 KO
         var alertRing = procTop
@@ -314,12 +314,12 @@ struct DEMBayUnificationPreviewTests {
         alertUnarmed.alerts = false
         alertUnarmed.thresholds[.cpu] = 85
 
-        try renderPanel("17_alert_ringing_380_ko.png", state: try makePanel(screen: .alerts, width: 380, language: .ko, process: alertRing), process: alertRing)
-        try renderPanel("18_alert_ringing_320_ko.png", state: try makePanel(screen: .alerts, width: 320, language: .ko, process: alertRing), process: alertRing)
-        try renderPanel("19_alert_quiet_380_ko.png", state: try makePanel(screen: .alerts, width: 380, language: .ko, process: alertQuiet), process: alertQuiet)
-        try renderPanel("20_alert_unarmed_380_ko.png", state: try makePanel(screen: .alerts, width: 380, language: .ko, process: alertUnarmed), process: alertUnarmed)
+        try await renderPanel("17_alert_ringing_380_ko.png", state: try makePanel(screen: .alerts, width: 380, language: .ko, process: alertRing), process: alertRing)
+        try await renderPanel("18_alert_ringing_320_ko.png", state: try makePanel(screen: .alerts, width: 320, language: .ko, process: alertRing), process: alertRing)
+        try await renderPanel("19_alert_quiet_380_ko.png", state: try makePanel(screen: .alerts, width: 380, language: .ko, process: alertQuiet), process: alertQuiet)
+        try await renderPanel("20_alert_unarmed_380_ko.png", state: try makePanel(screen: .alerts, width: 380, language: .ko, process: alertUnarmed), process: alertUnarmed)
         // 6. Repair Pass 1 visual proofs: stationary Low Power ALERT (wire on top of opaque wells!) & closed unarmed ALERT pod in IC
-        try renderPanel("21_alert_ringing_lowpower_380_ko.png", state: try makePanel(screen: .alerts, width: 380, language: .ko, options: .init(lowPower: true), process: alertRing), process: alertRing)
-        try renderPanel("22_closed_alert_unarmed_ic_380_ko.png", state: try makePanel(width: 380, language: .ko, options: .init(increaseContrast: true), process: alertUnarmed), process: alertUnarmed)
+        try await renderPanel("21_alert_ringing_lowpower_380_ko.png", state: try makePanel(screen: .alerts, width: 380, language: .ko, options: .init(lowPower: true), process: alertRing), process: alertRing)
+        try await renderPanel("22_closed_alert_unarmed_ic_380_ko.png", state: try makePanel(width: 380, language: .ko, options: .init(increaseContrast: true), process: alertUnarmed), process: alertUnarmed)
     }
 }

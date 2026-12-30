@@ -61,7 +61,7 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
     let collaboration: CollaborationPresentation
     let bayHeight: Float
     let page: Int
-    let turnPage: @Sendable () -> Void
+    let turnPage: @MainActor @Sendable () -> Void
 
     static let agedTapeTop = F.mix(F.parchment, F.brass, 0.22)
     static let agedTapeBottom = F.mix(agedTapeTop, F.walnut, 0.14)

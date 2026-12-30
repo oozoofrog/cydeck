@@ -50,19 +50,19 @@ struct OfferingReachTests {
         }
     }
 
-    @MainActor @Test func onlyTheHandsBreakThroughBeforeTheCrown() throws {
+    @MainActor @Test func onlyTheHandsBreakThroughBeforeTheCrown() async throws {
         let size = Size2D(width: 380, height: 760)
         let pose = UpdatePose.assembly(in: .init(width: size.width, height: size.height))
         let start = 50.0
         let intake = UpdateNotice(phase: .verifying, release: nil, signalAt: start)
         let stage = UpdateIntake(notice: intake, pose: pose, size: size, inFlight: true)
-        let scene = SwiftalEngine(root: stage, viewport: size, scale: 2, clearColor: .clear).buildSceneSync()
+        let scene = await SwiftalEngine(root: stage, viewport: size, scale: 2, clearColor: .clear).buildScene()
         let renderer = try MetalBackgroundRenderer()
         let unit = pose.spread * UpdateRelief.assemblyScale / 150
         // Sample the actual transfer layer. Accents drawn at the depth of
         // the fingers would leak isolated red arcs above the projected face.
-        func marks(_ seconds: Double) throws -> (crown: Int, left: Int, right: Int) {
-            let image = try renderer.renderOffscreen(scene: scene, animationClock: start + seconds)
+        func marks(_ seconds: Double) async throws -> (crown: Int, left: Int, right: Int) {
+            let image = try await renderer.renderOffscreen(scene: scene, animationClock: start + seconds)
             let pixels = try #require(image.dataProvider?.data) as Data
             var crown = 0, left = 0, right = 0
             for y in 0..<image.height {
@@ -78,14 +78,14 @@ struct OfferingReachTests {
             }
             return (crown, left, right)
         }
-        let first = try marks(4.55)
+        let first = try await marks(4.55)
         #expect(first.left > 50 && first.right > 50)
         #expect(first.crown == 0)
-        let held = try marks(UpdateEcho.sealTime)
+        let held = try await marks(UpdateEcho.sealTime)
         #expect(held.crown > 100)
     }
 
-    @MainActor @Test func metalShowsTheNearestSurfacesFirstAndLeavesNoDetachedTrace() throws {
+    @MainActor @Test func metalShowsTheNearestSurfacesFirstAndLeavesNoDetachedTrace() async throws {
         let renderer = try MetalBackgroundRenderer()
         let origin = 50.0
         let release = origin + 15
@@ -96,30 +96,30 @@ struct OfferingReachTests {
             let bounds = compact ? Rect2D(width: 292, height: 48) : Rect2D(width: 320, height: 640)
             var pose = compact ? UpdatePose.compact(xray: false, bounds: bounds) : .assembly(in: bounds)
             pose.focus.x = bounds.midX
-            func scene(_ echo: UpdateEcho) -> RenderScene {
+            func scene(_ echo: UpdateEcho) async -> RenderScene {
                 let root = UpdateArtwork(echo: echo, pose: pose, size: bounds.size, animated: true, pulse: origin)
-                return SwiftalEngine(root: root, viewport: bounds.size, scale: 2, clearColor: .clear).buildSceneSync()
+                return await SwiftalEngine(root: root, viewport: bounds.size, scale: 2, clearColor: .clear).buildScene()
             }
-            func frame(_ source: RenderScene, _ time: Double) throws -> Data {
-                let image = try renderer.renderOffscreen(scene: source, animationClock: time)
+            func frame(_ source: RenderScene, _ time: Double) async throws -> Data {
+                let image = try await renderer.renderOffscreen(scene: source, animationClock: time)
                 return try #require(image.dataProvider?.data) as Data
             }
-            let current = scene(echo)
+            let current = await scene(echo)
             let id = try #require(current.meshes3D.firstIndex { $0.id == UpdateRelief.meshID })
             let offsets = current.meshes3D[id].mesh.approachOffsets
             #expect(!offsets.isEmpty)
             var still = current
             still.meshes3D[id].mesh.approachOffsets = offsets.map { .init(primary: .zero, secondary: $0.secondary) }
-            #expect(try frame(current, origin+4.6) != frame(still, origin+4.6))
+            #expect(try await frame(current, origin+4.6) != frame(still, origin+4.6))
             var open = current
             open.meshes3D[id].mesh.approachOffsets = offsets.map { .init(primary: $0.primary) }
-            #expect(try frame(current, origin+4.9) != frame(open, origin+4.9))
-            #expect(try frame(current, origin+UpdateEcho.sealTime) == frame(open, origin+UpdateEcho.sealTime))
+            #expect(try await frame(current, origin+4.9) != frame(open, origin+4.9))
+            #expect(try await frame(current, origin+UpdateEcho.sealTime) == frame(open, origin+UpdateEcho.sealTime))
             var legacy = current
             legacy.particleAttraction?.prismTransition?.approachWindow = nil
             legacy.particleAttraction?.prismTransition?.depthCrossing = nil
-            #expect(try frame(current, origin+9) == frame(legacy, origin+9))
-            let away = scene(returning)
+            #expect(try await frame(current, origin+9) == frame(legacy, origin+9))
+            let away = await scene(returning)
             let transition = try #require(away.particleAttraction?.prismTransition)
             let crossing = try #require(transition.depthCrossing)
             #expect(!transition.contactWake)
@@ -131,8 +131,8 @@ struct OfferingReachTests {
             var empty = away
             empty.meshes3D.removeAll { $0.id == UpdateRelief.meshID }
             let late = release - 0.25
-            let pixels = try frame(away, late)
-            let glass = try frame(empty, late)
+            let pixels = try await frame(away, late)
+            let glass = try await frame(empty, late)
             let width = Int(bounds.width) * 2
             var hands = [0, 0]
             var detached = 0
@@ -147,8 +147,8 @@ struct OfferingReachTests {
             var wake = empty
             wake.particleAttraction?.prismTransition?.depthCrossing = nil
             wake.particleAttraction?.prismTransition?.contactWake = true
-            #expect(try frame(wake, late) != glass)
-            #expect(try frame(away, release).allSatisfy { $0 == 0 })
+            #expect(try await frame(wake, late) != glass)
+            #expect(try await frame(away, release).allSatisfy { $0 == 0 })
         }
     }
 }

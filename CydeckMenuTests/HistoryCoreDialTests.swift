@@ -85,12 +85,12 @@ struct HistoryCoreDialTests {
 
     /// The board leans up to 7° after the pointer, and the window stands above the wheels. Projects the strokes with the
     /// heights of the real layers.
-    @Test @MainActor func noNeighbourEntersTheWindowOfALeaningBoard() throws {
+    @Test @MainActor func noNeighbourEntersTheWindowOfALeaningBoard() async throws {
         var screen = try PanelFixtures.screen(formFactor: .macBookPro)
         screen.panelAppearance = .dem
         let state = SwiftalPanelState(data: PanelData(screen), size: .init(width: 360, height: HistoryBoard.panelHeight))
-        let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
-                                  viewport: .init(width: 360, height: Float(HistoryBoard.panelHeight))).buildSceneSync()
+        let scene = await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
+                                  viewport: .init(width: 360, height: Float(HistoryBoard.panelHeight))).buildScene()
         func height(_ suffix: String) throws -> Float {
             try #require(scene.spatialLayers.first { $0.id.hasSuffix(suffix) }).declared.translation.z
         }

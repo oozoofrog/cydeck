@@ -35,10 +35,10 @@ struct DeusExBoardTests {
                                  pinnedPhase: 0, language: language)
     }
 
-    private func scene(_ state: SwiftalPanelState) -> RenderScene {
-        SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(state.data.screen)),
+    private func scene(_ state: SwiftalPanelState) async -> RenderScene {
+        await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(state.data.screen)),
                       viewport: .init(width: Float(state.size.width), height: Float(state.size.height)),
-                      scale: 2, clearColor: .clear).buildSceneSync()
+                      scale: 2, clearColor: .clear).buildScene()
     }
 
     private func identifiers(_ scene: RenderScene) -> [String] { scene.accessibilityNodes.compactMap(\.identifier) }
@@ -54,9 +54,9 @@ struct DeusExBoardTests {
     // MARK: - What DEM draws
 
     @Test(arguments: [320, 360, 380], [L10n.Language.ko, .en])
-    func closedPanelHoldsOnlyTheBoardAndItsKeys(width: CGFloat, language: L10n.Language) throws {
+    func closedPanelHoldsOnlyTheBoardAndItsKeys(width: CGFloat, language: L10n.Language) async throws {
         let state = try state(width: width, language: language)
-        let scene = scene(state)
+        let scene = await scene(state)
         #expect(identifiers(scene) == Self.identifiers)
         #expect(scene.meshes3D.map(\.id) == Self.meshes)
         #expect(scene.hitRegions.count == MetricID.allCases.count + HistoryPlinthScreen.allCases.count && scene.scrollRegions.isEmpty)
@@ -65,7 +65,7 @@ struct DeusExBoardTests {
     }
 
     @Test(arguments: PanelAppearance.allCases)
-    func fansAdvanceCounterclockwise(_ appearance: PanelAppearance) throws {
+    func fansAdvanceCounterclockwise(_ appearance: PanelAppearance) async throws {
         var screen = try PanelFixtures.screen(formFactor: .macBookPro)
         screen.panelAppearance = appearance
         screen.overlayOptions.style = .xray
@@ -75,12 +75,12 @@ struct DeusExBoardTests {
         var bank = FanRotorBank()
         bank.update(fanCount: 2, readings: panel.readings, allowMotion: true, at: 0)
         panel.fanRotors = bank.rotors
-        var scenes = [SwiftalEngine(root: SwiftalMainPanelView(state: panel, streams: .init(screen)),
-                                    viewport: .init(width: 380, height: 760)).buildSceneSync()]
+        var scenes = [await SwiftalEngine(root: SwiftalMainPanelView(state: panel, streams: .init(screen)),
+                                    viewport: .init(width: 380, height: 760)).buildScene()]
         if appearance.allowsHUD {
             let presentation = OverlayPresentation(screen: screen, agentActiveRecently: false, options: .init())
             let hud = SwiftalOverlayState(presentation: presentation, theme: Theme(), fanRotors: bank.rotors)
-            scenes.append(SwiftalEngine(root: SwiftalOverlayHUDView(state: hud), viewport: hud.viewport).buildSceneSync())
+            scenes.append(await SwiftalEngine(root: SwiftalOverlayHUDView(state: hud), viewport: hud.viewport).buildScene())
         }
         // The balance wheels of the DEM cores turn too, at their own rate.
         let speeds = Set(bank.rotors.map { abs($0.rate) })
@@ -95,10 +95,10 @@ struct DeusExBoardTests {
     }
 
     @Test(arguments: [320, 360, 380], [L10n.Language.ko, .en])
-    func debugZoneLabelsNameTheBoard(width: CGFloat, language: L10n.Language) throws {
-        let off = scene(try state(width: width, language: language))
+    func debugZoneLabelsNameTheBoard(width: CGFloat, language: L10n.Language) async throws {
+        let off = await scene(try state(width: width, language: language))
         let onState = try state(width: width, language: language, zones: true)
-        let on = scene(onState)
+        let on = await scene(onState)
         let zones = HistoryZoneDebugOverlay.zones(for: onState)
         #expect(zones.count == 2)
         var badges: [Rect2D] = []
@@ -129,7 +129,7 @@ struct DeusExBoardTests {
     }
 
     @Test(arguments: [1, 5, 10])
-    func narrowBanksKeepEachFansOwnReading(_ count: Int) throws {
+    func narrowBanksKeepEachFansOwnReading(_ count: Int) async throws {
         var state = try state(width: 320, language: .en)
         var screen = state.data.screen
         let fan = try #require(screen.sample?.sensors?.fans.first)
@@ -140,7 +140,7 @@ struct DeusExBoardTests {
         }
         state.data = PanelData(screen)
         let board = HistoryBoard(screen.sample)
-        let runs = scene(state).textRuns
+        let runs = await scene(state).textRuns
         let rpmRuns = runs.filter { $0.text == "RPM" }
         #expect(rpmRuns.count == count)
         let originX = (320 - HistoryBoard.size.width) / 2
@@ -248,6 +248,7 @@ struct DeusExBoardTests {
         defer { panel.close() }
         panel.attachExposedContent(from: source.eraseToAnyPublisher())
         let host = try #require(panel.swiftalHostView)
+        await host.engine.waitUntilIdle()
         try await waitUntil { host.frameRatePolicy == calm }
 
         load(34)
@@ -385,7 +386,7 @@ struct DeusExBoardTests {
         panel.attachExposedContent(from: Just(screen).eraseToAnyPublisher())
         let host = try #require(panel.swiftalHostView), id = PanelSpatial.coreLayer
         await host.engine.waitUntilIdle()
-        let rest = try #require(host.engine.buildSceneSync().spatialLayers.first { $0.id == id }).declared
+        let rest = try #require(await host.engine.buildScene().spatialLayers.first { $0.id == id }).declared
         let edge = CGPoint(x: 330, y: 40)
         // Normal mode: DEM stays completely rock-solid under pointer hover (0° tilt, 0 pt pull).
         panel.pointerMoved(edge)
@@ -503,7 +504,7 @@ struct DeusExBoardTests {
         let host = try #require(deck.hostingView)
         #expect(deck.mode == .expanded && window.frame == frame)
         #expect([FrameRatePolicy.capped(Int(HistoryCadence.calmFPS)), .capped(Int(Motion.loopFPS))].contains(host.frameRatePolicy) && !host.animationSuspended)
-        #expect(identifiers(host.engine.buildSceneSync()) == Self.identifiers)
+        #expect(identifiers(await host.engine.buildScene()) == Self.identifiers)
     }
 
     @Test(arguments: [NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification])
@@ -662,7 +663,7 @@ struct DeusExBoardTests {
             let notice = UpdateNotice(phase: phase, release: nil, attemptID: UUID())
             panel.softwareUpdate = notice
             await host.engine.waitUntilIdle()
-            let scene = host.engine.buildSceneSync()
+            let scene = await host.engine.buildScene()
             // Upper B1+B2 board stays intact and live while the 6 o'Clock PTO Service Bay renders below it.
             let ids = identifiers(scene)
             for boardID in Self.identifiers { #expect(ids.contains(boardID), "\(phase) missing \(boardID)") }
@@ -703,7 +704,7 @@ struct DeusExBoardTests {
         deck.open(statusItemFrame: nil, screen: NSScreen.main)
         #expect(deck.mode == .expanded)
         let board = try #require(deck.hostingView)
-        let demScene = board.engine.buildSceneSync()
+        let demScene = await board.engine.buildScene()
         let demIDs = identifiers(demScene)
         for boardID in Self.identifiers { #expect(demIDs.contains(boardID)) }
         #expect(HistoryUpdateBay.parseMarker(from: demScene)?.phaseTag == "ready")
@@ -713,7 +714,7 @@ struct DeusExBoardTests {
         try await waitUntil { window.updateOwnsInput }
         await board.engine.waitUntilIdle()
         #expect(deck.panel.softwareUpdate == ready)
-        #expect(try #require(deck.hostingView).engine.buildSceneSync()
+        #expect(try await #require(deck.hostingView).engine.buildScene()
             .accessibilityNodes.filter { $0.identifier == "update.install" }.count == 1)
     }
 

@@ -191,8 +191,8 @@ struct LocalizationTests {
     }
 
     @MainActor @Test(arguments: [CGFloat(380), 320])
-    func englishPanelAndHUD(width: CGFloat) throws {
-        try L10n.withLocale("en") {
+    func englishPanelAndHUD(width: CGFloat) async throws {
+        try await L10n.withLocale("en") {
             var screen = try PanelFixtures.screen()
             screen.sample?.battery = nil
             // Every body the panel can mount: the three strata (Z1 with its process fixtures).
@@ -206,7 +206,7 @@ struct LocalizationTests {
                 state.processState.tab = .trace
                 state.processState.reveal(4821, token: process.tree?.nodes[4821]?.startToken, in: process.tree)
                 let root = SwiftalMainPanelView(state: state, streams: .init(state.data.screen))
-                let result = try SwiftalSnapshot.render(root: root, viewport: .init(width: Float(width), height: Float(S.panelHeight)))
+                let result = try await SwiftalSnapshot.render(root: root, viewport: .init(width: Float(width), height: Float(S.panelHeight)))
                 let image = result.image
                 for run in result.scene.textRuns {
                     expectEnglish(run.text)
@@ -221,7 +221,7 @@ struct LocalizationTests {
                 let presentation = OverlayPresentation(screen: screen, agentActiveRecently: true, options: .init())
                 let state = SwiftalOverlayState(presentation: presentation, theme: Theme(), availableWidth: width)
                 let viewport = state.viewport
-                let result = try SwiftalSnapshot.render(root: SwiftalOverlayHUDView(state: state), viewport: viewport)
+                let result = try await SwiftalSnapshot.render(root: SwiftalOverlayHUDView(state: state), viewport: viewport)
                 #expect(result.image.width == Int(width * 2))
                 let runs = result.scene.textRuns
                 // Always-draggable HUD: no Lock button and no grip dots.
@@ -240,13 +240,13 @@ struct LocalizationTests {
 
 extension LocalizationTests {
     @Test(arguments: L10n.Language.allCases, [CGFloat(320), 380])
-    func agentActionsFitInPanel(language: L10n.Language, width: CGFloat) throws {
-        try L10n.withLocale(language.rawValue) {
+    func agentActionsFitInPanel(language: L10n.Language, width: CGFloat) async throws {
+        try await L10n.withLocale(language.rawValue) {
             let screen = try PanelFixtures.screen()
             let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: S.panelHeight),
                                           stratum: .agents, pinnedPhase: 0)
-            let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
-                                      viewport: .init(width: Float(width), height: Float(S.panelHeight))).buildSceneSync()
+            let scene = await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
+                                      viewport: .init(width: Float(width), height: Float(S.panelHeight))).buildScene()
             let nodes = scene.accessibilityNodes.filter { $0.focusID?.hasPrefix("agent.action.") == true }
             #expect(!nodes.isEmpty)
             for node in nodes {
@@ -274,13 +274,13 @@ extension LocalizationTests {
     /// `Z2 AGT`) and both HUD styles stay inside the panel, and no localized single-line run
     /// needs more width than its frame at its rendered (possibly fitted) size.
     @MainActor @Test(arguments: L10n.Language.allCases, [CGFloat(320), 380])
-    func panelAndHUDFit(language: L10n.Language, width: CGFloat) throws {
+    func panelAndHUDFit(language: L10n.Language, width: CGFloat) async throws {
         let fragments = try localizedFragments(language)
         let en = try table("en"), values = try table(language.rawValue)
         // English text that this language translates must never reach a render (e.g. a canvas drawn outside the locale scope).
         let leaks = language == .en ? [] : Set(en.filter { $0.value.count >= 4 && !$0.key.hasPrefix("fixture.") }.values)
             .subtracting(values.values)
-        try L10n.withLocale(language.rawValue) {
+        try await L10n.withLocale(language.rawValue) {
             func check(_ runs: [TextRun], within bounds: Float, _ context: String) {
                 for run in runs {
                     #expect(run.frame.x >= 0 && run.frame.maxX <= bounds, "\(language) \(context): \(run.text) at \(width)")
@@ -324,7 +324,7 @@ extension LocalizationTests {
                                                    stratum: .agents, pinnedPhase: 0)))
             for (context, state) in bodies {
                 let root = SwiftalMainPanelView(state: state, streams: .init(state.data.screen))
-                let scene = SwiftalEngine(root: root, viewport: .init(width: Float(width), height: Float(S.panelHeight))).buildSceneSync()
+                let scene = await SwiftalEngine(root: root, viewport: .init(width: Float(width), height: Float(S.panelHeight))).buildScene()
                 check(scene.textRuns, within: Float(width), context)
                 if context == "Z0 implants" {
                     #expect(scene.textRuns.contains { $0.text == L10n.text("anatomy.coreReturn") }, "\(language) CORE reticle")
@@ -334,7 +334,7 @@ extension LocalizationTests {
                 screen.overlayOptions.style = style
                 let presentation = OverlayPresentation(screen: screen, agentActiveRecently: true, options: .init())
                 let state = SwiftalOverlayState(presentation: presentation, theme: Theme(), availableWidth: width)
-                let scene = SwiftalEngine(root: SwiftalOverlayHUDView(state: state), viewport: state.viewport).buildSceneSync()
+                let scene = await SwiftalEngine(root: SwiftalOverlayHUDView(state: state), viewport: state.viewport).buildScene()
                 check(scene.textRuns, within: state.viewport.width, "HUD \(style)")
                 #expect(scene.textRuns.allSatisfy { $0.frame.y >= 0 && $0.frame.maxY <= state.viewport.height }, "\(language) HUD \(style)")
             }

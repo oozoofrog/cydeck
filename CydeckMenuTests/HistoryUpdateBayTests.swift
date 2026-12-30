@@ -28,12 +28,12 @@ struct HistoryUpdateBayTests {
         return state
     }
 
-    private static func scene(_ state: SwiftalPanelState) -> RenderScene {
+    private static func scene(_ state: SwiftalPanelState) async -> RenderScene {
         let streams = SwiftalPanelChartStreams(state.data.screen)
         let view = SwiftalMainPanelView(state: state, streams: streams)
-        return SwiftalEngine(root: view,
+        return await SwiftalEngine(root: view,
                              viewport: Size2D(width: Float(state.size.width), height: Float(state.size.height)),
-                             scale: 2, clearColor: .clear).buildSceneSync()
+                             scale: 2, clearColor: .clear).buildScene()
     }
 
     @Test func kinematicsTrackRealObservedProgressAndOfflineBrake() {
@@ -55,12 +55,12 @@ struct HistoryUpdateBayTests {
         #expect(departing.sealing && departing.irisOpening == 0 && departing.cartridgeLift == 0)
     }
 
-    @Test func driveMaintainsRigidBodyInvariantsAcrossUnfoldProgressAndDepart() throws {
+    @Test func driveMaintainsRigidBodyInvariantsAcrossUnfoldProgressAndDepart() async throws {
         let drive = HistoryUpdateBayDrive()
         let attempt = UUID()
 
         // 1. Fresh unfold emits staggered rigid-body flights (`scale == .one`, `opacity == 1`).
-        let s1 = Self.scene(try Self.state(UpdateNotice(phase: .downloading(20), release: Self.sampleRelease, attemptID: attempt)))
+        let s1 = await Self.scene(try Self.state(UpdateNotice(phase: .downloading(20), release: Self.sampleRelease, attemptID: attempt)))
         let f1 = drive.advance(s1, at: 10.0)
         #expect(f1.count == HistoryUpdateBayLayer.allCases.count)
         for flight in f1 {
@@ -71,19 +71,19 @@ struct HistoryUpdateBayTests {
         #expect(drive.advance(s1, at: 10.1).isEmpty)
 
         // 2. Real download progress advances only mechanical parts (cartridge lift).
-        let s2 = Self.scene(try Self.state(UpdateNotice(phase: .downloading(80), release: Self.sampleRelease, attemptID: attempt)))
+        let s2 = await Self.scene(try Self.state(UpdateNotice(phase: .downloading(80), release: Self.sampleRelease, attemptID: attempt)))
         let f2 = drive.advance(s2, at: 11.0)
         #expect(f2.contains { $0.id == HistoryUpdateBayLayer.cartridge.id })
         #expect(!f2.contains { $0.id == HistoryUpdateBayLayer.body.id })
 
         // 3. Offline swings emergency ratchet brake 14° into the 36T gear.
-        let s3 = Self.scene(try Self.state(UpdateNotice(phase: .offline, release: Self.sampleRelease, attemptID: attempt, receivedBytes: 12_000_000)))
+        let s3 = await Self.scene(try Self.state(UpdateNotice(phase: .offline, release: Self.sampleRelease, attemptID: attempt, receivedBytes: 12_000_000)))
         let f3 = drive.advance(s3, at: 12.0)
         let brake = try #require(f3.first { $0.id == HistoryUpdateBayLayer.brake.id })
         #expect(brake.to.rotationEuler.z < 0 && brake.to.scale == SIMD3<Float>.one)
 
         // 4. Departing transit clamps pawls, seats cartridge, folds wings, and stows body behind 6 o'clock sole bridge.
-        let s4 = Self.scene(try Self.state(UpdateNotice(phase: .installing, release: Self.sampleRelease, attemptID: attempt,
+        let s4 = await Self.scene(try Self.state(UpdateNotice(phase: .installing, release: Self.sampleRelease, attemptID: attempt,
                                                         transit: .departing(commit: 13.0, release: nil))))
         let f4 = drive.advance(s4, at: 13.0)
         let body = try #require(f4.first { $0.id == HistoryUpdateBayLayer.body.id })
@@ -94,18 +94,18 @@ struct HistoryUpdateBayTests {
         }
     }
 
-    @Test func stillLowPowerAndContrastRespectZeroMotionAndZeroShadowInvariants() throws {
+    @Test func stillLowPowerAndContrastRespectZeroMotionAndZeroShadowInvariants() async throws {
         let notice = UpdateNotice(phase: .downloading(60), release: Self.sampleRelease, attemptID: UUID())
 
         // Reduce Motion (`still == true`): zero `history.upd.*` animated spatial layers and zero spinning rotors/flow.
-        let stillScene = Self.scene(try Self.state(notice, options: .init(reduceMotion: true)))
+        let stillScene = await Self.scene(try Self.state(notice, options: .init(reduceMotion: true)))
         #expect(stillScene.spatialLayers.filter { $0.id.hasPrefix(HistoryUpdateBayLayer.prefix) }.isEmpty)
         let drive = HistoryUpdateBayDrive()
         #expect(drive.advance(stillScene, at: 1.0).isEmpty)
 
         // Low Power & Increase Contrast: zero shadows or glow inside the rendered scene.
         for opts in [DisplayOptions(lowPower: true), DisplayOptions(increaseContrast: true)] {
-            let scene = Self.scene(try Self.state(UpdateNotice(phase: .ready, release: Self.sampleRelease, attemptID: UUID()), options: opts))
+            let scene = await Self.scene(try Self.state(UpdateNotice(phase: .ready, release: Self.sampleRelease, attemptID: UUID()), options: opts))
             let bayVP = try #require(scene.viewports3D.first { $0.id == HistoryUpdateBay.viewportID })
             #expect(bayVP.frame.width > 0 && bayVP.frame.height > 0)
             let bayPrims = scene.primitives.filter { $0.frame.y >= HistoryUpdateBay.dockTop - 1 }
@@ -154,10 +154,10 @@ struct HistoryUpdateBayTests {
         panel.softwareUpdate = UpdateNotice(phase: .installing, release: Self.sampleRelease, attemptID: UUID(),
                                             transit: .departing(commit: 10, release: nil))
         await host.engine.waitUntilIdle()
-        #expect(host.engine.buildSceneSync().spatialLayers.contains { $0.id.hasPrefix("history.assembly.") })
+        #expect(await host.engine.buildScene().spatialLayers.contains { $0.id.hasPrefix("history.assembly.") })
         panel.softwareUpdate = UpdateNotice(phase: .failed(.install), release: Self.sampleRelease, attemptID: UUID())
         await host.engine.waitUntilIdle()
-        #expect(!host.engine.buildSceneSync().spatialLayers.contains { $0.id.hasPrefix("history.assembly.") })
+        #expect(await !host.engine.buildScene().spatialLayers.contains { $0.id.hasPrefix("history.assembly.") })
 
         // 2. DEM handoff arrival (`DeckHost.restoreUpdate`) opens at exact Service Bay height and rises via assembly.
         let window = TestDeckPanel()
@@ -173,16 +173,16 @@ struct HistoryUpdateBayTests {
         deck.panel.softwareUpdate = UpdateNotice(phase: .complete, release: Self.sampleRelease, attemptID: UUID())
         let board = try #require(deck.hostingView)
         await board.engine.waitUntilIdle()
-        #expect(!board.engine.buildSceneSync().spatialLayers.contains { $0.id.hasPrefix("history.assembly.") })
+        #expect(await !board.engine.buildScene().spatialLayers.contains { $0.id.hasPrefix("history.assembly.") })
     }
 
-    @Test func textFitsWithoutClippingAcrossLocalesAndWidths() throws {
+    @Test func textFitsWithoutClippingAcrossLocalesAndWidths() async throws {
         let phases: [UpdatePhase] = [.checking, .downloading(62), .offline, .verifying, .ready, .complete, .failed(.install)]
         for lang in [L10n.Language.ko, .en, .de, .ptBR] {
             for width: CGFloat in [320, 360, 380] {
                 for phase in phases {
                     let notice = UpdateNotice(phase: phase, release: Self.sampleRelease, attemptID: UUID(), receivedBytes: 11_408_000)
-                    let s = Self.scene(try Self.state(notice, language: lang, width: width))
+                    let s = await Self.scene(try Self.state(notice, language: lang, width: width))
                     #expect(HistoryUpdateBay.parseMarker(from: s) != nil, "\(lang.rawValue) \(width) \(phase)")
                     let bayVP = try #require(s.viewports3D.first { $0.id == HistoryUpdateBay.viewportID })
                     #expect(abs(bayVP.frame.width - HistoryUpdateBay.width) < 0.5)
@@ -192,7 +192,7 @@ struct HistoryUpdateBayTests {
         }
     }
 
-    @Test func renderUpdateBaySnapshots() throws {
+    @Test func renderUpdateBaySnapshots() async throws {
         guard let output = ProcessInfo.processInfo.environment["CYDECK_UPDATE_BAY_SNAPSHOTS"], !output.isEmpty else { return }
         let directory = URL(fileURLWithPath: output)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -210,7 +210,7 @@ struct HistoryUpdateBayTests {
             let width: CGFloat = name.contains("_320") ? 320 : 360
             let panelState = try Self.state(notice, language: lang, width: width)
             let streams = SwiftalPanelChartStreams(panelState.data.screen)
-            let image = try SwiftalSnapshot.render(
+            let image = try await SwiftalSnapshot.render(
                 root: SwiftalMainPanelView(state: panelState, streams: streams),
                 viewport: Size2D(width: Float(panelState.size.width), height: Float(panelState.size.height)),
                 scale: 2, clearColor: Ink.ground.rgba, streams: [streams.cpu, streams.gpu], animationClock: 0.4

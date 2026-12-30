@@ -25,7 +25,7 @@ struct EmbeddedMenuTests {
         func tap(_ row: Int, _ index: Int, until applied: () -> Bool) async throws {
             preview.view.layoutSubtreeIfNeeded()
             await host.engine.waitUntilIdle()
-            let scene = host.engine.buildSceneSync()
+            let scene = await host.engine.buildScene()
             let control = try #require(scene.accessibilityNodes.first {
                 $0.identifier == "embedded.choice.\(row).\(index)"
             })
@@ -63,12 +63,12 @@ struct EmbeddedMenuTests {
         // DEM has no HUD: choosing it unfolds the panel and takes the fold button away.
         try await tap(2, 0) { panel.appearance == .dem && !panel.deck.isCompact }
         await host.engine.waitUntilIdle()
-        let dem = host.engine.buildSceneSync()
+        let dem = await host.engine.buildScene()
         #expect(dem.accessibilityNodes.contains { $0.identifier == "history.b1" })
         #expect(!dem.accessibilityNodes.contains { $0.identifier == "embedded.choice.2.2" })
         if let directory = ProcessInfo.processInfo.environment["CYDECK_PREVIEW_SNAPSHOTS"] {
             let bar = try #require(panel.embeddedBar)
-            let shot = try SwiftalSnapshot.render(
+            let shot = try await SwiftalSnapshot.render(
                 root: SwiftalEmbeddedBar(bar: bar, width: Float(width), onChoose: { _, _ in }),
                 viewport: .init(width: Float(width), height: Float(bar.height)), scale: 2, clearColor: .clear
             )

@@ -102,7 +102,7 @@ struct OfferingTests {
         }
     }
 
-    @MainActor @Test func bothPalmsStayOpenThroughTheHUDTransition() throws {
+    @MainActor @Test func bothPalmsStayOpenThroughTheHUDTransition() async throws {
         let model = try #require(UpdateModel.load())
         let echo = try #require(UpdateEcho(.ready, reduceMotion: false))
         let bounds = Rect2D(width: 380, height: 760)
@@ -112,7 +112,7 @@ struct OfferingTests {
         for t: Float in [0, 0.5, 1] {
             let pose = hud.toward(panel, at: t)
             let view = UpdateRelief(echo: echo, pose: pose, size: bounds.size, animated: false)
-            let scene = SwiftalEngine(root: view, viewport: bounds.size).buildSceneSync()
+            let scene = await SwiftalEngine(root: view, viewport: bounds.size).buildScene()
             let mesh = try #require(scene.meshes3D.first { $0.id == UpdateRelief.meshID }?.mesh)
             let source = model.vertices.filter { $0.p.y <= 97 && (t > 0 || $0.part == .hand) }
             let tips = zip(source, mesh.vertices).filter { $0.0.fingertip > 0 }

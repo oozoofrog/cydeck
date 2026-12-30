@@ -298,11 +298,11 @@ private func temporaryDirectory() throws -> URL {
     let passes = host.engine.layoutPassCount
     let scene = try #require(host.engine.latestScene)
     let slot = try #require(scene.primitives.first { $0.kind == .sparklineSlot })
-    func pixels() throws -> Data {
-        let image = try host.metalView.renderer.renderOffscreen(scene: scene, animationClock: 1)
+    func pixels() async throws -> Data {
+        let image = try await host.metalView.renderer.renderOffscreen(scene: scene, animationClock: 1)
         return try #require(image.dataProvider?.data) as Data
     }
-    let original = try pixels()
+    let original = try await pixels()
     let before = SwiftalPanelState(data: PanelData(screen), size: panel.size)
     screen.revision += 1
     screen.cpuHistory = screen.gpuHistory
@@ -311,7 +311,7 @@ private func temporaryDirectory() throws -> URL {
     await host.engine.waitUntilIdle()
     #expect(host.engine.layoutPassCount == passes)
     #expect(host.engine.latestScene?.primitives.first { $0.kind == .sparklineSlot }?.streamID == slot.streamID)
-    #expect(try pixels() != original)
+    #expect(try await pixels() != original)
 
     panel.selectStratum(.agents, animated: false)
     await host.engine.waitUntilIdle()
@@ -340,7 +340,7 @@ private func temporaryDirectory() throws -> URL {
 @MainActor
 func waitForPurge(_ view: SwiftalHostView, sourceLocation: SourceLocation = #_sourceLocation) async throws {
     try await waitUntil(sourceLocation: sourceLocation) {
-        let snapshot = view.resourceSnapshot()
+        let snapshot = await view.resourceSnapshot()
         return snapshot.intermediateTextureBytes == 0 && snapshot.geometryBufferBytes == 0
             && snapshot.glyphBufferBytes == 0 && snapshot.streamBufferBytes == 0
     }
@@ -380,8 +380,8 @@ struct PanelLifecycleTests {
         let offset = old.scrollOffsetY
         try #require(offset > 0)
         let scene = try #require(old.engine.latestScene)
-        _ = try old.metalView.renderer.renderOffscreen(scene: scene, screenEffect: .cyberpunkCRT())
-        let live = old.resourceSnapshot()
+        _ = try await old.metalView.renderer.renderOffscreen(scene: scene, screenEffect: .cyberpunkCRT())
+        let live = await old.resourceSnapshot()
         try #require(live.intermediateTextureBytes > 0 && live.geometryBufferBytes > 0 && live.glyphBufferBytes > 0)
         panel.close()
         #expect(panel.swiftalHostView == nil && panel.appliedData == nil && old.superview == nil)
@@ -412,14 +412,14 @@ struct PanelLifecycleTests {
         let context = try SwiftalMetalContext.shared()
         // Other Swift Testing suites may also be rendering into this singleton.
         try await waitUntil(seconds: 15) {
-            let snapshot = context.resourceSnapshot()
+            let snapshot = await context.resourceSnapshot()
             return snapshot.activeRendererCount == 0 && snapshot.atlasBytes == 0
         }
-        let baseline = context.resourceSnapshot()
+        let baseline = await context.resourceSnapshot()
         var peak = 0
         for cycle in 1...100 {
             weak var retired: SwiftalHostView?
-            try autoreleasepool {
+            do {
                 panel.open(on: nil)
                 panel.crt.snapOpen()
                 panel.attachExposedContent(from: source.eraseToAnyPublisher())
@@ -428,10 +428,10 @@ struct PanelLifecycleTests {
                 screen.crtEffectEnabled.toggle()
                 source.send(screen)
                 #expect(panel.appliedData?.screen.crtEffectEnabled == screen.crtEffectEnabled)
-                let scene = host.engine.buildSceneSync()
-                _ = try host.metalView.renderer.renderOffscreen(scene: scene,
+                let scene = await host.engine.buildScene()
+                _ = try await host.metalView.renderer.renderOffscreen(scene: scene,
                     screenEffect: screen.crtEffectEnabled ? .cyberpunkCRT() : .off)
-                let live = host.resourceSnapshot()
+                let live = await host.resourceSnapshot()
                 try #require(live.geometryBufferBytes > 0 && live.glyphBufferBytes > 0)
                 // 2.5D panel: depth is memoryless and there are zero `Mesh3D`s, so neither allocates system memory.
                 #expect(scene.meshes3D.isEmpty && live.depthTextureBytes == 0)
@@ -445,14 +445,16 @@ struct PanelLifecycleTests {
             }
             do {
                 try await waitUntil {
-                    retired == nil && StrataNavigationTests.bytes(context.resourceSnapshot()) == StrataNavigationTests.bytes(baseline)
+                    let current = await context.resourceSnapshot()
+                    return retired == nil && StrataNavigationTests.bytes(current) == StrataNavigationTests.bytes(baseline)
                 }
             } catch {
-                print("Cycle \(cycle) baseline \(baseline), current \(context.resourceSnapshot())")
+                let current = await context.resourceSnapshot()
+                print("Cycle \(cycle) baseline \(baseline), current \(current)")
                 throw error
             }
         }
-        let settled = context.resourceSnapshot()
+        let settled = await context.resourceSnapshot()
         #expect(settled.depthTextureBytes == 0 && settled.meshBufferBytes == 0 && settled.atlasBytes == 0)
         print("100 panel cycles, peak recreatable bytes \(peak), each close returned to \(baseline); depth "
               + "\(settled.depthTextureBytes) B, mesh \(settled.meshBufferBytes) B, atlas \(settled.atlasBytes) B")

@@ -137,7 +137,7 @@ struct CollaborationThemeTests {
         }
     }
 
-    @Test func demRunawayInLowPowerStillRoutesCollaborationToStatic() throws {
+    @Test func demRunawayInLowPowerStillRoutesCollaborationToStatic() async throws {
         var screen = try PanelFixtures.cyberpsychosisScreen()
         screen.panelAppearance = .dem
         // M8: Real 100% core-cluster runaway under Low Power Mode (NOT stasis-clamped 98/80!).
@@ -163,10 +163,10 @@ struct CollaborationThemeTests {
             railCue: cue, rowCues: [.claudeCode: cue], peerCues: [peer.peerID: cue],
             lastExchange: CollaborationExchangeSummary(peerID: peer.peerID, target: .claudeCode, exchange: .mutualHealthCheck, count: 1)
         )
-        let scene = SwiftalEngine(
+        let scene = await SwiftalEngine(
             root: SwiftalMainPanelView(state: state, streams: .init(screen)),
             viewport: .init(width: 380, height: Float(agentHeight))
-        ).buildSceneSync()
+        ).buildScene()
         // Zero animated collab.* layers during Low Power runaway.
         #expect(!scene.spatialLayers.contains { $0.id.hasPrefix("collab.") })
         // Check BOTH outer AGENT pod AND 240 pt bay for zero shadow / zero glow / zero GPU effects.
@@ -181,7 +181,7 @@ struct CollaborationThemeTests {
                                             appearance: .dem, summary: panelData.collaboration,
                                             cues: state.collaborationCues, options: options, pinnedPhase: state.pinnedPhase
                                         ))
-        let plinthPrims = SwiftalEngine(root: bayView, viewport: .init(width: HistoryPlinth.bayWidth, height: agentBayHeight)).buildSceneSync().primitives
+        let plinthPrims = await SwiftalEngine(root: bayView, viewport: .init(width: HistoryPlinth.bayWidth, height: agentBayHeight)).buildScene().primitives
         #expect(!plinthPrims.isEmpty)
         #expect(!plinthPrims.contains { $0.kind == .shadow })
         #expect(!plinthPrims.contains { $0.glowRadius > 0 })
@@ -401,7 +401,7 @@ struct CollaborationThemeTests {
         defer { host.close() }
         let view = try #require(host.swiftalHostView)
         await view.engine.waitUntilIdle()
-        let mountedIDs = Set(view.engine.buildSceneSync().spatialLayers.map(\.id))
+        let mountedIDs = Set(await view.engine.buildScene().spatialLayers.map(\.id))
         await view.engine.waitUntilIdle()
         let beforePasses = view.engine.layoutPassCount
         let beforeRoots = host.rootReplacementCount
@@ -577,8 +577,8 @@ struct CollaborationThemeTests {
         #expect(stopped.state == .unknown && stopped.instance == nil)
     }
 
-    @Test func h2UnverifiedAndCheckingPeersAreNeverLabeledAsActiveSessions() throws {
-        try L10n.withLocale("en") {
+    @Test func h2UnverifiedAndCheckingPeersAreNeverLabeledAsActiveSessions() async throws {
+        try await L10n.withLocale("en") {
             let checkingPeer = makePeer(clientName: "codex", target: .codex, verified: true, phase: .checking, evidence: .unknown)
             let unverifiedPeer = makePeer(clientName: "custom-agent", target: nil, verified: false, phase: .observedWithoutReady, evidence: .unknown)
             let verifiedPeer = makePeer(clientName: "claude-code", target: .claudeCode, verified: true, phase: .connected, evidence: .healthy)
@@ -600,8 +600,8 @@ struct CollaborationThemeTests {
             let checkingState = SwiftalPanelState(data: PanelData(checkingScreen), size: CGSize(width: 380, height: S.panelHeight),
                                                   stratum: .agents, pinnedPhase: 0, language: .en)
             #expect(SwiftalMainPanelView.RailBadges(checkingState.data).agents == 0)
-            let checkingScene = SwiftalEngine(root: SwiftalMainPanelView(state: checkingState, streams: .init(checkingScreen)),
-                                              viewport: .init(width: 380, height: Float(S.panelHeight))).buildSceneSync()
+            let checkingScene = await SwiftalEngine(root: SwiftalMainPanelView(state: checkingState, streams: .init(checkingScreen)),
+                                              viewport: .init(width: 380, height: Float(S.panelHeight))).buildScene()
             let agtRail = try #require(checkingScene.accessibilityNodes.first { $0.identifier == PanelStratum.agents.focusID })
             let agtLabel = try #require(agtRail.label)
             #expect(!agtLabel.contains("Active sessions"))
@@ -630,8 +630,8 @@ struct CollaborationThemeTests {
             var demState = SwiftalPanelState(data: demMixedData, size: CGSize(width: 380, height: demH),
                                              pinnedPhase: 0, language: .en)
             demState.historyPlinth = HistoryPlinthState(screen: .agents)
-            let demScene = SwiftalEngine(root: SwiftalMainPanelView(state: demState, streams: .init(demMixed)),
-                                         viewport: .init(width: 380, height: Float(demH))).buildSceneSync()
+            let demScene = await SwiftalEngine(root: SwiftalMainPanelView(state: demState, streams: .init(demMixed)),
+                                         viewport: .init(width: 380, height: Float(demH))).buildScene()
             let demKey = try #require(demScene.accessibilityNodes.first { $0.identifier == "history.key.agents" })
             let demValue = try #require(demKey.value)
             #expect(!demValue.contains("Active sessions"))
@@ -924,14 +924,14 @@ struct CollaborationThemeTests {
         #expect(wideAgt.link != nil)
     }
 
-    @Test func m6LowPowerFlatRowAndDemTapeAndFooterPreventTruncationOverlapAndRimCollision() throws {
+    @Test func m6LowPowerFlatRowAndDemTapeAndFooterPreventTruncationOverlapAndRimCollision() async throws {
         let driftClaude = makePeer(clientName: "claude-code", target: .claudeCode, phase: .connected, evidence: .healthy, buildMatch: .different)
         let longUnknown = makePeer(clientName: String(repeating: "W", count: 64), target: nil, verified: false, phase: .observedWithoutReady, evidence: .unknown)
         let last = CollaborationExchangeSummary(peerID: driftClaude.peerID, target: .claudeCode, exchange: .mutualHealthCheck, count: 2)
 
         // 1) CYDECK Low Power 320 pt EN & KO: zero "CLI mismat…" truncation on agent cards.
         for language in [L10n.Language.en, .ko] {
-            try L10n.withLocale(language.rawValue) {
+            try await L10n.withLocale(language.rawValue) {
                 var screen = try PanelFixtures.processScreen()
                 screen.panelAppearance = .cydeck
                 screen.collaboration = makeSnapshot(peers: [driftClaude, longUnknown], activePeerCount: 1, omittedPeers: 2, scanComplete: false)
@@ -941,8 +941,8 @@ struct CollaborationThemeTests {
                                               size: CGSize(width: 320, height: S.panelHeight), stratum: .agents,
                                               pinnedPhase: 0, language: language)
                 state.collaborationCues.lastExchange = last
-                let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
-                                          viewport: .init(width: 320, height: Float(S.panelHeight))).buildSceneSync()
+                let scene = await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
+                                          viewport: .init(width: 320, height: Float(S.panelHeight))).buildScene()
                 let driftWord: String = L10n.text("collab.drift")
                 let healthyWord: String = L10n.text("collab.healthy")
                 #expect(scene.textRuns.contains { $0.text.contains(driftWord) && $0.text.contains(healthyWord) && !$0.text.contains("…") },
@@ -952,7 +952,7 @@ struct CollaborationThemeTests {
 
         // 2) DEM Open Chamber 320 pt & 380 pt: paper text never overlaps stampBox; footer prioritizes status badges
         // ahead of 64-char unknown client and keeps >= 1.5 pt clearance above inner well border (body y = 191 / panel y = 501).
-        try L10n.withLocale("en") {
+        try await L10n.withLocale("en") {
             var demScreen = try PanelFixtures.processScreen()
             demScreen.panelAppearance = .dem
             demScreen.collaboration = makeSnapshot(peers: [driftClaude, longUnknown], activePeerCount: 1, omittedPeers: 2, scanComplete: false)
@@ -983,8 +983,8 @@ struct CollaborationThemeTests {
                                                         cues: animState.collaborationCues, options: animState.theme.options,
                                                         pinnedPhase: animState.pinnedPhase
                                                     ))
-                let animScene = SwiftalEngine(root: animBayView,
-                                              viewport: .init(width: HistoryPlinth.bayWidth, height: bayH)).buildSceneSync()
+                let animScene = await SwiftalEngine(root: animBayView,
+                                              viewport: .init(width: HistoryPlinth.bayWidth, height: bayH)).buildScene()
                 let tapeRuns = animScene.textRuns.filter { $0.frame.y >= localTapeTop - 1 && $0.frame.maxY <= localTapeMaxY + 1 }
                 #expect(!tapeRuns.isEmpty)
                 for run in tapeRuns {
@@ -1005,8 +1005,8 @@ struct CollaborationThemeTests {
                                                       cues: icState.collaborationCues, options: icState.theme.options,
                                                       pinnedPhase: icState.pinnedPhase
                                                   ))
-                let icScene = SwiftalEngine(root: icBayView,
-                                            viewport: .init(width: HistoryPlinth.bayWidth, height: bayH)).buildSceneSync()
+                let icScene = await SwiftalEngine(root: icBayView,
+                                            viewport: .init(width: HistoryPlinth.bayWidth, height: bayH)).buildScene()
                 let footerRuns = icScene.textRuns.filter { $0.frame.y >= localTapeMaxY }
                 #expect(!footerRuns.isEmpty)
                 let joinedFooter = footerRuns.map(\.text).joined(separator: " ")
@@ -1087,7 +1087,7 @@ struct CollaborationThemeTests {
 
     // MARK: - 4C. Repair Pass 2 Regressions (DEM Rail Coords, Inline 51-Entry Budget & 1:1 Parity, Denied Expiry, 17th-Peer Replay, Session Rack)
 
-    @Test func r2DemRailMotionPrimitivesLandInsidePlacedRightFlankAt320And380Pt() throws {
+    @Test func r2DemRailMotionPrimitivesLandInsidePlacedRightFlankAt320And380Pt() async throws {
         var screen = try PanelFixtures.processScreen()
         screen.panelAppearance = .dem
         let peerID = UUID()
@@ -1110,8 +1110,8 @@ struct CollaborationThemeTests {
                 var state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: HistoryBoard.panelHeight),
                                               pinnedPhase: nil, language: .en)
                 state.collaborationCues = CollaborationCueBatch(railCue: cue, rowCues: [.claudeCode: cue], peerCues: [peerID: cue], lastExchange: nil)
-                let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
-                                          viewport: .init(width: Float(width), height: Float(HistoryBoard.panelHeight))).buildSceneSync()
+                let scene = await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
+                                          viewport: .init(width: Float(width), height: Float(HistoryBoard.panelHeight))).buildScene()
                 for id in layerIDs {
                     let layer = try #require(scene.spatialLayers.first { $0.id == id }, "missing mounted DEM AGENT pod layer \(id)")
                     let prims = scene.primitives.filter { $0.scrollGroup == UInt32(layer.groupId) }
@@ -1237,8 +1237,8 @@ struct CollaborationThemeTests {
         maxScreen.collaboration = makeSnapshot(peers: [p], activePeerCount: 1)
         let maxState = SwiftalPanelState(data: PanelData(maxScreen), size: CGSize(width: 380, height: S.panelHeight),
                                          stratum: .agents, canGoBack: true, pinnedPhase: nil, language: .en)
-        let maxScene = SwiftalEngine(root: SwiftalMainPanelView(state: maxState, streams: .init(maxScreen)),
-                                     viewport: .init(width: 380, height: Float(S.panelHeight))).buildSceneSync()
+        let maxScene = await SwiftalEngine(root: SwiftalMainPanelView(state: maxState, streams: .init(maxScreen)),
+                                     viewport: .init(width: 380, height: Float(S.panelHeight))).buildScene()
         let traceChipLayers = maxScene.spatialLayers.filter { $0.id.hasPrefix("focus.agent.trace.") }
         #expect(traceChipLayers.count == 2, "real fixture process tree must mount both Claude Code and Codex Trace chips")
         let totalInlineEntries = maxScene.viewports3D.count + maxScene.spatialLayers.count
@@ -1304,7 +1304,7 @@ struct CollaborationThemeTests {
         #expect(host.appearance == .dem)
 
         // Closed DEM rail: exact 1 ID (`collab.rail.in`).
-        let closedMounted = Set(view.engine.buildSceneSync().spatialLayers.map(\.id))
+        let closedMounted = Set(await view.engine.buildScene().spatialLayers.map(\.id))
         await view.engine.waitUntilIdle()
         let beforeClosedPasses = view.engine.layoutPassCount
         let beforeClosedRoots = host.rootReplacementCount
@@ -1327,7 +1327,7 @@ struct CollaborationThemeTests {
         // fault outranks mutualHealthCheck on rail/chamber/tape, while both target rows get their own exact channel IDs.
         host.openPlinth(.agents)
         await view.engine.waitUntilIdle()
-        let openMounted = Set(view.engine.buildSceneSync().spatialLayers.map(\.id))
+        let openMounted = Set(await view.engine.buildScene().spatialLayers.map(\.id))
         await view.engine.waitUntilIdle()
         let beforeOpenPasses = view.engine.layoutPassCount
         let beforeOpenRoots = host.rootReplacementCount
@@ -1368,7 +1368,7 @@ struct CollaborationThemeTests {
         #expect(!HistoryPlinth.agentShowsTape(data: PanelData(noTapeScreen)))
         source.send(noTapeScreen)
         await view.engine.waitUntilIdle()
-        let noTapeMounted = Set(view.engine.buildSceneSync().spatialLayers.map(\.id))
+        let noTapeMounted = Set(await view.engine.buildScene().spatialLayers.map(\.id))
         #expect(!noTapeMounted.contains { $0.hasPrefix("collab.tape.") })
         #expect(host.lastPlayedCollaborationTransitions.contains { $0.id == CollaborationMotionSlot.chamber.layerID(.fault) })
         #expect(!host.lastPlayedCollaborationTransitions.contains { $0.id.hasPrefix("collab.tape.") },
@@ -1410,7 +1410,7 @@ struct CollaborationThemeTests {
         #expect(!thirdPass.acceptedNewCue && !thirdPass.batch.hasActiveCues, "omitted 17th peer impulse must never replay inside 4 s window")
     }
 
-    @Test func r2DemSessionRackUsesActivePeerCountAloneWhenProcessShareIsNonZero() throws {
+    @Test func r2DemSessionRackUsesActivePeerCountAloneWhenProcessShareIsNonZero() async throws {
         var screen = try PanelFixtures.processScreen()
         screen.panelAppearance = .dem
         // Process fixture has non-zero process-tree share for Claude Code / Codex, while collaboration has 0 active (1 checking).
@@ -1421,8 +1421,8 @@ struct CollaborationThemeTests {
         var state = SwiftalPanelState(data: data, size: CGSize(width: 380, height: demHeight),
                                       pinnedPhase: 0, language: .en)
         state.historyPlinth = HistoryPlinthState(screen: .agents)
-        let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
-                                  viewport: .init(width: 380, height: Float(demHeight))).buildSceneSync()
+        let scene = await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
+                                  viewport: .init(width: 380, height: Float(demHeight))).buildScene()
         // In Option 2 240 pt AGENT bay, header left status plaque reports checking / 0 active rather than active session count.
         let agentKey = try #require(scene.accessibilityNodes.first { $0.identifier == "history.key.agents" })
         L10n.withLocale("en") {
@@ -1478,8 +1478,8 @@ struct CollaborationThemeTests {
     }
 
     @Test(arguments: [L10n.Language.en, .ko], [CGFloat(320), 380])
-    func bothThemesRenderRichCollaborationWithoutClippingAndExposeAccessibility(_ language: L10n.Language, width: CGFloat) throws {
-        try L10n.withLocale(language.rawValue) {
+    func bothThemesRenderRichCollaborationWithoutClippingAndExposeAccessibility(_ language: L10n.Language, width: CGFloat) async throws {
+        try await L10n.withLocale(language.rawValue) {
             let peerClaude = makePeer(clientName: "claude-code", target: .claudeCode, phase: .connected, evidence: .healthy, buildMatch: .different)
             let peerCodex = makePeer(clientName: "codex", target: .codex, phase: .checking, evidence: .unknown)
             let peerUnknown = makePeer(clientName: "local-mcp-probe", target: nil, verified: false, phase: .observedWithoutReady, evidence: .unknown)
@@ -1497,8 +1497,8 @@ struct CollaborationThemeTests {
                                               size: CGSize(width: width, height: S.panelHeight), stratum: .agents,
                                               pinnedPhase: 0, language: language)
                 state.collaborationCues.lastExchange = last
-                let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(cydeckScreen)),
-                                          viewport: .init(width: Float(width), height: Float(S.panelHeight))).buildSceneSync()
+                let scene = await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(cydeckScreen)),
+                                          viewport: .init(width: Float(width), height: Float(S.panelHeight))).buildScene()
                 let agtRail = try #require(scene.accessibilityNodes.first { $0.identifier == PanelStratum.agents.focusID })
                 #expect(agtRail.label?.contains(L10n.text("collab.drift")) == true, "\(language) \(width) lp=\(lowPower)")
                 #expect(scene.accessibilityNodes.contains { $0.identifier == "client.local-mcp-probe" })
@@ -1518,8 +1518,8 @@ struct CollaborationThemeTests {
                                              size: CGSize(width: width, height: demH),
                                              pinnedPhase: 0, language: language)
             demState.historyPlinth = HistoryPlinthState(screen: .agents)
-            let demScene = SwiftalEngine(root: SwiftalMainPanelView(state: demState, streams: .init(demScreen)),
-                                         viewport: .init(width: Float(width), height: Float(demH))).buildSceneSync()
+            let demScene = await SwiftalEngine(root: SwiftalMainPanelView(state: demState, streams: .init(demScreen)),
+                                         viewport: .init(width: Float(width), height: Float(demH))).buildScene()
             let agentKey = try #require(demScene.accessibilityNodes.first { $0.identifier == "history.key.agents" })
             #expect(agentKey.label?.hasPrefix(HistoryPlinthScreen.agents.title) == true)
             #expect(agentKey.value?.contains(L10n.text("collab.drift")) == true)
@@ -1529,7 +1529,7 @@ struct CollaborationThemeTests {
 
     // MARK: - 6. Mandatory 2x Metal Visual Preview Generator (`CYDECK_COLLAB_PREVIEWS`)
 
-    @Test func renderPhase2VisualPreviewsWhenRequested() throws {
+    @Test func renderPhase2VisualPreviewsWhenRequested() async throws {
         guard let outputDir = ProcessInfo.processInfo.environment["CYDECK_COLLAB_PREVIEWS"], !outputDir.isEmpty else {
             return
         }
@@ -1543,8 +1543,8 @@ struct CollaborationThemeTests {
         let faultCodex = makePeer(id: codexID, clientName: "codex", target: .codex, phase: .connected, evidence: .degraded(.outputFailed))
         let unknownClient = makePeer(id: unknownID, clientName: "local-mcp-probe", target: nil, verified: false, phase: .observedWithoutReady, evidence: .unknown)
 
-        func render(_ name: String, state: SwiftalPanelState) throws {
-            let result = try SwiftalSnapshot.render(
+        func render(_ name: String, state: SwiftalPanelState) async throws {
+            let result = try await SwiftalSnapshot.render(
                 root: SwiftalMainPanelView(state: state, streams: .init(state.data.screen)),
                 viewport: .init(width: Float(state.size.width), height: Float(state.size.height))
             )
@@ -1562,12 +1562,12 @@ struct CollaborationThemeTests {
             idleScreen.agents = []
             idleScreen.registrations = Dictionary(uniqueKeysWithValues: AgentTarget.allCases.map { ($0, .init(state: .installed)) })
             idleScreen.collaboration = makeSnapshot(peers: [])
-            try render("dem-rail-idle-\(wTag)", state: SwiftalPanelState(data: PanelData(idleScreen), size: closedSize, pinnedPhase: 0, language: .en))
+            try await render("dem-rail-idle-\(wTag)", state: SwiftalPanelState(data: PanelData(idleScreen), size: closedSize, pinnedPhase: 0, language: .en))
 
             // Checking
             var checkingScreen = idleScreen
             checkingScreen.collaboration = makeSnapshot(peers: [checkingCodex], activePeerCount: 0)
-            try render("dem-rail-checking-\(wTag)", state: SwiftalPanelState(data: PanelData(checkingScreen), size: closedSize, pinnedPhase: 0, language: .en))
+            try await render("dem-rail-checking-\(wTag)", state: SwiftalPanelState(data: PanelData(checkingScreen), size: closedSize, pinnedPhase: 0, language: .en))
 
             // Verified healthy + mutual health pulse
             var healthyScreen = idleScreen
@@ -1575,7 +1575,7 @@ struct CollaborationThemeTests {
             var healthyState = SwiftalPanelState(data: PanelData(healthyScreen), size: closedSize, pinnedPhase: 0, language: .en)
             let healthCue = CollaborationCue(peerID: claudeID, target: .claudeCode, exchange: .mutualHealthCheck, count: 2, startTime: 0, pinnedWeight: 0.9)
             healthyState.collaborationCues = CollaborationCueBatch(railCue: healthCue, rowCues: [.claudeCode: healthCue], peerCues: [claudeID: healthCue], lastExchange: nil)
-            try render("dem-rail-healthy-pulse-\(wTag)", state: healthyState)
+            try await render("dem-rail-healthy-pulse-\(wTag)", state: healthyState)
 
             // Degraded fault + registration warning side-by-side
             var faultScreen = baseProcess
@@ -1584,7 +1584,7 @@ struct CollaborationThemeTests {
             var faultState = SwiftalPanelState(data: PanelData(faultScreen), size: closedSize, pinnedPhase: 0, language: .en)
             let faultCue = CollaborationCue(peerID: codexID, target: .codex, exchange: .degradedFault(.outputFailed), count: 1, startTime: 0, pinnedWeight: 0.95)
             faultState.collaborationCues = CollaborationCueBatch(railCue: faultCue, rowCues: [.codex: faultCue], peerCues: [codexID: faultCue], lastExchange: nil)
-            try render("dem-rail-fault-regwarn-\(wTag)", state: faultState)
+            try await render("dem-rail-fault-regwarn-\(wTag)", state: faultState)
         }
 
         // --- B. DEM Open AGENT Chamber (380 pt, 320 pt, Increase Contrast) ---
@@ -1611,7 +1611,7 @@ struct CollaborationThemeTests {
                 peerCues: [claudeID: chamberCue, codexID: inCue],
                 lastExchange: chamberLast
             )
-            try render(tag, state: state)
+            try await render(tag, state: state)
         }
 
         // --- C. CYDECK Panel (standard + Low Power + Increase Contrast, 380 pt & 320 pt) ---
@@ -1632,30 +1632,30 @@ struct CollaborationThemeTests {
             let size = CGSize(width: width, height: S.panelHeight)
 
             // Checking
-            try render("cydeck-checking-\(wTag)", state: SwiftalPanelState(data: PanelData(cydeckChecking), size: size, stratum: .agents, pinnedPhase: 0, language: .en))
+            try await render("cydeck-checking-\(wTag)", state: SwiftalPanelState(data: PanelData(cydeckChecking), size: size, stratum: .agents, pinnedPhase: 0, language: .en))
 
             // Healthy + cyan/green mutual health trace
             var hState = SwiftalPanelState(data: PanelData(cydeckHealthy), size: size, stratum: .agents, pinnedPhase: 0, language: .en)
             hState.collaborationCues = CollaborationCueBatch(railCue: chamberCue, rowCues: [.claudeCode: chamberCue], peerCues: [claudeID: chamberCue], lastExchange: chamberLast)
-            try render("cydeck-healthy-trace-\(wTag)", state: hState)
+            try await render("cydeck-healthy-trace-\(wTag)", state: hState)
 
             // Degraded + mismatch + unknown client
             var dState = SwiftalPanelState(data: PanelData(cydeckDegraded), size: size, stratum: .agents, pinnedPhase: 0, language: .en)
             let fCue = CollaborationCue(peerID: codexID, target: .codex, exchange: .degradedFault(.outputFailed), count: 1, startTime: 0, pinnedWeight: 0.9)
             dState.collaborationCues = CollaborationCueBatch(railCue: fCue, rowCues: [.codex: fCue, .claudeCode: chamberCue], peerCues: [codexID: fCue, claudeID: chamberCue], lastExchange: chamberLast)
-            try render("cydeck-degraded-mismatch-\(wTag)", state: dState)
+            try await render("cydeck-degraded-mismatch-\(wTag)", state: dState)
 
             // Low Power (flat plate + static last exchange + unknown client)
             var lpOpts = DisplayOptions(lowPower: true)
             lpOpts.load = .stasis
             var lpState = SwiftalPanelState(data: PanelData(cydeckDegraded), theme: Theme(options: lpOpts), size: size, stratum: .agents, pinnedPhase: 0, language: .en)
             lpState.collaborationCues.lastExchange = chamberLast
-            try render("cydeck-lowpower-\(wTag)", state: lpState)
+            try await render("cydeck-lowpower-\(wTag)", state: lpState)
 
             // Increase Contrast (static high-contrast)
             var icState = SwiftalPanelState(data: PanelData(cydeckDegraded), theme: Theme(options: DisplayOptions(increaseContrast: true)), size: size, stratum: .agents, pinnedPhase: 0, language: .en)
             icState.collaborationCues.lastExchange = chamberLast
-            try render("cydeck-ic-\(wTag)", state: icState)
+            try await render("cydeck-ic-\(wTag)", state: icState)
         }
     }
 }

@@ -492,6 +492,7 @@ struct HistoryProcDrilldown: Sendable {
 }
 
 extension SwiftalProcessController {
+    @MainActor
     func hang(_ item: TreeItem, tree: ProcessTree, follows: Bool = true) {
         guard !item.link || !follows else { return activate(item, tree: tree) }
         let above = HistoryScales(tree, state.peek()).ancestors(of: item)
@@ -880,6 +881,7 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
         }.frame(width: size.width, height: size.height, alignment: .topLeading))
     }
 
+    @MainActor
     private func selectMetric(_ current: OriginMetric, _ delta: Int, tree: ProcessTree?) {
         let all = OriginMetric.allCases, idx = (all.firstIndex(of: current) ?? 0) + delta
         guard all.indices.contains(idx) else { return }

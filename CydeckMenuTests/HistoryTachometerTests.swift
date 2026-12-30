@@ -17,9 +17,9 @@ struct HistoryTachometerTests {
         return SwiftalPanelState(data: PanelData(screen), theme: Theme(options: options), size: .init(width: 360, height: HistoryBoard.panelHeight), pinnedPhase: 0)
     }
 
-    private func scene(_ state: SwiftalPanelState) -> RenderScene {
-        SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(state.data.screen)),
-                      viewport: .init(width: 360, height: Float(HistoryBoard.panelHeight)), scale: 2, clearColor: .clear).buildSceneSync()
+    private func scene(_ state: SwiftalPanelState) async -> RenderScene {
+        await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(state.data.screen)),
+                      viewport: .init(width: 360, height: Float(HistoryBoard.panelHeight)), scale: 2, clearColor: .clear).buildScene()
     }
 
     private func dial(_ state: SwiftalPanelState) throws -> HistoryTachometer {
@@ -38,17 +38,17 @@ struct HistoryTachometerTests {
         #expect(still.parts[0].transform.rotationEuler.z == -0.75 * .pi && full.parts[0].transform.rotationEuler.z == 0.75 * .pi)
     }
 
-    @Test func thePointerGlidesAndTheWheelsTurnWithTheSpeed() throws {
+    @Test func thePointerGlidesAndTheWheelsTurnWithTheSpeed() async throws {
         var figures = HistoryFigures()
-        func board(_ rpm: Double) throws -> RenderScene {
+        func board(_ rpm: Double) async throws -> RenderScene {
             var state = try state(rpm)
             figures.update(HistoryFigures.current(state.readings, state.data.screen.sample))
             state.figures = figures
-            return scene(state)
+            return await scene(state)
         }
         let drive = HistoryGlideDrive()
-        _ = drive.advance(try board(2275), at: 0)
-        let next = try board(2310), flights = drive.advance(next, at: 1)
+        _ = drive.advance(try await board(2275), at: 0)
+        let next = try await board(2310), flights = drive.advance(next, at: 1)
         #expect(Set(flights.map(\.id)) == ["history.glide.fan.pointer.0", "history.roll.fan.0.1.out", "history.roll.fan.0.1.in"])
         func layerText(_ id: String) -> String {
             guard let group = next.spatialLayers.first(where: { $0.id == id })?.groupId else { return "" }
@@ -59,8 +59,8 @@ struct HistoryTachometerTests {
     }
 
     @Test(arguments: [DisplayOptions(reduceMotion: true), DisplayOptions(increaseContrast: true)])
-    func theFigureAndTheScaleStayWithOtherDisplayOptions(_ options: DisplayOptions) throws {
-        let scene = scene(try state(2275, options: options))
+    func theFigureAndTheScaleStayWithOtherDisplayOptions(_ options: DisplayOptions) async throws {
+        let scene = await scene(try state(2275, options: options))
         let fanDigits = scene.textRuns.filter { $0.frame.y < 90 && $0.text.count == 1 && $0.text.first?.isNumber == true }
             .sorted { $0.frame.x < $1.frame.x }.map(\.text).joined()
         #expect(fanDigits == "2275")
@@ -69,10 +69,10 @@ struct HistoryTachometerTests {
     }
 
     @Test(arguments: [Double.nan, .infinity, 1e300, -1e300])
-    func aSensorWithoutANumberShowsADash(_ rpm: Double) throws {
+    func aSensorWithoutANumberShowsADash(_ rpm: Double) async throws {
         let state = try state(rpm), fan = state.readings.fans[0]
         #expect(!fan.isKnown && fan.rpm == 0 && fan.fraction == 0)
-        let scene = scene(state), tacho = try dial(state)
+        let scene = await scene(state), tacho = try dial(state)
         let originX = (360 - HistoryBoard.size.width) / 2, originY = (Float(HistoryBoard.panelHeight) - HistoryBoard.size.height) / 2
         let shifted = Rect2D(x: tacho.register.frame.x + originX - 1, y: tacho.register.frame.y + originY - 1,
                              width: tacho.register.frame.width + 2, height: tacho.register.frame.height + 2)

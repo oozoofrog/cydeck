@@ -26,7 +26,7 @@ struct AltFlowStudyTests {
     @MainActor private func scene(
         frame: Int, pattern: ReliefInk.Pattern, reduced: Bool = false,
         compact: Bool = false
-    ) throws -> RenderScene {
+    ) async throws -> RenderScene {
         let echo = try #require(UpdateEcho(Moment(frame: frame).phase, reduceMotion: reduced))
         let viewport = compact ? Size2D(width: 320, height: 48) : size
         let layout =
@@ -37,7 +37,7 @@ struct AltFlowStudyTests {
             root: view, viewport: viewport, scale: 2,
             clearColor: .clear)
         // The historical direction comparison is a test fixture only.
-        var scene = engine.buildSceneSync()
+        var scene = await engine.buildScene()
         let layer = try #require(scene.meshes3D.firstIndex { $0.id == UpdateRelief.meshID })
         scene.meshes3D[layer].mesh.reliefInk?.glyphMotion = .stream
         scene.meshes3D[layer].mesh.reliefInk?.pattern = pattern
@@ -50,8 +50,8 @@ struct AltFlowStudyTests {
         return scene
     }
 
-    @MainActor @Test func inkUsesTheSculptureAndRespectsReduceMotion() throws {
-        let full = try scene(frame: 90, pattern: .counterflow)
+    @MainActor @Test func inkUsesTheSculptureAndRespectsReduceMotion() async throws {
+        let full = try await scene(frame: 90, pattern: .counterflow)
         let mesh = try #require(full.meshes3D.first { $0.id == "update.figure" }?.mesh)
         let model = try #require(UpdateModel.load())
         #expect(!mesh.indices.isEmpty && mesh.indices.count < model.indices.count)
@@ -64,14 +64,14 @@ struct AltFlowStudyTests {
         #expect(mesh.vertices.allSatisfy { $0.isUnlit && $0.emissive > 0 })
         #expect(mesh.reliefInk?.animated == true)
         #expect(mesh.reliefInk?.pattern == .counterflow)
-        let hud = try scene(frame: 156, pattern: .ascending, reduced: true, compact: true)
+        let hud = try await scene(frame: 156, pattern: .ascending, reduced: true, compact: true)
         let hand = try #require(hud.meshes3D.first { $0.id == "update.figure" }?.mesh)
         #expect(!hand.indices.isEmpty && hand.indices.count < mesh.indices.count)
         #expect(hand.indices.allSatisfy { $0 < hand.vertices.count })
         #expect(hand.reliefInk?.animated == false)
     }
 
-    @MainActor @Test func transparentInkLeavesRealGapsAndDisappearsBelowTheWaist() throws {
+    @MainActor @Test func transparentInkLeavesRealGapsAndDisappearsBelowTheWaist() async throws {
         let renderer = try MetalBackgroundRenderer()
         let w = 640
         let h = 800
@@ -90,17 +90,17 @@ struct AltFlowStudyTests {
             return Double(lit) / Double(x.count * y.count)
         }
         for pattern in ReliefInk.Pattern.allCases {
-            let frame = try scene(frame: 90, pattern: pattern)
+            let frame = try await scene(frame: 90, pattern: pattern)
             // Hold the pose, pattern, clock and mesh fixed. Compare against
             // full-sized cells to catch a size change that merely aliases.
             var large = frame
             let index = try #require(large.meshes3D.firstIndex { $0.id == UpdateRelief.meshID })
             large.meshes3D[index].mesh.reliefInk?.unit *= 2
-            let original = try renderer.renderOffscreen(scene: large, animationClock: 3.75)
+            let original = try await renderer.renderOffscreen(scene: large, animationClock: 3.75)
             ctx.draw(original, in: CGRect(x: 0, y: 0, width: w, height: h))
             let coarseFace = coverage(290..<350, 190..<230)
             let coarseTorso = coverage(270..<370, 390..<480)
-            let image = try renderer.renderOffscreen(scene: frame, animationClock: 3.75)
+            let image = try await renderer.renderOffscreen(scene: frame, animationClock: 3.75)
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
             let face = coverage(290..<350, 190..<230)
             let torso = coverage(270..<370, 390..<480)
@@ -129,7 +129,7 @@ struct AltFlowStudyTests {
         }
     }
 
-    @MainActor @Test func renderParticleStudies() throws {
+    @MainActor @Test func renderParticleStudies() async throws {
         guard let path = ProcessInfo.processInfo.environment["ALT_FLOW_STUDIES"] else { return }
         let folder = URL(fileURLWithPath: path)
         let renderer = try MetalBackgroundRenderer()
@@ -146,7 +146,8 @@ struct AltFlowStudyTests {
         let variants: [(ReliefInk.Pattern, Bool)] =
             ReliefInk.Pattern.allCases.map { ($0, false) } + [(.counterflow, true)]
         for (pattern, isolated) in variants {
-            let scenes = try [0, 114, 156].map { try scene(frame: $0, pattern: pattern) }
+            var scenes: [RenderScene] = []
+            for f in [0, 114, 156] { scenes.append(try await scene(frame: f, pattern: pattern)) }
             let layer = try #require(scenes[0].meshes3D.firstIndex { $0.id == "update.figure" })
             let name = isolated ? "particles" : String(describing: pattern)
             let url = folder.appendingPathComponent(name + ".rgba")
@@ -156,15 +157,13 @@ struct AltFlowStudyTests {
             for frame in 0..<Moment.count {
                 let phase = Moment(frame: frame).phase
                 let echo = try #require(UpdateEcho(phase, reduceMotion: false))
-                try autoreleasepool {
-                    var scene = scenes[isolated ? 0 : echo.ready ? 2 : echo.packageVisible ? 1 : 0]
-                    scene.meshes3D[layer].mesh.reliefInk?.amount = isolated ? 1 : echo.density
-                    let t = Double(frame) / Double(Moment.fps)
-                    let image = try renderer.renderOffscreen(scene: scene, animationClock: t)
-                    try #require(image.width == w && image.height == h)
-                    ctx.draw(image, in: rect)
-                    try file.write(contentsOf: Data(bytesNoCopy: bytes, count: w * h * 4, deallocator: .none))
-                }
+                var scene = scenes[isolated ? 0 : echo.ready ? 2 : echo.packageVisible ? 1 : 0]
+                scene.meshes3D[layer].mesh.reliefInk?.amount = isolated ? 1 : echo.density
+                let t = Double(frame) / Double(Moment.fps)
+                let image = try await renderer.renderOffscreen(scene: scene, animationClock: t)
+                try #require(image.width == w && image.height == h)
+                ctx.draw(image, in: rect)
+                try file.write(contentsOf: Data(bytesNoCopy: bytes, count: w * h * 4, deallocator: .none))
             }
             print("ALT study \(name) · \(Moment.count) frames")
         }

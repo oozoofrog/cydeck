@@ -107,7 +107,7 @@ extension CyberStrainTests {
         #expect(Self.effects(Self.schematic(data), .shockwave).isEmpty, "no epoch, no ring")
     }
 
-    @Test func reduceMotionFreezesEmberAndArcAndDropsShockwaveJitter() throws {
+    @Test func reduceMotionFreezesEmberAndArcAndDropsShockwaveJitter() async throws {
         let data = PanelData(try PanelFixtures.cyberpsychosisScreen())
         let reduced = Self.schematic(data, options: .init(reduceMotion: true), empEpoch: 3)
         #expect(!Self.effects(reduced, .ember).isEmpty)
@@ -119,8 +119,8 @@ extension CyberStrainTests {
         let state = SwiftalPanelState(data: data, theme: Theme(options: .init(reduceMotion: true)),
                                       size: CGSize(width: 380, height: 760))
         #expect(!state.animated)
-        let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(data.screen)),
-                                  viewport: Size2D(width: 380, height: 760)).buildSceneSync()
+        let scene = await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(data.screen)),
+                                  viewport: Size2D(width: 380, height: 760)).buildScene()
         #expect(!scene.primitives.contains { $0.effect?.kind.isAdditiveVFX == true })
     }
 
@@ -190,7 +190,7 @@ extension CyberStrainTests {
         #expect(damped.textRuns.contains { $0.text == String(strain.score) }, "the numeric score stays live")
     }
 
-    @Test func tierScrambleTouchesDecorativeLettersButNeverDigits() throws {
+    @Test func tierScrambleTouchesDecorativeLettersButNeverDigits() async throws {
         let tag = "// SYSTEM  "
         let early = SwiftalMainPanelView.scrambledTag(tag, progress: 0)
         #expect(early != tag && early.hasPrefix("// ") && early.hasSuffix("  ") && early.count == tag.count)
@@ -200,8 +200,8 @@ extension CyberStrainTests {
         var state = SwiftalPanelState(data: data, size: CGSize(width: 380, height: 760))
         state.transitions.tierScramble = 0.1
         state.transitions.empEpoch = GPUMotionClock.now()
-        let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(data.screen)),
-                                  viewport: Size2D(width: 380, height: 760)).buildSceneSync()
+        let scene = await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(data.screen)),
+                                  viewport: Size2D(width: 380, height: 760)).buildScene()
         // Every slot and inspector numeric readout is emitted verbatim.
         for id in MetricID.allCases {
             guard let metric = data.display(id) else { continue }
@@ -290,13 +290,13 @@ extension CRTTransitionTests {
         #expect(overlay.curvature == 0 && overlay.furyVignette == 0.95 && overlay.tearRect == tear)
     }
 
-    @MainActor @Test(arguments: [CGFloat(320), 380]) func panelTearRectBoundsOnlyTheSchematic(width: CGFloat) throws {
+    @MainActor @Test(arguments: [CGFloat(320), 380]) func panelTearRectBoundsOnlyTheSchematic(width: CGFloat) async throws {
         _ = PanelFonts.shared
         let data = PanelData(try PanelFixtures.cyberpsychosisScreen())
         let size = CGSize(width: width, height: 760)
         let state = SwiftalPanelState(data: data, size: size)
-        let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(data.screen)),
-                                  viewport: Size2D(width: Float(width), height: 760)).buildSceneSync()
+        let scene = await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(data.screen)),
+                                  viewport: Size2D(width: Float(width), height: 760)).buildScene()
         let uv = PanelHost.schematicTearRect(scene: scene, size: size, scrollOffset: 0)
         #expect(uv.x > 0 && uv.y > 0 && uv.z < 1 && uv.w < 1 && uv.z > uv.x && uv.w > uv.y)
         let tear = CGRect(x: CGFloat(uv.x) * width, y: CGFloat(uv.y) * 760,

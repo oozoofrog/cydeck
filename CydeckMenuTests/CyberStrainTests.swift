@@ -288,8 +288,8 @@ struct CyberStrainTests {
         let height: Int
         let bytes: [UInt8]
 
-        @MainActor init(_ view: Stage) throws {
-            let image = try anatomyImage(view.data, options: view.options, phase: view.phase)
+        @MainActor init(_ view: Stage) async throws {
+            let image = try await anatomyImage(view.data, options: view.options, phase: view.phase)
             width = image.width
             height = image.height
             let (w, h) = (image.width, image.height)
@@ -337,15 +337,15 @@ struct CyberStrainTests {
         p.0 >= 200 && (85...180).contains(p.1) && (90...185).contains(p.2) && p.0 - p.1 >= 60
     }
 
-    @MainActor @Test func criticalMemoryRendersSparksAndRedOverdrivePixels() throws {
+    @MainActor @Test func criticalMemoryRendersSparksAndRedOverdrivePixels() async throws {
         let normal = PanelData(try PanelFixtures.screen())
         let critical = PanelData(try PanelFixtures.cyberpsychosisScreen())
         #expect(normal.fault(.memory) == .none && normal.strain.tier == .nominal)
         #expect(critical.fault(.memory) == .critical && critical.strain.tier == .cyberpsychosis)
 
-        let calm = try Bitmap(Stage(data: normal))
-        let stressed = try Bitmap(Stage(data: critical))
-        let shifted = try Bitmap(Stage(data: critical, phase: 0.81))
+        let calm = try await Bitmap(Stage(data: normal))
+        let stressed = try await Bitmap(Stage(data: critical))
+        let shifted = try await Bitmap(Stage(data: critical, phase: 0.81))
         #expect(calm.width == 348 && calm.height == 196 && stressed.width == 348 && stressed.height == 196)
 
         // Gauge column: the overdrive zone lights red only under strain.
@@ -378,13 +378,13 @@ struct CyberStrainTests {
         #expect(stressedMemRed > calmMemRed + 120, "MEM red pixels: calm \(calmMemRed), stressed \(stressedMemRed)")
     }
 
-    @MainActor @Test func reduceMotionStillDrawsStaticFaultArcs() throws {
+    @MainActor @Test func reduceMotionStillDrawsStaticFaultArcs() async throws {
         _ = PanelFonts.shared
         let critical = PanelData(try PanelFixtures.cyberpsychosisScreen())
         let reduced = DisplayOptions(reduceMotion: true)
-        let calm = try Bitmap(Stage(data: PanelData(try PanelFixtures.screen()), options: reduced))
-        let still = try Bitmap(Stage(data: critical, options: reduced))
-        let again = try Bitmap(Stage(data: critical, options: reduced))
+        let calm = try await Bitmap(Stage(data: PanelData(try PanelFixtures.screen()), options: reduced))
+        let still = try await Bitmap(Stage(data: critical, options: reduced))
+        let again = try await Bitmap(Stage(data: critical, options: reduced))
         let columns = MacAnatomyLayout.columns(for: 348)
         let canvasX = CGFloat(columns.gauge + MacAnatomyLayout.gaugeGap + columns.column)
         let center = CGRect(x: canvasX, y: 0, width: 348 - canvasX - columns.column, height: 196)
@@ -395,7 +395,7 @@ struct CyberStrainTests {
 }
 
 extension CyberStrainTests {
-    @Test func swiftalGaugeTracksOverdriveThresholdAndAccessibleCauses() throws {
+    @MainActor @Test func swiftalGaugeTracksOverdriveThresholdAndAccessibleCauses() async throws {
         let scores = [0, 1, 16, 17, 64, 65, 79, 80, 89, 90, 100]
         #expect(scores.map(SwiftalMacAnatomySection.litSegments) == [0, 1, 1, 2, 4, 5, 5, 6, 6, 7, 7])
         for locale in ["ko", "en"] {
@@ -405,7 +405,7 @@ extension CyberStrainTests {
             }
             let strain = state.data.strain
             let root = SwiftalMainPanelView(state: state, streams: .init(state.data.screen))
-            let scene = SwiftalEngine(root: root, viewport: Size2D(width: 320, height: 760)).buildSceneSync()
+            let scene = await SwiftalEngine(root: root, viewport: Size2D(width: 320, height: 760)).buildScene()
             let gauge = try #require(scene.accessibilityNodes.first { $0.identifier == "strain.gauge" })
             #expect(gauge.label == L10n.withLocale(locale) { strain.accessibilityLabel })
             #expect(gauge.help == L10n.withLocale(locale) { strain.helpText })
@@ -418,7 +418,7 @@ extension CyberStrainTests {
         }
     }
 
-    @Test func swiftalPanelSeparatesFanRPMFromHeatAndRespectsDisplayOptions() throws {
+    @MainActor @Test func swiftalPanelSeparatesFanRPMFromHeatAndRespectsDisplayOptions() async throws {
         let sample = try PanelFixtures.cyberpsychosisScreen()
         let viewport = Size2D(width: 380, height: 760)
         let streams = SwiftalPanelChartStreams(sample)
@@ -432,19 +432,19 @@ extension CyberStrainTests {
                                           size: CGSize(width: 380, height: 760), fanRotors: [GPURotor(rate: 1)])
             return SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: streams), viewport: viewport)
         }
-        let cool = panel(0, 40).buildSceneSync()
-        let hot = panel(0, 96).buildSceneSync()
+        let cool = await panel(0, 40).buildScene()
+        let hot = await panel(0, 96).buildScene()
         #expect(!hot.primitives.contains { $0.motion.isAnimated })
         #expect(hot.primitives.map(\.glowRadius).max()! > cool.primitives.map(\.glowRadius).max()!)
-        let spinning = panel(2400, 40).buildSceneSync()
-        let warmer = panel(2400, 80).buildSceneSync()
+        let spinning = await panel(2400, 40).buildScene()
+        let warmer = await panel(2400, 80).buildScene()
         let rates = spinning.primitives.filter { $0.motion.isAnimated }.map(\.motion.rate)
         #expect(rates.count == 38)
         #expect(rates == warmer.primitives.filter { $0.motion.isAnimated }.map(\.motion.rate))
-        let reduced = panel(2400, 96, options: .init(reduceMotion: true)).buildSceneSync()
+        let reduced = await panel(2400, 96, options: .init(reduceMotion: true)).buildScene()
         #expect(!reduced.primitives.contains { $0.motion.isAnimated || ($0.effect?.speed ?? 0) != 0 })
         #expect(reduced.primitives.contains { $0.effect?.kind == .stripes })
-        let contrast = panel(2400, 96, options: .init(increaseContrast: true)).buildSceneSync()
+        let contrast = await panel(2400, 96, options: .init(increaseContrast: true)).buildScene()
         #expect(!contrast.primitives.contains { $0.effect?.kind == .grid || $0.effect?.kind == .shimmer })
         #expect(contrast.primitives.contains { $0.kind == .sparklineSlot && $0.borderWidth == 2 })
     }

@@ -24,9 +24,9 @@ struct HistoryMovementTests {
         return state
     }
 
-    private func scene(_ state: SwiftalPanelState) -> RenderScene {
-        SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(state.data.screen)),
-                      viewport: .init(width: 360, height: Float(HistoryBoard.panelHeight))).buildSceneSync()
+    private func scene(_ state: SwiftalPanelState) async -> RenderScene {
+        await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(state.data.screen)),
+                      viewport: .init(width: 360, height: Float(HistoryBoard.panelHeight))).buildScene()
     }
 
     private func layers(_ scene: RenderScene) -> [String] {
@@ -146,12 +146,12 @@ struct HistoryMovementTests {
         for (a, b) in zip(view.cores[0].wheels, view.cores[1].wheels) { #expect(abs(a.x + b.x - size.width) < 0.01 && a.y == b.y && a.r == b.r) }
     }
 
-    @Test func aBoardWithoutCoreReadingsKeepsItsTilesAndDrawsNoMovement() throws {
+    @Test func aBoardWithoutCoreReadingsKeepsItsTilesAndDrawsNoMovement() async throws {
         var state = try state()
         var screen = state.data.screen
         screen.sample?.cpu.pCorePercent = nil
         state.data = PanelData(screen)
-        let bare = scene(state)
+        let bare = await scene(state)
         #expect(HistoryBoardView(state: state).cores.isEmpty && layers(bare).isEmpty)
         for id in MetricID.allCases { #expect(bare.accessibilityNodes.contains { $0.identifier == "history.b2." + id.rawValue }, "\(id)") }
     }
@@ -188,21 +188,21 @@ struct HistoryMovementTests {
 
     // MARK: - Layers
 
-    @Test func theBoardTurnsItsWheelsOnTheGPU() throws {
-        let live = scene(try state()), full = scene(try state(p: 100))
+    @Test func theBoardTurnsItsWheelsOnTheGPU() async throws {
+        let live = await scene(try state()), full = await scene(try state(p: 100))
         #expect(layers(live).count == 2 * Part.allCases.count && layers(live).allSatisfy { !$0.hasSuffix(HistoryMovementDrive.run) })
         #expect(layers(full).filter { $0.hasSuffix(HistoryMovementDrive.run) }.allSatisfy { $0.contains(".P.") })
         #expect(layers(full).filter { $0.hasSuffix(HistoryMovementDrive.run) }.count == Part.allCases.count)
         #expect(Set(live.primitives.map(\.motion).filter(\.isAnimated).map(\.pivot)).count > 60)
     }
 
-    @Test func lockedMovementsPrintTheirReadingWithoutLayersOrLoops() throws {
+    @Test func lockedMovementsPrintTheirReadingWithoutLayersOrLoops() async throws {
         for options in [Self.low, Self.reduced] {
-            let still = scene(try state(options: options))
+            let still = await scene(try state(options: options))
             #expect(layers(still).isEmpty && !still.primitives.contains { $0.motion.isAnimated })
             #expect(HistoryMovementDrive().advance(still, at: 0).isEmpty)
         }
-        let full = scene(try state(p: 100, options: Self.reduced))
+        let full = await scene(try state(p: 100, options: Self.reduced))
         #expect(layers(full).isEmpty && !full.primitives.contains { $0.motion.isAnimated })
         // Its rings rest at zero, so the window needs the printed reading.
         func face(_ p: Double) throws -> Int {
@@ -212,13 +212,13 @@ struct HistoryMovementTests {
         }
         #expect(try face(100) > face(99))
         // Low Power Mode releases only the core that stands at 100 %.
-        let low = scene(try state(p: 100, options: Self.low))
+        let low = await scene(try state(p: 100, options: Self.low))
         #expect(layers(low).count == Part.allCases.count && layers(low).allSatisfy { $0.contains(".P.") })
     }
 
-    @Test func the100PercentReadingStaysSpoken() throws {
+    @Test func the100PercentReadingStaysSpoken() async throws {
         for options in [DisplayOptions(), Self.reduced] {
-            let label = scene(try state(p: 100, options: options)).accessibilityNodes.first { $0.identifier == "history.b1" }?.label
+            let label = await scene(try state(p: 100, options: options)).accessibilityNodes.first { $0.identifier == "history.b1" }?.label
             #expect(label?.contains("P 100%") == true)
         }
     }
@@ -226,8 +226,8 @@ struct HistoryMovementTests {
     // MARK: - Flights
 
     /// Flights of the layers that the scene really holds.
-    private func flights(_ drive: HistoryMovementDrive, _ p: Double, at now: Double, fans: Int = 2, options: DisplayOptions = .init()) throws -> [Part: SpatialTransition] {
-        let scene = scene(try state(p: p, fans: fans, options: options)), changes = drive.advance(scene, at: now)
+    private func flights(_ drive: HistoryMovementDrive, _ p: Double, at now: Double, fans: Int = 2, options: DisplayOptions = .init()) async throws -> [Part: SpatialTransition] {
+        let scene = await scene(try state(p: p, fans: fans, options: options)), changes = drive.advance(scene, at: now)
         return Dictionary(uniqueKeysWithValues: Part.allCases.compactMap { part in
             let key = HistoryMovementDrive.prefix + "P." + part.rawValue + (p == 100 ? HistoryMovementDrive.run : "")
             guard scene.spatialLayers.contains(where: { $0.id == key }) else { return nil }
@@ -238,8 +238,8 @@ struct HistoryMovementTests {
     private func angle(_ flight: SpatialTransition, _ time: Double) -> Float { flight.transform(at: time).rotationEuler.z }
 
     /// The fork is a lever: it springs back between its pins once a beat. The balance and the escape wheel have no seam.
-    @Test func theEscapementRepeatsWithoutASeam() throws {
-        let first = try flights(HistoryMovementDrive(), 74, at: 10)
+    @Test func theEscapementRepeatsWithoutASeam() async throws {
+        let first = try await flights(HistoryMovementDrive(), 74, at: 10)
         let balance = try #require(first[.balance]), escape = try #require(first[.escape]), fork = try #require(first[.fork])
         #expect([balance, escape, fork].allSatisfy { $0.timeline.repeats && $0.timeline.duration == HistoryMovementDrive.beat })
         let turns = (balance.to.rotationEuler.z - balance.from.rotationEuler.z) / (2 * .pi)
@@ -251,14 +251,15 @@ struct HistoryMovementTests {
         #expect(abs(swing.min()! + swing.max()!) < 0.01 && swing.max()! > 1.7 && swing.max()! < 1.9)
         // A steady reading declares nothing again.
         let drive = HistoryMovementDrive()
-        _ = try flights(drive, 74, at: 10)
-        #expect(try flights(drive, 74, at: 11).isEmpty)
+        _ = try await flights(drive, 74, at: 10)
+        let repeated = try await flights(drive, 74, at: 11)
+        #expect(repeated.isEmpty)
     }
 
-    @Test func aChangeTurnsTheUnitsFirstAndCarriesTheTens() throws {
+    @Test func aChangeTurnsTheUnitsFirstAndCarriesTheTens() async throws {
         let drive = HistoryMovementDrive()
-        _ = try flights(drive, 78, at: 0)
-        let change = try flights(drive, 82, at: 5)
+        _ = try await flights(drive, 78, at: 0)
+        let change = try await flights(drive, 82, at: 5)
         let units = try #require(change[.units]), tens = try #require(change[.tens]), pitch = HistoryCoreDial.pitch
         #expect(change.count == 2 && !units.timeline.repeats && !tens.timeline.repeats)
         #expect(abs(units.from.rotationEuler.z - units.to.rotationEuler.z - 4 * pitch) < 1e-4)
@@ -272,7 +273,7 @@ struct HistoryMovementTests {
         #expect(tens.timeline.startTime + Double(tens.timeline.duration) <= units.timeline.startTime + Double(units.timeline.duration) + 1e-5)
         // An interrupted turn goes on from the pose on the screen.
         let time = 5.2, shown = (angle(units, time), angle(tens, time))
-        let next = try flights(drive, 61, at: time)
+        let next = try await flights(drive, 61, at: time)
         for (part, pose) in [(Part.units, shown.0), (.tens, shown.1)] {
             let jump = try (angle(#require(next[part]), time) - pose).remainder(dividingBy: 2 * .pi)
             #expect(abs(jump) < 1e-4, "\(part)")
@@ -280,8 +281,8 @@ struct HistoryMovementTests {
 
         // Large multi-decade jump (12 -> 72): units completes 6 real revolutions at <= Nyquist speed and tens finishes inside it.
         let multiDrive = HistoryMovementDrive()
-        _ = try flights(multiDrive, 12, at: 0)
-        let multi = try flights(multiDrive, 72, at: 10)
+        _ = try await flights(multiDrive, 12, at: 0)
+        let multi = try await flights(multiDrive, 72, at: 10)
         let mUnits = try #require(multi[.units]), mTens = try #require(multi[.tens])
         #expect(abs(mUnits.from.rotationEuler.z - mUnits.to.rotationEuler.z - 60 * pitch) < 1e-3)
         #expect(abs(mTens.from.rotationEuler.z - mTens.to.rotationEuler.z - 6 * pitch) < 1e-3)
@@ -289,8 +290,8 @@ struct HistoryMovementTests {
         #expect(mTens.timeline.startTime + Double(mTens.timeline.duration) <= mUnits.timeline.startTime + Double(mUnits.timeline.duration) + 1e-5)
     }
 
-    @Test func coreWheelsAreRigidAndPawlStandsOutsideTheRotatingTeeth() throws {
-        let live = scene(try state(p: 42, e: 17))
+    @Test func coreWheelsAreRigidAndPawlStandsOutsideTheRotatingTeeth() async throws {
+        let live = await scene(try state(p: 42, e: 17))
         // No detached static `.ring` layer: each wheel carries its own solid ivory disc/ring and teeth.
         #expect(!live.spatialLayers.contains { $0.id.hasSuffix(".ring") })
         // Runaway tens ring preserves a blurred tooth band rather than dropping its 40 teeth.
@@ -410,10 +411,10 @@ struct HistoryMovementTests {
         }
     }
 
-    @Test func aFullCoreRunsAwayAndIsCaughtAtItsNextReading() throws {
+    @Test func aFullCoreRunsAwayAndIsCaughtAtItsNextReading() async throws {
         let drive = HistoryMovementDrive()
-        let calm = try flights(drive, 97, at: 0)
-        let run = try flights(drive, 100, at: 3), fork = try #require(run[.fork])
+        let calm = try await flights(drive, 97, at: 0)
+        let run = try await flights(drive, 100, at: 3), fork = try #require(run[.fork])
         for (part, rate) in [(Part.tens, HistoryCoreDial.freeRunTens), (.units, HistoryCoreDial.freeRunUnits)] {
             let flight = try #require(run[part]), rest = try #require(calm[part]).to.rotationEuler.z
             #expect(flight.timeline.repeats && flight.timeline.curve == .linear && abs(flight.timeline.duration - Float(1 / rate)) < 1e-6)
@@ -422,10 +423,11 @@ struct HistoryMovementTests {
         }
         let (seated, away) = (fork.from.translation, fork.to.translation)
         #expect(simd_length(away - seated) > 3 && seated.x == 0 && seated.y == 0 && seated.z == away.z && !fork.timeline.repeats)
-        #expect(try flights(drive, 100, at: 4).isEmpty)
+        let repeatedRun = try await flights(drive, 100, at: 4)
+        #expect(repeatedRun.isEmpty)
 
         let time = 4.37, shown = try [Part.tens, .units].map { angle(try #require(run[$0]), time) }
-        let caught = try flights(drive, 64, at: time)
+        let caught = try await flights(drive, 64, at: time)
         #expect(caught.count == Part.allCases.count)
         for (part, pose) in zip([Part.tens, .units], shown) {
             let flight = try #require(caught[part]), way = flight.from.rotationEuler.z - flight.to.rotationEuler.z
@@ -436,45 +438,49 @@ struct HistoryMovementTests {
     }
 
     /// A lost RPM reading moves the dials, and Swiftal drops the flights of moved layers.
-    @Test func aMovedDialStartsItsLoopsAgain() throws {
+    @Test func aMovedDialStartsItsLoopsAgain() async throws {
         for p in [74.0, 100] {
             let drive = HistoryMovementDrive()
-            _ = try flights(drive, p, at: 0)
-            #expect(try flights(drive, p, at: 1).isEmpty)
-            let moved = try flights(drive, p, at: 2, fans: 1)
+            _ = try await flights(drive, p, at: 0)
+            let steady = try await flights(drive, p, at: 1)
+            #expect(steady.isEmpty)
+            let moved = try await flights(drive, p, at: 2, fans: 1)
             #expect(Set(moved.keys).isSuperset(of: p == 100 ? [.balance, .escape, .fork, .units, .tens] : [.balance, .escape, .fork]))
-            #expect(try flights(drive, p, at: 3, fans: 1).isEmpty)
+            let afterMove = try await flights(drive, p, at: 3, fans: 1)
+            #expect(afterMove.isEmpty)
         }
     }
 
-    @Test func aQuickSecondChangeDoesNotHoldBackTheCarry() throws {
+    @Test func aQuickSecondChangeDoesNotHoldBackTheCarry() async throws {
         let drive = HistoryMovementDrive()
-        _ = try flights(drive, 19, at: 0)
-        #expect(try flights(drive, 20, at: 5)[.tens] != nil)
-        let next = try flights(drive, 21, at: 5.1)
+        _ = try await flights(drive, 19, at: 0)
+        let carry = try await flights(drive, 20, at: 5)
+        #expect(carry[.tens] != nil)
+        let next = try await flights(drive, 21, at: 5.1)
         #expect(next[.units] != nil && next[.tens] == nil)
     }
 
-    @Test func layersThatLeaveTheSceneEndTheirLoops() throws {
+    @Test func layersThatLeaveTheSceneEndTheirLoops() async throws {
         let drive = HistoryMovementDrive()
         var loops: Set<String> = []
-        func publish(_ state: SwiftalPanelState, at now: Double) {
-            for flight in drive.advance(scene(state), at: now) {
+        func publish(_ state: SwiftalPanelState, at now: Double) async {
+            for flight in drive.advance(await scene(state), at: now) {
                 if flight.timeline.repeats { loops.insert(flight.id) } else { loops.remove(flight.id) }
             }
         }
-        publish(try state(p: 100), at: 0)
+        await publish(try state(p: 100), at: 0)
         #expect(loops.contains(HistoryMovementDrive.prefix + "P.units" + HistoryMovementDrive.run))
-        publish(try state(p: 60), at: 1)
+        await publish(try state(p: 60), at: 1)
         #expect(!loops.isEmpty && !loops.contains { $0.hasSuffix(HistoryMovementDrive.run) })
-        publish(try state(p: 100, options: Self.reduced), at: 2)
+        await publish(try state(p: 100, options: Self.reduced), at: 2)
         #expect(loops.isEmpty)
     }
 
     /// ANI-008. The next surface of the panel gets the beat that the covered one had reached.
-    @Test func aNewSurfaceKeepsTheBeat() throws {
+    @Test func aNewSurfaceKeepsTheBeat() async throws {
         let beat = Double(HistoryMovementDrive.beat), held = 0.3
-        let balance = try #require(try flights(HistoryMovementDrive(epoch: 50 - held), 74, at: 50 + 4 * beat)[.balance])
+        let beatFlights = try await flights(HistoryMovementDrive(epoch: 50 - held), 74, at: 50 + 4 * beat)
+        let balance = try #require(beatFlights[.balance])
         #expect(abs(50 + 4 * beat - balance.timeline.startTime - held) < 1e-6)
         // The counter-rotation stands at zero where a beat starts, so the swing always has the same middle.
         var trains = HistoryTrains()
@@ -485,36 +491,38 @@ struct HistoryMovementTests {
         }
     }
 
-    @Test func aLockedMovementStartsAgainFromItsOwnReading() throws {
+    @Test func aLockedMovementStartsAgainFromItsOwnReading() async throws {
         let drive = HistoryMovementDrive()
-        _ = try flights(drive, 74, at: 0)
-        #expect(try flights(drive, 20, at: 1, options: Self.low).isEmpty)
-        let again = try flights(drive, 20, at: 2)
+        _ = try await flights(drive, 74, at: 0)
+        let locked = try await flights(drive, 20, at: 1, options: Self.low)
+        #expect(locked.isEmpty)
+        let again = try await flights(drive, 20, at: 2)
         #expect(again.count == Part.allCases.count)
         for part in [Part.units, .tens] { #expect(try #require(again[part]).timeline.duration == 0) }
     }
 
     /// ANI-008. A new surface continues a runaway core from the ring angles captured when it was covered.
-    @Test func aNewSurfaceResumesARunawayCoreFromItsSavedAngles() throws {
+    @Test func aNewSurfaceResumesARunawayCoreFromItsSavedAngles() async throws {
         let saved: [Part: Float] = [.tens: -1.1, .units: -2.4]
         let drive = HistoryMovementDrive(epoch: 10, runaways: ["P": saved])
-        let resumed = try flights(drive, 100, at: 50)
+        let resumed = try await flights(drive, 100, at: 50)
         for (part, expected) in saved {
             let flight = try #require(resumed[part])
             #expect(flight.timeline.repeats && abs((flight.from.rotationEuler.z - expected).remainder(dividingBy: 2 * .pi)) < 1e-4, "\(part)")
         }
         // A blank pre-panel scene published before the board mounts must not discard the saved angles.
         #expect(!HistoryMovementDrive.hasContent(RenderScene()))
-        #expect(HistoryMovementDrive.hasContent(scene(try state(p: 100))))
+        let fullScene = await scene(try state(p: 100))
+        #expect(HistoryMovementDrive.hasContent(fullScene))
         let blankFirst = HistoryMovementDrive(epoch: 10, runaways: ["P": saved])
         #expect(blankFirst.advance(RenderScene(), at: 49).isEmpty)
-        let afterBlank = try flights(blankFirst, 100, at: 50)
+        let afterBlank = try await flights(blankFirst, 100, at: 50)
         for (part, expected) in saved {
             let flight = try #require(afterBlank[part])
             #expect(flight.timeline.repeats && abs((flight.from.rotationEuler.z - expected).remainder(dividingBy: 2 * .pi)) < 1e-4, "\(part)")
         }
         // If the load fell while covered, the saved runaway angles are dropped and the dial snaps to its new reading.
-        let cooled = try flights(HistoryMovementDrive(epoch: 10, runaways: ["P": saved]), 64, at: 50)
+        let cooled = try await flights(HistoryMovementDrive(epoch: 10, runaways: ["P": saved]), 64, at: 50)
         for part in [Part.tens, .units] {
             let flight = try #require(cooled[part])
             #expect(flight.timeline.duration == 0 && flight.from == flight.to, "\(part)")

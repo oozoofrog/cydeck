@@ -586,14 +586,12 @@ final class PanelHost {
         // The flight hands off at zero head shift so both bezels and every stratum land pixel-exact.
         if hidden { clearPointerEffects() }
         render()
-        if let host = swiftalHostView {
-            _ = host.engine.buildSceneSync()
-        }
+        swiftalHostView?.engine.startLayout()
     }
 
     /// Exact `Z0 SYS` shared-element destinations, laid out once on a throwaway engine from the live panel state
     /// (never a pass on the live host, so steady motion keeps `0` layout passes).
-    func extractMorphTargets() -> MorphTargets {
+    func extractMorphTargets() async -> MorphTargets {
         guard let data = appliedData, let streams else { return MorphTargets.extract(from: nil, panelSize: dimensions) }
         var state = makeState(data)
         state.hideSharedElements = false
@@ -601,7 +599,8 @@ final class PanelHost {
         state.fanRotors = rotors.rotors
         let view = SwiftalMainPanelView(state: state, streams: streams)
         let viewport = Size2D(width: Float(dimensions.width), height: Float(dimensions.height))
-        return MorphTargets.extract(from: SwiftalEngine(root: view, viewport: viewport).buildSceneSync(), panelSize: dimensions)
+        let scene = await SwiftalEngine(root: view, viewport: viewport).buildScene()
+        return MorphTargets.extract(from: scene, panelSize: dimensions)
     }
 
     // MARK: - Deck (one window, one host, one view)
@@ -942,7 +941,7 @@ final class PanelHost {
             applyHistoryBaySize()
         }
         prepareRise()
-        let pictures = swiftalHostView?.metalView.renderer.metrics.layoutDrivenFrames ?? 0
+        let passBefore = swiftalHostView?.engine.layoutPassCount ?? 0
         let source = snapshots ?? viewModel.snapshots
         updates = source.sink { [weak self] snapshot in
             guard let self, self.exposure === token, token.isCurrent else { return }
@@ -951,7 +950,7 @@ final class PanelHost {
         if allowsCRT, case .turningOn = crt.phase { play(.powerOn) }
         if shift != nil {
             if let host = swiftalHostView { ThemeShift.HotPoint.show(on: host, shaft: shaft, after: 0) }
-            startWhenReady(after: pictures)
+            startWhenReady(after: passBefore)
         }
         if stepTransitions(at: clock()) { ensureTransitionTask() }
         onSurfaceBecameVisible?()
@@ -1755,7 +1754,11 @@ final class PanelHost {
         playSound(.select)
         if animated && !theme.options.reduceMotion && isExposed && appearance == .cydeck, let data = appliedData, let streams {
             // Measured once per switch so the shared inspector card glides between natural heights.
-            transitions.inspectorHeights = SwiftalMacAnatomySection.inspectorHeights(state: makeState(data), streams: streams)
+            let snapshotState = makeState(data)
+            Task { @MainActor [weak self] in
+                guard let self, self.viewModel.anatomyMode == mode else { return }
+                self.transitions.inspectorHeights = await SwiftalMacAnatomySection.inspectorHeights(state: snapshotState, streams: streams)
+            }
         }
         animate(.implantBlend, from: implantBlend, to: target, animated: animated)
         startInspectorMorph(from: fromInk, animated: animated)
@@ -2379,7 +2382,7 @@ final class PanelHost {
             (plinthTask, nextPlinth) = (nil, nil)
             assembly = HistoryAssembly(stands: true)
             render()
-            _ = swiftalHostView?.engine.buildSceneSync()
+            swiftalHostView?.engine.startLayout()
         } else {
             playSound(.crtOff)
         }
@@ -2475,7 +2478,7 @@ final class PanelHost {
         }
         // The last picture of the old screen would move with the window.
         host.metalView.layer?.opacity = 0
-        let top = window?.frame.maxY ?? 0, pictures = host.metalView.renderer.metrics.layoutDrivenFrames
+        let top = window?.frame.maxY ?? 0, passBefore = host.engine.layoutPassCount
         host.engine.withBatchedUpdates {
             assembly = appearance == .dem ? HistoryAssembly(stands: false) : nil
             shift = ThemeShift(phase: .entering, start: now, end: .infinity, drop: old.drop)
@@ -2490,23 +2493,23 @@ final class PanelHost {
         let drop = old.drop + (window?.frame.maxY ?? 0) - top
         shift?.drop = drop
         ThemeShift.HotPoint.place(on: host, shaft: shaft + drop)
-        startWhenReady(after: pictures)
+        startWhenReady(after: passBefore)
     }
 
     /// The first picture of a theme can take many frames, most of all after an update of the app. The point waits for it,
-    /// so that the motion does not lose its start, and the main thread stays free. `pictures` is the count before the scene.
-    private func startWhenReady(after pictures: UInt64) {
+    /// so that the motion does not lose its start, and the main thread stays free. `passBefore` is the layout pass count before the scene.
+    private func startWhenReady(after passBefore: Int) {
         guard let host = swiftalHostView else { return settleTheme() }
         let height = Float(dimensions.height), limit = GPUMotionClock.now() + ThemeShift.patience
-        /// The count alone could also mean the last picture of the old screen.
-        func isReady() -> Bool {
-            let drawn = host.metalView.renderer.metrics
-            guard drawn.layoutDrivenFrames != pictures, let scene = host.engine.latestScene else { return false }
+        /// Confirm the new scene has both published and been drawn by the renderer.
+        func isReady() async -> Bool {
+            guard host.engine.layoutPassCount != passBefore, let scene = host.engine.latestScene else { return false }
+            let drawn = await host.metalView.renderer.metrics
             return abs(scene.viewport.height - height) < 1 && drawn.primitiveCount == scene.primitives.count
         }
         shiftTask?.cancel()
         shiftTask = Task { [weak self] in
-            while !Task.isCancelled, !isReady(), GPUMotionClock.now() < limit { try? await Task.sleep(for: .milliseconds(8)) }
+            while !Task.isCancelled, !(await isReady()), GPUMotionClock.now() < limit { try? await Task.sleep(for: .milliseconds(8)) }
             guard !Task.isCancelled, let self, let shift else { return }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -2974,8 +2977,7 @@ extension SwiftalHostView {
         frameRatePolicy = .onDemand
         removeFromSuperview()
         Task {
-            // Swiftal drains in-flight frames on its render queue and calls
-            // context.purgeUnusedResources() after dropping this renderer's atlas lease.
+            // Swiftal drains in-flight frames on its render thread and releases this view's glyph page and text caches.
             await releaseResources(.allRecreatable)
         }
     }

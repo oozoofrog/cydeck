@@ -219,24 +219,24 @@ enum PanelFixtures {
     private static let glitchProgress = 1.0 / 3
 
     @MainActor
-    static func render(to directory: URL, language: L10n.Language? = nil) throws {
+    static func render(to directory: URL, language: L10n.Language? = nil) async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try L10n.withLocale(language?.rawValue ?? "ko") {
+        try await L10n.withLocale(language?.rawValue ?? "ko") {
             try renderMenuBar(to: directory)
-            try renderOverlay(to: directory)
-            try renderOverlay(to: directory, swiftal: true)
-            try renderOverlay(to: directory, swiftal: true, glitch: true)
-            try renderPanels(to: directory)
+            try await renderOverlay(to: directory)
+            try await renderOverlay(to: directory, swiftal: true)
+            try await renderOverlay(to: directory, swiftal: true, glitch: true)
+            try await renderPanels(to: directory)
         }
         guard language == nil else { return }
-        try L10n.withLocale("en") {
-            try renderOverlay(to: directory, swiftal: true, filename: "swiftal-overlay-en.png")
-            try renderPanels(to: directory, englishPreview: true)
+        try await L10n.withLocale("en") {
+            try await renderOverlay(to: directory, swiftal: true, filename: "swiftal-overlay-en.png")
+            try await renderPanels(to: directory, englishPreview: true)
         }
     }
 
     @MainActor
-    private static func renderPanels(to directory: URL, englishPreview: Bool = false) throws {
+    private static func renderPanels(to directory: URL, englishPreview: Bool = false) async throws {
         typealias Fixture = (name: String, warning: Bool, width: CGFloat, frame: Double?, options: DisplayOptions)
         let fixtures: [Fixture] = [
             ("normal", false, S.panelWidth, nil, .init()),
@@ -285,11 +285,11 @@ enum PanelFixtures {
             let widths: [CGFloat] = english && ["normal", "warning", "cyberpsychosis", "processes-scan"].contains(fixture.name) ? [fixture.width, 320] : [fixture.width]
             for width in widths {
                 let suffix = (width == fixture.width ? "" : "-narrow") + (englishPreview ? "-en" : "")
-                try draw(fixture, width: width, suffix: suffix)
+                try await draw(fixture, width: width, suffix: suffix)
             }
         }
 
-        func draw(_ fixture: Fixture, width: CGFloat, suffix: String) throws {
+        func draw(_ fixture: Fixture, width: CGFloat, suffix: String) async throws {
             var snapshot: ScreenSnapshot
             switch fixture.name {
             case "macbook-pro", "battery-selected":
@@ -346,7 +346,7 @@ enum PanelFixtures {
             }
             if let time = fixture.frame { state.pinnedPhase = time.truncatingRemainder(dividingBy: Motion.chart) / Motion.chart }
             let offset = Float(offsets[fixture.name] ?? 0)
-            let image = try renderPanel(state, phase: phase, effect: effect, offset: offset)
+            let image = try await renderPanel(state, phase: phase, effect: effect, offset: offset)
             guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
                 throw CocoaError(.fileWriteUnknown)
             }
@@ -362,7 +362,7 @@ enum PanelFixtures {
     /// One deck view at fixed expansions (`--render-unified DIR`): the compact HUD (X-Ray, Minimal), two flight
     /// frames, the settled panels and the update artwork in both themes. 2× Retina.
     @MainActor
-    static func renderUnifiedSnapshots(to directory: URL) throws {
+    static func renderUnifiedSnapshots(to directory: URL) async throws {
         _ = PanelFonts.shared
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var overload = try cyberpsychosisScreen()
@@ -401,20 +401,20 @@ enum PanelFixtures {
             return SwiftalMainPanelView(state: state, actions: actions, streams: streams)
         }
         func render(_ layer: SwiftalDeckLayer, panel: SwiftalMainPanelView?, viewport: Size2D,
-                    streams: SwiftalPanelChartStreams?) throws -> CGImage {
-            try SwiftalSnapshot.render(root: SwiftalDeckView(layer: layer, panel: panel), viewport: viewport, scale: 2,
+                    streams: SwiftalPanelChartStreams?) async throws -> CGImage {
+            try await SwiftalSnapshot.render(root: SwiftalDeckView(layer: layer, panel: panel), viewport: viewport, scale: 2,
                                        clearColor: deckBackdrop, streams: streams.map { [$0.cpu, $0.gpu] } ?? []).image
         }
 
         for (screen, name) in [(overload, "01_hud_xray_rest.png"), (minimal, "02_hud_minimal_rest.png")] {
             let hud = hudState(screen)
-            try write(render(SwiftalDeckLayer(expansion: 0, hud: hud), panel: nil, viewport: hud.viewport, streams: nil), name)
+            try write(try await render(SwiftalDeckLayer(expansion: 0, hud: hud), panel: nil, viewport: hud.viewport, streams: nil), name)
         }
 
         let streams = SwiftalPanelChartStreams(overload)
         let z0 = panelState(overload)
-        let targets = MorphTargets.extract(from: SwiftalEngine(root: panelView(z0, streams: streams), viewport: panelViewport)
-            .buildSceneSync(), panelSize: size)
+        let targets = MorphTargets.extract(from: await SwiftalEngine(root: panelView(z0, streams: streams), viewport: panelViewport)
+            .buildScene(), panelSize: size)
         let hud = hudState(overload)
         let hudSize = hud.presentation.estimatedSize()
         let hudRect = Rect2D(x: Float(size.width - hudSize.width), y: Float(size.height - hudSize.height),
@@ -424,12 +424,12 @@ enum PanelFixtures {
         for (expansion, name) in [(Float(0.35), "03_morph_035.png"), (0.75, "04_morph_075.png")] {
             let layer = SwiftalDeckLayer(expansion: expansion, hud: hud, hudRectInPanel: hudRect, corner: .bottomRight,
                                          targets: targets)
-            try write(render(layer, panel: panelView(flying, streams: streams), viewport: panelViewport, streams: streams), name)
+            try write(try await render(layer, panel: panelView(flying, streams: streams), viewport: panelViewport, streams: streams), name)
         }
-        try write(render(SwiftalDeckLayer(), panel: panelView(z0, streams: streams), viewport: panelViewport,
+        try write(try await render(SwiftalDeckLayer(), panel: panelView(z0, streams: streams), viewport: panelViewport,
                          streams: streams), "05_panel_z0_overload_no_banner.png")
         let procStreams = SwiftalPanelChartStreams(proc)
-        try write(render(SwiftalDeckLayer(), panel: panelView(panelState(proc, stratum: .processes), streams: procStreams),
+        try write(try await render(SwiftalDeckLayer(), panel: panelView(panelState(proc, stratum: .processes), streams: procStreams),
                          viewport: panelViewport, streams: procStreams), "06_panel_z1_proc_no_banner.png")
 
         // Exercise the model and shaders shipped in the app without touching the updater.
@@ -437,8 +437,8 @@ enum PanelFixtures {
         let ready = UpdateNotice(phase: .ready, release: nil, verifiedAt: start)
         var sample = try screen()
         let charts = SwiftalPanelChartStreams(sample)
-        func capture<Root: SwiftalView>(_ root: Root, _ viewport: Size2D, _ label: String) throws {
-            let frame = try SwiftalSnapshot.render(root: root, viewport: viewport, scale: 2,
+        func capture<Root: SwiftalView>(_ root: Root, _ viewport: Size2D, _ label: String) async throws {
+            let frame = try await SwiftalSnapshot.render(root: root, viewport: viewport, scale: 2,
                 clearColor: .clear, streams: [charts.cpu, charts.gpu], animationClock: start + 24)
             guard frame.scene.meshes3D.contains(where: { $0.id == UpdateRelief.meshID && !$0.mesh.isEmpty }),
                   frame.scene.accessibilityNodes.contains(where: { $0.identifier == "update.install" }) else {
@@ -449,18 +449,18 @@ enum PanelFixtures {
         for width: Float in [320, 380] {
             let panel = SwiftalPanelState(data: PanelData(sample), size: CGSize(width: CGFloat(width), height: 760),
                                           standalone: true, softwareUpdate: ready)
-            try capture(panelView(panel, streams: charts), Size2D(width: width, height: 760), "panel\(Int(width))")
+            try await capture(panelView(panel, streams: charts), Size2D(width: width, height: 760), "panel\(Int(width))")
         }
         for style in OverlayStyle.allCases {
             sample.overlayOptions.style = style
             let presentation = OverlayPresentation(screen: sample, agentActiveRecently: true, options: .init())
             let hud = SwiftalOverlayState(presentation: presentation, theme: Theme(), update: ready)
-            try capture(SwiftalOverlayHUDView(state: hud), hud.viewport, style.rawValue)
+            try await capture(SwiftalOverlayHUDView(state: hud), hud.viewport, style.rawValue)
         }
         // Deus Ex: the B1 + B2 board.
         sample.panelAppearance = .dem
         let board = SwiftalPanelState(data: PanelData(sample), size: CGSize(width: S.panelWidth, height: HistoryBoard.panelHeight))
-        try write(try renderPanel(board), "dem_board.png")
+        try write(try await renderPanel(board), "dem_board.png")
 
         // The machine rises and folds in a theme change, on Macs with one, no and two fans.
         for mac in [sample, try screen(formFactor: .macBookAir), try screen(formFactor: .macBookPro)] {
@@ -476,7 +476,7 @@ enum PanelFixtures {
                 for step in 0...8 {
                     let now = start + length * Double(step) / 8
                     let places = Dictionary(uniqueKeysWithValues: flights.map { ($0.id, $0.transform(at: now)) })
-                    let image = try SwiftalSnapshot.render(root: SwiftalMainPanelView(state: state, streams: charts),
+                    let image = try await SwiftalSnapshot.render(root: SwiftalMainPanelView(state: state, streams: charts),
                                                            viewport: Size2D(width: Float(S.panelWidth), height: Float(HistoryBoard.panelHeight)),
                                                            clearColor: Ink.ground.rgba, animationClock: now, spatialTransforms: places).image
                     try write(image, "dem_\(rising ? "rise" : "fold")_fans\(layout.rotors.count)_\(step).png")
@@ -485,12 +485,13 @@ enum PanelFixtures {
         }
     }
 
+    @MainActor
     static func renderPanel(_ state: SwiftalPanelState, phase: CRTPhase = .on, effect: CRTScreenEffect = .off,
                             offset: Float = 0, animationClock: Double = 0, scale: Float = 2,
-                            transition: CRTTransition? = nil) throws -> CGImage {
+                            transition: CRTTransition? = nil) async throws -> CGImage {
         let streams = SwiftalPanelChartStreams(state.data.screen)
         let root = SwiftalMainPanelView(state: state, streams: streams)
-        return try SwiftalSnapshot.render(root: root, viewport: .init(width: Float(state.size.width), height: Float(state.size.height)),
+        return try await SwiftalSnapshot.render(root: root, viewport: .init(width: Float(state.size.width), height: Float(state.size.height)),
                                           scale: scale, clearColor: Ink.ground.rgba, streams: [streams.cpu, streams.gpu],
                                           crtEnvelope: CRTMath.frame(for: phase).envelope, screenEffect: effect,
                                           transition: transition,
@@ -498,7 +499,7 @@ enum PanelFixtures {
     }
 
     @MainActor
-    static func renderOverlay(to directory: URL, swiftal: Bool = false, glitch: Bool = false, filename: String? = nil) throws {
+    static func renderOverlay(to directory: URL, swiftal: Bool = false, glitch: Bool = false, filename: String? = nil) async throws {
         _ = PanelFonts.shared
         var agents = try screen()
         agents.crtEffectEnabled = glitch
@@ -526,13 +527,13 @@ enum PanelFixtures {
         let dark = Ink.ground.color
 
         func row(_ title: String, _ screen: ScreenSnapshot, background: Color = Ink.surface.color,
-                 active: Bool = false, width: CGFloat? = nil, options: DisplayOptions = .init()) throws -> AnyView {
+                 active: Bool = false, width: CGFloat? = nil, options: DisplayOptions = .init()) async throws -> AnyView {
             let presentation = OverlayPresentation(screen: screen, agentActiveRecently: active, options: options)
             let image: CGImage?
             if swiftal {
                 let state = SwiftalOverlayState(presentation: presentation, theme: Theme(options: options), availableWidth: width,
                                                 sparkPhaseOverride: presentation.sparkPhase)
-                image = try SwiftalSnapshot.render(root: SwiftalOverlayHUDView(state: state),
+                image = try await SwiftalSnapshot.render(root: SwiftalOverlayHUDView(state: state),
                                                    viewport: state.viewport, clearColor: .clear,
                                                    screenEffect: screen.crtEffectEnabled ? .screen(
                                                        glitch: CRTMath.launchGlitch(progress: glitchProgress),
@@ -556,7 +557,7 @@ enum PanelFixtures {
             .background(background))
         }
 
-        let rows = try glitch ? [
+        let rows = try await glitch ? [
             row("X-RAY / SYNC", agents, background: dark, active: true),
             row("STRIP / SYNC", strip, background: dark)
         ] : [
@@ -669,12 +670,12 @@ enum PanelFixtures {
     }
 
     @MainActor
-    static func renderDemoFrames(to directory: URL, language: L10n.Language = .en) throws {
-        try L10n.withLocale(language.rawValue) { try renderShowcaseDemo(to: directory, language: language) }
+    static func renderDemoFrames(to directory: URL, language: L10n.Language = .en) async throws {
+        try await L10n.withLocale(language.rawValue) { try await renderShowcaseDemo(to: directory, language: language) }
     }
 
     @MainActor
-    private static func renderShowcaseDemo(to directory: URL, language: L10n.Language) throws {
+    private static func renderShowcaseDemo(to directory: URL, language: L10n.Language) async throws {
         _ = PanelFonts.shared
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         for cue in [CyberSoundCue.crtOn, .select, .toggle, .warning, .crtOff] {
@@ -755,8 +756,7 @@ enum PanelFixtures {
 
         let totalFrames = 390
         for i in 0..<totalFrames {
-            try autoreleasepool {
-                let clock = Double(i) / 30.0
+            let clock = Double(i) / 30.0
                 let phase: CRTPhase
                 var scrollY: Float = 0
                 var state: SwiftalPanelState
@@ -892,7 +892,7 @@ enum PanelFixtures {
                     // Localized Direction 3 CRT: the tear stays inside the schematic, never over digits.
                     let probe = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(state.data.screen)),
                                               viewport: .init(width: Float(state.size.width), height: Float(state.size.height)))
-                    let tear = PanelHost.schematicTearRect(scene: probe.buildSceneSync(), size: state.size,
+                    let tear = PanelHost.schematicTearRect(scene: await probe.buildScene(), size: state.size,
                                                            scrollOffset: scrollY)
                     screenEffect = .panel(options: .init(), launching: false, overdrive: true,
                                           strain: state.data.strain, tearRect: tear, sandevistan: sandevistan)
@@ -901,14 +901,15 @@ enum PanelFixtures {
                     screenEffect.sandevistan = sandevistan
                     screenEffect.clockDriven = true
                 }
-                let cg = try renderPanel(state, phase: phase, effect: screenEffect,
+                let cg = try await renderPanel(state, phase: phase, effect: screenEffect,
                                          offset: scrollY, animationClock: clock, scale: 2, transition: impact)
-                guard let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else {
-                    throw CocoaError(.fileWriteUnknown)
+                try autoreleasepool {
+                    guard let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                    let name = String(format: "frame_%04d.png", i)
+                    try png.write(to: directory.appendingPathComponent(name), options: .atomic)
                 }
-                let name = String(format: "frame_%04d.png", i)
-                try png.write(to: directory.appendingPathComponent(name), options: .atomic)
-            }
         }
     }
 
@@ -999,7 +1000,7 @@ extension PanelFixtures {
                   scene.viewport == state.viewport, scene.scale == 2 else { throw BenchmarkError.invalidLayout(passes) }
             times.metalPasses += passes
             if passes > 0 { times.layout += scene.layoutDurationUs / 1000 }
-            let metrics = try metal.metalView.renderer.measureSubmittedFrame()
+            let metrics = try await metal.metalView.renderer.measureSubmittedFrame()
             guard metrics.glyphCount > 0, metrics.primitiveCount > 0 else { throw BenchmarkError.emptyMetalFrame }
             times.encode += metrics.cpuEncodeMS
             times.gpu += metrics.gpuMS
@@ -1046,17 +1047,17 @@ extension PanelFixtures {
             signal.value = rotorState
         }
         await metal.engine.waitUntilIdle()
-        for i in 0..<3 { _ = try metal.metalView.renderer.measureSubmittedFrame(animationClock: Double(i) / 60.0) }
-        let snapBefore = metal.performanceSnapshot()
+        for i in 0..<3 { _ = try await metal.metalView.renderer.measureSubmittedFrame(animationClock: Double(i) / 60.0) }
+        let snapBefore = await metal.performanceSnapshot()
         let gpuBeforePasses = metal.engine.layoutPassCount
         var gpuEncode = 0.0, gpuTime = 0.0
         for i in 1...60 {
-            let m = try metal.metalView.renderer.measureSubmittedFrame(animationClock: Double(i) / 60.0)
+            let m = try await metal.metalView.renderer.measureSubmittedFrame(animationClock: Double(i) / 60.0)
             guard m.animatedPrimitiveCount > 0, m.glyphCount > 0 else { throw BenchmarkError.emptyMetalFrame }
             gpuEncode += m.cpuEncodeMS
             gpuTime += m.gpuMS
         }
-        let snapAfter = metal.performanceSnapshot()
+        let snapAfter = await metal.performanceSnapshot()
         let gpuPasses = metal.engine.layoutPassCount - gpuBeforePasses
         let gpuDelta = SwiftalPerformanceDelta.between(snapBefore, snapAfter)
 

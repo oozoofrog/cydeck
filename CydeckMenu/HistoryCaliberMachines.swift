@@ -1358,11 +1358,16 @@ enum HistoryCaliberMachines {
             drawPillowBlock(&out, at: Point2D(x: springX, y: botBusY), width: 5.5, height: 5.0, accent: F.brass, contrast: contrast)
 
         case .busA:
-            // Bolted top & bottom brass busbar terminal blocks clamping 8 specular vertical copper trunks (`HistoryCrossbar`)
+            // Bolted top & bottom brass busbar terminal blocks clamping 8 specular vertical copper trunks + R/W legend
             for by in [topBusY, botBusY] {
                 let bus = Rect2D(x: gridX0 - 4.5, y: by - 2.8, width: (gridX1 - gridX0) + 9.0, height: 5.6)
                 castBarrel(&out, bus, F.castIron, cornerRadius: 0.9, contrast: contrast)
             }
+            // Crisp engraved R / W solenoid channel indicators above the left bobbin bank
+            out.plinthText("R", Rect2D(x: coilX - 2.0, y: topBusY - 4.8, width: 6.5, height: 8.5),
+                           size: 5.2, least: 4.6, contrast ? F.ivory : F.verdigrisBright, alignment: .center, bold: true)
+            out.plinthText("W", Rect2D(x: coilX + 4.0, y: topBusY - 4.8, width: 6.5, height: 8.5),
+                           size: 5.2, least: 4.6, contrast ? F.ivory : F.amberWarm, alignment: .center, bold: true)
             for t in 0..<trunkCount {
                 let tx = gridX0 + Float(t) * trunkStep
                 out.line(from: Point2D(x: tx, y: topBusY), to: Point2D(x: tx, y: botBusY),
@@ -1385,14 +1390,16 @@ enum HistoryCaliberMachines {
             drawPillowBlock(&out, at: Point2D(x: bank.x + 11.5, y: shaftY), width: 5.0, height: 11.0, accent: F.brassBright, contrast: contrast)
             drawPillowBlock(&out, at: Point2D(x: bank.maxX - 5.0, y: shaftY), width: 5.0, height: 11.0, accent: F.brassBright, contrast: contrast)
 
-            // Center machined cartridge docking cradle (`44 × 18 pt`) with twin brass chuck collars
+            // Seamless open bayonet saddle on `shaftY` with slim brass chuck collars welcoming the `+90°` frameless rack!
             if splitCaliber {
-                let bayRect = Rect2D(x: s.dockCenter.x - s.dockHalfSpan - 1.5, y: shaftY - 8.8,
-                                     width: s.dockHalfSpan * 2 + 3.0, height: 17.6)
-                out.roundedRect(bayRect, fill: F.sootCharcoal, cornerRadius: 1.2,
-                                border: contrast ? F.ivory : F.brass, borderWidth: 0.75)
-                drawPillowBlock(&out, at: Point2D(x: bayRect.x - 1.6, y: shaftY), width: 4.0, height: 11.0, accent: F.brassBright, contrast: contrast)
-                drawPillowBlock(&out, at: Point2D(x: bayRect.maxX + 1.6, y: shaftY), width: 4.0, height: 11.0, accent: F.brassBright, contrast: contrast)
+                let saddleL = s.dockCenter.x - s.dockHalfSpan - 1.6
+                let saddleR = s.dockCenter.x + s.dockHalfSpan + 1.6
+                out.line(from: Point2D(x: saddleL, y: shaftY - 8.2), to: Point2D(x: saddleR, y: shaftY - 8.2),
+                         color: contrast ? F.ivory.opacity(0.35) : F.brassDark.opacity(0.7), width: 0.7, glow: 0)
+                out.line(from: Point2D(x: saddleL, y: shaftY + 8.2), to: Point2D(x: saddleR, y: shaftY + 8.2),
+                         color: contrast ? F.ivory.opacity(0.35) : F.brassDark.opacity(0.7), width: 0.7, glow: 0)
+                drawPillowBlock(&out, at: Point2D(x: saddleL - 1.2, y: shaftY), width: 3.6, height: 10.6, accent: F.brassBright, contrast: contrast)
+                drawPillowBlock(&out, at: Point2D(x: saddleR + 1.2, y: shaftY), width: 3.6, height: 10.6, accent: F.brassBright, contrast: contrast)
             }
 
             let latchCount = 16
@@ -1455,34 +1462,40 @@ enum HistoryCaliberMachines {
             } else {
                 out.plinthText("\(idx + 1). —", nameBox, size: 6.0, least: 5.0, F.parchment.opacity(0.5))
             }
+            let maxPrimary = max(1.0, rows.prefix(5).map(\.primaryValue).max() ?? 1.0)
+            let relBand = row.map { Float(pow($0.primaryValue / maxPrimary, 0.42)) } ?? 0
             let reeds = M.ssdEngagedReeds(readLevel: Float(row?.fraction ?? 0),
                                           writeLevel: Float(row?.secondaryFraction ?? 0),
                                           active: row != nil)
-            let rLit = min(trunkCount, Int((Double(reeds.read) / 10.0 * Double(trunkCount)).rounded()))
-            let wLit = min(trunkCount, Int((Double(reeds.write) / 10.0 * Double(trunkCount)).rounded()))
+            let rawR = Float(reeds.read) / 10.0
+            let rawW = Float(reeds.write) / 10.0
+            let rLit = row == nil || rawR <= 0 ? 0 : min(trunkCount, max(1, Int(((rawR * 0.45 + relBand * 0.55) * Float(trunkCount)).rounded())))
+            let wLit = row == nil || rawW <= 0 ? 0 : min(trunkCount, max(1, Int(((rawW * 0.50 + relBand * 0.50) * Float(trunkCount)).rounded())))
 
             for (lane, barY, litCount, coilTint) in [(0, rBarY, rLit, F.verdigrisBright), (1, wBarY, wLit, F.amberWarm)] {
                 let activeTint = contrast ? F.ivory : coilTint
-                // Dense copper-wound solenoid bobbin with brass end-flanges + sliding steel plunger
+                // Dense copper-wound solenoid bobbin with brass end-flanges + R/W indicator jewel on left face
                 let coilBox = Rect2D(x: coilX - 1.5, y: barY - 3.2, width: 11.0, height: 6.4)
-                castBarrel(&out, coilBox, F.copper, cornerRadius: 0.9, contrast: contrast)
+                castBarrel(&out, coilBox, litCount > 0 ? F.copper : F.castIron, cornerRadius: 0.9, contrast: contrast)
                 for fx in [coilBox.x, coilBox.maxX - 1.2] {
                     castBarrel(&out, Rect2D(x: fx, y: coilBox.y - 0.6, width: 1.4, height: coilBox.height + 1.2),
-                               F.brass, cornerRadius: 0.3, contrast: contrast)
+                               litCount > 0 ? F.brassBright : F.brassDark, cornerRadius: 0.3, contrast: contrast)
                 }
                 for w in 0..<4 {
                     let wx = coilBox.x + 2.4 + Float(w) * 1.9
                     out.line(from: Point2D(x: wx, y: coilBox.y + 0.5), to: Point2D(x: wx, y: coilBox.maxY - 0.5),
                              color: F.rivetShadow.opacity(0.68), width: 0.55, glow: 0)
                 }
+                out.circle(.disk(Point2D(x: coilBox.x - 1.6, y: barY), 1.05),
+                           fill: litCount > 0 ? activeTint : F.brassDark.opacity(0.55))
                 // Selector bar across the 8 vertical trunks
                 out.line(from: Point2D(x: coilBox.maxX, y: barY + 0.6), to: Point2D(x: gridX1 + 2, y: barY + 0.6),
                          color: F.rivetShadow, width: 1.8, glow: 0)
                 out.line(from: Point2D(x: coilBox.maxX, y: barY), to: Point2D(x: gridX1 + 2, y: barY),
-                         color: litCount > 0 ? activeTint : F.brassDark.opacity(0.72), width: 1.25, glow: 0)
+                         color: litCount > 0 ? activeTint : F.brassDark.opacity(0.45), width: litCount > 0 ? 1.35 : 0.95, glow: 0)
                 // True 3D coiled steel return spring (`F.bayHelicalSpring`) anchored to right stanchion
                 F.bayHelicalSpring(&out, from: gridX1 + 2.0, to: springX - 1.0, y: barY, radius: 2.0, coils: 4,
-                                   color: F.brass, contrast: contrast)
+                                   color: litCount > 0 ? activeTint : F.brassDark, contrast: contrast)
                 // Engaged crosspoint reed-relay brass contact shoes
                 for t in 0..<litCount {
                     let tx = gridX0 + Float(t) * trunkStep
@@ -1495,17 +1508,23 @@ enum HistoryCaliberMachines {
                     let span = max(8, Float(litCount) * trunkStep)
                     out.flowPoint(at: Point2D(x: gridX0 + span * 0.5, y: barY),
                                   travel: SIMD2(sign * span, 0),
-                                  rate: 0.55 + Float(litCount) * 0.14,
+                                  rate: 0.45 + Float(litCount) * 0.16,
                                   phase: Float(idx) * 0.19 + Float(lane) * 0.5,
-                                  color: F.mix(activeTint, .white, 0.72), diameter: 1.6, trail: 0.16)
+                                  color: F.mix(activeTint, .white, 0.78), diameter: 1.65, trail: 0.18)
                 }
             }
 
-            // Recessed mechanical odometer drum for disk throughput
+            // Recessed mechanical odometer drum for disk throughput (lead process accented in verdigris/amber!)
             let valBox = Rect2D(x: springX + 3.0, y: ty + 6.0, width: matrix.maxX - (springX + 5.0), height: 12.6)
             let reading = row.map { M.formattedReading($0, for: .disk) } ?? (isPrimed ? "—" : "…")
-            out.plinthCounter(reading, valBox, row == nil ? F.parchment.opacity(0.5) : F.ivory,
-                              alignment: .trailing, fills: true, contrast: contrast)
+            let valInk: ColorRGBA = if row == nil {
+                F.parchment.opacity(0.5)
+            } else if idx == 0 {
+                contrast ? F.ivory : (wLit > rLit ? F.amberWarm : F.verdigrisBright)
+            } else {
+                F.ivory
+            }
+            out.plinthCounter(reading, valBox, valInk, alignment: .trailing, fills: true, contrast: contrast)
         }
     }
 

@@ -415,9 +415,9 @@ struct HistorySplitCaliberTests {
         #expect(!allFlights.isEmpty)
 
         for (tag, clock) in [("00_start_000ms", 0.00),
-                             ("01_wave1_rail_180ms", 0.18),
-                             ("02_pivot_340ms", 0.34),
-                             ("03_bridges_540ms", 0.54),
+                             ("01_slide_220ms", 0.22),
+                             ("02_turntable_370ms", 0.37),
+                             ("03_climb_540ms", 0.54),
                              ("04_dock_680ms", 0.68),
                              ("05_settled_860ms", 0.86)] {
             var overrides: [String: Transform3D] = [:]

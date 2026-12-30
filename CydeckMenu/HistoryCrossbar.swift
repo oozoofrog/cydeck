@@ -83,6 +83,15 @@ struct HistoryCrossbar: HistoryWork {
     func drawBase(_ out: inout PrimitiveEmitter) {
         out.roundedRect(well.expanded(1), fill: F.brassDark, cornerRadius: 2.6, gradient: F.lit(F.brassDark, 0.3, 0.5))
         out.roundedRect(well, fill: F.rivetShadow, cornerRadius: 1.8)
+        // Central removable 2-column selector cassette dovetail bed & top/bottom brass bayonet end-caps (1:1 Frame-0 match!)
+        let cx = cartridgeCenter.x, cs = cartridgeSize
+        let bay = Rect2D(x: cx - cs.width * 0.5, y: well.y + 0.8, width: cs.width, height: well.height - 1.6)
+        out.roundedRect(bay, fill: F.sootCharcoal.opacity(0.65), cornerRadius: 0.9,
+                        border: F.brassDark.opacity(0.55), borderWidth: 0.55)
+        for cy in [bay.y + 1.0, bay.maxY - 1.0] {
+            F.barrel(&out, Rect2D(x: bay.x + 0.5, y: cy - 1.1, width: bay.width - 1.0, height: 2.2), F.brass, cornerRadius: 0.45)
+            F.jewel(&out, at: Point2D(x: cx, y: cy), radius: 0.85)
+        }
         for c in 0..<Self.columns {
             let x = post(c), a = Point2D(x: x, y: well.y + 0.8), b = Point2D(x: x, y: well.maxY - 0.8)
             out.line(from: a, to: b, color: F.mix(F.brass, F.rivetShadow, 0.3), width: 1.6, glow: 0)
@@ -170,10 +179,11 @@ struct HistoryCrossbar: HistoryWork {
 
     // MARK: - 1:1 Split Caliber Hero Crossbar Cartridge
 
-    /// Exact center & dimensions of the central 2-column crossbar relay cassette (`16.0 × ~41.9 pt`) lifted straight
-    /// out of `well` with `0.00 px` jump and pivoted `-90°` to dock horizontally onto the opened `SSD` rocker shaft!
+    /// Exact center & dimensions of the central 2-column crossbar relay cassette (`14.4 × ~41.9 pt`) lifted straight
+    /// out of `well` with `0.00 px` jump and pivoted `+90°` CW on the elbow turntable to lock seamlessly onto the
+    /// opened `SSD` horizontal rocker shaft!
     var cartridgeCenter: Point2D { well.center }
-    var cartridgeSize: Size2D { Size2D(width: 16.0, height: max(28.0, min(44.0, well.height - 2.0))) }
+    var cartridgeSize: Size2D { Size2D(width: 14.4, height: max(30.0, min(44.0, well.height - 1.6))) }
 
     /// Static snapshot helper used by Split Caliber closed front face (`includeCartridge: false` lifts the central
     /// 2-column crossbar relay cassette while preserving the outer 4 columns, row bars, and brass frame!).
@@ -200,35 +210,50 @@ struct HistoryCrossbar: HistoryWork {
         }
     }
 
-    /// Rigid 1:1 vertical crossbar relay latch cassette (`16.0 × ~41.9 pt`, `scale == .one`, `0 px` Frame-0 jump!)
-    /// that pivots `-90°` along the transfer rail to become a horizontal `41.9 × 16.0 pt` shutter cartridge on the
-    /// opened `SSD` rocker shaft!
+    /// Rigid 1:1 slim frameless crossbar relay rack (`14.4 × ~41.9 pt`, `scale == .one`, `0 px` Frame-0 jump!)
+    /// with machined brass top/bottom bayonet end-caps and 4 precision capacity levers matching the exact thickness,
+    /// tilt (`-41°`), and specular ivory edge of the flanking levers on the opened `SSD` rocker shaft after `+90°` CW pivot!
     func drawHeroCartridge(_ out: inout PrimitiveEmitter, at c: Point2D, size s: Size2D, contrast: Bool) {
         let body = Rect2D(x: c.x - s.width * 0.5, y: c.y - s.height * 0.5, width: s.width, height: s.height)
-        out.roundedRect(body.expanded(0.9), fill: F.rivetShadow, cornerRadius: 1.8)
-        out.roundedRect(body, fill: contrast ? F.sootCharcoal : F.castIron, cornerRadius: 1.4,
-                        border: contrast ? F.ivory : F.brassBright, borderWidth: 0.95)
-        // Central rocker shaft running along the tall axis (becomes horizontal crossbar shaft after -90° pivot!)
-        F.rod(&out, Point2D(x: c.x, y: body.y + 1.8), Point2D(x: c.x, y: body.maxY - 1.8), gauge: 2.0, shadows: false)
-        let slats = 6
+        // Central slender rocker arbor (joins seamlessly into the opened horizontal rocker shaft after +90° CW pivot!)
+        F.rod(&out, Point2D(x: c.x, y: body.y + 1.0), Point2D(x: c.x, y: body.maxY - 1.0), gauge: 2.2, shadows: false)
+        // Slim top & bottom machined brass bayonet coupling end-caps with ruby pivot jewels (no heavy side box walls!)
+        for cy in [body.y + 1.5, body.maxY - 1.5] {
+            let cap = Rect2D(x: body.x + 0.6, y: cy - 1.5, width: body.width - 1.2, height: 3.0)
+            out.roundedRect(cap.expanded(0.4), fill: F.rivetShadow, cornerRadius: 0.6)
+            if contrast {
+                out.roundedRect(cap, fill: F.sootCharcoal, cornerRadius: 0.5, border: F.ivory, borderWidth: 0.6)
+            } else {
+                F.barrel(&out, cap, F.brassBright, cornerRadius: 0.5)
+            }
+            F.jewel(&out, at: Point2D(x: c.x, y: cy), radius: 1.05)
+        }
+        // 4 full-scale precision capacity levers matching the exact 12-pt pitch & 3.4-pt width of the opened rocker shaft!
+        let slats = 4
         let frac = level ?? 0.5
         let usedCount = Int((min(1, max(0, frac)) * Float(slats)).rounded())
+        let span = body.height - 13.0
         for i in 0..<slats {
-            let sy = body.maxY - 5.2 - Float(i) * ((body.height - 10.4) / Float(slats - 1))
+            let sy = body.maxY - 6.5 - Float(i) * (span / Float(slats - 1))
             let isUsed = i < usedCount
             let col: ColorRGBA = contrast ? (isUsed ? F.ivory : F.sootCharcoal)
                 : (isUsed ? F.amberWarm : F.verdigrisBright)
-            // After +90° CW turntable pivot, bottom used slats land on the LEFT leaning `\` (`-41°`),
-            // and top free slats land on the RIGHT upright `|`, matching the flanking levers on the rocker shaft 1:1!
-            let half: Float = 5.2
-            let tilt: Float = isUsed ? -2.4 : 0.0
-            let p0 = Point2D(x: c.x - half, y: sy - tilt)
-            let p1 = Point2D(x: c.x + half, y: sy + tilt)
-            out.line(from: p0, to: p1, color: F.rivetShadow, width: 3.2, glow: 0)
-            out.line(from: p0, to: p1, color: col, width: 2.1, glow: 0)
-            out.circle(.disk(Point2D(x: c.x, y: sy), 0.7), fill: F.rivetShadow)
+            // After +90° CW turntable pivot, bottom used levers land on the LEFT leaning `\` (`-41°`),
+            // and top free levers land on the RIGHT upright `|`, flush & identical in scale to the flanking levers!
+            let turn: Float = isUsed ? -0.72 : 0.0
+            let half: Float = 6.0
+            // Pre-rotate lever vector by -90° so after +90° CW pivot it matches `(sin(turn), -cos(turn))` identically!
+            let vx = cos(turn), vy = sin(turn)
+            let p0 = Point2D(x: c.x - vx * half, y: sy - vy * half)
+            let p1 = Point2D(x: c.x + vx * half, y: sy + vy * half)
+            let w: Float = 3.5
+            out.line(from: p0, to: p1, color: F.rivetShadow, width: w + 1.3, glow: 0)
+            out.line(from: p0, to: p1, color: col, width: w, glow: 0)
+            if !contrast {
+                out.line(from: Point2D(x: p0.x, y: p0.y - 0.75), to: Point2D(x: p1.x, y: p1.y - 0.75),
+                         color: F.mix(col, F.ivory, 0.5), width: 0.75, glow: 0)
+            }
+            out.circle(.disk(Point2D(x: c.x, y: sy), 0.8), fill: F.rivetShadow)
         }
-        F.jewel(&out, at: Point2D(x: c.x, y: body.y + 3.0), radius: 1.2)
-        F.jewel(&out, at: Point2D(x: c.x, y: body.maxY - 3.0), radius: 1.2)
     }
 }

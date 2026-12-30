@@ -340,6 +340,19 @@ struct HistorySplitCaliberTests {
         let data = PanelData(screen)
         let viewport = Size2D(width: 360, height: Float(HistoryBoard.panelHeight))
 
+        let closedState = SwiftalPanelState(data: data, theme: Theme(options: .init()),
+                                            size: CGSize(width: 360, height: HistoryBoard.panelHeight),
+                                            pinnedPhase: 0, language: .ko)
+        let closedStreams = SwiftalPanelChartStreams(closedState.data.screen)
+        let closedRoot = SwiftalMainPanelView(state: closedState, streams: closedStreams,
+                                              processes: SwiftalProcessController(closedState.processState))
+        let closedImage = try SwiftalSnapshot.render(
+            root: closedRoot, viewport: viewport, scale: 2, clearColor: Ink.ground.rgba,
+            streams: [closedStreams.cpu, closedStreams.gpu], animationClock: 0
+        ).image
+        try #require(NSBitmapImageRep(cgImage: closedImage).representation(using: .png, properties: [:]))
+            .write(to: directory.appendingPathComponent("00_closed_main_panel.png"))
+
         var state = SwiftalPanelState(data: data, theme: Theme(options: .init()),
                                       size: CGSize(width: 360, height: HistoryBoard.panelHeight),
                                       pinnedPhase: 0, language: .ko)
@@ -398,6 +411,19 @@ struct HistorySplitCaliberTests {
         ], isPrimed: true, networkSocketFallback: false)
         let data = PanelData(screen)
         let viewport = Size2D(width: 360, height: Float(HistoryBoard.panelHeight))
+
+        let closedState = SwiftalPanelState(data: data, theme: Theme(options: .init()),
+                                            size: CGSize(width: 360, height: HistoryBoard.panelHeight),
+                                            pinnedPhase: 0, language: .ko)
+        let closedStreams = SwiftalPanelChartStreams(closedState.data.screen)
+        let closedRoot = SwiftalMainPanelView(state: closedState, streams: closedStreams,
+                                              processes: SwiftalProcessController(closedState.processState))
+        let closedImage = try SwiftalSnapshot.render(
+            root: closedRoot, viewport: viewport, scale: 2, clearColor: Ink.ground.rgba,
+            streams: [closedStreams.cpu, closedStreams.gpu], animationClock: 0
+        ).image
+        try #require(NSBitmapImageRep(cgImage: closedImage).representation(using: .png, properties: [:]))
+            .write(to: directory.appendingPathComponent("00_closed_main_panel.png"))
 
         var state = SwiftalPanelState(data: data, theme: Theme(options: .init()),
                                       size: CGSize(width: 360, height: HistoryBoard.panelHeight),

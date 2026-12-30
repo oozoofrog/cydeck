@@ -63,7 +63,7 @@ struct HistorySplitCaliberView: SwiftalView {
         let size = stage
         let zone = bay.zone
         let hasBattery = readings.hasBattery
-        let memLevel = Float(HistoryPhysicalLoad.drive(.memory, readings))
+        let memLevel = Float(HistoryPhysicalLoad.drive(zone == .disk ? .disk : .memory, readings))
         let leaves = SC.leaves(for: board, zone: zone)
         let hero = SC.HeroKinematics(zone: zone, board: board, hasBattery: hasBattery, memoryLevel: memLevel)
         let centerAnchor = SIMD3<Float>(0.5, 0.5, 0)
@@ -457,8 +457,12 @@ struct HistorySplitCaliberView: SwiftalView {
             proj.drawStaticSnapshot(&out, includeIris: !omitHero)
 
         case .disk:
-            let cb = HistoryCrossbar(frame: box, level: level, hot: level >= 0.85, still: true)
-            cb.drawStaticSnapshot(&out, includeCartridge: !omitHero)
+            let diskMetric = readings.components[.disk]
+            let known = (diskMetric?.available == true) ? diskMetric?.fraction.map(Float.init) : nil
+            let diskHot = (known ?? 0) >= 0.78
+            let cb = HistoryCrossbar(frame: box, level: known, hot: diskHot,
+                                     read: readings.diskRead, write: readings.diskWrite, still: true)
+            cb.drawStaticSnapshot(&out, includeHead: !omitHero)
 
         case .network:
             let post = HistoryPost(frame: box, inlet: level, outlet: level * 0.6, still: true, belts: [GPURotor(), GPURotor()])
@@ -647,16 +651,6 @@ struct HistorySplitCaliberView: SwiftalView {
                 local.chamferRect(elbowBox.expanded(0.4), cut: 1.4, fill: F.rivetShadow)
                 local.chamferRect(elbowBox, cut: 1.2, fill: contrast ? F.sootCharcoal : F.castIron,
                                   border: bright, borderWidth: 0.9)
-                if hero.zone == .disk {
-                    // Circular `-90°` brass quadrant turntable ring at the elbow physically rotating the vertical SSD cartridge horizontal!
-                    local.circle(.disk(corner, 10.2), fill: F.rivetShadow, ringWidth: 2.2)
-                    local.circle(.disk(corner, 9.4), fill: bright, ringWidth: 1.2)
-                    for k in 0..<4 {
-                        let a = Float(k) * (.pi / 2)
-                        local.line(from: .polar(corner, 7.6, a), to: .polar(corner, 11.2, a),
-                                   color: bright, width: 1.3, glow: 0)
-                    }
-                }
                 F.jewel(&local, at: corner, radius: 1.6)
 
                 local.circle(.disk(p1, 5.4), fill: F.rivetShadow)
@@ -719,12 +713,12 @@ struct HistorySplitCaliberView: SwiftalView {
                 proj.drawHeroIris(&local, at: c, radius: proj.radius)
 
             case .disk:
-                // Exact 1:1 rigid `HistoryCrossbar` central 2-column relay cartridge (`16.0 × ~41.9 pt`, `scale == .one`,
-                // `0 px` Frame-0 jump!) that pivots `-90°` on the elbow turntable to lock horizontally onto the
-                // opened `SSD` crossbar upper rocker shaft at `(129, 56.5)`!
+                // Exact 1:1 rigid `HistoryCrossbar` Brass Dual Read/Write Actuator Head Bridge (`38.4 × 9.2 pt`,
+                // `scale == .one`, `0 px` Frame-0 jump!) gliding dead-level along the toothed gantry rail and
+                // locking coaxially onto the opened `SSD` upper storage vault gantry rail!
                 let ssdBox = board.packages[.disk].map(Rect2D.init) ?? Rect2D(x: 189.1, y: 102.2, width: 49.6, height: 78.3)
-                let cb = HistoryCrossbar(frame: ssdBox, level: diskFrac, hot: diskFrac >= 0.85, still: true)
-                cb.drawHeroCartridge(&local, at: c, size: cb.cartridgeSize, contrast: contrast)
+                let cb = HistoryCrossbar(frame: ssdBox, level: diskFrac, hot: diskFrac >= 0.85, still: still)
+                cb.drawHeroActuatorHead(&local, at: c, contrast: contrast, rotating: false)
 
             case .network:
                 // Precision Bourdon pressure dial gauge (`r = 13.5`, with 16 outer brass gear teeth for no-slip vertical climb!)

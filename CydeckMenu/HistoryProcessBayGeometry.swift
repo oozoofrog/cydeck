@@ -308,18 +308,18 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
             return Transform3D(translation: SIMD3(0, open ? 0 : 8, open ? 2.90 : -1.2),
                                anchor: anchor(mount.x, mount.y), depthBrightness: open ? 1.0 : 0.75)
         case .stage:
-            // MEM cartridges slide LEFT->RIGHT (`-14 -> 0`); CPU carriages slide RIGHT->LEFT (`+10 -> 0`);
-            // GPU 35mm film frames advance LEFT->RIGHT (`-12 -> 0`); SSD solenoid relays snap LEFT->RIGHT (`-12 -> 0`)!
+            // Stowed strictly behind the continuous Pass 1 `rear.caseplate` (`-92.0 < -88.0`) so zero stray pixels
+            // ever peek through `0.6 pt` inter-leaf gaps during `0.47..0.60 s` before the Hero Organ docks!
             let offset: SIMD3<Float> = if open {
                 SIMD3(0, 0, 3.25)
             } else if zone == .memory {
-                SIMD3(-14, 0, -1.2)
+                SIMD3(-14, 0, -92.0)
             } else if zone == .cpu {
-                SIMD3(10, 0, -1.2)
+                SIMD3(10, 0, -92.0)
             } else if zone == .gpu || zone == .disk {
-                SIMD3(-12, 0, -1.2)
+                SIMD3(-12, 0, -92.0)
             } else {
-                SIMD3(0, -10, -1.2)
+                SIMD3(0, -10, -92.0)
             }
             return Transform3D(translation: offset, anchor: centerA, depthBrightness: open ? 1.0 : 0.75)
         case .hatch:

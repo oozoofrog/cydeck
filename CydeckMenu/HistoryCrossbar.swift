@@ -83,19 +83,14 @@ struct HistoryCrossbar: HistoryWork {
     func drawBase(_ out: inout PrimitiveEmitter) {
         out.roundedRect(well.expanded(1), fill: F.brassDark, cornerRadius: 2.6, gradient: F.lit(F.brassDark, 0.3, 0.5))
         out.roundedRect(well, fill: F.rivetShadow, cornerRadius: 1.8)
-        // Central removable 2-column selector cassette dovetail bed & top/bottom brass bayonet end-caps (1:1 Frame-0 match!)
-        let cx = cartridgeCenter.x, cs = cartridgeSize
-        let bay = Rect2D(x: cx - cs.width * 0.5, y: well.y + 0.8, width: cs.width, height: well.height - 1.6)
-        out.roundedRect(bay, fill: F.sootCharcoal.opacity(0.65), cornerRadius: 0.9,
-                        border: F.brassDark.opacity(0.55), borderWidth: 0.55)
-        for cy in [bay.y + 1.0, bay.maxY - 1.0] {
-            F.barrel(&out, Rect2D(x: bay.x + 0.5, y: cy - 1.1, width: bay.width - 1.0, height: 2.2), F.brass, cornerRadius: 0.45)
-            F.jewel(&out, at: Point2D(x: cx, y: cy), radius: 0.85)
-        }
         for c in 0..<Self.columns {
             let x = post(c), a = Point2D(x: x, y: well.y + 0.8), b = Point2D(x: x, y: well.maxY - 0.8)
             out.line(from: a, to: b, color: F.mix(F.brass, F.rivetShadow, 0.3), width: 1.6, glow: 0)
             out.line(from: Point2D(x: x - 0.4, y: a.y), to: Point2D(x: x - 0.4, y: b.y), color: F.mix(F.brass, F.ivory, 0.35), width: 0.5, glow: 0)
+        }
+        // Left & right vertical steel seek-head guide tracks along the outer walls of `well`
+        for gx in [well.x + 1.2, well.maxX - 1.2] {
+            F.rod(&out, Point2D(x: gx, y: well.y + 1.0), Point2D(x: gx, y: well.maxY - 1.0), gauge: 1.3, shadows: false)
         }
     }
 
@@ -174,86 +169,113 @@ struct HistoryCrossbar: HistoryWork {
     }
 
     var parts: [HistoryPart] {
-        [HistoryPart("disk.bars", height: 1.4) { drawBars(&$0) }, HistoryPart("disk.latches", height: 3) { drawLatches(&$0) }]
-    }
-
-    // MARK: - 1:1 Split Caliber Hero Crossbar Cartridge
-
-    /// Exact center & dimensions of the central 2-column crossbar relay cassette (`14.4 × ~41.9 pt`) lifted straight
-    /// out of `well` with `0.00 px` jump and pivoted `+90°` CW on the elbow turntable to lock seamlessly onto the
-    /// opened `SSD` horizontal rocker shaft!
-    var cartridgeCenter: Point2D { well.center }
-    var cartridgeSize: Size2D { Size2D(width: 14.4, height: max(30.0, min(44.0, well.height - 1.6))) }
-
-    /// Static snapshot helper used by Split Caliber closed front face (`includeCartridge: false` lifts the central
-    /// 2-column crossbar relay cassette while preserving the outer 4 columns, row bars, and brass frame!).
-    func drawStaticSnapshot(_ out: inout PrimitiveEmitter, includeCartridge: Bool) {
-        drawBase(&out)
-        let drop = length * 0.36
-        for row in 0..<rows {
-            let y = cell(row, 0).y + drop
-            out.line(from: Point2D(x: well.x + 0.8, y: y), to: Point2D(x: well.maxX - 0.8, y: y),
-                     color: F.mix(F.brass, F.rivetShadow, 0.35), width: 1.4, glow: 0)
-        }
-        if level != nil {
-            let taken = hot ? F.mix(F.rustRed, F.copper, 0.25) : Self.taken
-            for row in 0..<rows {
-                for column in 0..<Self.columns {
-                    if !includeCartridge && (column == 2 || column == 3) { continue }
-                    let c = cell(row, column), lies = row * Self.columns + column < used
-                    latch(&out, c, turn: lies ? Self.lying : 0, color: lies ? taken : Self.free)
-                }
+        let restY = well.maxY - 6.0
+        let lift = SIMD2<Float>(0, headCenter.y - restY)
+        return [
+            HistoryPart("disk.bars", height: 1.4) { drawBars(&$0) },
+            HistoryPart("disk.latches", height: 3) { drawLatches(&$0) },
+            HistoryPart("disk.head", height: 5.5, shift: lift, glides: true) {
+                drawHeroActuatorHead(&$0, at: Point2D(x: well.midX, y: restY), contrast: false, rotating: !still)
             }
-        }
-        if includeCartridge {
-            drawHeroCartridge(&out, at: cartridgeCenter, size: cartridgeSize, contrast: false)
+        ]
+    }
+
+    // MARK: - 1:1 Split Caliber Hero Dual Read/Write Actuator Head Bridge
+
+    /// Rigid outer size (`38.4 × 9.2 pt`) of the machined brass Dual Read/Write Actuator Head Bridge shared 1:1
+    /// between the closed Main Panel `SSD` tile and the opened `SSD` upper gantry rail (`0.00 px` Frame-0 jump!).
+    static let headSize = Size2D(width: 38.4, height: 9.2)
+    /// Live center of the Dual R/W Actuator Head Bridge riding at the active used/free storage boundary inside `well`.
+    var headCenter: Point2D {
+        let frac = min(1, max(0, level ?? 0.5))
+        let y = well.maxY - 6.0 - frac * max(4, well.height - 12.0)
+        return Point2D(x: well.midX, y: y)
+    }
+
+    /// Static snapshot helper used by Split Caliber closed front face (`includeHead: false` lifts the exact rigid
+    /// Dual R/W Actuator Head Bridge while keeping ALL 48 storage cells, live read/write highlights & row bars 100% intact!).
+    func drawStaticSnapshot(_ out: inout PrimitiveEmitter, includeHead: Bool) {
+        var snapshot = self
+        snapshot.still = true
+        snapshot.drawBase(&out)
+        snapshot.drawBars(&out)
+        snapshot.drawLatches(&out)
+        if includeHead {
+            snapshot.drawHeroActuatorHead(&out, at: headCenter, contrast: false, rotating: false)
         }
     }
 
-    /// Rigid 1:1 slim frameless crossbar relay rack (`14.4 × ~41.9 pt`, `scale == .one`, `0 px` Frame-0 jump!)
-    /// with machined brass top/bottom bayonet end-caps and 4 precision capacity levers matching the exact thickness,
-    /// tilt (`-41°`), and specular ivory edge of the flanking levers on the opened `SSD` rocker shaft after `+90°` CW pivot!
-    func drawHeroCartridge(_ out: inout PrimitiveEmitter, at c: Point2D, size s: Size2D, contrast: Bool) {
-        let body = Rect2D(x: c.x - s.width * 0.5, y: c.y - s.height * 0.5, width: s.width, height: s.height)
-        // Central slender rocker arbor (joins seamlessly into the opened horizontal rocker shaft after +90° CW pivot!)
-        F.rod(&out, Point2D(x: c.x, y: body.y + 1.0), Point2D(x: c.x, y: body.maxY - 1.0), gauge: 2.2, shadows: false)
-        // Slim top & bottom machined brass bayonet coupling end-caps with ruby pivot jewels (no heavy side box walls!)
-        for cy in [body.y + 1.5, body.maxY - 1.5] {
-            let cap = Rect2D(x: body.x + 0.6, y: cy - 1.5, width: body.width - 1.2, height: 3.0)
-            out.roundedRect(cap.expanded(0.4), fill: F.rivetShadow, cornerRadius: 0.6)
+    /// Rigid 1:1 Machined Brass Dual Read/Write Actuator Head Bridge (`38.4 × 9.2 pt`, `scale == .one`):
+    /// - Left & right bronze rail guide bushings riding on the vertical tracks,
+    /// - Left Emerald `R` Read Stylus Head (copper bobbin + emerald jewel),
+    /// - Center 10-tooth brass seek-pinion gear (`r = 4.6 pt`) + ruby hub jewel,
+    /// - Right Amber `W` Write Stylus Head (copper bobbin + amber jewel).
+    func drawHeroActuatorHead(_ out: inout PrimitiveEmitter, at c: Point2D, contrast: Bool, rotating: Bool = false) {
+        let w = Self.headSize.width
+        let h = Self.headSize.height
+        let halfW = w * 0.5
+        // 1. Cast-iron & brushed-brass horizontal gantry beam
+        let beam = Rect2D(x: c.x - halfW + 2.0, y: c.y - 2.3, width: w - 4.0, height: 4.6)
+        out.roundedRect(beam.expanded(0.5), fill: F.rivetShadow, cornerRadius: 1.0)
+        if contrast {
+            out.roundedRect(beam, fill: F.sootCharcoal, cornerRadius: 0.8, border: F.ivory, borderWidth: 0.7)
+        } else {
+            F.barrel(&out, beam, F.castIron, cornerRadius: 0.8)
+            out.line(from: Point2D(x: beam.x + 1.5, y: beam.y + 0.7),
+                     to: Point2D(x: beam.maxX - 1.5, y: beam.y + 0.7),
+                     color: F.brassBright.opacity(0.72), width: 0.65, glow: 0)
+        }
+
+        // 2. Left & right bronze rail-guide coupling bushings
+        for sign: Float in [-1, 1] {
+            let bx = c.x + sign * (halfW - 1.8)
+            let bush = Rect2D(x: bx - 2.0, y: c.y - 3.2, width: 4.0, height: 6.4)
+            out.roundedRect(bush.expanded(0.35), fill: F.rivetShadow, cornerRadius: 0.7)
             if contrast {
-                out.roundedRect(cap, fill: F.sootCharcoal, cornerRadius: 0.5, border: F.ivory, borderWidth: 0.6)
+                out.roundedRect(bush, fill: F.sootCharcoal, cornerRadius: 0.6, border: F.ivory, borderWidth: 0.6)
             } else {
-                F.barrel(&out, cap, F.brassBright, cornerRadius: 0.5)
+                F.barrel(&out, bush, F.brassBright, cornerRadius: 0.6)
             }
-            F.jewel(&out, at: Point2D(x: c.x, y: cy), radius: 1.05)
         }
-        // 4 full-scale precision capacity levers matching the exact 12-pt pitch & 3.4-pt width of the opened rocker shaft!
-        let slats = 4
-        let frac = level ?? 0.5
-        let usedCount = Int((min(1, max(0, frac)) * Float(slats)).rounded())
-        let span = body.height - 13.0
-        for i in 0..<slats {
-            let sy = body.maxY - 6.5 - Float(i) * (span / Float(slats - 1))
-            let isUsed = i < usedCount
-            let col: ColorRGBA = contrast ? (isUsed ? F.ivory : F.sootCharcoal)
-                : (isUsed ? F.amberWarm : F.verdigrisBright)
-            // After +90° CW turntable pivot, bottom used levers land on the LEFT leaning `\` (`-41°`),
-            // and top free levers land on the RIGHT upright `|`, flush & identical in scale to the flanking levers!
-            let turn: Float = isUsed ? -0.72 : 0.0
-            let half: Float = 6.0
-            // Pre-rotate lever vector by -90° so after +90° CW pivot it matches `(sin(turn), -cos(turn))` identically!
-            let vx = cos(turn), vy = sin(turn)
-            let p0 = Point2D(x: c.x - vx * half, y: sy - vy * half)
-            let p1 = Point2D(x: c.x + vx * half, y: sy + vy * half)
-            let w: Float = 3.5
-            out.line(from: p0, to: p1, color: F.rivetShadow, width: w + 1.3, glow: 0)
-            out.line(from: p0, to: p1, color: col, width: w, glow: 0)
-            if !contrast {
-                out.line(from: Point2D(x: p0.x, y: p0.y - 0.75), to: Point2D(x: p1.x, y: p1.y - 0.75),
-                         color: F.mix(col, F.ivory, 0.5), width: 0.75, glow: 0)
+
+        // 3. Left Emerald `R` Read Stylus Head & Right Amber `W` Write Stylus Head
+        for (sign, tint) in [(Float(-1), F.verdigrisBright), (Float(1), F.amberWarm)] {
+            let hx = c.x + sign * 10.6
+            let headCol = contrast ? F.ivory : tint
+            let pod = Rect2D(x: hx - 3.4, y: c.y - h * 0.44, width: 6.8, height: h * 0.88)
+            out.roundedRect(pod.expanded(0.4), fill: F.rivetShadow, cornerRadius: 0.9)
+            if contrast {
+                out.roundedRect(pod, fill: F.sootCharcoal, cornerRadius: 0.7, border: F.ivory, borderWidth: 0.65)
+            } else {
+                F.barrel(&out, pod, F.copper, cornerRadius: 0.7)
             }
-            out.circle(.disk(Point2D(x: c.x, y: sy), 0.8), fill: F.rivetShadow)
+            out.circle(.disk(Point2D(x: hx, y: c.y), 1.9), fill: F.rivetShadow)
+            out.circle(.disk(Point2D(x: hx, y: c.y), 1.25), fill: headCol)
+            // Tiny downward magnetic/optical read-write stylus nib
+            out.line(from: Point2D(x: hx, y: pod.maxY - 0.3), to: Point2D(x: hx, y: pod.maxY + 1.4),
+                     color: headCol, width: 1.25, glow: 0)
+        }
+
+        // 4. Center 10-tooth machined brass seek-pinion gear (`r = 4.6 pt`)
+        let r: Float = 4.6
+        let drawGear: (inout PrimitiveEmitter) -> Void = { emitter in
+            for i in 0..<10 {
+                let a = Float(i) * (2 * .pi / 10.0)
+                emitter.line(from: .polar(c, r - 0.4, a), to: .polar(c, r + 1.1, a),
+                             color: F.rivetShadow, width: 1.45, glow: 0)
+                emitter.line(from: .polar(c, r - 0.1, a), to: .polar(c, r + 0.9, a),
+                             color: contrast ? F.ivory : F.brassBright, width: 0.75, glow: 0)
+            }
+            emitter.circle(.disk(c, r + 0.35), fill: F.rivetShadow)
+            emitter.circle(.disk(c, r), fill: contrast ? F.sootCharcoal : F.castIron)
+            emitter.circle(.disk(c, r), fill: contrast ? F.ivory : F.brassBright, ringWidth: 1.25)
+            emitter.circle(.disk(c, r * 0.45), fill: F.rivetShadow)
+            F.jewel(&emitter, at: c, radius: 1.25)
+        }
+        if rotating, let rotor = bars.first, rotor.isSpinning {
+            out.rotating(about: c, rotor: rotor, drawGear)
+        } else {
+            drawGear(&out)
         }
     }
 }

@@ -1547,7 +1547,9 @@ final class PanelHost {
             }
             if isSplit {
                 // Pre-seat all Split Caliber start poses before `render()` so frame 0 is pixel-identical to closed watch (H7).
-                let memLevel: Float = if let mem = appliedData?.screen.sample?.memory, mem.totalBytes > 0 {
+                let memLevel: Float = if zone == .disk, let disk = appliedData?.screen.sample?.disk, disk.totalBytes > 0 {
+                    Float(min(1.0, max(0.0, 1.0 - Double(disk.availableBytes) / Double(disk.totalBytes))))
+                } else if let mem = appliedData?.screen.sample?.memory, mem.totalBytes > 0 {
                     Float(Double(mem.usedBytes) / Double(mem.totalBytes))
                 } else {
                     0.5

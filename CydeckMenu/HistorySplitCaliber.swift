@@ -498,22 +498,22 @@ enum HistorySplitCaliber {
 
             case .disk:
                 let box = board.packages[.disk].map(Rect2D.init) ?? Rect2D(x: 189.1, y: 102.2, width: 49.6, height: 78.3)
-                let cb = HistoryCrossbar(frame: box, level: 0.5, hot: false)
-                let cCenter = cb.cartridgeCenter
-                // Exact 1:1 shared `HistoryCaliberMachines.ssdLayout` upper rocker-shaft cartridge dock (0.00 px jump!).
+                // `memoryLevel` carries the active zone's live occupancy (`diskFrac` when `.disk`) for `0.00 px` Frame-0 handoff!
+                let cb = HistoryCrossbar(frame: box, level: memoryLevel, hot: false)
+                let cCenter = cb.headCenter
+                // Exact 1:1 shared `HistoryCaliberMachines.ssdLayout` upper seek-head gantry rail (`0.00 px` jump!).
                 let ssdL = HistoryCaliberMachines.ssdLayout(closedBox: box)
                 let oCenter = ssdL.dockCenter
                 self.closedCenter = cCenter
                 self.closedRadius = 14.0
                 self.openedCenter = oCenter
-                self.secondarySparkCenter = ssdL.crankCenter // left shaft-end sector crank
+                self.secondarySparkCenter = ssdL.crankCenter // left shaft-end sector drive gear
                 self.leg1DeltaX = oCenter.x - cCenter.x
                 self.leg2DeltaY = oCenter.y - cCenter.y
-                // Vertical SSD crossbar cartridge physically pivots +90° CW on the turntable so bottom used slats
-                // land on the left (`\`) and top free slats land on the right (`|`), matching all flanking levers 1:1!
-                self.roll1Radians = 0.5 * .pi
+                // Dual R/W Actuator Head Bridge stays dead-level horizontal as it glides along the brass seek gantry!
+                self.roll1Radians = 0
                 self.roll2Radians = 0
-                self.cockAngleRadians = 16.0 * .pi / 180
+                self.cockAngleRadians = -8.0 * .pi / 180
 
             case .network:
                 let box = board.packages[.network].map(Rect2D.init) ?? Rect2D(x: 24.0, y: 188.0, width: 99.1, height: 39.0)
@@ -723,29 +723,14 @@ enum HistorySplitCaliber {
                    start: HeroKinematics.cockWindow.start, duration: HeroKinematics.cockWindow.duration, curve: .easeInOut)
             flight(RigLayer.heroLiftZ.id, from: tzRest, to: tzElevated,
                    start: HeroKinematics.liftWindow.start, duration: HeroKinematics.liftWindow.duration, curve: .easeOut)
-            if zone == .disk {
-                // Physically truthful SSD turntable choreography:
-                // 1) Slide purely horizontally (`0°`) into the elbow turntable (`0.12..0.30 s`),
-                // 2) Execute crisp `+90°` CW pivot RIGHT INSIDE the circular brass turntable (`0.30..0.44 s`),
-                // 3) Climb purely vertically once horizontal (`0.42..0.62 s`), then bayonet onto the rocker shaft!
-                flight(RigLayer.heroTranslateX.id, from: txClosed, to: txOpened,
-                       start: 0.12, duration: 0.18, curve: .easeInOut)
-                flight(RigLayer.heroRoll1.id, from: Transform3D(anchor: heroAnchor), to: roll1Done,
-                       start: 0.30, duration: 0.14, curve: .easeInOut)
-                flight(RigLayer.heroTranslateY.id, from: tyClosed, to: tyOpened,
-                       start: 0.42, duration: 0.20, curve: .easeInOut)
-                flight(RigLayer.heroRoll2.id, from: Transform3D(anchor: heroAnchor), to: roll2Done,
-                       start: 0.42, duration: 0.20, curve: .easeInOut)
-            } else {
-                flight(RigLayer.heroTranslateX.id, from: txClosed, to: txOpened,
-                       start: HeroKinematics.leg1Window.start, duration: HeroKinematics.leg1Window.duration, curve: .easeInOut)
-                flight(RigLayer.heroRoll1.id, from: Transform3D(anchor: heroAnchor), to: roll1Done,
-                       start: HeroKinematics.leg1Window.start, duration: HeroKinematics.leg1Window.duration, curve: .easeInOut)
-                flight(RigLayer.heroTranslateY.id, from: tyClosed, to: tyOpened,
-                       start: HeroKinematics.leg2Window.start, duration: HeroKinematics.leg2Window.duration, curve: .easeInOut)
-                flight(RigLayer.heroRoll2.id, from: Transform3D(anchor: heroAnchor), to: roll2Done,
-                       start: HeroKinematics.leg2Window.start, duration: HeroKinematics.leg2Window.duration, curve: .easeInOut)
-            }
+            flight(RigLayer.heroTranslateX.id, from: txClosed, to: txOpened,
+                   start: HeroKinematics.leg1Window.start, duration: HeroKinematics.leg1Window.duration, curve: .easeInOut)
+            flight(RigLayer.heroRoll1.id, from: Transform3D(anchor: heroAnchor), to: roll1Done,
+                   start: HeroKinematics.leg1Window.start, duration: HeroKinematics.leg1Window.duration, curve: .easeInOut)
+            flight(RigLayer.heroTranslateY.id, from: tyClosed, to: tyOpened,
+                   start: HeroKinematics.leg2Window.start, duration: HeroKinematics.leg2Window.duration, curve: .easeInOut)
+            flight(RigLayer.heroRoll2.id, from: Transform3D(anchor: heroAnchor), to: roll2Done,
+                   start: HeroKinematics.leg2Window.start, duration: HeroKinematics.leg2Window.duration, curve: .easeInOut)
             flight(RigLayer.heroDockZ.id, from: Transform3D(anchor: centerAnchor),
                    to: Transform3D(translation: SIMD3(0, 0, heroDockedZ - heroCarriageZ), anchor: centerAnchor),
                    start: HeroKinematics.dockWindow.start, duration: HeroKinematics.dockWindow.duration, curve: .easeOut)
@@ -754,26 +739,14 @@ enum HistorySplitCaliber {
                    from: Transform3D(translation: SIMD3(0, 0, heroDockedZ - heroCarriageZ), anchor: centerAnchor),
                    to: Transform3D(anchor: centerAnchor),
                    start: HeroKinematics.closeUndockWindow.start, duration: HeroKinematics.closeUndockWindow.duration, curve: .easeOut)
-            if zone == .disk {
-                // Exact reverse SSD turntable choreography: descend vertical rail -> `-90°` CCW turn ON turntable -> slide right!
-                flight(RigLayer.heroTranslateY.id, from: tyOpened, to: tyClosed,
-                       start: 0.10, duration: 0.14, curve: .easeInOut)
-                flight(RigLayer.heroRoll2.id, from: roll2Done, to: Transform3D(anchor: heroAnchor),
-                       start: 0.10, duration: 0.14, curve: .easeInOut)
-                flight(RigLayer.heroRoll1.id, from: roll1Done, to: Transform3D(anchor: heroAnchor),
-                       start: 0.24, duration: 0.11, curve: .easeInOut)
-                flight(RigLayer.heroTranslateX.id, from: txOpened, to: txClosed,
-                       start: 0.34, duration: 0.14, curve: .easeInOut)
-            } else {
-                flight(RigLayer.heroTranslateY.id, from: tyOpened, to: tyClosed,
-                       start: HeroKinematics.closeLeg2Window.start, duration: HeroKinematics.closeLeg2Window.duration, curve: .easeInOut)
-                flight(RigLayer.heroRoll2.id, from: roll2Done, to: Transform3D(anchor: heroAnchor),
-                       start: HeroKinematics.closeLeg2Window.start, duration: HeroKinematics.closeLeg2Window.duration, curve: .easeInOut)
-                flight(RigLayer.heroTranslateX.id, from: txOpened, to: txClosed,
-                       start: HeroKinematics.closeLeg1Window.start, duration: HeroKinematics.closeLeg1Window.duration, curve: .easeInOut)
-                flight(RigLayer.heroRoll1.id, from: roll1Done, to: Transform3D(anchor: heroAnchor),
-                       start: HeroKinematics.closeLeg1Window.start, duration: HeroKinematics.closeLeg1Window.duration, curve: .easeInOut)
-            }
+            flight(RigLayer.heroTranslateY.id, from: tyOpened, to: tyClosed,
+                   start: HeroKinematics.closeLeg2Window.start, duration: HeroKinematics.closeLeg2Window.duration, curve: .easeInOut)
+            flight(RigLayer.heroRoll2.id, from: roll2Done, to: Transform3D(anchor: heroAnchor),
+                   start: HeroKinematics.closeLeg2Window.start, duration: HeroKinematics.closeLeg2Window.duration, curve: .easeInOut)
+            flight(RigLayer.heroTranslateX.id, from: txOpened, to: txClosed,
+                   start: HeroKinematics.closeLeg1Window.start, duration: HeroKinematics.closeLeg1Window.duration, curve: .easeInOut)
+            flight(RigLayer.heroRoll1.id, from: roll1Done, to: Transform3D(anchor: heroAnchor),
+                   start: HeroKinematics.closeLeg1Window.start, duration: HeroKinematics.closeLeg1Window.duration, curve: .easeInOut)
             flight(RigLayer.heroLiftZ.id, from: tzElevated, to: tzRest,
                    start: HeroKinematics.closeSeatWindow.start, duration: HeroKinematics.closeSeatWindow.duration, curve: .easeInOut)
             flight(RigLayer.heroCockOuter.id, from: cockOuterDone, to: Transform3D(anchor: heroAnchor),

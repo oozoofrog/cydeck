@@ -78,7 +78,8 @@ enum PreviewApp {
     @MainActor
     static func main() {
         let application = NSApplication.shared
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" {
             application.run()
             return
         }

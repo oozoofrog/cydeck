@@ -286,7 +286,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
                                    externalDevices: data.screen.externalDevices,
                                    empEpoch: state.animated ? state.transitions.empEpoch : nil,
                                    strainTier: data.strain.tier, strainScore: data.strain.score,
-                                   ice: data.screen.iceShield,
+                                   ice: data.screen.iceShield, dynamics: state.overloadDynamics,
                                    selectionPulse: state.animated ? state.transitions.selectionPulse : 1,
                                    spatial: phases)
     }

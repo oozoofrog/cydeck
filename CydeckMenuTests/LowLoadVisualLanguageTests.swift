@@ -337,8 +337,8 @@ struct LowLoadVisualLanguageTests {
         try await sample(cpu: 100, gpu: 100)
         try await sample(cpu: 100, gpu: 100)
         #expect(panel.paceLevel == LoadPace.nominal)
-        // A spike can start a brief CRT impact. Check the sustained rate after it ends.
-        try await waitUntil { panel.activeCRT == nil }
+        // A spike can start a brief CRT impact / spike quicken burst. Check the sustained rate after it ends.
+        try await waitUntil { panel.activeCRT == nil && host.frameRatePolicy == .capped(appearance == .dem ? 60 : 30) }
         #expect(host.frameRatePolicy == .capped(appearance == .dem ? 60 : 30))
 
         // Low Power Mode locks the panel at once, and lifts back to the active tier.

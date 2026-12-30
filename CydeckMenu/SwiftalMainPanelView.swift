@@ -229,6 +229,10 @@ struct SwiftalPanelState: Equatable, Sendable {
     var gitHubStarState: GitHubStarState = .idle
     var transitions = SwiftalPanelTransitions.settled
     var collaborationCues = CollaborationCueBatch.empty
+    /// Hybrid overload dynamics snapshot (6-device faults, single runaway stage, spike & cooldown afterglows).
+    var overloadDynamics: OverloadDynamicsSnapshot? = nil
+    /// Explicit clock override for deterministic unit tests inspecting time-bounded ghost states.
+    var overloadClock: Double? = nil
     // Swiftal resolves bodies on its own queue, outside the caller's task-local scope.
     var language = L10n.language
 
@@ -248,8 +252,31 @@ struct SwiftalPanelState: Equatable, Sendable {
     /// The hardware cutaway is off screen (`Z1 PROC` or `Z2 AGT`): the load moves onto the rail readout pulse and
     /// the `z = -36` grid heat. DEM has no strata, so `B1` always shows.
     var cutawayHidden: Bool { stratum != .system && !isHistoryScreen }
-    /// Multi-device cascade × ICE Shield × accessibility.
-    var overloadVFX: OverloadVFX { OverloadVFX(data.strain, ice: data.screen.iceShield, options: theme.options) }
+    /// Multi-device + single-runaway hybrid overload × ICE Shield × accessibility.
+    var overloadVFX: OverloadVFX {
+        let cascade = overloadDynamics?.cascade ?? OverloadCascade(data.strain)
+        return OverloadVFX(cascade, ice: data.screen.iceShield, options: theme.options)
+    }
+    /// True when any software update artwork/intake owns or occupies the panel (hard exclusion for Alt overload ghost).
+    var isUpdateVisualActive: Bool {
+        guard let notice = altUpdate else { return false }
+        return notice.isGathering || notice.artworkPhase != nil || notice.ownsInput
+    }
+    /// Resolved Alt Cunningham overload ghost budget (`z = -18`, strictly excluded during software updates).
+    var altGhostBudget: AltGhostBudget {
+        guard !isHistoryScreen else { return .none }
+        let now = overloadClock ?? GPUMotionClock.now()
+        let stage = overloadVFX.stage
+        return AltGhostBudget.resolve(
+            stage: stage,
+            ice: data.screen.iceShield,
+            options: theme.options,
+            lowPower: theme.options.lowPower,
+            updateActive: isUpdateVisualActive,
+            spikeFlickerActive: overloadDynamics?.isAltFlickerActive(at: now) ?? false,
+            breachPulseActive: overloadDynamics?.isAltBreachPulseActive(at: now) ?? false,
+            dissolving: overloadDynamics?.isAltDissolving(at: now) ?? false)
+    }
     /// Static `z = -36` grid heat `0...1`: only while the cutaway is hidden (on `Z0` the dies carry the heat).
     var gridHeat: Float { cutawayHidden ? OverloadVFX.gridHeat(stage: overloadVFX.stage, load: data.deckLoad) : 0 }
     var readings: CutawayReadings {
@@ -466,7 +493,22 @@ struct SwiftalMainPanelView: SwiftalView {
                     }
                     .frame(width: size.width, height: size.height)
                 }
-                content(collaboration).inert(state.altUpdate?.ownsInput == true)
+                let ghostMounted = !state.hideSharedElements && state.altGhostBudget.isMounted
+                if ghostMounted {
+                    AltOverloadGhostView(budget: state.altGhostBudget, size: size,
+                                         options: state.theme.options, animated: state.animated)
+                }
+                // When the depth-buffered Alt ghost is mounted at z = -18, place focal UI and rim on `z = 0`
+                // (`Surface3D` at z_ndc ≈ 0.9524 < ghost z_ndc >= 0.9531) instead of `flatDepth = 1.0`,
+                // so glass backdrop captures never depth-cull telemetry cards against the background ghost.
+                if ghostMounted {
+                    Surface3D(id: "panel.focal", transform: .identity) {
+                        content(collaboration).inert(state.altUpdate?.ownsInput == true)
+                    }
+                    .frame(width: size.width, height: size.height)
+                } else {
+                    content(collaboration).inert(state.altUpdate?.ownsInput == true)
+                }
                 if state.holdsUpdate, case .arriving(let origin, let release) = state.altUpdate?.transit {
                     Canvas(size: size) { frame, out in
                         let point = Point2D(x: frame.x + origin.x, y: frame.y + origin.y)
@@ -495,14 +537,28 @@ struct SwiftalMainPanelView: SwiftalView {
                 }
                 if state.hasRoundedFrame {
                     // Above the header / footer bands (z-index 1), so the rim and its brackets stay whole.
-                    Canvas { frame, out in
-                        guard !state.hideSharedElements else { return }
-                        let style = bezel(frame)
-                        SwiftalBezelFrame.drawRim(&out, style)
-                        SwiftalBezelFrame.drawOverload(&out, style, vfx: state.overloadVFX, pinnedPhase: state.pinnedPhase)
+                    if ghostMounted {
+                        Surface3D(id: "panel.rim", transform: Transform3D(interactive: false)) {
+                            Canvas { frame, out in
+                                guard !state.hideSharedElements else { return }
+                                let style = bezel(frame)
+                                SwiftalBezelFrame.drawRim(&out, style)
+                                SwiftalBezelFrame.drawOverload(&out, style, vfx: state.overloadVFX, pinnedPhase: state.pinnedPhase)
+                            }
+                            .frame(width: size.width, height: size.height)
+                        }
+                        .frame(width: size.width, height: size.height)
+                        .zIndex(2)
+                    } else {
+                        Canvas { frame, out in
+                            guard !state.hideSharedElements else { return }
+                            let style = bezel(frame)
+                            SwiftalBezelFrame.drawRim(&out, style)
+                            SwiftalBezelFrame.drawOverload(&out, style, vfx: state.overloadVFX, pinnedPhase: state.pinnedPhase)
+                        }
+                        .frame(width: size.width, height: size.height)
+                        .zIndex(2)
                     }
-                    .frame(width: size.width, height: size.height)
-                    .zIndex(2)
                 }
             }
             .frame(width: size.width, height: size.height)

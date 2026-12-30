@@ -59,9 +59,9 @@ extension CyberStrainTests {
     }
 
     @Test func cascadeEscalatesMonotonicallyAcrossFourStagesScaledByICE() throws {
-        // Stage = simultaneously faulted internal devices, capped at 4; battery never counts.
-        #expect(OverloadCascade(faults: [.battery: .critical]).stage == 0)
-        #expect(OverloadCascade(faults: [.cpu: .warning, .battery: .critical]).stage == 1)
+        // Stage = simultaneously faulted devices (6 devices including PWR/BAT), capped at 4.
+        #expect(OverloadCascade(faults: [.battery: .critical]).stage == 1)
+        #expect(OverloadCascade(faults: [.cpu: .warning, .battery: .critical]).stage == 2)
         let expected: [(bridges: Int, embers: Int, rim: Int, fury: Float, blackwall: Float, impact: Bool)] = [
             (0, 0, 0, 0, 0, false),         // 0 · calm
             (0, 0, 0, 0, 0, false),         // 1 · localized fault (die-only embers + glow)

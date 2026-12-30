@@ -173,10 +173,12 @@ struct RemotePreviewTests {
             #expect(studio.activeTarget == target)
             #expect(!studio.compact)
             if target == .demBayUnify {
-                #expect(studio.panel == nil && studio.bayUnifyHost != nil)
+                #expect(studio.panel == nil && studio.bayUnifyHost != nil && studio.loadVFXHost == nil)
+            } else if target == .loadVFX {
+                #expect(studio.panel == nil && studio.bayUnifyHost == nil && studio.loadVFXHost != nil)
             } else {
                 let panel = try #require(studio.panel)
-                #expect(studio.bayUnifyHost == nil)
+                #expect(studio.bayUnifyHost == nil && studio.loadVFXHost == nil)
                 if target != .panel { #expect(panel.appearance == .dem) }
             }
         }

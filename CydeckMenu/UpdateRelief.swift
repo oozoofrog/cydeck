@@ -203,6 +203,23 @@ struct UpdateRelief: SwiftalView {
     private static let hands = Geometry(expansion: 0)
     private static let figure = Geometry(expansion: 1)
     private static let study = Geometry(expansion: 1, lit: false)
+    private static let handsUnlit = Geometry(expansion: 0, lit: false)
+
+    /// Read-only CPU geometry snapshot shared by `AltOverloadGhostView` (reuses `Alt.glb` with zero extra bundle load
+    /// and strictly no blue cube reflection or `UpdateLightField`).
+    struct OverloadGeometry: Sendable {
+        let mesh: Mesh3D
+        let pivot: SIMD3<Float>
+        let depth: ClosedRange<Float>
+    }
+
+    static var overloadStudyGeometry: OverloadGeometry {
+        OverloadGeometry(mesh: study.mesh, pivot: study.pivot, depth: study.depth)
+    }
+
+    static var overloadHandsGeometry: OverloadGeometry {
+        OverloadGeometry(mesh: handsUnlit.mesh, pivot: handsUnlit.pivot, depth: handsUnlit.depth)
+    }
 
     static func glints(_ out: inout PrimitiveEmitter, pose: UpdatePose, moving: Bool, magnified: Bool) {
         guard pose.expansion == 0 || pose.expansion == 1 else { return }

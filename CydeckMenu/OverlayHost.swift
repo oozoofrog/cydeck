@@ -190,6 +190,8 @@ final class DeckHost: NSObject, NSWindowDelegate {
     private let hudFocus = ProximityFocusController()
     // Low-Load Visual Language: the compact HUD's tier and drive pace, evaluated on telemetry samples.
     private var pace = LoadPace()
+    private var compactOverloadDynamics = OverloadDynamics()
+    private var compactOverloadPrimed = false
     private(set) var loadTier: LoadTier = .active
     /// Drive pace level of the compact HUD's works (`LoadPace.nominal` at and above elevated strain).
     var paceLevel: Int { pace.level ?? LoadPace.nominal }
@@ -710,6 +712,22 @@ final class DeckHost: NSObject, NSWindowDelegate {
         return loaded
     }
 
+    private func resolvedCompactOverload(_ next: OverlayPresentation) -> OverloadDynamicsSnapshot? {
+        if let live = panel.overloadDynamicsSnapshot { return live }
+        let screen = model.screen
+        let now = loadClock()
+        if !compactOverloadPrimed {
+            compactOverloadDynamics.prime(sample: screen.sample, formFactor: screen.hardware.formFactor,
+                                          strain: next.strain, at: now)
+            compactOverloadPrimed = true
+        } else {
+            compactOverloadDynamics.ingest(sample: screen.sample, formFactor: screen.hardware.formFactor,
+                                           strain: next.strain, ice: next.ice, options: theme.options,
+                                           lowPower: lowPower, at: now)
+        }
+        return compactOverloadDynamics.snapshot
+    }
+
     private func makeState(_ next: OverlayPresentation, width: CGFloat) -> SwiftalOverlayState {
         evaluateLoad(next)
         let fans = next.style == .xray ? MacAnatomyLayout(next.formFactor).fans.count : 0
@@ -718,7 +736,8 @@ final class DeckHost: NSObject, NSWindowDelegate {
         let rotors: [GPURotor] = (fans > 0 && !theme.options.reduceMotion) ? bank : []
         return SwiftalOverlayState(presentation: next, theme: loadedTheme, availableWidth: width, fanRotors: rotors,
                                    sparkPhaseOverride: allowsMotion ? nil : next.sparkPhase,
-                                   update: panel.softwareUpdate)
+                                   update: panel.softwareUpdate,
+                                   overloadDynamics: resolvedCompactOverload(next))
     }
 
     private func compactLayer(_ next: OverlayPresentation, width: CGFloat) -> SwiftalDeckLayer {
@@ -833,11 +852,16 @@ final class DeckHost: NSObject, NSWindowDelegate {
         let overdrive = next.strain.tier == .cyberpsychosis
         let viewport = CGSize(width: window.frame.width, height: next.estimatedSize().height)
         let tear = cyber && next.style == .xray ? Self.schematicTearRect(viewport: viewport) : .zero
-        host.setScreenEffect(cyber && model.crtEffectEnabled
+        let overload = panel.overloadDynamicsSnapshot?.cascade
+            ?? (compactOverloadPrimed ? compactOverloadDynamics.snapshot.cascade : nil)
+        var effect: CRTScreenEffect = cyber && model.crtEffectEnabled
             ? .overlay(options: theme.options, launching: false,
                        overdrive: overdrive && allowsMotion && !power,
                        strain: power ? nil : next.strain, tearRect: tear,
-                       ice: model.iceShield) : .off)
+                       ice: model.iceShield, overload: overload) : .off
+        // X-Ray HUD caps fury vignette at 0.45 at Stage 4 so compact metrics stay crisp (§5.1).
+        if next.style == .xray && effect.furyVignette > 0.45 { effect.furyVignette = 0.45 }
+        host.setScreenEffect(effect)
         host.animationSuspended = !allowsMotion
         // Never a reduced loop rate: motion runs at the full loop rate or is locked and drawn on demand.
         if !allowsMotion {
@@ -1444,6 +1468,8 @@ final class DeckHost: NSObject, NSWindowDelegate {
         panel.setDeck(SwiftalDeckLayer())
         presentation = nil
         placement = nil
+        compactOverloadDynamics.reset()
+        compactOverloadPrimed = false
         model.setOverlayVisible(false)
         if updateOwnsInput { presentUpdate() }
         runReopen()

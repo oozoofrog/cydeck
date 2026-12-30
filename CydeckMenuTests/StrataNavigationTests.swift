@@ -555,13 +555,17 @@ import os
                 _ = try await host.metalView.renderer.renderOffscreen(scene: scene, screenEffect: .off)
                 let live = await host.resourceSnapshot()
                 try #require(live.geometryBufferBytes > 0 && live.glyphBufferBytes > 0)
-                #expect(scene.meshes3D.isEmpty && live.depthTextureBytes == 0, "\(body)")
-                // Swiftal 0.10 reports the spatial transform table under meshBufferBytes.
-                // Its 80-byte entries are inline up to 4 KiB. Only TRACE exceeds that
-                // limit in this fixture. No other allocation is expected, even while live.
-                let tableBytes = (scene.viewports3D.count + scene.spatialLayers.count) * 80
-                let trace = body == .processes && panel.processController.state.peek().tab == .trace
-                #expect(live.meshBufferBytes == (trace && tableBytes > 4096 ? tableBytes : 0), "\(body)")
+                // Stage 3+ CYDECK mounts the void-preserving Alt overload ghost (`overload.altFigure`) on z = -18.
+                // Below Stage 3 (or with ghost excluded) CYDECK stays 0 meshes / 0 depth bytes.
+                if OverloadCascade(PanelData(source.value).strain).stage >= 3 {
+                    #expect(scene.meshes3D.map(\.id) == [AltOverloadGhostView.meshID], "\(body)")
+                    #expect(live.meshBufferBytes > 0, "\(body)")
+                } else {
+                    #expect(scene.meshes3D.isEmpty && live.depthTextureBytes == 0, "\(body)")
+                    let tableBytes = (scene.viewports3D.count + scene.spatialLayers.count) * 80
+                    let trace = body == .processes && panel.processController.state.peek().tab == .trace
+                    #expect(live.meshBufferBytes == (trace && tableBytes > 4096 ? tableBytes : 0), "\(body)")
+                }
                 if cycle.isMultiple(of: bodies.count) {
                     panel.selectStratum(.system, animated: false)
                     model.setPanelAppearance(.dem)

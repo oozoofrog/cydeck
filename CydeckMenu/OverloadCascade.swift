@@ -29,21 +29,32 @@ enum ICEShieldLevel: String, CaseIterable, Codable, Sendable {
     func save(to defaults: UserDefaults) { defaults.set(rawValue, forKey: Self.defaultsKey) }
 }
 
-/// Four-stage multi-device cascade over the five measured internal devices (`CPU · GPU · MEM · DISK · NET`).
-/// The stage is the number of simultaneously faulted devices (capped at 4); critical severity raises the gain
-/// inside a stage, never the stage itself.
+/// Six-device overload cascade over all measured hardware devices (`CPU · GPU · MEM · DISK · NET · PWR`).
+/// `cascadeStage` is the number of simultaneously faulted devices (capped at 4); `effectiveStage` can also be
+/// promoted up to `3` by sustained single-device runaway (`OverloadDynamics`), while stage `4` (total meltdown)
+/// strictly requires 4 or more simultaneously faulted devices.
 struct OverloadCascade: Equatable, Sendable {
-    static let devices: [MetricID] = [.cpu, .gpu, .memory, .disk, .network]
+    static let devices: [MetricID] = [.cpu, .gpu, .memory, .disk, .network, .battery]
 
     /// Faulted devices in device order.
     let faulted: [MetricID]
-    /// `0` calm · `1` localized fault · `2` dual cascade · `3` systemic overload · `4` total meltdown.
+    /// Raw multi-device cascade count (`0...4`).
+    let cascadeStage: Int
+    /// `0` calm · `1` localized fault · `2` dual cascade / single runaway · `3` systemic overload / extreme runaway · `4` total meltdown.
     let stage: Int
     let critical: Bool
 
-    init(faults: [MetricID: ComponentFault]) {
+    init(faults: [MetricID: ComponentFault], effectiveStage: Int? = nil) {
         faulted = Self.devices.filter { (faults[$0] ?? .none) != .none }
-        stage = min(4, faulted.count)
+        let rawCascade = min(4, faulted.count)
+        cascadeStage = rawCascade
+        if let override = effectiveStage {
+            // Stage 4 (total meltdown / Blackwall breach) strictly requires 4+ simultaneously faulted devices.
+            let cap = rawCascade >= 4 ? 4 : 3
+            stage = min(cap, max(0, override))
+        } else {
+            stage = rawCascade
+        }
         critical = faulted.contains { faults[$0] == .critical }
     }
 
@@ -51,7 +62,7 @@ struct OverloadCascade: Equatable, Sendable {
 
     /// Die-to-die bridge bolts: one for a dual cascade, a chain for systemic overload, every pair at meltdown.
     var bridges: [(MetricID, MetricID)] {
-        switch stage {
+        switch cascadeStage {
         case 2: return [(faulted[0], faulted[1])]
         case 3: return [(faulted[0], faulted[1]), (faulted[1], faulted[2])]
         case 4...:

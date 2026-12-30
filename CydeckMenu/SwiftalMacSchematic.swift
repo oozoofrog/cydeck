@@ -49,6 +49,8 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
     var strainScore: Int = 0
     /// ICE Shield: scales the overload VFX (`.seal` draws none); fault colors and readings never change.
     var ice: ICEShieldLevel = .standard
+    /// Hybrid overload dynamics snapshot (6-device faults, single-device runaway stage, spike & cooldown afterglows).
+    var dynamics: OverloadDynamicsSnapshot? = nil
     /// Slot selection pulse `0...1`; below 1 a crisp energy dot travels along the selected leader.
     var selectionPulse: Float = 1
     /// Main Panel 2.5D choreography. When set, die / I/O matrix / port alphas follow its phases and the
@@ -100,11 +102,16 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         if leaderAlpha > 0.01 && (spatial == nil || implantBlend <= 0) {
             leaders(&out, size: size, placement: placement, alpha: leaderAlpha)
         }
-        if let phase, !readings.faults.isEmpty, ice != .seal || options.increaseContrast,
+        let hasCooldowns = !(dynamics?.dieCooldowns.isEmpty ?? true)
+        let hasActiveFaults = !effectiveFaults.isEmpty
+        if let phase, hasActiveFaults || hasCooldowns, ice != .seal || options.increaseContrast,
            spatial != nil || implantBlend < 0.5 {
             faults(&out, phase: phase, size: size, placement: placement, miniature: miniature)
         }
-        if spatial != nil || implantBlend < 0.5 { empShockwave(&out, transform: transform) }
+        if spatial != nil || implantBlend < 0.5 {
+            empShockwave(&out, transform: transform)
+            spikeShockwave(&out, transform: transform)
+        }
     }
 
     // MARK: - Direction 3 cyberpsychosis VFX
@@ -120,8 +127,18 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
 
     private var gpuVFX: Bool { proceduralSparks }
     private var kineticVFX: Bool { proceduralSparks && vfx.kinetic }
-    /// Cascade stage × ICE Shield × accessibility for the measured faults.
-    var vfx: OverloadVFX { OverloadVFX(OverloadCascade(faults: readings.faults), ice: ice, options: options) }
+    /// Merged 6-device faults (telemetry `readings.faults` + `OverloadDynamics` extended faults such as PWR / disk I/O / swap).
+    var effectiveFaults: [MetricID: ComponentFault] {
+        guard let extra = dynamics?.faults, !extra.isEmpty else { return readings.faults }
+        var merged = readings.faults
+        for (id, fault) in extra { merged[id] = max(merged[id] ?? .none, fault) }
+        return merged
+    }
+    /// Cascade stage × ICE Shield × accessibility for the measured faults (including single-device runaway stage).
+    var vfx: OverloadVFX {
+        OverloadVFX(OverloadCascade(faults: effectiveFaults, effectiveStage: dynamics?.effectiveStage),
+                    ice: ice, options: options)
+    }
 
     private func socRect(_ transform: CGAffineTransform) -> CGRect? {
         guard let cpu = layout.components[.cpu]?.first, let gpu = layout.components[.gpu]?.first else { return nil }
@@ -138,28 +155,48 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
                    secondary: Ink.fury.rgba, glow: 3.5, intensity: 1.25, staticUnderReduceMotion: false)
     }
 
+    /// One-shot GPU shockwave centered on a spiking device's die in its own signature color (`CYDECK_LOAD_VFX_SPEC.md` §4.4).
+    func spikeShockwave(_ out: inout PrimitiveEmitter, transform: CGAffineTransform) {
+        guard let spike = dynamics?.spike, kineticVFX,
+              let die = layout.components[spike.device]?.first?.applying(transform) else { return }
+        let sig = DeviceVFXSignature.signature(for: spike.device)
+        let reach = max(die.width, die.height) * 1.45
+        let frame = CGRect(x: die.midX - reach, y: die.midY - reach, width: reach * 2, height: reach * 2)
+        out.effect(GPUEffectDescriptor(kind: .shockwave, parameters: SIMD4(Float(reach) * 0.92, 2.2, 0, 0),
+                                       speed: 1, startTime: spike.epoch, duration: Float(spike.duration)),
+                   in: Rect2D(frame), color: sig.primary, secondary: sig.secondary,
+                   glow: 3.0 * vfx.gain, intensity: vfx.intensity(1.15), staticUnderReduceMotion: false)
+    }
+
     /// Padded perimeter `.ember` around a die. Additive and rendered entirely on the GPU. `gain` is the cascade
     /// stage × ICE Shield factor (`OverloadVFX`); Increase Contrast and `gain == 0` draw no ember at all.
     static func ember(_ out: inout PrimitiveEmitter, die: CGRect, tier: Int, seed: Int,
-                      options: DisplayOptions, miniature: Bool = false, densityScale: Float = 1, glowScale: Float = 1) {
+                      options: DisplayOptions, miniature: Bool = false, densityScale: Float = 1, glowScale: Float = 1,
+                      primary: ColorRGBA = Ink.amber.rgba, secondary: ColorRGBA = Ink.fury.rgba,
+                      speed: Float? = nil, startTime: Double? = nil, duration: Float? = nil) {
         guard !options.increaseContrast, densityScale > 0 else { return }
         let pad: (CGFloat, CGFloat) = tier >= 2 ? (16, 18) : (12, 14)
         let k: CGFloat = miniature ? 0.5 : 1
         let frame = die.insetBy(dx: -pad.0 * k, dy: -pad.1 * k)
         let params = SIMD4<Float>(Float(die.width / 2), Float(die.height / 2), 0, 0)
-        let base: Float = tier >= 3 ? 1.45 : tier == 2 ? 1.25 : 1.0
-        let intensity = min(1.99, max(0.55 * min(1, densityScale), base * densityScale))
-        let glow: Float = (tier >= 2 ? 2.6 : 2.2) * glowScale
-        out.effect(GPUEffectDescriptor(kind: .ember, parameters: params, speed: tier >= 2 ? 1.85 : 1.4,
-                                       seed: UInt32(truncatingIfNeeded: seed)),
-                   in: Rect2D(frame), color: Ink.amber.rgba, secondary: Ink.fury.rgba,
+        let base: Float = tier >= 3 ? 1.05 : tier == 2 ? 0.90 : 0.74
+        let miniDamp: Float = miniature ? 0.45 : 1.0
+        let intensity = min(1.95, max(0.42 * min(1, densityScale), base * densityScale) * miniDamp)
+        let glow: Float = (tier >= 2 ? 1.65 : 1.35) * glowScale * (miniature ? 0.48 : 1.0)
+        let resolvedSpeed = speed ?? (tier >= 2 ? 1.85 : 1.4)
+        out.effect(GPUEffectDescriptor(kind: .ember, parameters: params, speed: resolvedSpeed,
+                                       seed: UInt32(truncatingIfNeeded: seed),
+                                       startTime: startTime ?? 0, duration: duration ?? 0),
+                   in: Rect2D(frame), color: primary, secondary: secondary,
                    glow: glow, intensity: intensity, staticUnderReduceMotion: options.reduceMotion)
     }
 
     /// Forked plasma bolt between two viewport points. `.arc` parameters are relative to the emitter
     /// frame's center, so translating the frame keeps the bolt attached to its endpoints.
     static func arc(_ out: inout PrimitiveEmitter, from a: CGPoint, to b: CGPoint, tier: Int, seed: Int,
-                    options: DisplayOptions, densityScale: Float = 1) {
+                    options: DisplayOptions, densityScale: Float = 1, glowScale: Float = 1,
+                    primary: ColorRGBA = Ink.cyan.rgba, secondary: ColorRGBA = Ink.fury.rgba,
+                    speed: Float = 2.2) {
         // Bolts are kinetic: none under Increase Contrast, Reduce Motion or a sealed ICE.
         guard !options.increaseContrast, !options.reduceMotion, densityScale > 0,
               hypot(b.x - a.x, b.y - a.y) > 2 else { return }
@@ -167,51 +204,77 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
             .insetBy(dx: -8, dy: -8)
         let c = CGPoint(x: frame.midX, y: frame.midY)
         let params = SIMD4<Float>(Float(a.x - c.x), Float(a.y - c.y), Float(b.x - c.x), Float(b.y - c.y))
-        let base: Float = tier >= 3 ? 1.55 : 1.3
-        let intensity = min(1.99, max(0.75 * min(1, densityScale), base * densityScale))
-        out.effect(GPUEffectDescriptor(kind: .arc, parameters: params, speed: 2.2, seed: UInt32(truncatingIfNeeded: seed)),
-                   in: Rect2D(frame), color: Ink.cyan.rgba, secondary: Ink.fury.rgba,
-                   glow: 2.8, intensity: intensity, staticUnderReduceMotion: options.reduceMotion)
+        let base: Float = tier >= 3 ? 1.05 : 0.88
+        let intensity = min(1.95, max(0.55 * min(1, densityScale), base * densityScale))
+        out.effect(GPUEffectDescriptor(kind: .arc, parameters: params, speed: speed, seed: UInt32(truncatingIfNeeded: seed)),
+                   in: Rect2D(frame), color: primary, secondary: secondary,
+                   glow: 1.55 * glowScale, intensity: intensity, staticUnderReduceMotion: options.reduceMotion)
     }
 
     private func gpuFaults(_ out: inout PrimitiveEmitter, size: CGSize, placement: CGAffineTransform, miniature: Bool) {
         let transform = layout.transform(in: size)
         let board = layout.board(in: size).applying(placement)
-        // 4-stage cascade: the more devices fault at once, the hotter every die burns (never damped), scaled by
-        // the ICE Shield. Stage 1 keeps the single faulted die local: embers + thermal glow, no bolts.
+        // 4-stage hybrid cascade over 6 devices: each faulted die emits its own signature colors, cadence and accent,
+        // scaled monotonically by stage × ICE Shield. Glow stays restrained so multi-device meltdowns never clip to white.
         let vfx = self.vfx
+        let faultsMap = effectiveFaults
         let emberScale = vfx.stageGain * vfx.gain
         let arcScale = emberScale
         var faultedCenters: [MetricID: CGPoint] = [:]
         for id in MetricID.allCases {
-            guard let fault = readings.faults[id], fault != .none, let bank = layout.components[id] else { continue }
+            guard let bank = layout.components[id] else { continue }
+            let fault = faultsMap[id] ?? .none
+            if fault == .none {
+                // Cooldown afterglow (`1.4 s` GPU finite ember fading amber → muted cyan) when a critical device clears.
+                if let coolEpoch = dynamics?.dieCooldowns[id], kineticVFX, !miniature {
+                    for (index, unit) in bank.enumerated() {
+                        let die = unit.applying(transform).applying(placement)
+                        Self.ember(&out, die: die, tier: 1, seed: id.seed * 16 + index + 700, options: options,
+                                   miniature: false, densityScale: 0.72 * vfx.gain, glowScale: 0.75 * vfx.gain,
+                                   primary: Ink.amber.rgba.opacity(0.85), secondary: Ink.cyan.rgba.opacity(0.45),
+                                   speed: 0.9, startTime: coolEpoch, duration: Float(OverloadDynamics.dieCooldownDuration))
+                    }
+                }
+                continue
+            }
+            let sig = DeviceVFXSignature.signature(for: id)
             let tier = vfxTier(for: fault)
+            let emberSpeed = tier >= 2 ? sig.emberSpeedTier2 : sig.emberSpeedTier1
             for (index, unit) in bank.enumerated() {
                 let die = unit.applying(transform).applying(placement)
                 if index == 0 { faultedCenters[id] = CGPoint(x: die.midX, y: die.midY) }
                 Self.ember(&out, die: die, tier: tier, seed: id.seed * 16 + index, options: options,
-                           miniature: miniature, densityScale: emberScale, glowScale: vfx.gain)
+                           miniature: miniature, densityScale: emberScale, glowScale: vfx.gain,
+                           primary: sig.primary, secondary: sig.secondary, speed: emberSpeed)
                 if options.increaseContrast {
                     // Crisp 2 pt outline instead of glow, jitter or bloom.
                     out.roundedRect(Rect2D(die.insetBy(dx: -2, dy: -2)), fill: .clear, cornerRadius: 1,
                                     border: (fault == .critical ? Ink.danger : Ink.text).rgba, borderWidth: 2)
                     continue
                 }
+                if !miniature && kineticVFX {
+                    drawDeviceSignatureAccent(&out, id: id, sig: sig, die: die, bank: bank, index: index,
+                                              tier: tier, stage: vfx.stage, transform: transform,
+                                              placement: placement, board: board, scale: emberScale)
+                }
                 guard tier >= 2, !miniature, vfx.stage >= 2 else { continue }
                 if kineticVFX {
                     out.effect(GPUEffectDescriptor(kind: .jitterOutline, parameters: SIMD4(0, 0.8, 0, 0), speed: 1,
                                                    seed: UInt32(truncatingIfNeeded: id.seed * 16 + index)),
-                               in: Rect2D(die.insetBy(dx: -2, dy: -2)), color: Ink.cyan.rgba.opacity(0.6),
-                               cornerRadius: 1, secondary: Ink.danger.rgba.opacity(0.6), glow: 0, intensity: 1,
+                               in: Rect2D(die.insetBy(dx: -2, dy: -2)), color: sig.primary.opacity(0.65),
+                               cornerRadius: 1, secondary: sig.secondary.opacity(0.65), glow: 0, intensity: 1,
                                staticUnderReduceMotion: false)
                 }
                 guard index == 0 else { continue }
+                let localBoltGlow: Float = vfx.bridgeArcs > 0 ? 0.72 : 1.0
                 // Bolt 1: die edge toward its slot rim along the leader (INTERNAL only; in IMPLANTS keep bolts inside the chassis).
                 if implantBlend < 0.5 {
                     let leader = layout.leader(id, in: size).map { $0.applying(placement) }
                     if let anchor = leader.last, let rim = leader.first {
                         let reach = CGPoint(x: anchor.x + (rim.x - anchor.x) * 0.55, y: anchor.y + (rim.y - anchor.y) * 0.55)
-                        Self.arc(&out, from: anchor, to: reach, tier: tier, seed: id.seed * 31 + 1, options: options, densityScale: arcScale)
+                        Self.arc(&out, from: anchor, to: reach, tier: tier, seed: id.seed * 31 + 1, options: options,
+                                 densityScale: arcScale, glowScale: localBoltGlow,
+                                 primary: sig.primary, secondary: sig.secondary, speed: sig.arcSpeed)
                     }
                 }
                 // Bolt 2: die edge toward the nearest outer chassis wall.
@@ -222,16 +285,105 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
                              (CGPoint(x: center.x, y: board.maxY), board.maxY - center.y)]
                 if let wall = walls.min(by: { $0.1 < $1.1 })?.0 {
                     let edge = CGPoint(x: min(die.maxX, max(die.minX, wall.x)), y: min(die.maxY, max(die.minY, wall.y)))
-                    Self.arc(&out, from: edge, to: wall, tier: tier, seed: id.seed * 31 + 2, options: options, densityScale: arcScale)
+                    Self.arc(&out, from: edge, to: wall, tier: tier, seed: id.seed * 31 + 2, options: options,
+                             densityScale: arcScale, glowScale: localBoltGlow,
+                             primary: sig.primary, secondary: sig.secondary, speed: sig.arcSpeed)
                 }
             }
         }
         // Cascade bridges: one bolt for a dual cascade, a chain for systemic overload, the full network at meltdown.
+        // Bridge bolt color interpolates from source device primary to target device primary (§6).
         guard !miniature, vfx.bridgeArcs > 0 else { return }
         for (a, b) in vfx.cascade.bridges {
             if let p = faultedCenters[a], let q = faultedCenters[b] {
-                let tier = max(vfxTier(for: readings.faults[a] ?? .none), vfxTier(for: readings.faults[b] ?? .none))
-                Self.arc(&out, from: p, to: q, tier: tier, seed: a.seed * 97 + b.seed, options: options, densityScale: arcScale)
+                let tier = max(vfxTier(for: faultsMap[a] ?? .none), vfxTier(for: faultsMap[b] ?? .none))
+                let sigA = DeviceVFXSignature.signature(for: a)
+                let sigB = DeviceVFXSignature.signature(for: b)
+                Self.arc(&out, from: p, to: q, tier: tier, seed: a.seed * 97 + b.seed, options: options,
+                         densityScale: arcScale, glowScale: 0.78,
+                         primary: sigA.primary, secondary: sigB.primary,
+                         speed: max(sigA.arcSpeed, sigB.arcSpeed))
+            }
+        }
+    }
+
+    /// Device-specific kinetic accent confined strictly inside the cutaway board (`CYDECK_LOAD_VFX_SPEC.md` §6).
+    private func drawDeviceSignatureAccent(_ out: inout PrimitiveEmitter, id: MetricID, sig: DeviceVFXSignature,
+                                           die: CGRect, bank: [CGRect], index: Int, tier: Int, stage: Int,
+                                           transform: CGAffineTransform, placement: CGAffineTransform,
+                                           board: CGRect, scale: Float) {
+        let seed = UInt32(truncatingIfNeeded: id.seed * 53 + index)
+        switch id {
+        case .cpu:
+            // Inter-core arc across the P/E split from Stage 2 up (Stage 1 keeps zero bolts).
+            if stage >= 2, index == 0, die.width > 8 {
+                let left = CGPoint(x: die.minX + 2, y: die.midY)
+                let right = CGPoint(x: die.maxX - 2, y: die.midY)
+                Self.arc(&out, from: left, to: right, tier: tier, seed: Int(seed), options: options,
+                         densityScale: scale * 0.85, primary: sig.primary, secondary: sig.secondary, speed: sig.arcSpeed)
+            }
+        case .gpu:
+            // Fast horizontal scanline tear confined inside the GPU die (never crosses numeric slots).
+            if stage >= 2 {
+                out.effect(GPUEffectDescriptor(kind: .scanline, parameters: SIMD4(3.0, 0.45, 0, 0),
+                                               speed: tier >= 2 ? 3.2 : 2.2, seed: seed),
+                           in: Rect2D(die), color: sig.primary.opacity(0.45), cornerRadius: 1,
+                           secondary: sig.secondary.opacity(0.45), glow: 1.4 * vfx.gain,
+                           intensity: vfx.intensity(0.95), staticUnderReduceMotion: false)
+            }
+        case .memory:
+            // Diagonal compression stripes on the die border (speed proportional to compressed memory ratio).
+            if stage >= 2 {
+                let ratio = dynamics?.memoryCompressionRatio ?? 0.35
+                out.effect(GPUEffectDescriptor(kind: .stripes, parameters: SIMD4(5.0, 0.45, 0, 0),
+                                               speed: 0.9 + ratio * 2.1, seed: seed),
+                           in: Rect2D(die.insetBy(dx: -1.5, dy: -1.5)), color: sig.primary.opacity(0.38),
+                           cornerRadius: 1, secondary: sig.secondary.opacity(0.38), glow: 1.2 * vfx.gain,
+                           intensity: vfx.intensity(0.85), staticUnderReduceMotion: false)
+            }
+            // Swap trace pulse strictly inside the board when swap is active.
+            if index == 0, (dynamics?.swapActive ?? readings.swapActive),
+               let d = layout.components[.disk]?.first?.applying(transform).applying(placement) {
+                let traceBox = CGRect(x: min(die.midX, d.midX), y: min(die.midY, d.midY),
+                                      width: max(4, abs(die.midX - d.midX)), height: max(4, abs(die.midY - d.midY)))
+                    .intersection(board)
+                if !traceBox.isNull, traceBox.width > 2, traceBox.height > 2 {
+                    out.effect(GPUEffectDescriptor(kind: .pulse, speed: 1.8, seed: seed &+ 11),
+                               in: Rect2D(traceBox), color: sig.secondary.opacity(0.22), cornerRadius: 2,
+                               staticUnderReduceMotion: false)
+                }
+            }
+        case .disk:
+            // Directional packet burst sparks on SSD edge from Stage 2 up + red border pulse when free space < 5 GiB.
+            if stage >= 2 {
+                out.effect(GPUEffectDescriptor(kind: .sparks, parameters: SIMD4(Float(die.width / 2), Float(die.height / 2), 0, 0),
+                                               speed: 2.3, seed: seed),
+                           in: Rect2D(die.insetBy(dx: -5, dy: -5)), color: sig.primary, secondary: sig.secondary,
+                           glow: 1.25 * scale, intensity: vfx.intensity(0.76 * min(1, scale)), staticUnderReduceMotion: false)
+            }
+            if index == 0, (dynamics?.lowDiskSpaceFault ?? (readings.faults[.disk] == .critical)) {
+                out.effect(GPUEffectDescriptor(kind: .pulse, speed: 1.35, seed: seed &+ 17),
+                           in: Rect2D(die.insetBy(dx: -3, dy: -3)), color: SwiftalBezelFrame.criticalRim.opacity(0.32),
+                           cornerRadius: 2, staticUnderReduceMotion: false)
+            }
+        case .network:
+            // High-frequency RF sparks around NIC die from Stage 2 up.
+            if stage >= 2 {
+                out.effect(GPUEffectDescriptor(kind: .sparks, parameters: SIMD4(Float(die.width / 2), Float(die.height / 2), 0, 0),
+                                               speed: 2.4, seed: seed),
+                           in: Rect2D(die.insetBy(dx: -7, dy: -7)), color: sig.primary, secondary: sig.secondary,
+                           glow: 2.0 * vfx.gain, intensity: vfx.intensity(1.05), staticUnderReduceMotion: false)
+            }
+        case .battery:
+            // High wattage → capacitor discharge arc (green → white-hot); low battery → 0.7 Hz brownout pulse.
+            if dynamics?.highPowerFault == true, stage >= 2, index == 0, die.width > 8 {
+                Self.arc(&out, from: CGPoint(x: die.minX + 2, y: die.midY), to: CGPoint(x: die.maxX - 2, y: die.midY),
+                         tier: tier, seed: Int(seed), options: options, densityScale: scale * 0.9,
+                         primary: sig.primary, secondary: DeviceVFXSignature.whiteHot, speed: sig.arcSpeed)
+            } else if dynamics?.lowBatteryFault == true || dynamics?.highPowerFault != true {
+                out.effect(GPUEffectDescriptor(kind: .pulse, speed: 0.7, seed: seed),
+                           in: Rect2D(die.insetBy(dx: -2.5, dy: -2.5)), color: sig.secondary.opacity(0.28),
+                           cornerRadius: 2, staticUnderReduceMotion: false)
             }
         }
     }

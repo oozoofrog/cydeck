@@ -3,7 +3,7 @@ import Combine
 import Foundation
 
 enum CyberSoundCue: String, CaseIterable, Equatable, Sendable {
-    case crtOn, crtOff, select, toggle, success, warning
+    case crtOn, crtOff, select, toggle, success, warning, spikeTick, blackwallDrop
 
     var duration: Double {
         switch self {
@@ -13,12 +13,14 @@ enum CyberSoundCue: String, CaseIterable, Equatable, Sendable {
         case .toggle: 0.165
         case .success: 0.400
         case .warning: 0.380
+        case .spikeTick: 0.110
+        case .blackwallDrop: 0.420
         }
     }
 
     fileprivate var cooldown: Double {
         switch self {
-        case .warning: 1.5
+        case .warning, .spikeTick, .blackwallDrop: 1.5
         case .crtOn, .crtOff: 0.08
         case .select, .toggle: 0.03
         case .success: 0.15
@@ -54,6 +56,10 @@ enum CyberSynth {
             synthesizeSuccess(&left, &right, frames: frames, dt: dt)
         case .warning:
             synthesizeWarning(&left, &right, frames: frames, dt: dt)
+        case .spikeTick:
+            synthesizeSpikeTick(&left, &right, frames: frames, dt: dt)
+        case .blackwallDrop:
+            synthesizeBlackwallDrop(&left, &right, frames: frames, dt: dt)
         }
 
         // Remove any DC offset introduced by asymmetric analog tape saturation.
@@ -101,8 +107,8 @@ enum CyberSynth {
         let peak = samples.reduce(0.0) { max($0, abs($1)) }
         let targetPeak: Double = switch cue {
         case .select: 0.42
-        case .toggle: 0.45
-        case .crtOn, .crtOff, .success, .warning: 0.52
+        case .toggle, .spikeTick: 0.45
+        case .crtOn, .crtOff, .success, .warning, .blackwallDrop: 0.52
         }
         let gain = peak > 0 ? targetPeak / peak : 0
         let pcm = samples.map { sample -> Int16 in
@@ -600,6 +606,71 @@ enum CyberSynth {
             let dryL = tapeDrive(0.76 * bassL + 0.26 * heldMixL + 0.38 * grit, drive: 1.6)
             let dryR = tapeDrive(0.76 * bassR + 0.26 * heldMixR - 0.38 * grit, drive: 1.6)
             let (wetL, wetR) = chamber.process(dryL, dryR, wet: 0.22, feedback: 0.30, toneCutoff: 1100.0)
+            L[i] = wetL
+            R[i] = wetR
+        }
+    }
+
+    /// Low-mid industrial relay tick for Stage 2 spike ignition (110ms, `CYDECK_LOAD_VFX_SPEC.md` §5.1).
+    private static func synthesizeSpikeTick(_ L: inout [Double], _ R: inout [Double], frames: Int, dt: Double) {
+        let tau = 2.0 * Double.pi
+        var noise = Noise(seed: 0x2077_1007)
+        var bodyLP = LadderLP()
+        var clickBP = SVF()
+        var p1 = 0.0, p2 = 0.0
+        var heldNoise = 0.0
+
+        for i in 0..<frames {
+            let t = Double(i) * dt
+            if i % 6 == 0 { heldNoise = noise.next() }
+            let env = smoothstep(t / 0.0018) * exp(-t / 0.028)
+            let freq = 148.0 + 72.0 * exp(-t / 0.011)
+            p1 += tau * freq * dt
+            p2 += tau * (freq * 1.498) * dt
+            let raw = (0.72 * warmPulse(p1) + 0.36 * warmSaw(p2)) * env
+            let body = bodyLP.process(tapeDrive(raw, drive: 2.3), cutoff: 520.0 + 820.0 * exp(-t / 0.018), q: 1.7)
+            let snap = clickBP.step(heldNoise, cutoff: 1450.0, q: 1.6).bp * exp(-t / 0.009) * 0.42
+            L[i] = tapeDrive(0.82 * body + snap, drive: 1.35)
+            R[i] = tapeDrive(0.82 * body - snap * 0.85, drive: 1.35)
+        }
+    }
+
+    /// Deep Blackwall breach sub-bass drop for Stage 4 meltdown entry (420ms, `CYDECK_LOAD_VFX_SPEC.md` §5.1).
+    private static func synthesizeBlackwallDrop(_ L: inout [Double], _ R: inout [Double], frames: Int, dt: Double) {
+        let tau = 2.0 * Double.pi
+        var noise = Noise(seed: 0x2077_1008)
+        var subLP = LadderLP()
+        var riftLPL = LadderLP()
+        var riftLPR = LadderLP()
+        var staticBP = SVF()
+        var chamber = DarkTapeChamber()
+
+        var subP = 0.0
+        var sawL = 0.0, sawR = 0.0
+        var heldNoise = 0.0
+        var crushL = 0.0, crushR = 0.0
+
+        for i in 0..<frames {
+            let t = Double(i) * dt
+            if i % 8 == 0 { heldNoise = noise.next() }
+            let env = smoothstep(t / 0.006) * exp(-t / 0.165)
+            let pitch = 32.0 + 64.0 * exp(-t / 0.095)
+            subP += tau * pitch * dt
+            sawL += tau * (pitch * 1.988) * dt
+            sawR += tau * (pitch * 2.012) * dt
+
+            let sub = subLP.process(tapeDrive(warmPulse(subP) * env, drive: 2.6), cutoff: 140.0 + 180.0 * exp(-t / 0.08), q: 1.1)
+            let cutoff = 210.0 + 760.0 * exp(-t / 0.11)
+            let riftL = riftLPL.process(tapeDrive(warmSaw(sawL) * env, drive: 2.9), cutoff: cutoff, q: 2.2)
+            let riftR = riftLPR.process(tapeDrive(warmSaw(sawR) * env, drive: 2.9), cutoff: cutoff, q: 2.2)
+            if i % 7 == 0 {
+                crushL = lofiQuantize(riftL, bits: 4.0)
+                crushR = lofiQuantize(riftR, bits: 4.0)
+            }
+            let grit = staticBP.step(heldNoise, cutoff: 920.0, q: 1.9).bp * exp(-t / 0.09) * 0.34
+            let dryL = tapeDrive(0.74 * sub + 0.44 * riftL + 0.22 * crushL + grit, drive: 1.55)
+            let dryR = tapeDrive(0.74 * sub + 0.44 * riftR + 0.22 * crushR - grit, drive: 1.55)
+            let (wetL, wetR) = chamber.process(dryL, dryR, wet: 0.28, feedback: 0.38, toneCutoff: 950.0)
             L[i] = wetL
             R[i] = wetR
         }

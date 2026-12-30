@@ -160,21 +160,22 @@ extension CRTScreenEffect {
 
     static func overlay(options: DisplayOptions, launching: Bool, overdrive: Bool,
                         strain: SystemStrain? = nil, tearRect: SIMD4<Float> = .zero, sandevistan: Float = 0,
-                        ice: ICEShieldLevel = .standard) -> Self {
+                        ice: ICEShieldLevel = .standard, overload: OverloadCascade? = nil) -> Self {
         panel(options: options, launching: launching, overdrive: overdrive, curvature: 0,
-              strain: strain, tearRect: tearRect, sandevistan: sandevistan, ice: ice)
+              strain: strain, tearRect: tearRect, sandevistan: sandevistan, ice: ice, overload: overload)
     }
 
     /// `strain == nil` keeps the legacy global burst. With a strain the tear, chromatic split and
     /// block-mosh are confined to `tearRect` (the cutaway schematic); a zero `tearRect` disables the
     /// strain glitch entirely so slot digits and inspector numbers never shear.
     ///
-    /// The heartbeat `fury` edge vignette and the Blackwall corner bleed follow the multi-device cascade
-    /// (`OverloadVFX`): fury from systemic overload (3 faulted devices), Blackwall at total meltdown (4+), both
-    /// scaled by the ICE Shield and dropped entirely under Reduce Motion, Increase Contrast or `.seal`.
+    /// The heartbeat `fury` edge vignette and the Blackwall corner bleed follow the hybrid overload cascade
+    /// (`OverloadVFX`): fury from Stage 3 (systemic overload or extreme single-device runaway), Blackwall at
+    /// Stage 4 (total meltdown, 4+ devices), both scaled by ICE Shield and dropped under Reduce Motion, Increase
+    /// Contrast or `.seal`.
     static func panel(options: DisplayOptions, launching: Bool, overdrive: Bool, curvature: Float = 0.028,
                       strain: SystemStrain? = nil, tearRect: SIMD4<Float> = .zero, sandevistan: Float = 0,
-                      ice: ICEShieldLevel = .standard) -> Self {
+                      ice: ICEShieldLevel = .standard, overload: OverloadCascade? = nil) -> Self {
         guard let strain else {
             let glitch: Float = options.reduceMotion ? 0 : launching ? 1 : overdrive ? 0.22 : 0
             var effect = screen(glitch: glitch, time: 0, options: options, curvature: curvature)
@@ -182,7 +183,7 @@ extension CRTScreenEffect {
             return effect
         }
         let band = CRTStrainBand(strain)
-        let vfx = OverloadVFX(strain, ice: ice, options: options)
+        let vfx = OverloadVFX(overload ?? OverloadCascade(strain), ice: ice, options: options)
         let validTear = tearRect.z > tearRect.x && tearRect.w > tearRect.y
         var glitch: Float = 0
         switch band {

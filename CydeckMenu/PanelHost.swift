@@ -451,6 +451,10 @@ final class PanelHost {
     private var lastProcessState: SwiftalProcessPanelState?
     private var lastStrain: (fault: ComponentFault, tier: StrainTier)?
     private var impactLimiter = CRTImpactLimiter()
+    private var overloadDynamics = OverloadDynamics()
+    private var overloadDynamicsPrimed = false
+    private var lastAltGhostTransitionKey: String?
+    var overloadDynamicsSnapshot: OverloadDynamicsSnapshot? { overloadDynamicsPrimed ? overloadDynamics.snapshot : nil }
     private(set) var tierScrambleEpoch: Double?
     private var orphanCardShown = false
     private let clock: () -> Double
@@ -874,7 +878,8 @@ final class PanelHost {
                                                        overdrive: overdrive && !power,
                                                        strain: power ? nil : data.strain,
                                                        tearRect: tear, sandevistan: transitions.sandevistan,
-                                                       ice: data.screen.iceShield) : .off
+                                                       ice: data.screen.iceShield,
+                                                       overload: overloadDynamicsSnapshot?.cascade) : .off
         // Blend CRT barrel curvature smoothly from 0 (flat compact HUD) to panel curvature during flight so the
         // top edge never snaps into a curve away from the Liquid Glass backdrop on frame 0.
         if deck.isFlying && enabled {
@@ -911,13 +916,15 @@ final class PanelHost {
             host.frameRatePolicy = .capped(Int(calm ? HistoryCadence.calmFPS : Motion.loopFPS))
         } else {
             // ThemeShift.Tube allows three frames of Metal lag behind the slide at 60 fps.
-            host.frameRatePolicy = .capped(Int(shift != nil || transition != nil ? Motion.loopFPS : Motion.openPanelFPS))
+            // Brief spike ignition / Alt flicker bursts also quicken to 60 fps while steady Stage 2–4 stays 30 fps (§8.2).
+            let burst = shift != nil || transition != nil || GPUMotionClock.now() < quickUntil
+            host.frameRatePolicy = .capped(Int(burst ? Motion.loopFPS : Motion.openPanelFPS))
         }
     }
 
-    /// Holds the full frame rate of a calm DEM board while a part, a figure or the camera moves.
+    /// Holds the full 60 fps cadence briefly while a DEM part/camera moves or a CYDECK spike/Alt flicker fires.
     private func quicken(until end: Double) {
-        guard appearance == .dem, end > max(quickUntil, GPUMotionClock.now()) else { return }
+        guard end > max(quickUntil, GPUMotionClock.now()) else { return }
         quickUntil = end
         updateFrameRate()
         quickTask?.cancel()
@@ -1069,6 +1076,9 @@ final class PanelHost {
         collaborationTracker?.dropActiveCues()
         collaborationCues.dropActiveCues()
         clearCollaborationMotionLayers()
+        overloadDynamics.reset()
+        overloadDynamicsPrimed = false
+        lastAltGhostTransitionKey = nil
         impactLimiter = CRTImpactLimiter()
 
         layoutFocusTask?.cancel()
@@ -1098,6 +1108,7 @@ final class PanelHost {
         state.assembly = assembly
         state.transitions = transitions
         state.collaborationCues = collaborationCues
+        state.overloadDynamics = overloadDynamicsSnapshot
         return state
     }
 
@@ -1176,7 +1187,26 @@ final class PanelHost {
                 if !cameraReturns.isEmpty { resumeCameras(on: host) }
             }
         }
+        syncAltGhostTransition(for: state)
         updateEffect()
+    }
+
+    /// Drives the mounted `overload.altGhost` layer purely on the GPU via `SpatialTransition` (zero layout passes).
+    private func syncAltGhostTransition(for state: SwiftalPanelState) {
+        guard let host = swiftalHostView else { return }
+        let budget = state.altGhostBudget
+        guard budget.isMounted, state.animated, !state.hideSharedElements else {
+            lastAltGhostTransitionKey = nil
+            return
+        }
+        let snap = state.overloadDynamics
+        let key = "\(budget.mode)|\(snap?.altFlickerEpoch ?? -1)|\(snap?.altBreachPulseEpoch ?? -1)|\(snap?.altDissolveEpoch ?? -1)"
+        guard key != lastAltGhostTransitionKey else { return }
+        lastAltGhostTransitionKey = key
+        let panelSize = Size2D(width: Float(state.size.width), height: Float(state.size.height))
+        if let move = AltOverloadGhostView.panelTransition(for: budget, size: panelSize, startTime: clock()) {
+            host.playSpatialTransition(move)
+        }
     }
 
     /// Creates the single `SwiftalHostView` on first use. Its root is the one `SwiftalDeckView`: the compact HUD,
@@ -1947,6 +1977,10 @@ final class PanelHost {
     /// First snapshot of an exposure: record baselines without animating.
     private func primeDataTransitions(_ next: PanelData) {
         lastStrain = (Self.worstFault(next.strain), next.strain.tier)
+        overloadDynamics.prime(sample: next.screen.sample, formFactor: next.screen.hardware.formFactor,
+                               strain: next.strain, at: clock())
+        overloadDynamicsPrimed = true
+        lastAltGhostTransitionKey = nil
         orphanCardShown = Self.orphanCardShown(next.screen)
         lastProcessState = processes.state.peek()
     }
@@ -1977,16 +2011,46 @@ final class PanelHost {
         lastStrain = current
         guard next.screen.panelAppearance == .cydeck, !lowPower else { return }
         let options = theme.options
+        let now = clock()
+        let overload = overloadDynamics.ingest(
+            sample: next.screen.sample,
+            formFactor: next.screen.hardware.formFactor,
+            strain: next.strain,
+            ice: next.screen.iceShield,
+            options: options,
+            lowPower: lowPower,
+            at: now)
+        overloadDynamicsPrimed = true
+        if let until = overload.needsHostQuickeningUntil, until > now, isExposed, !options.reduceMotion, next.screen.iceShield != .seal {
+            quicken(until: GPUMotionClock.now() + (until - now))
+        }
+        if isExposed && next.screen.iceShield != .seal {
+            switch overload.audio {
+            case .none: break
+            case .spikeTick: playSound(.spikeTick)
+            case .warning: playSound(.warning)
+            case .blackwallDrop: playSound(.blackwallDrop)
+            }
+        }
         if current.tier > before.tier && current.tier >= .elevated && !options.reduceMotion {
-            tierScrambleEpoch = clock()
+            tierScrambleEpoch = now
             animate(.tierScramble, from: 0, to: 1)
         }
-        // Total meltdown (4+ faulted devices) is an escalation edge too; `.seal` lets no impact through.
-        let meltdown = OverloadCascade(next.strain).stage >= 4 && OverloadCascade(previous.strain).stage < 4
-        let escalating = (CRTImpactLimiter.isEscalation(from: before, to: current) || meltdown)
+        // Total meltdown (4+ faulted devices) and admitted critical spikes are escalation edges; `.seal` lets no impact through.
+        let meltdown = overload.snapshot.effectiveStage >= 4 && OverloadCascade(previous.strain).stage < 4
+        let spikeImpact = overload.admittedSpike?.triggersImpact == true
+        let escalating = (CRTImpactLimiter.isEscalation(from: before, to: current) || meltdown || spikeImpact)
             && next.screen.iceShield != .seal
-        guard !options.reduceMotion, isExposed, impactLimiter.admit(escalating: escalating, at: clock()) else { return }
-        if !options.increaseContrast { transitions.empEpoch = clock() }
+        if !options.reduceMotion, isExposed, let spike = overload.admittedSpike, !options.increaseContrast {
+            animate(.overload, from: 0, to: 1)
+            if spike.triggersImpact, impactLimiter.admit(escalating: true, at: now) {
+                transitions.empEpoch = now
+                if next.screen.crtEffectEnabled && transition == nil { play(.impact) }
+            }
+            return
+        }
+        guard !options.reduceMotion, isExposed, impactLimiter.admit(escalating: escalating, at: now) else { return }
+        if !options.increaseContrast { transitions.empEpoch = now }
         animate(.overload, from: 0, to: 1)
         if next.screen.crtEffectEnabled && transition == nil { play(.impact) }
     }
@@ -2210,6 +2274,18 @@ final class PanelHost {
                 host.setCamera3D(next, forViewport: id)
             }
         }
+        // Share 0.65× hover parallax with the z = -18 Alt Cunningham overload ghost (`CYDECK_LOAD_VFX_SPEC.md` §7.2).
+        if let ghostCamera = host.camera(forViewport: AltOverloadGhostView.viewportID) {
+            let ghostOffset = (theme.options.reduceMotion || deck.isFlying) ? .zero : offset * AltOverloadGhostView.parallaxScale
+            let nextGhost = ghostCamera.withParallax(ghostOffset)
+            if animated {
+                let move = CameraTransition(viewportID: AltOverloadGhostView.viewportID, from: ghostCamera, to: nextGhost,
+                    timeline: GPUTimeline(duration: Float(Motion.parallaxReturn), curve: .easeOut))
+                host.playCameraTransition(move)
+            } else {
+                host.setCamera3D(nextGhost, forViewport: AltOverloadGhostView.viewportID)
+            }
+        }
     }
 
     /// Re-seats the hover parallax on viewports that mount with a stratum (the `Z0` anatomy stage only exists
@@ -2222,6 +2298,13 @@ final class PanelHost {
             for id in PanelSpatial.parallaxViewports {
                 guard let camera = host.camera(forViewport: id), camera.parallaxOffset != self.parallaxOffset else { continue }
                 host.setCamera3D(camera.withParallax(self.parallaxOffset), forViewport: id)
+            }
+            if let ghostCamera = host.camera(forViewport: AltOverloadGhostView.viewportID) {
+                let target = (self.theme.options.reduceMotion || self.deck.isFlying)
+                    ? .zero : self.parallaxOffset * AltOverloadGhostView.parallaxScale
+                if ghostCamera.parallaxOffset != target {
+                    host.setCamera3D(ghostCamera.withParallax(target), forViewport: AltOverloadGhostView.viewportID)
+                }
             }
             if let pointer = self.proximityFocus.lastPointer {
                 self.proximityFocus.resetState()
@@ -2956,6 +3039,9 @@ final class PanelHost {
             root?.value = nil
         }
         streams = nil
+        overloadDynamics.reset()
+        overloadDynamicsPrimed = false
+        lastAltGhostTransitionKey = nil
         viewModel.releaseData()
         appliedFocusRequest = nil
         resultEpochs.removeAll()

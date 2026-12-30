@@ -7,6 +7,7 @@ public enum DeusExPreviewTarget: String, CaseIterable, Sendable {
     case panel = "panel"
     case deusBoard = "deus-board"
     case demBayUnify = "dem-bay-unify"
+    case loadVFX = "load-vfx"
 
     var targetID: String { rawValue }
 
@@ -15,6 +16,7 @@ public enum DeusExPreviewTarget: String, CaseIterable, Sendable {
         case .panel: "Cydeck · Panel & HUD"
         case .deusBoard: "Deus Ex · B1 + B2 Board"
         case .demBayUnify: "Deus Ex · 240 pt Bay Unification"
+        case .loadVFX: "Cydeck · Load VFX & Alt Ghost"
         }
     }
 
@@ -23,6 +25,7 @@ public enum DeusExPreviewTarget: String, CaseIterable, Sendable {
         case .panel: "Panel & HUD"
         case .deusBoard: "B1 + B2"
         case .demBayUnify: "240 pt Bay"
+        case .loadVFX: "Load VFX"
         }
     }
 

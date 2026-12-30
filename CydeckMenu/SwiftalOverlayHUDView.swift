@@ -20,7 +20,29 @@ struct SwiftalOverlayState: Equatable, Sendable {
     var fanRotors: [GPURotor] = []
     var sparkPhaseOverride: Double? = nil
     var update: UpdateNotice?
+    var overloadDynamics: OverloadDynamicsSnapshot? = nil
     var language = L10n.language
+
+    var overloadVFX: OverloadVFX {
+        let cascade = overloadDynamics?.cascade ?? OverloadCascade(presentation.strain)
+        return OverloadVFX(cascade, ice: presentation.ice, options: theme.options)
+    }
+
+    var isUpdateVisualActive: Bool {
+        guard let notice = update else { return false }
+        return notice.isGathering || notice.artworkPhase != nil || notice.ownsInput
+    }
+
+    /// X-Ray HUD Alt Cunningham ghost budget (`0` for Minimal HUD, strictly excluded when an update is active).
+    var altGhostBudget: AltGhostBudget {
+        guard presentation.style == .xray else { return .none }
+        return AltGhostBudget.resolve(
+            stage: overloadVFX.stage,
+            ice: presentation.ice,
+            options: theme.options,
+            lowPower: theme.options.lowPower || presentation.isLowPower,
+            updateActive: isUpdateVisualActive)
+    }
 
     var updatePose: UpdatePose {
         .hud(presentation, bounds: Rect2D(width: viewport.width, height: viewport.height), options: theme.options)
@@ -177,13 +199,19 @@ struct SwiftalOverlayHUDView: SwiftalView {
         let miniSize = CGSize(width: 172, height: 156)
         let scale: Float = 0.5
         let transform = layout.transform(in: miniSize)
+        let ghost = state.altGhostBudget
         return AnySwiftalView(ZStack(alignment: .topLeading) {
+            if ghost.isMounted && ghost.hudOpacity > 0 {
+                AltOverloadGhostView(budget: ghost, size: Size2D(width: 90, height: 84),
+                                     options: options, animated: state.proceduralSparks, compact: true)
+            }
             Canvas { _, out in
                 SwiftalMacSchematic(layout: layout, readings: p.cutaway,
                                     selection: nil, options: options,
                                     phase: state.sparkPhaseOverride ?? p.sparkPhase,
                                     fanRotors: state.fanRotors, proceduralSparks: state.proceduralSparks,
-                                    strainTier: p.strain.tier, strainScore: p.strain.score, ice: p.ice)
+                                    strainTier: p.strain.tier, strainScore: p.strain.score, ice: p.ice,
+                                    dynamics: state.overloadDynamics)
                     .draw(&out, size: miniSize, miniature: true)
             }
             .frame(width: 90, height: 84)
@@ -259,9 +287,20 @@ struct SwiftalOverlayHUDView: SwiftalView {
     private func backdrop(_ out: inout PrimitiveEmitter) {
         let bezel = SwiftalBezelFrame.hud(rect: out.bounds, presentation: p, theme: state.theme)
         SwiftalBezelFrame.draw(&out, bezel)
-        // Minimal hides the cutaway: the multi-device cascade moves onto the bezel (corner embers, rim crackle).
-        if !xray && state.proceduralSparks {
-            SwiftalBezelFrame.drawOverload(&out, bezel, vfx: OverloadVFX(p.strain, ice: p.ice, options: options))
+        let vfx = state.overloadVFX
+        if state.proceduralSparks {
+            if xray {
+                // X-Ray HUD: Stage 3 → 2 corner embers; Stage 4 → 4 corner embers + 1 top rim arc (§5.1).
+                let corners = vfx.stage >= 4 ? 4 : vfx.stage >= 3 ? 2 : 0
+                let arcs = vfx.stage >= 4 ? 1 : 0
+                if corners > 0 || arcs > 0 {
+                    SwiftalBezelFrame.drawOverload(&out, bezel, vfx: vfx, maxCorners: corners, maxRimArcs: arcs)
+                }
+            } else {
+                // Minimal HUD: Stage 2 → 4 corner embers; Stage 3 → +1 rim arc; Stage 4 → +2 rim arcs (§5.1).
+                let arcs = vfx.stage >= 4 ? 2 : vfx.stage >= 3 ? 1 : 0
+                SwiftalBezelFrame.drawOverload(&out, bezel, vfx: vfx, maxCorners: 4, maxRimArcs: arcs)
+            }
         }
         // Blazing `.ember` (+ forked `.arc` when critical) along the top rim; static CPU arcs when pinned or reduced.
         if p.ice != .seal, (!xray || p.strain.faults.isEmpty), let phase = state.sparkPhaseOverride ?? p.sparkPhase {

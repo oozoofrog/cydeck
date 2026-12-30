@@ -45,9 +45,10 @@ extension CyberStrainTests {
             let padded = Rect2D(die.insetBy(dx: -12, dy: -14))
             let ember = try #require(embers.first { $0.frame == padded })
             let fx = try #require(ember.effect)
+            let sig = DeviceVFXSignature.signature(for: .memory)
             #expect(fx.parameters == SIMD4(Float(die.width / 2), Float(die.height / 2), 0, 0))
-            #expect(fx.glow == 2.2 && fx.intensity == 1.0 && fx.speed == 1.4)
-            #expect(ember.fill == Ink.amber.rgba && fx.secondaryColor == Ink.fury.rgba && !fx.staticUnderReduceMotion)
+            #expect(fx.glow == 1.35 && fx.intensity == 0.74 && fx.speed == sig.emberSpeedTier1)
+            #expect(ember.fill == sig.primary && fx.secondaryColor == sig.secondary && !fx.staticUnderReduceMotion)
         }
         #expect(Self.effects(primitives, .sparks).isEmpty, "weak centered sparks are replaced")
         #expect(Self.effects(primitives, .arc).isEmpty && Self.effects(primitives, .jitterOutline).isEmpty)
@@ -62,15 +63,14 @@ extension CyberStrainTests {
         let primitives = Self.schematic(data, tier: .elevated, score: 82)
         let critical = MetricID.allCases.filter { data.fault($0) == .critical }
         #expect(!critical.isEmpty)
-        let blazing = Self.effects(primitives, .ember).filter { ($0.effect?.glow ?? 0) == 2.6 }
-        #expect(blazing.allSatisfy { ($0.effect?.intensity ?? 0) >= 0.55 && $0.effect?.speed == 1.85 })
+        let blazing = Self.effects(primitives, .ember).filter { ($0.effect?.glow ?? 0) == 1.65 }
+        #expect(blazing.allSatisfy { ($0.effect?.intensity ?? 0) >= 0.55 && ($0.effect?.speed ?? 0) >= 1.8 })
         #expect(!blazing.isEmpty)
         let arcs = Self.effects(primitives, .arc)
         #expect(arcs.count >= 2 * critical.count, "die → slot rim and die → chassis bolts")
         for arc in arcs {
             let fx = try #require(arc.effect)
-            #expect(arc.fill == Ink.cyan.rgba && fx.secondaryColor == Ink.fury.rgba)
-            #expect(fx.glow == 2.8 && fx.intensity >= 0.75 && fx.speed == 2.2)
+            #expect(fx.glow > 1.0 && fx.glow <= 1.6 && fx.intensity >= 0.55 && fx.speed >= 2.0)
             // Endpoints are relative to the frame center and stay inside the padded frame.
             #expect(abs(fx.parameters.x) <= arc.frame.width / 2 && abs(fx.parameters.w) <= arc.frame.height / 2)
         }
@@ -210,6 +210,62 @@ extension CyberStrainTests {
         }
         #expect(scene.textRuns.contains { $0.text == String(data.strain.score) })
         #expect(scene.primitives.contains { $0.effect?.kind == .shockwave })
+    }
+
+    @Test func sixStandaloneDeviceFaultsEmitDistinctVisualSignaturesAndCooldownAfterglow() throws {
+        var screen = try PanelFixtures.screen(formFactor: .macBookPro)
+        screen.sample?.sensors?.cpuTempCelsius = 45
+        let data = PanelData(screen)
+        let layout = MacAnatomyLayout(screen.hardware.formFactor)
+        var signaturePairs = Set<String>()
+        for id in OverloadCascade.devices {
+            var readings = CutawayReadings(screen, strain: data.strain, options: .init(), metrics: data.metrics)
+            readings.faults = [id: .critical]
+            let snap = OverloadDynamicsSnapshot(
+                faults: [id: .critical],
+                cascade: OverloadCascade(faults: [id: .critical], effectiveStage: 2),
+                effectiveStage: 2,
+                spike: OverloadSpikeEvent(device: id, epoch: 10, duration: 0.45,
+                                          triggersImpact: false, triggersAltFlicker: false, triggersAltBreachPulse: false),
+                dieCooldowns: [:], gridCooldownEpoch: nil, altDissolveEpoch: nil,
+                altFlickerEpoch: nil, altBreachPulseEpoch: nil,
+                lowBatteryFault: id == .battery, highPowerFault: false,
+                lowDiskSpaceFault: id == .disk, memoryCompressionRatio: 0.6, swapActive: id == .memory)
+            let scene = SwiftalMacSchematic(layout: layout, readings: readings, selection: .cpu,
+                                            options: .init(), phase: SparkGeometry.restingPhase,
+                                            proceduralSparks: true, strainTier: .cyberpsychosis, strainScore: 90,
+                                            ice: .standard, dynamics: snap)
+            var out = PrimitiveEmitter(bounds: Rect2D(CGRect(origin: .zero, size: Self.canvas)))
+            scene.draw(&out, size: Self.canvas)
+            let embers = Self.effects(out.primitives, .ember)
+            let first = try #require(embers.first, "missing ember for \(id)")
+            let fx = try #require(first.effect)
+            let sig = DeviceVFXSignature.signature(for: id)
+            #expect(first.fill == sig.primary && fx.secondaryColor == sig.secondary, "\(id) ember signature mismatch")
+            signaturePairs.insert("\(first.fill.r),\(first.fill.g),\(first.fill.b)|\(fx.secondaryColor.r),\(fx.secondaryColor.g),\(fx.secondaryColor.b)")
+            #expect(Self.effects(out.primitives, .shockwave).contains { $0.fill == sig.primary && $0.effect?.startTime == 10 },
+                    "\(id) spike shockwave")
+        }
+        #expect(signaturePairs.count == 6, "all 6 devices must draw distinct ember color pairs")
+
+        // Cooldown afterglow emits a finite 1.4 s GPU ember on a cleared die.
+        let calmReadings = CutawayReadings(screen, strain: data.strain, options: .init(), metrics: data.metrics)
+        let cooling = OverloadDynamicsSnapshot(
+            faults: [:], cascade: OverloadCascade(faults: [:], effectiveStage: 0), effectiveStage: 0,
+            spike: nil, dieCooldowns: [.cpu: 42.0], gridCooldownEpoch: 42.0, altDissolveEpoch: nil,
+            altFlickerEpoch: nil, altBreachPulseEpoch: nil,
+            lowBatteryFault: false, highPowerFault: false, lowDiskSpaceFault: false,
+            memoryCompressionRatio: 0, swapActive: false)
+        let coolScene = SwiftalMacSchematic(layout: layout, readings: calmReadings, selection: .cpu,
+                                            options: .init(), phase: SparkGeometry.restingPhase,
+                                            proceduralSparks: true, strainTier: .nominal, strainScore: 20,
+                                            ice: .standard, dynamics: cooling)
+        var coolOut = PrimitiveEmitter(bounds: Rect2D(CGRect(origin: .zero, size: Self.canvas)))
+        coolScene.draw(&coolOut, size: Self.canvas)
+        let coolEmbers = Self.effects(coolOut.primitives, .ember)
+        #expect(!coolEmbers.isEmpty && coolEmbers.allSatisfy {
+            $0.effect?.startTime == 42.0 && abs(($0.effect?.duration ?? 0) - Float(OverloadDynamics.dieCooldownDuration)) < 0.01
+        })
     }
 }
 

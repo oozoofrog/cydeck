@@ -711,35 +711,44 @@ enum SwiftalBezelFrame {
     /// Multi-device cascade on the outer bezel: `.ember` sparks anchored to the four corner L-brackets from a dual
     /// cascade up, and forked `.arc` crackle along the top rim from systemic overload up. GPU-only, additive, outside
     /// every text frame; nothing at all under Reduce Motion, Increase Contrast or a sealed ICE (`vfx.kinetic`).
-    static func drawOverload(_ out: inout PrimitiveEmitter, _ style: Style, vfx: OverloadVFX, pinnedPhase: Double? = nil) {
+    static func drawOverload(_ out: inout PrimitiveEmitter, _ style: Style, vfx: OverloadVFX,
+                             pinnedPhase: Double? = nil, maxCorners: Int? = nil, maxRimArcs: Int? = nil) {
         // Pinned snapshots freeze every bolt and ember at the pinned phase.
         func live(_ speed: Float) -> Float { pinnedPhase == nil ? speed : 0 }
         let phase = Float(pinnedPhase ?? 0)
         let r = style.rect, inset = style.bracketInset
-        if vfx.cornerEmbers > 0 {
-            let half = min(14, r.height * 0.28)
+        let compactBezel = r.height <= 140
+        let cornerCount = min(vfx.cornerEmbers, maxCorners ?? vfx.cornerEmbers)
+        if cornerCount > 0 {
+            let half = compactBezel ? min(9, r.height * 0.20) : min(14, r.height * 0.28)
             let corners = [(r.x + inset, r.y + inset), (r.maxX - inset, r.y + inset),
                            (r.x + inset, r.maxY - inset), (r.maxX - inset, r.maxY - inset)]
-            for (index, corner) in corners.prefix(vfx.cornerEmbers).enumerated() {
-                out.effect(GPUEffectDescriptor(kind: .ember, parameters: SIMD4(1.5, 1.5, 0, 0),
+            for (index, corner) in corners.prefix(cornerCount).enumerated() {
+                out.effect(GPUEffectDescriptor(kind: .ember, parameters: SIMD4(1.4, 1.4, 0, 0),
                                                speed: live(1.6 + 0.1 * Float(vfx.stage)), phase: phase,
                                                seed: UInt32(211 + index)),
                            in: Rect2D(x: corner.0 - half, y: corner.1 - half, width: half * 2, height: half * 2),
-                           color: criticalRim, secondary: Ink.fury.rgba, glow: 2.2 * vfx.gain,
-                           intensity: vfx.intensity(1.1), staticUnderReduceMotion: false)
+                           color: criticalRim, secondary: Ink.fury.rgba,
+                           glow: (compactBezel ? 1.40 : 1.95) * vfx.gain,
+                           intensity: vfx.intensity(compactBezel ? 0.78 : 1.0), staticUnderReduceMotion: false)
             }
         }
-        guard vfx.rimArcs > 0 else { return }
-        let span = min(96, r.width * 0.24)
+        let rimCount = min(vfx.rimArcs, maxRimArcs ?? vfx.rimArcs)
+        guard rimCount > 0 else { return }
+        let span = min(96, r.width * (compactBezel ? 0.28 : 0.24))
         let y = r.y + 1.5
-        let starts = [r.x + inset + style.bracketArm + 4, r.maxX - inset - style.bracketArm - 4 - span,
-                      r.x + (r.width - span) / 2]
-        for (index, start) in starts.prefix(vfx.rimArcs).enumerated() {
-            let frame = Rect2D(x: start - 8, y: y - 6, width: span + 16, height: 12)
+        // In compact HUDs, place a single rim arc over the right telemetry span so it stays clear of the left X-Ray cutaway.
+        let starts = compactBezel
+            ? [r.maxX - inset - style.bracketArm - 4 - span, r.x + (r.width - span) / 2, r.x + inset + style.bracketArm + 4]
+            : [r.x + inset + style.bracketArm + 4, r.maxX - inset - style.bracketArm - 4 - span, r.x + (r.width - span) / 2]
+        let arcHalfH: Float = compactBezel ? 4 : 6
+        for (index, start) in starts.prefix(rimCount).enumerated() {
+            let frame = Rect2D(x: start - 6, y: y - arcHalfH, width: span + 12, height: arcHalfH * 2)
             out.effect(GPUEffectDescriptor(kind: .arc, parameters: SIMD4(-span / 2, -0.5, span / 2, 0.5),
                                            speed: live(2.2), phase: phase, seed: UInt32(307 + index)),
-                       in: frame, color: Ink.cyan.rgba, secondary: Ink.fury.rgba, glow: 2.4 * vfx.gain,
-                       intensity: vfx.intensity(1.3), staticUnderReduceMotion: false)
+                       in: frame, color: Ink.cyan.rgba, secondary: Ink.fury.rgba,
+                       glow: (compactBezel ? 1.45 : 1.85) * vfx.gain,
+                       intensity: vfx.intensity(compactBezel ? 0.90 : 1.05), staticUnderReduceMotion: false)
         }
     }
 

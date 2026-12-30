@@ -27,6 +27,7 @@ import Swiftal
     private(set) var panel: PanelHost?
     private(set) var bayUnifyStore: DEMBayUnificationStore?
     private(set) var bayUnifyHost: DEMBayUnificationHost?
+    private(set) var loadVFXHost: LoadVFXPreviewHost?
     private(set) var mode = StudioSamples.Mode.lowLoad
     private(set) var activeTarget: DeusExPreviewTarget = .panel
     private(set) var compact = false
@@ -74,9 +75,19 @@ import Swiftal
     private let offlineToggle = NSButton()
     private let numericDeltaButton = NSButton()
 
+    // Row 2 controls (CYDECK Load VFX live preview)
+    private let vfxScenarioMenu = NSPopUpButton()
+    private let vfxICEControl = NSSegmentedControl(labels: ICEShieldLevel.allCases.map(\.title),
+                                                   trackingMode: .selectOne, target: nil, action: nil)
+    private let vfxSpikeButton = NSButton()
+    private let vfxCooldownButton = NSButton()
+    private let vfxCRTToggle = NSButton()
+
     private let row1 = NSStackView()
     private let row2Transition = NSStackView()
     private let row2Update = NSStackView()
+    private let row2VFXA = NSStackView()
+    private let row2VFXB = NSStackView()
     private let caption = NSTextField(labelWithString: "")
 
     public init() { super.init(nibName: nil, bundle: nil) }
@@ -190,10 +201,45 @@ import Swiftal
         numericDeltaButton.action = #selector(triggerNumericJump)
         numericDeltaButton.setAccessibilityIdentifier("studio.numericDelta")
 
+        // Row 2: CYDECK Load VFX interactive controls
+        vfxScenarioMenu.removeAllItems()
+        for scenario in LoadVFXPreviewScenario.allCases {
+            vfxScenarioMenu.addItem(withTitle: scenario.title)
+        }
+        vfxScenarioMenu.target = self
+        vfxScenarioMenu.action = #selector(vfxScenarioChanged)
+        vfxScenarioMenu.setAccessibilityIdentifier("studio.vfx.scenario")
+
+        vfxICEControl.selectedSegment = ICEShieldLevel.allCases.firstIndex(of: .standard) ?? 2
+        vfxICEControl.target = self
+        vfxICEControl.action = #selector(vfxICEChanged)
+        vfxICEControl.setAccessibilityIdentifier("studio.vfx.ice")
+
+        vfxSpikeButton.title = text("⚡ 스파이크", "⚡ Spike")
+        vfxSpikeButton.bezelStyle = .rounded
+        vfxSpikeButton.target = self
+        vfxSpikeButton.action = #selector(vfxTriggerSpike)
+        vfxSpikeButton.setAccessibilityIdentifier("studio.vfx.spike")
+
+        vfxCooldownButton.title = text("❄ 급냉각", "❄ Cooldown")
+        vfxCooldownButton.bezelStyle = .rounded
+        vfxCooldownButton.target = self
+        vfxCooldownButton.action = #selector(vfxTriggerCooldown)
+        vfxCooldownButton.setAccessibilityIdentifier("studio.vfx.cooldown")
+
+        vfxCRTToggle.title = "CRT"
+        vfxCRTToggle.setButtonType(.pushOnPushOff)
+        vfxCRTToggle.bezelStyle = .rounded
+        vfxCRTToggle.state = .on
+        vfxCRTToggle.target = self
+        vfxCRTToggle.action = #selector(vfxCRTToggled)
+        vfxCRTToggle.setAccessibilityIdentifier("studio.vfx.crt")
+
         let allControls: [NSControl] = [
             targetMenu, sizes, play,
             speedControl, scrubSlider,
-            updateMenu, downloadSlider, offlineToggle, numericDeltaButton
+            updateMenu, downloadSlider, offlineToggle, numericDeltaButton,
+            vfxScenarioMenu, vfxICEControl, vfxSpikeButton, vfxCooldownButton, vfxCRTToggle
         ]
         for control in allControls {
             control.controlSize = .small
@@ -203,7 +249,9 @@ import Swiftal
         for (stack, items) in [
             (row1, [targetMenu, sizes, play] as [NSView]),
             (row2Transition, [speedControl, scrubSlider, scrubLabel] as [NSView]),
-            (row2Update, [updateMenu, downloadSlider, downloadLabel, offlineToggle, numericDeltaButton] as [NSView])
+            (row2Update, [updateMenu, downloadSlider, downloadLabel, offlineToggle, numericDeltaButton] as [NSView]),
+            (row2VFXA, [vfxScenarioMenu, vfxICEControl] as [NSView]),
+            (row2VFXB, [vfxSpikeButton, vfxCooldownButton, vfxCRTToggle] as [NSView])
         ] {
             stack.orientation = .horizontal
             stack.alignment = .centerY
@@ -253,6 +301,22 @@ import Swiftal
         downloadSlider.doubleValue = Double(downloadPercent)
         downloadLabel.stringValue = "\(downloadPercent)%"
         offlineToggle.state = panel?.softwareUpdate?.phase == .offline ? .on : .off
+        let isVFX = activeTarget == .loadVFX
+        row2Transition.isHidden = isVFX
+        row2Update.isHidden = isVFX
+        row2VFXA.isHidden = !isVFX
+        row2VFXB.isHidden = !isVFX
+        if isVFX, let vfxState = loadVFXHost?.state {
+            if let idx = LoadVFXPreviewScenario.allCases.firstIndex(of: vfxState.scenario) {
+                vfxScenarioMenu.selectItem(at: idx)
+            }
+            if let idx = ICEShieldLevel.allCases.firstIndex(of: vfxState.ice) {
+                vfxICEControl.selectedSegment = idx
+            }
+            vfxCRTToggle.state = vfxState.crtEnabled ? .on : .off
+            caption.stringValue = text("시나리오·ICE·스파이크·급냉각·마우스 시차를 실시간 Metal로 조작할 수 있습니다.",
+                                       "Switch scenarios, ICE Shield, Spike, Cooldown, and hover parallax live on Metal.")
+        }
         for control in [speedControl, scrubSlider, updateMenu, downloadSlider, offlineToggle] as [NSControl] {
             control.isEnabled = hasHUD
         }
@@ -311,20 +375,38 @@ import Swiftal
             )
         }
 
+        let vfxASize = row2VFXA.fittingSize
+        let vfxBSize = row2VFXB.fittingSize
+        let vfxAY = max(bounds.height - Self.topClearance + 36, row1Y - vfxASize.height - 6)
+        row2VFXA.frame = CGRect(
+            x: floor((bounds.width - vfxASize.width) / 2),
+            y: vfxAY,
+            width: vfxASize.width,
+            height: vfxASize.height
+        )
+        let vfxBY = max(bounds.height - Self.topClearance + 4, vfxAY - vfxBSize.height - 4)
+        row2VFXB.frame = CGRect(
+            x: floor((bounds.width - vfxBSize.width) / 2),
+            y: vfxBY,
+            width: vfxBSize.width,
+            height: vfxBSize.height
+        )
+
         updateViewport()
     }
 
-    /// DEM and the standalone `dem-bay-unify` fixture have neither a HUD nor update art, so fold/update controls act on CYDECK alone.
-    private var hasHUD: Bool { activeTarget != .demBayUnify && source.screen.panelAppearance.allowsHUD }
+    /// DEM and standalone preview targets (`dem-bay-unify`, `load-vfx`) have their own controls rather than the fold/update bar.
+    private var hasHUD: Bool { activeTarget != .demBayUnify && activeTarget != .loadVFX && source.screen.panelAppearance.allowsHUD }
 
     private func updateViewport() {
         let bounds = view.bounds
         let availableHeight = bounds.height - Self.topClearance - Self.bottomClearance
         let selection = sizes.selectedSegment
         let width = Self.panelWidths.indices.contains(selection) ? Self.panelWidths[selection] : S.panelWidth
-        let height = min(S.panelHeight, max(300, availableHeight - Self.barHeight))
+        let tall = hasHUD || activeTarget == .loadVFX
+        let height = min(S.panelHeight, max(300, availableHeight - (activeTarget == .loadVFX ? 0 : Self.barHeight)))
         let next = CGSize(width: min(width, max(320, bounds.width - 12)),
-                          height: hasHUD ? height : HistoryBoard.panelHeight)
+                          height: tall ? height : HistoryBoard.panelHeight)
         if next != viewport {
             viewport = next
             scrubTargets = nil
@@ -364,6 +446,22 @@ import Swiftal
                 height: uSize.height
             )
         }
+        if let loadVFXHost {
+            if !loadVFXHost.state.scenario.isHUD &&
+                (loadVFXHost.state.width != viewport.width || loadVFXHost.state.height != viewport.height) {
+                loadVFXHost.update {
+                    $0.width = viewport.width
+                    $0.height = viewport.height
+                }
+            }
+            let vSize = loadVFXHost.preferredSize
+            loadVFXHost.view.frame = CGRect(
+                x: floor((view.bounds.width - vSize.width) / 2),
+                y: floor(safeBottom + max(0, (safeHeight - vSize.height) / 2)),
+                width: vSize.width,
+                height: vSize.height
+            )
+        }
     }
 
     func resume() {
@@ -376,6 +474,7 @@ import Swiftal
             panel?.settings(theme)
             let updatedOptions = theme.options
             bayUnifyStore?.update { $0.options = updatedOptions }
+            loadVFXHost?.update { $0.options = updatedOptions }
             if compact { showHUD() } else { syncSurfaceForUpdate() }
         }
         source.unavailable = { [weak self] in self?.blocked() }
@@ -394,11 +493,18 @@ import Swiftal
     /// Mounts strictly ONE live Swiftal host matching `activeTarget` and retires the inactive host to 0 bytes GPU retention.
     private func syncActiveSurface() {
         guard running else { return }
-        if activeTarget == .demBayUnify {
+        switch activeTarget {
+        case .demBayUnify:
             retirePanelHost()
+            detachLoadVFXHost()
             mountBayUnifyHost()
-        } else {
+        case .loadVFX:
+            retirePanelHost()
             detachBayUnifyHost()
+            mountLoadVFXHost()
+        case .panel, .deusBoard:
+            detachBayUnifyHost()
+            detachLoadVFXHost()
             if panel == nil { mountPanelHost() }
             placeDeck()
         }
@@ -446,7 +552,74 @@ import Swiftal
 
     private func unmount() {
         detachBayUnifyHost()
+        detachLoadVFXHost()
         retirePanelHost()
+    }
+
+    private func mountLoadVFXHost() {
+        guard loadVFXHost == nil else { placeDeck(); return }
+        var initial = LoadVFXPreviewState()
+        initial.width = viewport.width
+        initial.height = viewport.height
+        initial.options = theme.options
+        initial.language = korean ? .ko : .en
+        do {
+            let host = try LoadVFXPreviewHost(initial: initial)
+            host.onSizeChange = { [weak self] in self?.placeDeck() }
+            loadVFXHost = host
+            view.addSubview(host.view, positioned: .below, relativeTo: row1)
+            placeDeck()
+            view.window?.makeFirstResponder(host.focusView)
+        } catch {
+            caption.stringValue = error.localizedDescription
+        }
+    }
+
+    private func detachLoadVFXHost() {
+        loadVFXHost?.retireSurface()
+        loadVFXHost?.view.removeFromSuperview()
+        loadVFXHost = nil
+    }
+
+    @objc private func vfxScenarioChanged() {
+        let index = vfxScenarioMenu.indexOfSelectedItem
+        guard LoadVFXPreviewScenario.allCases.indices.contains(index) else { return }
+        let scenario = LoadVFXPreviewScenario.allCases[index]
+        loadVFXHost?.update {
+            $0.scenario = scenario
+            $0.coolingToCalm = false
+            $0.dieCooldowns = [:]
+            $0.altDissolveEpoch = nil
+            $0.spikeEpoch = scenario == .stage2Spike ? GPUMotionClock.now() : nil
+            $0.altFlickerEpoch = scenario == .stage2Spike ? GPUMotionClock.now() : nil
+            $0.altBreachPulseEpoch = nil
+            $0.empEpoch = nil
+        }
+        updateBar()
+    }
+
+    @objc private func vfxICEChanged() {
+        let index = vfxICEControl.selectedSegment
+        guard ICEShieldLevel.allCases.indices.contains(index) else { return }
+        let level = ICEShieldLevel.allCases[index]
+        loadVFXHost?.update { $0.ice = level }
+        updateBar()
+    }
+
+    @objc private func vfxTriggerSpike() {
+        loadVFXHost?.triggerSpike()
+        updateBar()
+    }
+
+    @objc private func vfxTriggerCooldown() {
+        loadVFXHost?.triggerCooldown()
+        updateBar()
+    }
+
+    @objc private func vfxCRTToggled() {
+        let on = vfxCRTToggle.state == .on
+        loadVFXHost?.update { $0.crtEnabled = on }
+        updateBar()
     }
 
     private func mountBayUnifyHost() {
@@ -604,7 +777,7 @@ import Swiftal
         if selectedScenario != .off { selectUpdateScenario(.off) }
         activeTarget = target
         view.window?.title = target.targetName
-        if target == .demBayUnify {
+        if target == .demBayUnify || target == .loadVFX {
             compact = false
             lastScrubExpansion = 1
             scrubSlider.doubleValue = 100
@@ -618,6 +791,8 @@ import Swiftal
 
         if target == .demBayUnify {
             Task { @MainActor [weak self] in _ = await self?.bayUnifyHost?.buildScene() }
+        } else if target == .loadVFX {
+            Task { @MainActor [weak self] in _ = await self?.loadVFXHost?.buildScene() }
         } else {
             if compact { setCompact(false, animated: false) }
             if target != .panel {

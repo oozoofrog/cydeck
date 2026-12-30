@@ -308,8 +308,16 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
             return Transform3D(translation: SIMD3(0, open ? 0 : 8, open ? 2.90 : -1.2),
                                anchor: anchor(mount.x, mount.y), depthBrightness: open ? 1.0 : 0.75)
         case .stage:
-            return Transform3D(translation: SIMD3(0, open ? 0 : -10, open ? 3.25 : -1.2),
-                               anchor: centerA, depthBrightness: open ? 1.0 : 0.75)
+            // On MEM, the 5 Zuse memory cartridges slide horizontally LEFT->RIGHT (`-8 -> 0 pt`) into the slotted
+            // bus wall (strictly inside `frame.x = 7..251`!), engaging the lead-screw selector arms on dock!
+            let offset: SIMD3<Float> = if open {
+                SIMD3(0, 0, 3.25)
+            } else if zone == .memory {
+                SIMD3(-8, 0, -1.2)
+            } else {
+                SIMD3(0, -10, -1.2)
+            }
+            return Transform3D(translation: offset, anchor: centerA, depthBrightness: open ? 1.0 : 0.75)
         case .hatch:
             return Transform3D(translation: SIMD3(0, 0, open ? 3.45 : -1.2),
                                anchor: centerA, depthBrightness: open ? 1.0 : 0.75)

@@ -63,8 +63,9 @@ struct HistorySplitCaliberView: SwiftalView {
         let size = stage
         let zone = bay.zone
         let hasBattery = readings.hasBattery
+        let memLevel = Float(HistoryPhysicalLoad.drive(.memory, readings))
         let leaves = SC.leaves(for: board, zone: zone)
-        let hero = SC.HeroKinematics(zone: zone, board: board, hasBattery: hasBattery)
+        let hero = SC.HeroKinematics(zone: zone, board: board, hasBattery: hasBattery, memoryLevel: memLevel)
         let centerAnchor = SIMD3<Float>(0.5, 0.5, 0)
         let open = !closing
         let contrast = options.increaseContrast
@@ -233,6 +234,7 @@ struct HistorySplitCaliberView: SwiftalView {
                 Canvas(size: Size2D(width: 8, height: 8)) { _, _ in }
                     .frame(width: 8, height: 8)
                     .accessibility(identifier: SC.markerID(zone: zone, hasBattery: hasBattery,
+                                                           memoryLevel: memLevel,
                                                            closing: closing, swapping: swapping),
                                    label: "", role: .group)
                 Canvas(size: Size2D(width: 8, height: 8)) { _, _ in }
@@ -454,13 +456,7 @@ struct HistorySplitCaliberView: SwiftalView {
 
         case .memory:
             let cam = HistoryCamStack(frame: box, level: level, hot: level >= 0.85, pressure: pressure, rotor: GPURotor())
-            F.rod(&out, Point2D(x: cam.shaftX, y: box.y + 5), Point2D(x: cam.shaftX, y: box.maxY - 15), gauge: 2.2, shadows: false)
-            if !omitHero {
-                for i in 0..<5 {
-                    let y = cam.foot - Float(i) * 6.0
-                    F.hoop(&out, cam.shaftX, y, 11.5, i == 0 ? F.amberWarm : F.copper, width: 4.0)
-                }
-            }
+            cam.drawStaticSnapshot(&out, includeWheel: !omitHero)
 
         case .gpu:
             let proj = HistoryProjector(frame: box, level: level, hot: level >= 0.85, contrast: contrast)
@@ -706,32 +702,12 @@ struct HistorySplitCaliberView: SwiftalView {
                 F.jewel(&local, at: Point2D(x: cyl.maxX - 4.0, y: c.y), radius: 1.4)
 
             case .memory:
-                // Knurled bronze cam-press compression handwheel & stacked bronze compression core (`r = 13.5`)
-                // turning a full 360° as it climbs into the twin-baluster screw-press head at `(58, 73)`!
-                let springCol: ColorRGBA = contrast ? F.ivory
-                    : (pressureVal ?? 0) >= 0.9 ? F.rustBright
-                    : (pressureVal ?? 0) >= 0.4 ? F.amberWarm : F.verdigrisBright
-                let r: Float = 13.2
-                for i in 0..<16 {
-                    let a = Float(i) * (2 * .pi / 16.0)
-                    local.line(from: .polar(c, r - 0.5, a), to: .polar(c, r + 1.6, a),
-                               color: F.rivetShadow, width: 2.1, glow: 0)
-                    local.line(from: .polar(c, r - 0.2, a), to: .polar(c, r + 1.3, a),
-                               color: contrast ? F.ivory : F.brassBright, width: 1.0, glow: 0)
-                }
-                local.circle(.disk(c, r + 0.6), fill: F.rivetShadow)
-                local.circle(.disk(c, r), fill: contrast ? F.sootCharcoal : F.copper,
-                             gradient: contrast ? nil : F.lit(F.copper, 0.42, 0.55))
-                local.circle(.disk(c, r * 0.72), fill: contrast ? F.sootCharcoal : F.amberWarm,
-                             gradient: contrast ? nil : F.lit(F.amberWarm, 0.40, 0.50))
-                local.circle(.disk(c, r * 0.42), fill: F.rivetShadow)
-                for k in 0..<4 {
-                    let a = Float(k) * (.pi / 2)
-                    local.line(from: .polar(c, 3.0, a), to: .polar(c, r - 1.5, a),
-                               color: contrast ? F.ivory : F.brassBright, width: 1.6, glow: 0)
-                }
-                local.circle(.disk(c, r), fill: contrast ? F.ivory : springCol, ringWidth: 2.0)
-                F.jewel(&local, at: c, radius: 2.1)
+                // Exact 1:1 rigid knurled bronze press-head wheel (`r = 9.2 pt`, matching `HistoryCamStack.pressWheelRadius`!)
+                // lifting directly off the Main Panel twin-baluster screw press, turning 360° up the toothed brass
+                // transfer rail, and bayoneting coaxially into the full-scale opened screw-press head at `(58, 73)`!
+                let cam = HistoryCamStack(frame: Rect2D(x: c.x - 20, y: c.y - 30, width: 49.6, height: 78.3),
+                                          level: Float(load), hot: load >= 0.85, pressure: pressureVal, rotor: GPURotor())
+                cam.drawPressWheel(&local, at: c, radius: HistoryCamStack.pressWheelRadius, rotating: false)
 
             case .gpu:
                 // True 8-blade Leica curved metallic iris ring (`r = 25.0`, hollow center so live GPU % shines through!)

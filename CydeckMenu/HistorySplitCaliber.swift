@@ -434,7 +434,7 @@ enum HistorySplitCaliber {
         static let closeLeg1Window = HistoryProcessBayGeometry.StageWindow(start: 0.30, duration: 0.18, curve: .easeInOut)
         static let closeSeatWindow = HistoryProcessBayGeometry.StageWindow(start: 0.46, duration: 0.10, curve: .easeInOut)
 
-        init(zone: MetricID, board: HistoryBoard, hasBattery: Bool = false) {
+        init(zone: MetricID, board: HistoryBoard, hasBattery: Bool = false, memoryLevel: Float = 0.5) {
             self.zone = zone
             self.hasBattery = hasBattery
             let bed = Rect2D(x: HistoryCaliberMachines.frame.x + 8, y: HistoryCaliberMachines.frame.y + 33,
@@ -465,13 +465,14 @@ enum HistorySplitCaliber {
 
             case .memory:
                 let box = board.packages[.memory].map(Rect2D.init) ?? Rect2D(x: 19.3, y: 102.2, width: 49.6, height: 78.3)
-                let cam = HistoryCamStack(frame: box, level: 0.5, hot: false, pressure: nil, rotor: GPURotor())
-                let cCenter = Point2D(x: cam.shaftX, y: box.midY - 6.0)
-                // Matches `HistoryCaliberMachines.drawMEMPart`: `tower = (bed.x+4, bed.y+4, 78, ...)`, top press collar `(58.0, 74.0)`.
+                let cam = HistoryCamStack(frame: box, level: memoryLevel, hot: false, pressure: nil, rotor: GPURotor())
+                // Exact live center of the Main Panel `HistoryCamStack` knurled bronze press wheel (0 px frame-0 jump!).
+                let cCenter = cam.liveWheelCenter
+                // Matches `HistoryCaliberMachines.drawMEMPart`: `tower = (bed.x+4, bed.y+4, 78, ...)`, top press collar `(58.0, 73.0)`.
                 let tower = Rect2D(x: bed.x + 4, y: bed.y + 4, width: 78, height: bed.height - 8)
                 let oCenter = Point2D(x: tower.midX, y: tower.y + 30.0)
                 self.closedCenter = cCenter
-                self.closedRadius = 13.0
+                self.closedRadius = HistoryCamStack.pressWheelRadius
                 self.openedCenter = oCenter
                 self.secondarySparkCenter = Point2D(x: tower.maxX + 9.0, y: bed.midY) // fulcrum post jewel
                 self.leg1DeltaX = oCenter.x - cCenter.x
@@ -568,19 +569,22 @@ enum HistorySplitCaliber {
 
     // MARK: - Marker Encoding
 
-    static func markerID(zone: MetricID, hasBattery: Bool = false, closing: Bool, swapping: Bool = false) -> String {
+    static func markerID(zone: MetricID, hasBattery: Bool = false, memoryLevel: Float = 0.5,
+                         closing: Bool, swapping: Bool = false) -> String {
         let mode = hasBattery ? "bat" : "ac"
+        let pct = Int((min(1, max(0, memoryLevel)) * 100).rounded())
         let phase = swapping ? "swapping" : closing ? "closing" : "open"
-        return markerPrefix + zone.rawValue + "." + mode + "." + phase
+        return markerPrefix + zone.rawValue + "." + mode + ".\(pct)." + phase
     }
 
-    static func parseMarker(from scene: RenderScene) -> (zone: MetricID, hasBattery: Bool, closing: Bool, swapping: Bool)? {
+    static func parseMarker(from scene: RenderScene) -> (zone: MetricID, hasBattery: Bool, memoryLevel: Float, closing: Bool, swapping: Bool)? {
         for node in scene.accessibilityNodes {
             guard let id = node.identifier, id.hasPrefix(markerPrefix) else { continue }
             let rest = String(id.dropFirst(markerPrefix.count))
             let parts = rest.split(separator: ".")
-            guard parts.count == 3, let zone = MetricID(rawValue: String(parts[0])) else { continue }
-            return (zone, parts[1] == "bat", parts[2] != "open", parts[2] == "swapping")
+            guard parts.count == 4, let zone = MetricID(rawValue: String(parts[0])) else { continue }
+            let memLevel = Float(Int(parts[2]) ?? 50) / 100.0
+            return (zone, parts[1] == "bat", memLevel, parts[3] != "open", parts[3] == "swapping")
         }
         return nil
     }
@@ -591,6 +595,7 @@ enum HistorySplitCaliber {
     /// of any DEM B2 zone (`CPU`, `MEM`, `GPU`, `SSD`, `NET`, desktop `PWR`, laptop `BAT`).
     static func flights(zone: MetricID = .battery,
                         hasBattery: Bool = false,
+                        memoryLevel: Float = 0.5,
                         board: HistoryBoard,
                         open: Bool,
                         compressed: Bool = false,
@@ -598,7 +603,7 @@ enum HistorySplitCaliber {
                         livePoses: [String: Transform3D] = [:]) -> [SpatialTransition] {
         let scale: Float = compressed ? (HistoryProcessBayGeometry.swapFoldDuration / closeDuration) : 1.0
         let allLeaves = leaves(for: board, zone: zone)
-        let hero = HeroKinematics(zone: zone, board: board, hasBattery: hasBattery)
+        let hero = HeroKinematics(zone: zone, board: board, hasBattery: hasBattery, memoryLevel: memoryLevel)
         let centerAnchor = SIMD3<Float>(0.5, 0.5, 0)
         let heroAnchor = hero.closedAnchor
         var out: [SpatialTransition] = []
@@ -829,6 +834,7 @@ final class HistorySplitCaliberDrive: @unchecked Sendable {
         var generated = HistorySplitCaliber.flights(
             zone: marker.zone,
             hasBattery: marker.hasBattery,
+            memoryLevel: marker.memoryLevel,
             board: board,
             open: !marker.closing,
             compressed: marker.swapping,

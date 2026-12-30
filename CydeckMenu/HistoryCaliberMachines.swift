@@ -1897,23 +1897,108 @@ enum HistoryCaliberMachines {
 
     // MARK: - 6. PWR / BAT: Full `HistoryEngine` / `HistoryFusee` Cutaway -> Inline Valve -> 5 Glass Boiler Columns
 
-    private static func drawBATPart(_ out: inout PrimitiveEmitter, part: Part, rows: [ZoneProcessRow],
-                                    readings: CutawayReadings, load: Double, isPrimed: Bool,
-                                    still: Bool, contrast: Bool, splitCaliber: Bool = false) {
-        let hasBattery = readings.hasBattery
-        let heat = contrast ? F.ivory : HistoryPhysicalLoad.temperColor(heat: max(0.35, load), highContrast: contrast)
+    /// Pure deterministic geometry shared 1:1 between closed `HistoryEngine`/`HistoryFusee`, the dual-organ
+    /// simultaneous lift rig (`HistorySplitCaliber`), the 9-leaf reverse engine-room skeleton (`drawPWRBackSkeleton`),
+    /// and the opened steam-engine / fusee cutaway (`drawBATPart`).
+    struct PWRLayout: Equatable, Sendable {
+        let engineBox: Rect2D
+        let headerY: Float
+        let valveX: Float
+        let bottomRailY: Float
+        let pipeL: Float
+        let pipeR: Float
+        let colSpan: Float
+        // Desktop `PWR` dual-organ docking coordinates
+        let flyCenter: Point2D
+        let govX: Float
+        let govTopY: Float
+        let bedY: Float
+        // Laptop `BAT` dual-organ docking coordinates
+        let barrelX: Float
+        let barrelMidY: Float
+        let fuseeWheelCenter: Point2D
+    }
+
+    static func pwrLayout() -> PWRLayout {
+        let engineBox = Rect2D(x: bed.x + 4, y: bed.y + 4, width: bed.width - 8, height: 68)
         let headerY = bed.y + 78.0
         let valveX = bed.midX + 16.0
         let bottomRailY = bed.maxY - 29.5
         let pipeL = bed.x + 11.0
         let pipeR = bed.maxX - 11.0
-        let engineBox = Rect2D(x: bed.x + 4, y: bed.y + 4, width: bed.width - 8, height: 68)
         let colSpan = (bed.width - 12) / 5.0
+        let bedY = engineBox.maxY - 3.0
+        let flyCenter = Point2D(x: engineBox.x + 31.0, y: engineBox.midY - 1.5)
+        let govX = engineBox.maxX - 28.0
+        let govTopY = engineBox.y + 7.0
+        let botP = engineBox.maxY - 4.0
+        let footY = botP - 10.5
+        return PWRLayout(
+            engineBox: engineBox, headerY: headerY, valveX: valveX, bottomRailY: bottomRailY,
+            pipeL: pipeL, pipeR: pipeR, colSpan: colSpan,
+            flyCenter: flyCenter, govX: govX, govTopY: govTopY, bedY: bedY,
+            barrelX: engineBox.x + 56.0, barrelMidY: engineBox.midY,
+            fuseeWheelCenter: Point2D(x: valveX, y: footY + 4.5)
+        )
+    }
+
+    /// Structural watch sub-chassis mounted directly on the reverse faces of the 9 turning leaves during `PWR`/`BAT`'s
+    /// bottom-right steam/fusee wave (zero blank black box during flip; solid foreground bridges clamp over all seams!).
+    static func drawPWRBackSkeleton(_ out: inout PrimitiveEmitter, contrast: Bool) {
+        let p = pwrLayout()
+        // 1. Upper steam-engine / fusee cutaway chamber well + circular flywheel saddle
+        out.roundedRect(p.engineBox, fill: F.rivetShadow, cornerRadius: 1.5,
+                        border: contrast ? F.ivory.opacity(0.28) : F.brassDark.opacity(0.55), borderWidth: 0.7)
+        out.circle(.disk(p.flyCenter, 22.5), fill: F.sootCharcoal.opacity(0.65),
+                   ringWidth: 0.9)
+        // 2. Horizontal steam/regulator manifold channel + lower 5-column glass boiler bay dividers
+        out.line(from: Point2D(x: p.pipeL, y: p.headerY), to: Point2D(x: p.pipeR, y: p.headerY),
+                 color: contrast ? F.ivory.opacity(0.25) : F.copper.opacity(0.45), width: 2.0, glow: 0)
+        let boilerWell = Rect2D(x: p.engineBox.x, y: p.headerY + 6.0, width: p.engineBox.width, height: p.bottomRailY - p.headerY - 8.0)
+        out.roundedRect(boilerWell, fill: F.rivetShadow, cornerRadius: 1.5,
+                        border: contrast ? F.ivory.opacity(0.25) : F.brassDark.opacity(0.45), borderWidth: 0.65)
+        for i in 1..<5 {
+            let x = bed.x + 6 + Float(i) * p.colSpan
+            out.line(from: Point2D(x: x, y: boilerWell.y + 2), to: Point2D(x: x, y: boilerWell.maxY - 2),
+                     color: contrast ? F.ivory.opacity(0.16) : F.brassDark.opacity(0.32), width: 0.6, glow: 0)
+        }
+        // 3. Upper crown mounting cleat recess
+        out.roundedRect(crownRect.expanded(-1.5), fill: F.rivetShadow, cornerRadius: 1.5,
+                        border: contrast ? F.ivory.opacity(0.25) : F.brassDark.opacity(0.5), borderWidth: 0.65)
+    }
+
+    private static func drawBATPart(_ out: inout PrimitiveEmitter, part: Part, rows: [ZoneProcessRow],
+                                    readings: CutawayReadings, load: Double, isPrimed: Bool,
+                                    still: Bool, contrast: Bool, splitCaliber: Bool = false) {
+        let p = pwrLayout()
+        let hasBattery = readings.hasBattery
+        let heat = contrast ? F.ivory : HistoryPhysicalLoad.temperColor(heat: max(0.35, load), highContrast: contrast)
+        let headerY = p.headerY
+        let valveX = p.valveX
+        let bottomRailY = p.bottomRailY
+        let pipeL = p.pipeL
+        let pipeR = p.pipeR
+        let engineBox = p.engineBox
+        let colSpan = p.colSpan
 
         switch part {
         case .chassis:
             break
         case .busB:
+            // Solid continuous cast-iron engine-room main deck sealing ALL 9-leaf inter-leaf seams!
+            let fullDeck = Rect2D(x: bed.x + 2.5, y: bed.y + 2.5, width: bed.width - 5.0, height: bed.height - 5.0)
+            out.chamferRect(fullDeck.expanded(0.45), cut: 1.8, fill: F.rivetShadow)
+            out.chamferRect(fullDeck, cut: 1.6, fill: F.sootCharcoal,
+                            border: contrast ? F.ivory : F.brassDark, borderWidth: 0.75,
+                            gradient: contrast ? nil : F.lit(F.sootCharcoal, 0.08, 0.30))
+            if !contrast {
+                for (sx, sy, slot) in [(fullDeck.x + 3.6, fullDeck.y + 3.6, Float(0.6)),
+                                       (fullDeck.maxX - 3.6, fullDeck.y + 3.6, 2.2),
+                                       (fullDeck.x + 3.6, fullDeck.maxY - 3.6, 1.4),
+                                       (fullDeck.maxX - 3.6, fullDeck.maxY - 3.6, 2.8)] {
+                    F.screw(&out, at: Point2D(x: sx, y: sy), slot: slot)
+                }
+            }
             // Continuous bottom brass condensate return plate & copper rail
             castPlate(&out, from: pipeL - 2, to: pipeR + 2, y: bottomRailY + 1.8, contrast: contrast)
             castBarrel(&out, Rect2D(x: pipeL, y: bottomRailY - 1.6, width: pipeR - pipeL, height: 3.2),
@@ -2137,54 +2222,62 @@ enum HistoryCaliberMachines {
                                F.brass, cornerRadius: 0.4, contrast: contrast)
                 }
 
-                // 5) Right Watt centrifugal flyball governor driven by under-bed bevel gear
-                F.rod(&out, Point2D(x: govX, y: govTopY), Point2D(x: govX, y: bedY - 2.0), gauge: 2.4, shadows: false)
+                // 5) Right Watt centrifugal flyball governor driven by under-bed bevel gear.
+                //    In Split Caliber mode, the live rigid 1:1 `HistoryEngine` Watt Governor (`arm = 9.5`) rises
+                //    simultaneously with the flywheel and seats its telescoping drive stem directly into this bevel
+                //    gearbox, engaging the scale ticks and left-pedestal bell-crank rocker at `0.00 px`!
+                let activeGovArm: Float = splitCaliber ? HistoryEngine.arm : govArm
+                let activeDrop = activeGovArm * cos(spreadAngle)
+                let activeSleeveY = govTopY + 2 * activeDrop
                 out.chamferRect(Rect2D(x: govX - 4.8, y: bedY - 8.5, width: 9.6, height: 8.0), cut: 1.2,
                                 fill: contrast ? F.sootCharcoal : F.castIron,
                                 border: contrast ? F.ivory : F.brassBright, borderWidth: 0.75)
                 for i in 0...4 {
-                    let y = govTopY + 2 * govArm * cos(HistoryEngine.spread(Float(i) / 4))
+                    let y = govTopY + 2 * activeGovArm * cos(HistoryEngine.spread(Float(i) / 4))
                     out.line(from: Point2D(x: govX + 6.0, y: y), to: Point2D(x: govX + (i.isMultiple(of: 2) ? 10.5 : 8.8), y: y),
                              color: i == 4 && !contrast ? F.rustBright : F.parchment, width: 0.7, glow: 0)
                 }
-                F.hoop(&out, govX, sleeveY, 4.4, contrast ? F.ivory : F.brass, light: F.brassBright, width: 3.0)
+                if !splitCaliber {
+                    F.rod(&out, Point2D(x: govX, y: govTopY), Point2D(x: govX, y: bedY - 2.0), gauge: 2.4, shadows: false)
+                    F.hoop(&out, govX, sleeveY, 4.4, contrast ? F.ivory : F.brass, light: F.brassBright, width: 3.0)
 
-                if still {
-                    for side: Float in [-1, 1] {
-                        let ball = Point2D(x: govX + side * rho, y: govTopY + drop)
-                        out.line(from: Point2D(x: govX, y: govTopY + 1), to: ball, color: contrast ? F.ivory : HistoryMovement.steel, width: 1.3, glow: 0)
-                        out.line(from: ball, to: Point2D(x: govX, y: sleeveY), color: contrast ? F.ivory.opacity(0.75) : F.brassDark, width: 1.1, glow: 0)
-                        out.circle(.disk(ball, 4.6), fill: F.rivetShadow)
-                        out.circle(.disk(ball, 3.7), fill: contrast ? F.ivory : heat,
-                                   gradient: contrast ? nil : F.lit(heat, 0.45, 0.45))
-                    }
-                } else {
-                    let govRate = Double(spinRate * 2.0)
-                    func orbit(_ side: Float, _ radius: Float, _ y: Float, color: ColorRGBA, width: Float) {
-                        out.spinningPoint(SIMD3(side * radius, 0, 0), about: Point2D(x: govX, y: y),
-                                          axis: SIMD3(0, 1, 0), rate: govRate, phase: 0,
-                                          focalDistance: 100, color: color, diameter: width)
-                    }
-                    for side: Float in [-1, 1] {
-                        for i in 1..<9 {
-                            let t = Float(i) / 9.0
-                            orbit(side, 1.2 + (rho - 1.2) * t, govTopY + drop * t, color: contrast ? F.ivory : HistoryMovement.steel, width: 1.45)
-                            orbit(side, 1.2 + (rho - 1.2) * t, sleeveY - drop * t, color: contrast ? F.ivory : HistoryMovement.steel, width: 1.35)
+                    if still {
+                        for side: Float in [-1, 1] {
+                            let ball = Point2D(x: govX + side * rho, y: govTopY + drop)
+                            out.line(from: Point2D(x: govX, y: govTopY + 1), to: ball, color: contrast ? F.ivory : HistoryMovement.steel, width: 1.3, glow: 0)
+                            out.line(from: ball, to: Point2D(x: govX, y: sleeveY), color: contrast ? F.ivory.opacity(0.75) : F.brassDark, width: 1.1, glow: 0)
+                            out.circle(.disk(ball, 4.6), fill: F.rivetShadow)
+                            out.circle(.disk(ball, 3.7), fill: contrast ? F.ivory : heat,
+                                       gradient: contrast ? nil : F.lit(heat, 0.45, 0.45))
                         }
-                        orbit(side, rho, govTopY + drop, color: F.rivetShadow, width: 7.4)
-                        orbit(side, rho, govTopY + drop, color: contrast ? F.ivory : heat, width: 6.0)
+                    } else {
+                        let govRate = Double(spinRate * 2.0)
+                        func orbit(_ side: Float, _ radius: Float, _ y: Float, color: ColorRGBA, width: Float) {
+                            out.spinningPoint(SIMD3(side * radius, 0, 0), about: Point2D(x: govX, y: y),
+                                              axis: SIMD3(0, 1, 0), rate: govRate, phase: 0,
+                                              focalDistance: 100, color: color, diameter: width)
+                        }
+                        for side: Float in [-1, 1] {
+                            for i in 1..<9 {
+                                let t = Float(i) / 9.0
+                                orbit(side, 1.2 + (rho - 1.2) * t, govTopY + drop * t, color: contrast ? F.ivory : HistoryMovement.steel, width: 1.45)
+                                orbit(side, 1.2 + (rho - 1.2) * t, sleeveY - drop * t, color: contrast ? F.ivory : HistoryMovement.steel, width: 1.35)
+                            }
+                            orbit(side, rho, govTopY + drop, color: F.rivetShadow, width: 7.4)
+                            orbit(side, rho, govTopY + drop, color: contrast ? F.ivory : heat, width: 6.0)
+                        }
                     }
+                    F.jewel(&out, at: Point2D(x: govX, y: govTopY), radius: 1.5)
                 }
-                F.jewel(&out, at: Point2D(x: govX, y: govTopY), radius: 1.5)
 
                 // 6) NON-CROSSING bell-crank throttle linkage on a dedicated brass pedestal LEFT of governor,
                 // driving a brass clevis collar cleanly on the inline valve stem at `valveX` (zero crossed bars!)
                 let pedX = (valveX + govX) * 0.5
                 let pedY = bedY - 14.5
                 castBaluster(&out, x: pedX, from: pedY + 2.0, to: bedY - 1.0, contrast: contrast)
-                let valveTopY = max(engineBox.y + 22.0, min(bedY - 6.0, pedY + (pedY - sleeveY) * 0.35))
+                let valveTopY = max(engineBox.y + 22.0, min(bedY - 6.0, pedY + (pedY - activeSleeveY) * 0.35))
                 let rockerPts = [
-                    Point2D(x: govX - 4.4, y: sleeveY),
+                    Point2D(x: govX - 3.6, y: activeSleeveY),
                     Point2D(x: pedX, y: pedY),
                     Point2D(x: valveX + 2.4, y: valveTopY)
                 ]

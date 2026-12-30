@@ -193,18 +193,23 @@ struct HistorySplitCaliberView: SwiftalView {
                                     } else if zone == .network {
                                         netTelescopingTrunksView(open: open, contrast: contrast)
                                     } else {
-                                        Surface3D(id: SC.RigLayer.heroTranslateX.id, transform: heroTXPose) {
-                                            Surface3D(id: SC.RigLayer.heroTranslateY.id, transform: heroTYPose) {
-                                                Surface3D(id: SC.RigLayer.heroCockOuter.id, transform: heroCockOuterPose) {
-                                                    Surface3D(id: SC.RigLayer.heroCockInner.id, transform: heroCockInnerPose) {
-                                                        Surface3D(id: SC.RigLayer.heroRoll1.id, transform: heroRoll1Pose) {
-                                                            Surface3D(id: SC.RigLayer.heroRoll2.id, transform: heroRoll2Pose) {
-                                                                heroOrganCanvas(hero: hero, load: load, contrast: contrast)
+                                        ZStack(alignment: .topLeading) {
+                                            Surface3D(id: SC.RigLayer.heroTranslateX.id, transform: heroTXPose) {
+                                                Surface3D(id: SC.RigLayer.heroTranslateY.id, transform: heroTYPose) {
+                                                    Surface3D(id: SC.RigLayer.heroCockOuter.id, transform: heroCockOuterPose) {
+                                                        Surface3D(id: SC.RigLayer.heroCockInner.id, transform: heroCockInnerPose) {
+                                                            Surface3D(id: SC.RigLayer.heroRoll1.id, transform: heroRoll1Pose) {
+                                                                Surface3D(id: SC.RigLayer.heroRoll2.id, transform: heroRoll2Pose) {
+                                                                    heroOrganCanvas(hero: hero, load: load, contrast: contrast)
+                                                                }.frame(width: size.width, height: size.height)
                                                             }.frame(width: size.width, height: size.height)
                                                         }.frame(width: size.width, height: size.height)
                                                     }.frame(width: size.width, height: size.height)
                                                 }.frame(width: size.width, height: size.height)
                                             }.frame(width: size.width, height: size.height)
+                                            if zone == .battery {
+                                                pwrSecondaryCoHeroView(hasBattery: hasBattery, load: load, open: open, contrast: contrast)
+                                            }
                                         }.frame(width: size.width, height: size.height)
                                     }
                                 }.frame(width: size.width, height: size.height)
@@ -479,26 +484,15 @@ struct HistorySplitCaliberView: SwiftalView {
             post.drawStaticSnapshot(&out, includeTubes: !omitHero, contrast: contrast)
 
         case .battery:
-            let eng = HistoryEngine(frame: box, level: level, hot: level >= 0.8, rotor: GPURotor())
-            eng.drawBase(&out)
-            let cyl = eng.cylinder
-            F.barrel(&out, Rect2D(x: cyl.x - 2, y: cyl.midY - 2.6, width: 3, height: 5.2), F.brass)
-            F.barrel(&out, cyl, F.heated(F.copper, level), cornerRadius: 1.5)
-            for x in [cyl.x + 0.4, cyl.maxX - 2.2] {
-                F.barrel(&out, Rect2D(x: x, y: cyl.y - 0.8, width: 1.8, height: cyl.height + 1.6), F.brass)
-            }
-            let spX = box.x + 63.5
-            F.rod(&out, Point2D(x: spX, y: box.y + 6), Point2D(x: spX, y: box.maxY - 5), gauge: 2, shadows: false)
-            F.jewel(&out, at: Point2D(x: spX, y: box.y + 6), radius: 1.2)
-            if !omitHero {
-                let c = eng.wheel.center
-                let r = eng.wheel.radius
-                out.circle(.disk(c, r), fill: F.brass, ringWidth: 2.2)
-                for k in 0..<6 {
-                    let a = Float(k) * (.pi / 3)
-                    out.line(from: c, to: .polar(c, r - 1.5, a), color: F.brassDark, width: 1.4, glow: 0)
-                }
-                F.jewel(&out, at: c, radius: 1.6)
+            if readings.hasBattery {
+                let pct = Float(readings.components[.battery]?.fraction ?? 0.5)
+                let fusee = HistoryFusee(frame: box, level: pct, hot: pct <= 0.15, rotor: GPURotor(), blurred: false)
+                fusee.drawStaticSnapshot(&out, includeGreatWheel: !omitHero, includeBarrel: !omitHero, contrast: contrast)
+            } else {
+                let pwrMetric = readings.components[.battery]
+                let known = (pwrMetric?.available == true) ? pwrMetric?.fraction.map(Float.init) : nil
+                let eng = HistoryEngine(frame: box, level: known ?? level, hot: (known ?? level) >= 0.92, rotor: GPURotor())
+                eng.drawStaticSnapshot(&out, includeFlywheel: !omitHero, includeGovernor: !omitHero, contrast: contrast)
             }
         }
     }
@@ -557,6 +551,8 @@ struct HistorySplitCaliberView: SwiftalView {
                             HistoryCaliberMachines.drawSSDBackSkeleton(&full, contrast: contrast)
                         case .network:
                             HistoryCaliberMachines.drawNETBackSkeleton(&full, contrast: contrast)
+                        case .battery:
+                            HistoryCaliberMachines.drawPWRBackSkeleton(&full, contrast: contrast)
                         default:
                             break
                         }
@@ -729,6 +725,27 @@ struct HistorySplitCaliberView: SwiftalView {
                         local.line(from: .polar(p1, ringR - 0.5, a), to: .polar(p1, ringR + 2.8, a),
                                    color: bright, width: 2.2, glow: 0)
                     }
+                } else if hero.zone == .battery && !hero.hasBattery {
+                    // Secondary right-side vertical brass governor elevator guide column for desktop `PWR` dual-organ lift!
+                    let pwrBox = board.packages[.battery].map(Rect2D.init) ?? Rect2D(x: 134.9, y: 188.0, width: 99.1, height: 39.0)
+                    let eng = HistoryEngine(frame: pwrBox, level: 0.5, hot: false, rotor: GPURotor())
+                    let p = HistoryCaliberMachines.pwrLayout()
+                    let gStart = Point2D(x: eng.governorSpindleTop.x, y: pwrBox.midY)
+                    let gElbow = Point2D(x: p.govX, y: pwrBox.midY)
+                    let gEnd = Point2D(x: p.govX, y: p.govTopY)
+                    let gPts = [gStart, gElbow, gEnd]
+                    local.path(gPts, color: F.rivetShadow, width: 5.0)
+                    local.path(gPts, color: contrast ? F.sootCharcoal : F.castIron, width: 3.4)
+                    local.path(gPts, color: metal, width: 1.4)
+                    let gSteps = max(4, Int(abs(gEnd.y - gElbow.y) / 6.0))
+                    for i in 1..<gSteps {
+                        let ty = gElbow.y + (gEnd.y - gElbow.y) * Float(i) / Float(gSteps)
+                        local.line(from: Point2D(x: p.govX + 1.5, y: ty), to: Point2D(x: p.govX + 3.2, y: ty),
+                                   color: bright.opacity(0.85), width: 0.9, glow: 0)
+                    }
+                    F.jewel(&local, at: gStart, radius: 1.1)
+                    F.jewel(&local, at: gElbow, radius: 1.2)
+                    F.jewel(&local, at: gEnd, radius: 1.3)
                 }
             }
             out.emitTranslated(local, dx: f.x, dy: f.y)
@@ -784,37 +801,22 @@ struct HistorySplitCaliberView: SwiftalView {
                 break
 
             case .battery:
-                // Desktop `PWR` spoked rack-pinion flywheel (`r = 14.4`) OR Laptop `BAT` Fusee Great Wheel (`r = 14.4`)
-                let r = hero.closedRadius
-                let spinRate: Float = still ? 0 : Float(0.28 + 1.35 * load)
-                let teeth = hero.hasBattery ? 24 : 18
-                for i in 0..<teeth {
-                    let a = Float(i) * (2 * .pi / Float(teeth))
-                    local.line(from: .polar(c, r - 0.5, a), to: .polar(c, r + 1.5, a),
-                               color: F.rivetShadow, width: 2.0, glow: 0)
-                    local.line(from: .polar(c, r - 0.3, a), to: .polar(c, r + 1.2, a),
-                               color: contrast ? F.ivory : F.brassBright, width: 1.0, glow: 0)
+                // Exact 1:1 rigid `HistoryEngine` 6-spoked brass flywheel (`r = 14.4`) with steel crank web, OR
+                // laptop `HistoryFusee` 24-tooth brass great wheel (`r = 9.6`), `scale == .one`, `0.00 px` Frame-0 match!
+                let pwrBox = board.packages[.battery].map(Rect2D.init) ?? Rect2D(x: 134.9, y: 188.0, width: 99.1, height: 39.0)
+                let spinRate: Float = still ? 0 : Float(HistoryEngine.speed(load))
+                let spin = still ? GPURotor() : GPURotor(rate: spinRate)
+                if hero.hasBattery {
+                    let pct = Float(readings.components[.battery]?.fraction ?? 0.5)
+                    let fusee = HistoryFusee(frame: pwrBox, level: pct, hot: pct <= 0.15, rotor: spin, blurred: false)
+                    fusee.drawHeroGreatWheel(&local, at: c, contrast: contrast, still: still)
+                } else {
+                    let pwrMetric = readings.components[.battery]
+                    let known = (pwrMetric?.available == true) ? pwrMetric?.fraction.map(Float.init) : nil
+                    let eng = HistoryEngine(frame: pwrBox, level: known ?? Float(load),
+                                            hot: (known ?? Float(load)) >= 0.92, rotor: spin)
+                    eng.drawHeroFlywheel(&local, at: c, contrast: contrast, still: still)
                 }
-                local.circle(.disk(c, r + 0.6), fill: F.rivetShadow, ringWidth: 3.2)
-                let rotor = spinRate > 0 ? GPURotor(rate: spinRate) : GPURotor()
-                local.rotating(about: c, rotor: rotor) { emitter in
-                    for k in 0..<6 {
-                        let a = Float(k) * (.pi / 3)
-                        emitter.line(from: c, to: .polar(c, r - 1.4, a), color: F.rivetShadow, width: 2.6, glow: 0)
-                        emitter.line(from: c, to: .polar(c, r - 1.4, a),
-                                     color: contrast ? F.ivory : F.mix(F.castIron, F.brassBright, 0.62), width: 1.5, glow: 0)
-                    }
-                    emitter.line(from: c, to: .polar(c, 7.2, 0), color: F.rivetShadow, width: 3.6, glow: 0)
-                    emitter.line(from: c, to: .polar(c, 7.2, 0),
-                                 color: contrast ? F.ivory : HistoryMovement.steel, width: 2.2, glow: 0)
-                    let pin = Point2D.polar(c, 7.2, 0)
-                    emitter.circle(.disk(pin, 1.3), fill: F.ivory)
-                }
-                local.circle(.disk(c, r), fill: heat, ringWidth: 2.5,
-                             gradient: contrast ? nil : F.lit(heat, 0.50, 0.58))
-                local.circle(.disk(c, 3.4), fill: contrast ? F.ivory : F.brass,
-                             gradient: contrast ? nil : F.lit(F.brass, 0.5, 0.4))
-                F.jewel(&local, at: c, radius: 1.8)
             }
             out.emitTranslated(local, dx: f.x, dy: f.y)
         }.frame(width: size.width, height: size.height)
@@ -1074,6 +1076,69 @@ struct HistorySplitCaliberView: SwiftalView {
                     }.frame(width: size.width, height: size.height)
                 }.frame(width: size.width, height: size.height)
             }
+        }.frame(width: size.width, height: size.height)
+    }
+
+    // MARK: - 4d. `PWR` / `BAT` Secondary Co-Hero Organ (Watt Centrifugal Governor / Mainspring Barrel, `scale == .one`)
+
+    private func pwrSecondaryCoHeroView(hasBattery: Bool, load: Double, open: Bool, contrast: Bool) -> some SwiftalView {
+        let size = stage
+        let centerAnchor = SIMD3<Float>(0.5, 0.5, 0)
+        let pwrBox = board.packages[.battery].map(Rect2D.init) ?? Rect2D(x: 134.9, y: 188.0, width: 99.1, height: 39.0)
+        let p = HistoryCaliberMachines.pwrLayout()
+        let still = options.still
+        let spinRate: Float = still ? 0 : Float(HistoryEngine.speed(load))
+        let spin = still ? GPURotor() : GPURotor(rate: spinRate)
+        let pwrMetric = readings.components[.battery]
+        let known = (pwrMetric?.available == true) ? pwrMetric?.fraction.map(Float.init) : nil
+        let pct = Float(readings.components[.battery]?.fraction ?? 0.5)
+
+        let engine = HistoryEngine(frame: pwrBox, level: known ?? Float(load),
+                                   hot: (known ?? Float(load)) >= 0.92, rotor: spin)
+        let fusee = HistoryFusee(frame: pwrBox, level: pct, hot: pct <= 0.15, rotor: spin, blurred: false)
+
+        let coOpen: Transform3D = hasBattery
+            ? Transform3D(translation: SIMD3(p.barrelX - fusee.barrelCenter.x, p.barrelMidY - fusee.barrelCenter.y, 0),
+                          anchor: centerAnchor)
+            : Transform3D(translation: SIMD3(p.govX - engine.governorSpindleTop.x, p.govTopY - engine.governorSpindleTop.y, 0),
+                          anchor: centerAnchor)
+        let stemOpen = Transform3D(translation: SIMD3(0, hasBattery ? 14.0 : 26.0, 0), anchor: centerAnchor)
+        let coPose = open ? coOpen : Transform3D(anchor: centerAnchor)
+        let stemPose = open ? stemOpen : Transform3D(anchor: centerAnchor)
+
+        return Surface3D(id: SC.RigLayer.pwrCoHero.id, transform: coPose) {
+            ZStack(alignment: .topLeading) {
+                // Telescoping lower steel drive stem / arbor pin (100% stowed inside the closed spindle at `t = 0`!)
+                Surface3D(id: SC.RigLayer.pwrCoStem.id, transform: stemPose) {
+                    Canvas(size: size) { f, out in
+                        var local = PrimitiveEmitter(bounds: Rect2D(origin: .zero, size: size))
+                        if hasBattery {
+                            let bx = fusee.barrel.x
+                            F.rod(&local, Point2D(x: bx, y: fusee.plates.top + 3.0),
+                                  Point2D(x: bx, y: fusee.plates.bottom - 2.0), gauge: 2.0, shadows: false)
+                        } else {
+                            let gx = engine.governorSpindleTop.x
+                            F.rod(&local, Point2D(x: gx, y: engine.governorSpindleTop.y + 3.0),
+                                  Point2D(x: gx, y: engine.governorSpindleBottom.y - 1.0), gauge: 2.1, shadows: false)
+                            // Brass collar ring at lower stem tip that seats inside the opened bevel gearbox
+                            local.roundedRect(Rect2D(x: gx - 2.2, y: engine.governorSpindleBottom.y - 3.2, width: 4.4, height: 2.4),
+                                              fill: contrast ? F.ivory : F.brassBright, cornerRadius: 0.4)
+                        }
+                        out.emitTranslated(local, dx: f.x, dy: f.y)
+                    }.frame(width: size.width, height: size.height)
+                }.frame(width: size.width, height: size.height)
+
+                // Exact 1:1 rigid Watt Centrifugal Flyball Governor (desktop) OR Mainspring Barrel (laptop)
+                Canvas(size: size) { f, out in
+                    var local = PrimitiveEmitter(bounds: Rect2D(origin: .zero, size: size))
+                    if hasBattery {
+                        fusee.drawHeroBarrel(&local, contrast: contrast)
+                    } else {
+                        engine.drawHeroGovernor(&local, top: engine.governorSpindleTop, contrast: contrast, still: still)
+                    }
+                    out.emitTranslated(local, dx: f.x, dy: f.y)
+                }.frame(width: size.width, height: size.height)
+            }.frame(width: size.width, height: size.height)
         }.frame(width: size.width, height: size.height)
     }
 

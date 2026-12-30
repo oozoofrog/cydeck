@@ -61,7 +61,8 @@ enum HistorySplitCaliber {
     /// True when the zone mounts its opened machine's structural sub-chassis skeleton directly onto the reverse side
     /// of the 9 turning leaves AND deploys a physical brass transfer guide rail for its rigid 1:1 Hero Organ.
     static func hasIntegralBackSkeleton(zone: MetricID) -> Bool {
-        zone == .memory || zone == .cpu || zone == .gpu || zone == .disk || zone == .network
+        _ = zone
+        return true
     }
 
     // MARK: - 9-Leaf Partition Identifiers
@@ -168,6 +169,10 @@ enum HistorySplitCaliber {
         case netTube(Int)
         case netTubeL(Int)
         case netTubeR(Int)
+        // Secondary co-hero layers for `PWR` (right Watt centrifugal governor + telescoping drive stem)
+        // and laptop `BAT` (left mainspring barrel + telescoping arbor pin), strictly `scale == .one`.
+        case pwrCoHero
+        case pwrCoStem
 
         var id: String {
             let suffix: String = switch self {
@@ -199,6 +204,8 @@ enum HistorySplitCaliber {
             case .netTube(let i): "net.tube.\(i)"
             case .netTubeL(let i): "net.tube.\(i).l"
             case .netTubeR(let i): "net.tube.\(i).r"
+            case .pwrCoHero: "pwr.co"
+            case .pwrCoStem: "pwr.co.stem"
             }
             return HistorySplitCaliber.layerPrefix + suffix
         }
@@ -555,20 +562,28 @@ enum HistorySplitCaliber {
             case .battery:
                 let pwrRect = board.packages[.battery].map(Rect2D.init)
                     ?? Rect2D(x: 134.9, y: 188.0, width: 99.1, height: 39.0)
-                let engine = HistoryEngine(frame: pwrRect, level: 0.5, hot: false, rotor: GPURotor())
-                let cCenter = engine.wheel.center
-                let cRadius = engine.wheel.radius // 14.4 pt
-                let engineBox = Rect2D(x: bed.x + 4, y: bed.y + 4, width: bed.width - 8, height: 68)
-                let oCenter = hasBattery
-                    ? Point2D(x: engineBox.x + 56.0, y: engineBox.midY - 1.5) // Laptop `BAT` fusee barrel center
-                    : Point2D(x: engineBox.x + 31.0, y: engineBox.midY - 1.5) // Desktop `PWR` flywheel hub `(50, 75.5)`
+                let p = HistoryCaliberMachines.pwrLayout()
+                let cCenter: Point2D
+                let cRadius: Float
+                let oCenter: Point2D
+                if hasBattery {
+                    let fusee = HistoryFusee(frame: pwrRect, level: 0.5, hot: false, rotor: GPURotor(), blurred: false)
+                    cCenter = fusee.wheelCenter
+                    cRadius = HistoryFusee.wheelRadius // 9.6 pt
+                    oCenter = p.fuseeWheelCenter // (145.0, 101.0) right beneath hyperboloid fusee cone!
+                    self.secondarySparkCenter = Point2D(x: p.barrelX, y: p.barrelMidY)
+                } else {
+                    let engine = HistoryEngine(frame: pwrRect, level: 0.5, hot: false, rotor: GPURotor())
+                    cCenter = engine.wheel.center
+                    cRadius = engine.wheel.radius // 14.4 pt
+                    oCenter = p.flyCenter // (50.0, 75.5)
+                    self.secondarySparkCenter = Point2D(x: p.govX, y: p.govTopY) // right Watt governor crown lock
+                }
                 let dx = oCenter.x - cCenter.x
                 let dy = oCenter.y - cCenter.y
                 self.closedCenter = cCenter
                 self.closedRadius = cRadius
                 self.openedCenter = oCenter
-                self.secondarySparkCenter = Point2D(x: HistoryCaliberMachines.frame.midX + 16.0,
-                                                    y: HistoryCaliberMachines.frame.y + 33.0 + 78.0)
                 self.leg1DeltaX = dx
                 self.leg2DeltaY = dy
                 // Pure no-slip rack-and-pinion rolling (`θ = s / r`): left on bottom rack = CCW (-); up on left rack = CW (+).
@@ -895,6 +910,41 @@ enum HistorySplitCaliber {
                     flight(RigLayer.netTube(tube).id, from: tubeOpen, to: zeroPose,
                            start: 0.10 + stagger * 0.5, duration: 0.36, curve: .easeInOut)
                 }
+            }
+        }
+
+        // 8. Dedicated Dual-Organ Co-Hero Lift (`PWR` right Watt Governor + telescoping drive stem;
+        //    laptop `BAT` left Mainspring Barrel + telescoping arbor pin), rising simultaneously with the primary wheel!
+        if zone == .battery {
+            let pwrRect = board.packages[.battery].map(Rect2D.init)
+                ?? Rect2D(x: 134.9, y: 188.0, width: 99.1, height: 39.0)
+            let p = HistoryCaliberMachines.pwrLayout()
+            let zeroPose = Transform3D(anchor: centerAnchor)
+            let coOpen: Transform3D
+            let stemOpen: Transform3D
+            if hasBattery {
+                let fusee = HistoryFusee(frame: pwrRect, level: 0.5, hot: false, rotor: GPURotor(), blurred: false)
+                coOpen = Transform3D(translation: SIMD3(p.barrelX - fusee.barrelCenter.x,
+                                                        p.barrelMidY - fusee.barrelCenter.y, 0),
+                                     anchor: centerAnchor)
+                stemOpen = Transform3D(translation: SIMD3(0, 14.0, 0), anchor: centerAnchor)
+            } else {
+                let engine = HistoryEngine(frame: pwrRect, level: 0.5, hot: false, rotor: GPURotor())
+                let top = engine.governorSpindleTop
+                coOpen = Transform3D(translation: SIMD3(p.govX - top.x, p.govTopY - top.y, 0), anchor: centerAnchor)
+                // Telescoping lower steel drive stem extends `+26.0 pt` straight down into the cast-iron bevel gearbox!
+                stemOpen = Transform3D(translation: SIMD3(0, 26.0, 0), anchor: centerAnchor)
+            }
+            if open {
+                flight(RigLayer.pwrCoHero.id, from: zeroPose, to: coOpen,
+                       start: 0.14, duration: 0.48, curve: .easeInOut)
+                flight(RigLayer.pwrCoStem.id, from: zeroPose, to: stemOpen,
+                       start: 0.28, duration: 0.34, curve: .easeOut)
+            } else {
+                flight(RigLayer.pwrCoStem.id, from: stemOpen, to: zeroPose,
+                       start: 0.02, duration: 0.22, curve: .easeInOut)
+                flight(RigLayer.pwrCoHero.id, from: coOpen, to: zeroPose,
+                       start: 0.08, duration: 0.38, curve: .easeInOut)
             }
         }
 

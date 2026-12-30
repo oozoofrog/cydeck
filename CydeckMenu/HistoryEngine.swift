@@ -23,6 +23,10 @@ struct HistoryEngine: HistoryWork {
     var wheel: (center: Point2D, radius: Float) { (Point2D(x: frame.x + 18, y: frame.midY - 0.2), 14.4) }
     var cylinder: Rect2D { Rect2D(x: frame.x + 38.5, y: wheel.center.y - 5.6, width: 15.5, height: 11.2) }
     private var spindle: Point2D { Point2D(x: frame.x + 63.5, y: frame.y + 6) }
+    /// Exposed exact governor spindle top coordinate (`1:1` shared with Split Caliber dual-organ lift!).
+    var governorSpindleTop: Point2D { spindle }
+    /// Exposed exact governor spindle bottom coordinate (`1:1` shared with Split Caliber dual-organ lift!).
+    var governorSpindleBottom: Point2D { Point2D(x: spindle.x, y: frame.maxY - 5) }
 
     /// Angle between the spindle and the arms of the governor. The sleeve climbs evenly with the power.
     static func spread(_ level: Float) -> Float {
@@ -132,6 +136,112 @@ struct HistoryEngine: HistoryWork {
             orbit(side, rho, top.y + drop, color: F.rivetShadow, width: 5)
             // Points are translucent at the sides of their orbit. Two hide the spindle.
             for _ in 0..<2 { orbit(side, rho, top.y + drop, color: hot ? F.rustBright : F.brassBright, width: 4) }
+        }
+        F.jewel(&out, at: top, radius: 1.2)
+    }
+
+    // MARK: - 1:1 Split Caliber Dual-Organ Snapshot & Hero Renderers (Flywheel + Watt Governor)
+
+    /// Static snapshot helper for Split Caliber closed `PWR` front face.
+    /// Keeps the cast-iron bedplate, copper steam cylinder, Scotch-yoke piston, and steam pipe intact on the `pwr`
+    /// leaf while cleanly lifting BOTH the rigid 6-spoked flywheel (`includeFlywheel: false`) and the right Watt
+    /// centrifugal governor (`includeGovernor: false`) into the foreground (`0.00 px` Frame-0 continuity!).
+    func drawStaticSnapshot(_ out: inout PrimitiveEmitter, includeFlywheel: Bool, includeGovernor: Bool, contrast: Bool = false) {
+        drawBase(&out)
+        let c = wheel.center, box = cylinder
+        // Static horizontal steel piston rod + slotted yoke + finned copper steam cylinder
+        let steel = contrast ? F.ivory : F.mix(HistoryMovement.steel, F.ivory, 0.25)
+        F.rod(&out, Point2D(x: c.x + Self.crank * 0.5, y: c.y), Point2D(x: box.x + 1.0, y: c.y), gauge: 1.8, shadows: false)
+        F.barrel(&out, Rect2D(x: box.x - 2, y: box.midY - 2.6, width: 3, height: 5.2), F.brass)
+        F.barrel(&out, box, contrast ? F.sootCharcoal : F.heated(F.copper, level ?? 0), cornerRadius: 1.5)
+        for x in [box.x + 0.4, box.maxX - 2.2] {
+            F.barrel(&out, Rect2D(x: x, y: box.y - 0.8, width: 1.8, height: box.height + 1.6), F.brass)
+        }
+        // Governor scale marks stay on the engine backplate behind the lifting Watt governor
+        let top = spindle
+        for i in 0...4 {
+            let y = top.y + 2 * Self.arm * cos(Self.spread(Float(i) / 4))
+            out.line(from: Point2D(x: top.x + 4.4, y: y), to: Point2D(x: top.x + (i.isMultiple(of: 2) ? 7.6 : 6.4), y: y),
+                     color: i == 4 && !contrast ? F.rustBright : F.parchment, width: 0.7, glow: 0)
+        }
+        if includeFlywheel {
+            drawHeroFlywheel(&out, at: c, contrast: contrast, still: true)
+        } else {
+            // Recessed brass journal bearing pocket exposed as the 6-spoked flywheel lifts out!
+            out.circle(.disk(c, 4.4), fill: F.rivetShadow)
+            out.circle(.disk(c, 3.2), fill: contrast ? F.ivory : F.brassDark, ringWidth: 1.0)
+            F.jewel(&out, at: c, radius: 1.2)
+        }
+        if includeGovernor {
+            drawHeroGovernor(&out, top: top, contrast: contrast, still: true)
+        } else {
+            // Exposed vertical bevel-gear socket seat on the bedplate as the Watt governor lifts out!
+            out.circle(.disk(Point2D(x: top.x, y: frame.maxY - 5.0), 2.4), fill: F.rivetShadow)
+            out.circle(.disk(Point2D(x: top.x, y: frame.maxY - 5.0), 1.5), fill: contrast ? F.ivory : F.brassDark)
+        }
+    }
+
+    /// Exact 1:1 rigid 6-spoked machined brass flywheel (`r = 14.4 pt`, `scale == .one`) matching `drawFlywheel`.
+    func drawHeroFlywheel(_ out: inout PrimitiveEmitter, at c: Point2D, contrast: Bool, still: Bool) {
+        let r = wheel.radius
+        let rim = contrast ? F.ivory : F.heated(F.brass, level ?? 0)
+        out.circle(.disk(c, r + 0.7), fill: F.rivetShadow, ringWidth: 4)
+        let drawSpokes: (inout PrimitiveEmitter) -> Void = { em in
+            for i in 0..<6 {
+                let a = Float(i) * .pi / 3
+                em.line(from: c, to: .polar(c, r - 1.5, a), color: F.rivetShadow, width: 2.4, glow: 0)
+                em.line(from: c, to: .polar(c, r - 1.5, a),
+                        color: contrast ? F.ivory : F.mix(F.castIron, F.brass, 0.55), width: 1.5, glow: 0)
+            }
+            // Steel crank web
+            em.line(from: c, to: .polar(c, Self.crank, 0), color: F.rivetShadow, width: 3.6, glow: 0)
+            em.line(from: c, to: .polar(c, Self.crank, 0), color: contrast ? F.ivory : HistoryMovement.steel, width: 2.4, glow: 0)
+            let pin = Point2D.polar(c, Self.crank, 0)
+            em.circle(.disk(pin, 1.3), fill: hot && !contrast ? F.rustBright : F.ivory)
+        }
+        if !still && rotor.isSpinning {
+            out.rotating(about: c, rotor: rotor, drawSpokes)
+        } else {
+            drawSpokes(&out)
+        }
+        out.circle(.disk(c, r), fill: rim, ringWidth: 2.5, gradient: contrast ? nil : F.lit(rim, 0.5, 0.6))
+        out.circle(.disk(c, r - 0.9), fill: F.rivetShadow.opacity(0.5), ringWidth: 0.5)
+        out.circle(.disk(c, 2.8), fill: contrast ? F.ivory : F.brass, gradient: contrast ? nil : F.lit(F.brass, 0.5))
+        F.jewel(&out, at: c, radius: 1.2)
+    }
+
+    /// Exact 1:1 rigid Watt centrifugal flyball governor (`arm = 9.5 pt`, `scale == .one`) matching `drawGovernor`.
+    func drawHeroGovernor(_ out: inout PrimitiveEmitter, top: Point2D, contrast: Bool, still: Bool) {
+        let angle = Self.spread(level ?? 0), rho = Self.arm * sin(angle), drop = Self.arm * cos(angle)
+        let sleeveY = top.y + 2 * drop
+        let botY = top.y + (frame.maxY - 5.0 - spindle.y)
+        F.rod(&out, top, Point2D(x: top.x, y: botY), gauge: 2.0, shadows: false)
+        F.hoop(&out, top.x, sleeveY, 3.2, contrast ? F.ivory : F.brass, light: F.brassBright, width: 2.4)
+        let ballCol = contrast ? F.ivory : (hot ? F.rustBright : F.brassBright)
+        if still || !rotor.isSpinning {
+            for side: Float in [-1, 1] {
+                let ball = Point2D(x: top.x + side * rho, y: top.y + drop)
+                out.line(from: Point2D(x: top.x, y: top.y + 0.8), to: ball,
+                         color: contrast ? F.ivory : HistoryMovement.steel, width: 1.2, glow: 0)
+                out.line(from: ball, to: Point2D(x: top.x, y: sleeveY),
+                         color: contrast ? F.ivory.opacity(0.8) : HistoryMovement.steel, width: 1.1, glow: 0)
+                out.circle(.disk(ball, 2.6), fill: F.rivetShadow)
+                out.circle(.disk(ball, 2.0), fill: ballCol, gradient: contrast ? nil : F.lit(ballCol, 0.45, 0.45))
+            }
+        } else {
+            func orbit(_ side: Float, _ radius: Float, _ y: Float, color: ColorRGBA, width: Float) {
+                out.spinningPoint(SIMD3(side * radius, 0, 0), about: Point2D(x: top.x, y: y), axis: SIMD3(0, 1, 0),
+                                  rate: Double(governor.rate), phase: governor.phase, focalDistance: 90, color: color, diameter: width)
+            }
+            for side: Float in [-1, 1] {
+                for i in 1..<7 {
+                    let t = Float(i) / 7
+                    orbit(side, 1 + (rho - 1) * t, top.y + drop * t, color: contrast ? F.ivory : HistoryMovement.steel, width: 1.2)
+                    orbit(side, 1 + (rho - 1) * t, sleeveY - drop * t, color: contrast ? F.ivory : HistoryMovement.steel, width: 1.2)
+                }
+                orbit(side, rho, top.y + drop, color: F.rivetShadow, width: 5.0)
+                for _ in 0..<2 { orbit(side, rho, top.y + drop, color: ballCol, width: 4.0) }
+            }
         }
         F.jewel(&out, at: top, radius: 1.2)
     }

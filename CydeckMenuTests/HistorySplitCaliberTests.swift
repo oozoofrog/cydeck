@@ -533,6 +533,77 @@ struct HistorySplitCaliberTests {
         }
     }
 
+    @Test func renderSplitCaliberPWRBeats() throws {
+        guard let output = ProcessInfo.processInfo.environment["CYDECK_PWR_SNAPSHOTS"], !output.isEmpty else { return }
+        let directory = URL(fileURLWithPath: output)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        var screen = try PanelFixtures.processScreen()
+        screen.panelAppearance = .dem
+        screen.sample?.battery = nil
+        screen.zoneProcesses = ZoneProcessSnapshot(observedAt: Date(), rows: [
+            .battery: [
+                ZoneProcessRow(pid: 4120, name: "xcodebuild", fraction: 0.92, primaryValue: 24.8),
+                ZoneProcessRow(pid: 65512, name: "WindowServer", fraction: 0.56, primaryValue: 9.4),
+                ZoneProcessRow(pid: 173, name: "Orca", fraction: 0.34, primaryValue: 4.2),
+                ZoneProcessRow(pid: 8821, name: "Chrome", fraction: 0.18, primaryValue: 2.1),
+                ZoneProcessRow(pid: 545, name: "codex", fraction: 0.08, primaryValue: 0.8)
+            ]
+        ], isPrimed: true, networkSocketFallback: false)
+        let data = PanelData(screen)
+        let viewport = Size2D(width: 360, height: Float(HistoryBoard.panelHeight))
+
+        let closedState = SwiftalPanelState(data: data, theme: Theme(options: .init()),
+                                            size: CGSize(width: 360, height: HistoryBoard.panelHeight),
+                                            pinnedPhase: 0, language: .ko)
+        let closedStreams = SwiftalPanelChartStreams(closedState.data.screen)
+        let closedRoot = SwiftalMainPanelView(state: closedState, streams: closedStreams,
+                                              processes: SwiftalProcessController(closedState.processState))
+        let closedImage = try SwiftalSnapshot.render(
+            root: closedRoot, viewport: viewport, scale: 2, clearColor: Ink.ground.rgba,
+            streams: [closedStreams.cpu, closedStreams.gpu], animationClock: 0
+        ).image
+        try #require(NSBitmapImageRep(cgImage: closedImage).representation(using: .png, properties: [:]))
+            .write(to: directory.appendingPathComponent("00_closed_main_panel.png"))
+
+        var state = SwiftalPanelState(data: data, theme: Theme(options: .init()),
+                                      size: CGSize(width: 360, height: HistoryBoard.panelHeight),
+                                      pinnedPhase: 0, language: .ko)
+        state.historyBay = HistoryBayState(zone: .battery, phase: .open)
+
+        let streams = SwiftalPanelChartStreams(state.data.screen)
+        let root = SwiftalMainPanelView(state: state, streams: streams,
+                                        processes: SwiftalProcessController(state.processState))
+        let scene = SwiftalEngine(root: root, viewport: viewport, scale: 2, clearColor: .clear).buildSceneSync()
+
+        let scDrive = HistorySplitCaliberDrive()
+        let bayDrive = HistoryProcessBayDrive()
+        let allFlights = scDrive.advance(scene, at: 0) + bayDrive.advance(scene, at: 0)
+        #expect(!allFlights.isEmpty)
+
+        for (tag, clock) in [("00_start_000ms", 0.00),
+                             ("01_slide_220ms", 0.22),
+                             ("02_turntable_370ms", 0.37),
+                             ("03_climb_540ms", 0.54),
+                             ("04_dock_680ms", 0.68),
+                             ("05_settled_860ms", 0.86)] {
+            var overrides: [String: Transform3D] = [:]
+            for f in allFlights { overrides[f.id] = f.transform(at: clock) }
+            let image = try SwiftalSnapshot.render(
+                root: root,
+                viewport: viewport,
+                scale: 2,
+                clearColor: Ink.ground.rgba,
+                streams: [streams.cpu, streams.gpu],
+                animationClock: clock,
+                spatialTransforms: overrides
+            ).image
+            let rep = NSBitmapImageRep(cgImage: image)
+            try #require(rep.representation(using: .png, properties: [:]))
+                .write(to: directory.appendingPathComponent(tag + ".png"))
+        }
+    }
+
     // MARK: - Metal 2x 6-Zone Visual Snapshot Verification (Mid-Flight + Dock Spark + Settled)
 
     @Test func renderSplitCaliberAllSixZones() throws {

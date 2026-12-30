@@ -185,11 +185,13 @@ struct HistorySplitCaliberView: SwiftalView {
                                 }.frame(width: size.width, height: size.height)
                             }
 
-                            // 4. Foreground zone-specific Hero Organ (or `.disk`'s 2-Axis Telescoping Crossbar Lattice!)
+                            // 4. Foreground zone-specific Hero Organ (or `.disk`/`.network` telescoping assemblies!)
                             Surface3D(id: SC.RigLayer.heroLiftZ.id, transform: heroLiftPose) {
                                 Surface3D(id: SC.RigLayer.heroDockZ.id, transform: heroDockPose) {
                                     if zone == .disk {
                                         ssdTelescopingLatticeView(open: open, contrast: contrast)
+                                    } else if zone == .network {
+                                        netTelescopingTrunksView(open: open, contrast: contrast)
                                     } else {
                                         Surface3D(id: SC.RigLayer.heroTranslateX.id, transform: heroTXPose) {
                                             Surface3D(id: SC.RigLayer.heroTranslateY.id, transform: heroTYPose) {
@@ -469,12 +471,12 @@ struct HistorySplitCaliberView: SwiftalView {
             cb.drawStaticSnapshot(&out, includeLattice: !omitHero)
 
         case .network:
-            let post = HistoryPost(frame: box, inlet: level, outlet: level * 0.6, still: true, belts: [GPURotor(), GPURotor()])
-            for tube in 0..<2 {
-                let y = post.axis(tube)
-                let r = Rect2D(x: post.run.from, y: y - 3.2, width: post.run.to - post.run.from, height: 6.4)
-                out.roundedRect(r, fill: F.sootCharcoal, cornerRadius: 1.0, border: F.brassDark, borderWidth: 0.6)
-            }
+            let sample = data.screen.sample
+            let net = sample?.isAvailable("network") == true ? sample?.network : nil
+            let inlet = net.map { HistoryPost.level($0.receivedBytesPerSecond) }
+            let outlet = net.map { HistoryPost.level($0.sentBytesPerSecond) }
+            let post = HistoryPost(frame: box, inlet: inlet, outlet: outlet, still: true, belts: [GPURotor(), GPURotor()])
+            post.drawStaticSnapshot(&out, includeTubes: !omitHero, contrast: contrast)
 
         case .battery:
             let eng = HistoryEngine(frame: box, level: level, hot: level >= 0.8, rotor: GPURotor())
@@ -553,6 +555,8 @@ struct HistorySplitCaliberView: SwiftalView {
                             HistoryCaliberMachines.drawGPUBackSkeleton(&full, contrast: contrast)
                         case .disk:
                             HistoryCaliberMachines.drawSSDBackSkeleton(&full, contrast: contrast)
+                        case .network:
+                            HistoryCaliberMachines.drawNETBackSkeleton(&full, contrast: contrast)
                         default:
                             break
                         }
@@ -606,6 +610,32 @@ struct HistorySplitCaliberView: SwiftalView {
                         local.chamferRect(stop, cut: 0.9, fill: contrast ? F.sootCharcoal : F.castIron,
                                           border: bright, borderWidth: 0.8)
                         F.jewel(&local, at: Point2D(x: ex, y: gy), radius: 1.0)
+                    }
+                }
+            } else if hero.zone == .network {
+                // Twin vertical machined brass pneumatic trunk elevator rails flanking the expanding Receive/Send trunks!
+                let n = HistoryCaliberMachines.netLayout()
+                let topY = n.topTrunkY
+                let botY = n.botTrunkY
+                for rx in [n.trunkX0, n.trunkX1] {
+                    local.line(from: Point2D(x: rx, y: topY), to: Point2D(x: rx, y: botY),
+                               color: F.rivetShadow, width: 4.2, glow: 0)
+                    local.line(from: Point2D(x: rx, y: topY), to: Point2D(x: rx, y: botY),
+                               color: contrast ? F.sootCharcoal : F.castIron, width: 2.8, glow: 0)
+                    local.line(from: Point2D(x: rx, y: topY), to: Point2D(x: rx, y: botY),
+                               color: metal, width: 1.2, glow: 0)
+                    let steps = max(6, Int((botY - topY) / 6.0))
+                    let sign: Float = rx == n.trunkX0 ? -1 : 1
+                    for i in 1..<steps {
+                        let ty = topY + (botY - topY) * Float(i) / Float(steps)
+                        local.line(from: Point2D(x: rx + sign * 1.1, y: ty), to: Point2D(x: rx + sign * 2.5, y: ty),
+                                   color: bright.opacity(0.85), width: 0.8, glow: 0)
+                    }
+                    for ey in [topY, botY] {
+                        let stop = Rect2D(x: rx - 2.8, y: ey - 2.8, width: 5.6, height: 5.6)
+                        local.chamferRect(stop, cut: 0.9, fill: contrast ? F.sootCharcoal : F.castIron,
+                                          border: bright, borderWidth: 0.8)
+                        F.jewel(&local, at: Point2D(x: rx, y: ey), radius: 1.0)
                     }
                 }
             } else if hero.zone == .cpu {
@@ -750,37 +780,8 @@ struct HistorySplitCaliberView: SwiftalView {
                 break
 
             case .network:
-                // Precision Bourdon pressure dial gauge (`r = 13.5`, with 16 outer brass gear teeth for no-slip vertical climb!)
-                // rolling up the left supply header & locking upright into `(42.0, 61.0)`!
-                let dialR: Float = 13.5
-                for i in 0..<16 {
-                    let a = Float(i) * (2 * .pi / 16.0)
-                    local.line(from: .polar(c, dialR - 0.5, a), to: .polar(c, dialR + 1.5, a),
-                               color: F.rivetShadow, width: 1.9, glow: 0)
-                    local.line(from: .polar(c, dialR - 0.2, a), to: .polar(c, dialR + 1.2, a),
-                               color: contrast ? F.ivory : F.brass, width: 0.95, glow: 0)
-                }
-                local.circle(.disk(c, dialR + 1.2), fill: F.rivetShadow)
-                local.circle(.disk(c, dialR), fill: F.sootCharcoal,
-                             gradient: contrast ? nil : F.hollow(F.rivetShadow, 0.35))
-                local.circle(.disk(c, dialR - 2.6), fill: contrast ? F.ivory.opacity(0.35) : F.parchment.opacity(0.22), ringWidth: 0.7)
-                local.circle(.disk(c, dialR), fill: contrast ? F.ivory : F.brassBright, ringWidth: 1.9,
-                             gradient: contrast ? nil : F.lit(F.brassBright, 0.48, 0.55))
-                for tick in 0...8 {
-                    let a = (-140.0 + Float(tick) * (280.0 / 8.0)) * .pi / 180 - .pi / 2
-                    let major = tick.isMultiple(of: 2)
-                    local.line(from: .polar(c, dialR - (major ? 4.2 : 3.0), a), to: .polar(c, dialR - 1.5, a),
-                               color: tick >= 7 && !contrast ? F.rustBright : (contrast ? F.ivory : F.parchment),
-                               width: major ? 0.75 : 0.45, glow: 0)
-                }
-                let needleA = (-140.0 + Float(min(1, max(0, load))) * 280.0) * .pi / 180 - .pi / 2
-                local.line(from: c, to: .polar(c, dialR - 3.2, needleA),
-                           color: contrast ? F.ivory : F.verdigrisBright, width: 1.5, glow: 0)
-                if !contrast {
-                    local.line(from: Point2D(x: c.x - 5.5, y: c.y - 6.0), to: Point2D(x: c.x - 1.0, y: c.y - 8.5),
-                               color: F.ivory.opacity(0.35), width: 1.0, glow: 0)
-                }
-                F.rivet(&local, at: c, radius: 1.7, cap: F.copper)
+                // Handled directly by `netTelescopingTrunksView` (upper Receive `↓` & lower Send `↑` telescoping trunks).
+                break
 
             case .battery:
                 // Desktop `PWR` spoked rack-pinion flywheel (`r = 14.4`) OR Laptop `BAT` Fusee Great Wheel (`r = 14.4`)
@@ -953,6 +954,121 @@ struct HistorySplitCaliberView: SwiftalView {
                             for gx in [rowX0 + 0.8, rowX1 - 0.8] {
                                 out.roundedRect(Rect2D(x: f.x + gx - 0.9, y: f.y + ry - 1.25, width: 1.8, height: 2.5),
                                                 fill: brassHi, cornerRadius: 0.35)
+                            }
+                        }.frame(width: size.width, height: size.height)
+                    }.frame(width: size.width, height: size.height)
+                }.frame(width: size.width, height: size.height)
+            }
+        }.frame(width: size.width, height: size.height)
+    }
+
+    // MARK: - 4c. `NET` 2-Tube Telescoping Pneumatic Trunks (Upper Receive `↓` Cyan + Lower Send `↑` Amber, `scale == .one`)
+
+    private func netTelescopingTrunksView(open: Bool, contrast: Bool) -> some SwiftalView {
+        let size = stage
+        let centerAnchor = SIMD3<Float>(0.5, 0.5, 0)
+        let netBox = board.packages[.network].map(Rect2D.init) ?? Rect2D(x: 24.0, y: 188.0, width: 99.1, height: 39.0)
+        let sample = data.screen.sample
+        let net = sample?.isAvailable("network") == true ? sample?.network : nil
+        let inlet = net.map { HistoryPost.level($0.receivedBytesPerSecond) }
+        let outlet = net.map { HistoryPost.level($0.sentBytesPerSecond) }
+        let post = HistoryPost(frame: netBox, inlet: inlet, outlet: outlet, still: options.still, belts: [GPURotor(), GPURotor()])
+        let n = HistoryCaliberMachines.netLayout()
+        let (a, b) = post.run
+        let closedW = b - a // 67.6 pt
+        let closedMidX = (a + b) * 0.5
+        let dxCenter = n.trunkMidX - closedMidX
+        let teleHalf = ((n.trunkX1 - n.trunkX0) - closedW) * 0.5 // +43.7 pt per side
+        let innerSpan: Float = 58.0 // 100% stowed inside `[a, b]` at `t = 0`, 14.3 pt solid overlap at `t = 0.68`!
+        let r = HistoryPost.bore / 2
+        let still = options.still
+        let targetsY: [Float] = [n.topTrunkY, n.botTrunkY]
+        let rates: [Float] = [inlet ?? 0, outlet ?? 0]
+        let tints: [ColorRGBA] = [F.steamBright, F.amber]
+
+        return ZStack(alignment: .topLeading) {
+            ForEach(0..<2, id: \.self) { tube in
+                let y = post.axis(tube)
+                let dy = targetsY[tube] - y
+                let tint = contrast ? F.ivory : tints[tube]
+                let rate = rates[tube]
+                let count = HistoryPost.capsules(rate)
+                let way: Float = tube == 0 ? 1 : -1
+
+                let tubePose = open ? Transform3D(translation: SIMD3(dxCenter, dy, 0), anchor: centerAnchor)
+                                    : Transform3D(anchor: centerAnchor)
+                let leftPose = open ? Transform3D(translation: SIMD3(-teleHalf, 0, 0), anchor: centerAnchor)
+                                    : Transform3D(anchor: centerAnchor)
+                let rightPose = open ? Transform3D(translation: SIMD3(teleHalf, 0, 0), anchor: centerAnchor)
+                                     : Transform3D(anchor: centerAnchor)
+
+                Surface3D(id: SC.RigLayer.netTube(tube).id, transform: tubePose) {
+                    ZStack(alignment: .topLeading) {
+                        // 1. Left telescoping inner glass tube + flared brass mouth (100% stowed inside `[a, b]` at `t = 0`)
+                        Surface3D(id: SC.RigLayer.netTubeL(tube).id, transform: leftPose) {
+                            Canvas(size: size) { f, out in
+                                HistoryPost.drawGlassSegment(&out, x0: f.x + a - 0.5, x1: f.x + a + innerSpan,
+                                                             y: f.y + y, bore: HistoryPost.bore - 0.6, contrast: contrast)
+                                HistoryPost.drawFlaredMouth(&out, at: f.x + a, y: f.y + y, contrast: contrast)
+                                // Left sleeve coupling band
+                                let bx = f.x + a + innerSpan - 6.0
+                                if contrast {
+                                    out.roundedRect(Rect2D(x: bx - 0.8, y: f.y + y - r - 0.4, width: 1.6, height: 2 * r + 0.8),
+                                                    fill: F.sootCharcoal, cornerRadius: 0.3, border: F.ivory, borderWidth: 0.5)
+                                } else {
+                                    F.barrel(&out, Rect2D(x: bx - 0.8, y: f.y + y - r - 0.4, width: 1.6, height: 2 * r + 0.8), F.brass)
+                                }
+                            }.frame(width: size.width, height: size.height)
+                        }.frame(width: size.width, height: size.height)
+
+                        // 2. Right telescoping inner glass tube + riveted brass flange (100% stowed inside `[a, b]` at `t = 0`)
+                        Surface3D(id: SC.RigLayer.netTubeR(tube).id, transform: rightPose) {
+                            Canvas(size: size) { f, out in
+                                HistoryPost.drawGlassSegment(&out, x0: f.x + b - innerSpan, x1: f.x + b + 0.5,
+                                                             y: f.y + y, bore: HistoryPost.bore - 0.6, contrast: contrast)
+                                HistoryPost.drawEndFlange(&out, at: f.x + b, y: f.y + y, contrast: contrast)
+                                // Right sleeve coupling band
+                                let bx = f.x + b - innerSpan + 6.0
+                                if contrast {
+                                    out.roundedRect(Rect2D(x: bx - 0.8, y: f.y + y - r - 0.4, width: 1.6, height: 2 * r + 0.8),
+                                                    fill: F.sootCharcoal, cornerRadius: 0.3, border: F.ivory, borderWidth: 0.5)
+                                } else {
+                                    F.barrel(&out, Rect2D(x: bx - 0.8, y: f.y + y - r - 0.4, width: 1.6, height: 2 * r + 0.8), F.brass)
+                                }
+                            }.frame(width: size.width, height: size.height)
+                        }.frame(width: size.width, height: size.height)
+
+                        // 3. Center rigid glass pneumatic tube sleeve + live leather-and-felt capsules + brass bands
+                        Canvas(size: size) { f, out in
+                            HistoryPost.drawGlassSegment(&out, x0: f.x + a - 1.0, x1: f.x + b + 1.0,
+                                                         y: f.y + y, bore: HistoryPost.bore, contrast: contrast)
+                            // Live directional pneumatic capsules (`↓` cyan left->right, `↑` amber right->left)
+                            let capCount = still ? min(1, count) : min(3, count)
+                            let pace = still ? Float(0) : HistoryPost.pace(rate)
+                            for i in 0..<capCount {
+                                for (diameter, trail, col) in [(Float(5.4), Float(0.08), F.walnut),
+                                                               (4.0, 0.08, tint),
+                                                               (1.5, 0.06, F.mix(tint, F.ivory, 0.6))] {
+                                    out.flowPoint(at: Point2D(x: f.x + closedMidX, y: f.y + y),
+                                                  travel: SIMD2(way * (closedW - 6.0), 0),
+                                                  rate: pace,
+                                                  phase: HistoryPost.places[i],
+                                                  color: col, diameter: diameter, trail: trail)
+                                }
+                            }
+                            // Specular glass highlight + exact `HistoryPost` 2 center brass clamping bands + outer sleeve collars
+                            if !contrast {
+                                out.line(from: Point2D(x: f.x + a, y: f.y + y - r + 1.1),
+                                         to: Point2D(x: f.x + b, y: f.y + y - r + 1.1),
+                                         color: F.ivory.opacity(0.36), width: 0.7, glow: 0)
+                            }
+                            for bx in [a + 1.2, a + closedW * 0.36, a + closedW * 0.68, b - 1.2] {
+                                let band = Rect2D(x: f.x + bx - 0.85, y: f.y + y - r - 0.6, width: 1.7, height: 2 * r + 1.2)
+                                if contrast {
+                                    out.roundedRect(band, fill: F.sootCharcoal, cornerRadius: 0.3, border: F.ivory, borderWidth: 0.5)
+                                } else {
+                                    F.barrel(&out, band, F.brass)
+                                }
                             }
                         }.frame(width: size.width, height: size.height)
                     }.frame(width: size.width, height: size.height)

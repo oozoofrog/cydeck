@@ -1567,12 +1567,29 @@ enum HistoryCaliberMachines {
         }
     }
 
-    // MARK: - 5. NET: Scotch-Yoke Finned Compressor, Accumulator Dome, Bourdon Gauge & `HistoryPost` Specular Tubes
+    // MARK: - 5. NET: Scotch-Yoke Finned Compressor, Accumulator Dome, Bourdon Gauge & Telescoping Twin Pneumatic Trunks
 
-    private static func drawNETPart(_ out: inout PrimitiveEmitter, part: Part, rows: [ZoneProcessRow],
-                                    load: Double, isPrimed: Bool, socketsFallback: Bool,
-                                    still: Bool, contrast: Bool, splitCaliber: Bool = false) {
-        let accent = contrast ? F.ivory : F.verdigrisBright
+    /// Pure deterministic geometry shared 1:1 between the closed `HistoryPost` twin glass pneumatic tubes,
+    /// the 2-tube telescoping trunk rig (`HistorySplitCaliber`), the 9-leaf reverse sub-chassis (`drawNETBackSkeleton`),
+    /// and the opened Pneumatic Exchange Switchboard (`drawNETPart`) — compatible with both twin-tube & 50-jack modes!
+    struct NETLayout: Equatable, Sendable {
+        let tank: Rect2D
+        let compX: Float
+        let pipeX: Float
+        let dialC: Point2D
+        let dialR: Float
+        let exhaustX: Float
+        let bayX: Float
+        let trunkX0: Float
+        let trunkX1: Float
+        let trunkMidX: Float
+        let topTrunkY: Float
+        let botTrunkY: Float
+        let slotTopY: Float
+        let slotH: Float
+    }
+
+    static func netLayout() -> NETLayout {
         let tank = Rect2D(x: bed.x + 4, y: bed.y + 4, width: 46, height: bed.height - 8)
         let compX = tank.x + 12.5
         let pipeX = tank.maxX - 8.5
@@ -1580,35 +1597,139 @@ enum HistoryCaliberMachines {
         let dialR: Float = 13.5
         let exhaustX = bed.maxX - 7.5
         let bayX = tank.maxX + 6.0
+        let trunkX0 = bayX + 3.0 // 74.0
+        let trunkX1 = exhaustX - 6.5 // 229.0 (`155.0 pt` rigid 3-stage telescoping span!)
+        let topTrunkY = tank.y + 6.0 // 49.0 (Receive `↓` cyan trunk)
+        let botTrunkY = tank.maxY - 6.0 // 224.0 (Send `↑` amber trunk)
+        let slotTopY = topTrunkY + 7.5 // 56.5
+        let slotH = (botTrunkY - 7.5 - slotTopY) / 5.0 // 32.0 pt per row!
+        return NETLayout(
+            tank: tank, compX: compX, pipeX: pipeX, dialC: dialC, dialR: dialR,
+            exhaustX: exhaustX, bayX: bayX,
+            trunkX0: trunkX0, trunkX1: trunkX1, trunkMidX: (trunkX0 + trunkX1) * 0.5,
+            topTrunkY: topTrunkY, botTrunkY: botTrunkY, slotTopY: slotTopY, slotH: slotH
+        )
+    }
+
+    /// Structural watch sub-chassis mounted directly on the reverse faces of the 9 turning leaves during `NET`'s
+    /// bottom-left pneumatic wave (zero blank black box during flip; solid foreground bridges clamp over all seams!).
+    static func drawNETBackSkeleton(_ out: inout PrimitiveEmitter, contrast: Bool) {
+        let n = netLayout()
+        // 1. Left pneumatic compressor & accumulator chamber well
+        out.roundedRect(n.tank, fill: F.rivetShadow, cornerRadius: 1.5,
+                        border: contrast ? F.ivory.opacity(0.28) : F.brassDark.opacity(0.55), borderWidth: 0.7)
+        // 2. Right 5-slot pneumatic exchange bay + top & bottom manifold trunk channels
+        let rightBay = Rect2D(x: n.bayX, y: n.tank.y, width: bed.maxX - 4.0 - n.bayX, height: n.tank.height)
+        out.roundedRect(rightBay, fill: F.rivetShadow, cornerRadius: 1.5,
+                        border: contrast ? F.ivory.opacity(0.25) : F.brassDark.opacity(0.45), borderWidth: 0.65)
+        for ty in [n.topTrunkY, n.botTrunkY] {
+            out.roundedRect(Rect2D(x: n.trunkX0 - 1, y: ty - 4.2, width: n.trunkX1 - n.trunkX0 + 2, height: 8.4),
+                            fill: F.sootCharcoal.opacity(0.65), cornerRadius: 1.0,
+                            border: contrast ? F.ivory.opacity(0.22) : F.brassDark.opacity(0.45), borderWidth: 0.6)
+        }
+        for i in 1..<5 {
+            let sy = n.slotTopY + Float(i) * n.slotH
+            out.line(from: Point2D(x: n.bayX + 2, y: sy), to: Point2D(x: rightBay.maxX - 3, y: sy),
+                     color: contrast ? F.ivory.opacity(0.18) : F.brassDark.opacity(0.35), width: 0.6, glow: 0)
+        }
+        // 3. Upper crown mounting cleat recess
+        out.roundedRect(crownRect.expanded(-1.5), fill: F.rivetShadow, cornerRadius: 1.5,
+                        border: contrast ? F.ivory.opacity(0.25) : F.brassDark.opacity(0.5), borderWidth: 0.65)
+    }
+
+    private static func drawNETPart(_ out: inout PrimitiveEmitter, part: Part, rows: [ZoneProcessRow],
+                                    load: Double, isPrimed: Bool, socketsFallback: Bool,
+                                    still: Bool, contrast: Bool, splitCaliber: Bool = false) {
+        let n = netLayout()
+        let accent = contrast ? F.ivory : F.verdigrisBright
+        let tank = n.tank
+        let compX = n.compX
+        let pipeX = n.pipeX
+        let dialC = n.dialC
+        let dialR = n.dialR
+        let exhaustX = n.exhaustX
+        let bayX = n.bayX
         let bayRight = socketsFallback ? (bed.maxX - 4.0) : (exhaustX - 4.5)
         let bayW = bayRight - bayX
-        let slotH = (tank.height - 8.0) / 5.0
+        let slotH = n.slotH
         let crankRate: Float = still ? 0 : Float(0.30 + 1.35 * load)
 
         switch part {
         case .chassis:
             break
         case .busB:
-            // Heavy vertical cast-iron manifold bulkhead wall separating compressor chamber from dispatch tubes
-            castBarrel(&out, Rect2D(x: tank.maxX - 0.5, y: tank.y + 4, width: 3.0, height: tank.height - 8),
+            // Solid continuous cast-iron pneumatic exchange deck sealing ALL 9-leaf inter-leaf seams!
+            let fullDeck = Rect2D(x: bed.x + 2.5, y: bed.y + 2.5, width: bed.width - 5.0, height: bed.height - 5.0)
+            out.chamferRect(fullDeck.expanded(0.45), cut: 1.8, fill: F.rivetShadow)
+            out.chamferRect(fullDeck, cut: 1.6, fill: F.sootCharcoal,
+                            border: contrast ? F.ivory : F.brassDark, borderWidth: 0.75,
+                            gradient: contrast ? nil : F.lit(F.sootCharcoal, 0.08, 0.30))
+            if !contrast {
+                for (sx, sy, slot) in [(fullDeck.x + 3.6, fullDeck.y + 3.6, Float(0.6)),
+                                       (fullDeck.maxX - 3.6, fullDeck.y + 3.6, 2.2),
+                                       (fullDeck.x + 3.6, fullDeck.maxY - 3.6, 1.4),
+                                       (fullDeck.maxX - 3.6, fullDeck.maxY - 3.6, 2.8)] {
+                    F.screw(&out, at: Point2D(x: sx, y: sy), slot: slot)
+                }
+            }
+            // Heavy vertical cast-iron manifold bulkhead wall separating compressor chamber from dispatch bay
+            castBarrel(&out, Rect2D(x: tank.maxX - 0.5, y: tank.y + 2, width: 3.0, height: tank.height - 4),
                        F.castIron, cornerRadius: 0.6, contrast: contrast)
             if !contrast {
-                F.screw(&out, at: Point2D(x: tank.maxX + 1.0, y: tank.y + 6.5), slot: 0.7)
-                F.screw(&out, at: Point2D(x: tank.maxX + 1.0, y: tank.maxY - 6.5), slot: 2.1)
+                F.screw(&out, at: Point2D(x: tank.maxX + 1.0, y: tank.y + 5.5), slot: 0.7)
+                F.screw(&out, at: Point2D(x: tank.maxX + 1.0, y: tank.maxY - 5.5), slot: 2.1)
+            }
+            // Top & bottom recessed manifold trunk cradles framing the 5 process slots
+            for (ty, tint) in [(n.topTrunkY, F.steamBright), (n.botTrunkY, F.amber)] {
+                out.roundedRect(Rect2D(x: n.trunkX0 - 2.5, y: ty - 4.4, width: n.trunkX1 - n.trunkX0 + 5.5, height: 8.8),
+                                fill: F.rivetShadow, cornerRadius: 1.3,
+                                border: contrast ? F.ivory.opacity(0.35) : tint.opacity(0.42), borderWidth: 0.6)
             }
 
         case .busA:
-            // Right vertical hammered-copper exhaust collector manifold closing the pneumatic loop
+            // Right vertical hammered-copper exhaust/return collector manifold closing the pneumatic loop
             if !socketsFallback {
-                castBarrel(&out, Rect2D(x: exhaustX - 2.2, y: tank.y + 7, width: 4.4, height: tank.height - 14),
+                castBarrel(&out, Rect2D(x: exhaustX - 2.2, y: n.topTrunkY - 3.0, width: 4.4, height: n.botTrunkY - n.topTrunkY + 6.0),
                            F.copper, cornerRadius: 1.0, contrast: contrast)
-                drawPillowBlock(&out, at: Point2D(x: exhaustX, y: tank.y + 8), width: 6.5, height: 4.8, accent: F.brass, contrast: contrast)
-                drawPillowBlock(&out, at: Point2D(x: exhaustX, y: tank.maxY - 8), width: 6.5, height: 4.8, accent: F.brass, contrast: contrast)
+                drawPillowBlock(&out, at: Point2D(x: exhaustX, y: n.topTrunkY), width: 6.5, height: 5.2, accent: F.brass, contrast: contrast)
+                drawPillowBlock(&out, at: Point2D(x: exhaustX, y: n.botTrunkY), width: 6.5, height: 5.2, accent: F.brass, contrast: contrast)
+            }
+            // Upper & lower horizontal copper bulkhead unions coupling supply header (`pipeX`) cleanly into Top/Bottom Trunks!
+            let topElbow = [Point2D(x: pipeX, y: dialC.y), Point2D(x: pipeX, y: n.topTrunkY), Point2D(x: n.trunkX0 - 1.0, y: n.topTrunkY)]
+            out.path(topElbow, color: F.rivetShadow, width: 3.6)
+            out.path(topElbow, color: contrast ? F.ivory : F.copper, width: 2.3)
+            F.rivet(&out, at: Point2D(x: pipeX, y: n.topTrunkY), radius: 1.4, cap: F.brassBright)
+            out.line(from: Point2D(x: pipeX, y: n.botTrunkY), to: Point2D(x: n.trunkX0 - 1.0, y: n.botTrunkY),
+                     color: contrast ? F.ivory : F.copper, width: 2.4, glow: 0)
+            for ty in [n.topTrunkY, n.botTrunkY] {
+                drawPipeFlange(&out, x: tank.maxX + 1.0, midY: ty, height: 6.0, contrast: contrast)
+                if !socketsFallback {
+                    out.line(from: Point2D(x: n.trunkX1 + 2.0, y: ty), to: Point2D(x: exhaustX - 2.0, y: ty),
+                             color: contrast ? F.ivory : F.copper, width: 2.2, glow: 0)
+                }
+            }
+            // Non-SplitCaliber fallback: render both full glass manifold trunks directly so static previews are complete!
+            if !splitCaliber {
+                for (lane, ty, tint) in [(0, n.topTrunkY, F.steamBright), (1, n.botTrunkY, F.amber)] {
+                    HistoryPost.drawGlassSegment(&out, x0: n.trunkX0, x1: n.trunkX1, y: ty, contrast: contrast)
+                    for bx in [n.trunkX0 + (n.trunkX1 - n.trunkX0) * 0.34, n.trunkX0 + (n.trunkX1 - n.trunkX0) * 0.66] {
+                        castBarrel(&out, Rect2D(x: bx - 1.0, y: ty - 4.0, width: 2.0, height: 8.0), F.brass, cornerRadius: 0.35, contrast: contrast)
+                    }
+                    HistoryPost.drawFlaredMouth(&out, at: n.trunkX0, y: ty, contrast: contrast)
+                    HistoryPost.drawEndFlange(&out, at: n.trunkX1, y: ty, contrast: contrast)
+                    if !still && load > 0.02 {
+                        let way: Float = lane == 0 ? 1 : -1
+                        out.flowPoint(at: Point2D(x: n.trunkMidX, y: ty),
+                                      travel: SIMD2(way * (n.trunkX1 - n.trunkX0 - 12), 0),
+                                      rate: Float(0.35 + load * 0.95), phase: Float(lane) * 0.5,
+                                      color: contrast ? F.ivory : tint, diameter: 3.6, trail: 0.08)
+                    }
+                }
             }
 
         case .seed:
             // Left power column: riveted hammered-copper accumulator dome + vertical copper supply header +
-            // Scotch-yoke finned bronze air compressor + precision Bourdon dial gauge
+            // Scotch-yoke finned bronze air compressor + precision Bourdon dial gauge (rendered cleanly in place!)
             // NOTE: Avoid radius == 3.1 (`diameter == 6.2`) anywhere outside socket jack bezels!
             let dome = Rect2D(x: pipeX - 5.2, y: dialC.y + dialR + 6.0, width: 10.4, height: 46.0)
             castBarrel(&out, dome, F.copper, cornerRadius: 4.2, contrast: contrast)
@@ -1616,8 +1737,12 @@ enum HistoryCaliberMachines {
                 castBarrel(&out, Rect2D(x: dome.x - 0.8, y: hy - 1.2, width: dome.width + 1.6, height: 2.4),
                            F.brass, cornerRadius: 0.4, contrast: contrast)
             }
-            F.rod(&out, Point2D(x: pipeX, y: dialC.y + dialR - 1), Point2D(x: pipeX, y: tank.maxY - 7), gauge: 3.4, shadows: false)
-            drawPipeFlange(&out, x: pipeX, midY: tank.maxY - 7, height: 5.0, contrast: contrast)
+            F.rod(&out, Point2D(x: pipeX, y: dialC.y), Point2D(x: pipeX, y: n.botTrunkY), gauge: 3.4, shadows: false)
+            // Short horizontal gauge pressure tap tying Bourdon bezel cleanly into the vertical supply header
+            out.line(from: Point2D(x: dialC.x + dialR - 1.0, y: dialC.y), to: Point2D(x: pipeX, y: dialC.y),
+                     color: contrast ? F.ivory : F.brass, width: 2.4, glow: 0)
+            F.rivet(&out, at: Point2D(x: pipeX, y: dialC.y), radius: 1.5, cap: F.brassBright)
+            drawPipeFlange(&out, x: pipeX, midY: n.botTrunkY, height: 5.0, contrast: contrast)
 
             // Finned bronze air compressor cylinder + discharge check-valve pipe into supply header
             let crankC = Point2D(x: compX, y: tank.maxY - 16.0)
@@ -1654,40 +1779,35 @@ enum HistoryCaliberMachines {
             }
             F.jewel(&out, at: crankC, radius: 1.4)
 
-            // Precision Bourdon pressure dial gauge (in Split Caliber mode, draw the empty recessed brass bezel seat
-            // while the live foreground Hero Bourdon Gauge rolls up the left header & docks upright at `dialC`!).
+            // Precision Bourdon pressure dial gauge mounted directly atop the opened supply header (zero fake teleport!)
             out.circle(.disk(dialC, dialR + 1.4), fill: F.rivetShadow)
             out.circle(.disk(dialC, dialR), fill: F.sootCharcoal,
                        gradient: contrast ? nil : F.hollow(F.rivetShadow, 0.35))
-            if !splitCaliber {
-                out.circle(.disk(dialC, dialR - 2.6), fill: contrast ? F.ivory.opacity(0.35) : F.parchment.opacity(0.22), ringWidth: 0.7)
-                out.circle(.disk(dialC, dialR), fill: contrast ? F.ivory : F.brassBright, ringWidth: 1.8,
-                           gradient: contrast ? nil : F.lit(F.brassBright, 0.45, 0.5))
-                for tick in 0...8 {
-                    let a = (-140.0 + Float(tick) * (280.0 / 8.0)) * .pi / 180 - .pi / 2
-                    let major = tick.isMultiple(of: 2)
-                    out.line(from: .polar(dialC, dialR - (major ? 4.2 : 3.0), a), to: .polar(dialC, dialR - 1.5, a),
-                             color: tick >= 7 && !contrast ? F.rustBright : (contrast ? F.ivory : F.parchment),
-                             width: major ? 0.75 : 0.45, glow: 0)
-                }
-                let needleA = (-140.0 + Float(min(1, max(0, load))) * 280.0) * .pi / 180 - .pi / 2
-                out.line(from: dialC, to: .polar(dialC, dialR - 3.2, needleA),
-                         color: contrast ? F.ivory : F.amberWarm, width: 1.4, glow: 0)
-                if !contrast {
-                    out.line(from: Point2D(x: dialC.x - 5.5, y: dialC.y - 6.0),
-                             to: Point2D(x: dialC.x - 1.0, y: dialC.y - 8.5),
-                             color: F.ivory.opacity(0.35), width: 1.0, glow: 0)
-                }
-                F.rivet(&out, at: dialC, radius: 1.6, cap: F.copper)
-            } else {
-                out.circle(.disk(dialC, dialR + 0.5), fill: contrast ? F.ivory : F.brassDark, ringWidth: 1.4)
+            out.circle(.disk(dialC, dialR - 2.6), fill: contrast ? F.ivory.opacity(0.35) : F.parchment.opacity(0.22), ringWidth: 0.7)
+            out.circle(.disk(dialC, dialR), fill: contrast ? F.ivory : F.brassBright, ringWidth: 1.8,
+                       gradient: contrast ? nil : F.lit(F.brassBright, 0.45, 0.5))
+            for tick in 0...8 {
+                let a = (-140.0 + Float(tick) * (280.0 / 8.0)) * .pi / 180 - .pi / 2
+                let major = tick.isMultiple(of: 2)
+                out.line(from: .polar(dialC, dialR - (major ? 4.2 : 3.0), a), to: .polar(dialC, dialR - 1.5, a),
+                         color: tick >= 7 && !contrast ? F.rustBright : (contrast ? F.ivory : F.parchment),
+                         width: major ? 0.75 : 0.45, glow: 0)
             }
+            let needleA = (-140.0 + Float(min(1, max(0, load))) * 280.0) * .pi / 180 - .pi / 2
+            out.line(from: dialC, to: .polar(dialC, dialR - 3.2, needleA),
+                     color: contrast ? F.ivory : F.amberWarm, width: 1.4, glow: 0)
+            if !contrast {
+                out.line(from: Point2D(x: dialC.x - 5.5, y: dialC.y - 6.0),
+                         to: Point2D(x: dialC.x - 1.0, y: dialC.y - 8.5),
+                         color: F.ivory.opacity(0.35), width: 1.0, glow: 0)
+            }
+            F.rivet(&out, at: dialC, radius: 1.6, cap: F.copper)
 
         case .stage(let idx):
             let row = idx < rows.count ? rows[idx] : nil
-            let sy = tank.y + 4.0 + Float(idx) * slotH
+            let sy = n.slotTopY + Float(idx) * slotH
             let slot = Rect2D(x: bayX, y: sy, width: bayW, height: slotH)
-            let branchY = slot.y + 19.5
+            let branchY = slot.y + 18.5
 
             if idx > 0 {
                 out.line(from: Point2D(x: bayX, y: sy), to: Point2D(x: bayRight, y: sy),
@@ -1701,17 +1821,17 @@ enum HistoryCaliberMachines {
             out.circle(.disk(Point2D(x: tank.maxX + 1.0, y: branchY), 1.7),
                        fill: contrast ? F.ivory : (row != nil ? F.verdigrisBright : F.castIron))
 
-            let nameBox = Rect2D(x: slot.x + 3, y: slot.y + 1.0, width: slot.width - 49, height: 10.5)
-            let valBox = Rect2D(x: slot.maxX - 45, y: slot.y + 0.8, width: 43, height: 10.8)
+            let nameBox = Rect2D(x: slot.x + 3, y: slot.y + 1.0, width: slot.width - 49, height: 10.0)
+            let valBox = Rect2D(x: slot.maxX - 45, y: slot.y + 0.8, width: 43, height: 10.2)
             if let row {
-                out.plinthText("\(idx + 1). \(row.name)", nameBox, size: 6.3, least: 4.9, F.ivory, bold: idx == 0)
+                out.plinthText("\(idx + 1). \(row.name)", nameBox, size: 6.2, least: 4.9, F.ivory, bold: idx == 0)
                 out.plinthCounter(M.formattedReading(row, for: .network), valBox, accent,
                                   alignment: .trailing, fills: true, contrast: contrast)
             } else {
                 out.plinthText("\(idx + 1). \(isPrimed ? "—" : "…")", nameBox, size: 6.0, least: 4.9, F.parchment.opacity(0.5))
             }
 
-            let instRect = Rect2D(x: slot.x + 3, y: slot.y + 13.0, width: slot.width - 6, height: slot.height - 15.5)
+            let instRect = Rect2D(x: slot.x + 3, y: slot.y + 11.8, width: slot.width - 6, height: slot.height - 13.8)
             if socketsFallback {
                 // EXACT TEST INVARIANT: 10 jack bezels per row (`r = 3.1`, `diameter = 6.2`), 50 total, 0 arrows!
                 let jacks = 10

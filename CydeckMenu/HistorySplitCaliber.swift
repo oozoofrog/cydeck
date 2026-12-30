@@ -61,7 +61,7 @@ enum HistorySplitCaliber {
     /// True when the zone mounts its opened machine's structural sub-chassis skeleton directly onto the reverse side
     /// of the 9 turning leaves AND deploys a physical brass transfer guide rail for its rigid 1:1 Hero Organ.
     static func hasIntegralBackSkeleton(zone: MetricID) -> Bool {
-        zone == .memory || zone == .cpu || zone == .gpu || zone == .disk
+        zone == .memory || zone == .cpu || zone == .gpu || zone == .disk || zone == .network
     }
 
     // MARK: - 9-Leaf Partition Identifiers
@@ -163,6 +163,11 @@ enum HistorySplitCaliber {
         case ssdRow(Int)
         case ssdRowL(Int)
         case ssdRowR(Int)
+        // Dedicated 2-tube telescoping pneumatic trunk layers (`NET` only, strictly `scale == .one`):
+        // tube 0 (cyan Receive -> top trunk `y = 49`) & tube 1 (amber Send -> bottom trunk `y = 224`).
+        case netTube(Int)
+        case netTubeL(Int)
+        case netTubeR(Int)
 
         var id: String {
             let suffix: String = switch self {
@@ -191,6 +196,9 @@ enum HistorySplitCaliber {
             case .ssdRow(let i): "ssd.row.\(i)"
             case .ssdRowL(let i): "ssd.row.\(i).l"
             case .ssdRowR(let i): "ssd.row.\(i).r"
+            case .netTube(let i): "net.tube.\(i)"
+            case .netTubeL(let i): "net.tube.\(i).l"
+            case .netTubeR(let i): "net.tube.\(i).r"
             }
             return HistorySplitCaliber.layerPrefix + suffix
         }
@@ -529,24 +537,20 @@ enum HistorySplitCaliber {
 
             case .network:
                 let box = board.packages[.network].map(Rect2D.init) ?? Rect2D(x: 24.0, y: 188.0, width: 99.1, height: 39.0)
-                let cCenter = Point2D(x: box.x + 28.0, y: box.midY)
-                // Matches `HistoryCaliberMachines.drawNETPart`: Bourdon dial gauge `dialC = (tank.midX = 42.0, tank.y + 18.0 = 61.0)`.
-                let tank = Rect2D(x: bed.x + 4, y: bed.y + 4, width: 46, height: bed.height - 8)
-                let oCenter = Point2D(x: tank.midX, y: tank.y + 18.0)
-                let r: Float = 13.5
+                let post = HistoryPost(frame: box, inlet: 0.5, outlet: 0.5, still: true, belts: [GPURotor(), GPURotor()])
+                let netL = HistoryCaliberMachines.netLayout()
+                let cCenter = Point2D(x: (post.run.from + post.run.to) * 0.5, y: (post.axis(0) + post.axis(1)) * 0.5)
+                let oCenter = Point2D(x: netL.trunkMidX, y: (netL.topTrunkY + netL.botTrunkY) * 0.5)
                 self.closedCenter = cCenter
-                self.closedRadius = r
+                self.closedRadius = (post.run.to - post.run.from) * 0.5
                 self.openedCenter = oCenter
-                self.secondarySparkCenter = Point2D(x: tank.maxX + 1.0, y: bed.midY) // bulkhead globe valve manifold
+                self.secondarySparkCenter = Point2D(x: netL.trunkMidX, y: netL.topTrunkY) // top cyan Receive trunk lock
                 self.leg1DeltaX = oCenter.x - cCenter.x
                 self.leg2DeltaY = oCenter.y - cCenter.y
-                // Exact no-slip roll along bottom intake & up left supply header (`θ = s / r`, returning upright!).
-                let rawRoll2 = -(oCenter.y - cCenter.y) / r
-                // Quantize total rotation to nearest 2π multiple so the Bourdon pressure gauge settles dead upright (0°)!
-                let turns = max(1, (rawRoll2 / (2 * .pi)).rounded())
+                // Twin pneumatic tubes stay strictly horizontal (`0°` turn, `scale == .one`) as they split & telescope!
                 self.roll1Radians = 0
-                self.roll2Radians = turns * 2 * .pi
-                self.cockAngleRadians = -28.0 * .pi / 180
+                self.roll2Radians = 0
+                self.cockAngleRadians = 0
 
             case .battery:
                 let pwrRect = board.packages[.battery].map(Rect2D.init)
@@ -668,7 +672,7 @@ enum HistorySplitCaliber {
         //     behind the newly bolted 4 pt chassis walls (`0.48..0.52 s` open / `0.10..0.14 s` close).
         let bayGateStowed = Transform3D(translation: SIMD3(0, 0, -90.0), anchor: centerAnchor)
         let bayGateReady = Transform3D(anchor: centerAnchor)
-        let gateStart: Float = (zone == .memory || zone == .cpu || zone == .gpu || zone == .disk) ? 0.47 : 0.48
+        let gateStart: Float = hasIntegralBackSkeleton(zone: zone) ? 0.47 : 0.48
         if open {
             flight(RigLayer.bayGate.id, from: bayGateStowed, to: bayGateReady,
                    start: gateStart, duration: 0.04, curve: .easeOut)
@@ -852,6 +856,44 @@ enum HistorySplitCaliber {
                            start: 0.02 + stagger * 0.5, duration: 0.24, curve: .easeInOut)
                     flight(RigLayer.ssdRow(r).id, from: rowOpen, to: zeroPose,
                            start: 0.10 + stagger * 0.5, duration: 0.34, curve: .easeInOut)
+                }
+            }
+        }
+
+        // 7. Dedicated 2-Tube Telescoping Pneumatic Trunk Split (`NET` only, strictly `scale == .one`, `opacity == 1`):
+        //    Upper Receive (`↓`, cyan) glass tube rises to `topTrunkY` (`49.0`) while Lower Send (`↑`, amber) tube
+        //    drops to `botTrunkY` (`224.0`), each telescoping left flared mouth & right flange by `±43.7 pt`!
+        if zone == .network {
+            let netBox = board.packages[.network].map(Rect2D.init) ?? Rect2D(x: 24.0, y: 188.0, width: 99.1, height: 39.0)
+            let post = HistoryPost(frame: netBox, inlet: 0.5, outlet: 0.5, still: true, belts: [GPURotor(), GPURotor()])
+            let n = HistoryCaliberMachines.netLayout()
+            let (a, b) = post.run
+            let closedMidX = (a + b) * 0.5
+            let dxCenter = n.trunkMidX - closedMidX
+            let teleHalf = ((n.trunkX1 - n.trunkX0) - (b - a)) * 0.5 // +43.7 pt per side!
+            let zeroPose = Transform3D(anchor: centerAnchor)
+            let targetsY: [Float] = [n.topTrunkY, n.botTrunkY]
+
+            for tube in 0..<2 {
+                let dy = targetsY[tube] - post.axis(tube)
+                let tubeOpen = Transform3D(translation: SIMD3(dxCenter, dy, 0), anchor: centerAnchor)
+                let leftOpen = Transform3D(translation: SIMD3(-teleHalf, 0, 0), anchor: centerAnchor)
+                let rightOpen = Transform3D(translation: SIMD3(teleHalf, 0, 0), anchor: centerAnchor)
+                let stagger = Float(tube) * 0.03
+                if open {
+                    flight(RigLayer.netTube(tube).id, from: zeroPose, to: tubeOpen,
+                           start: 0.10 + stagger, duration: 0.48, curve: .easeInOut)
+                    flight(RigLayer.netTubeL(tube).id, from: zeroPose, to: leftOpen,
+                           start: 0.22 + stagger, duration: 0.40, curve: .easeOut)
+                    flight(RigLayer.netTubeR(tube).id, from: zeroPose, to: rightOpen,
+                           start: 0.22 + stagger, duration: 0.40, curve: .easeOut)
+                } else {
+                    flight(RigLayer.netTubeL(tube).id, from: leftOpen, to: zeroPose,
+                           start: 0.02 + stagger * 0.5, duration: 0.24, curve: .easeInOut)
+                    flight(RigLayer.netTubeR(tube).id, from: rightOpen, to: zeroPose,
+                           start: 0.02 + stagger * 0.5, duration: 0.24, curve: .easeInOut)
+                    flight(RigLayer.netTube(tube).id, from: tubeOpen, to: zeroPose,
+                           start: 0.10 + stagger * 0.5, duration: 0.36, curve: .easeInOut)
                 }
             }
         }

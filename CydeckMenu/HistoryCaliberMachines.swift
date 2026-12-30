@@ -1243,11 +1243,32 @@ enum HistoryCaliberMachines {
 
     // MARK: - 4. SSD: `HistoryCrossbar` 16 Tilted Capacity Levers & Sector-Crank Solenoid Switchboard
 
-    private static func drawSSDPart(_ out: inout PrimitiveEmitter, part: Part, rows: [ZoneProcessRow],
-                                    readings: CutawayReadings, isPrimed: Bool, still: Bool, contrast: Bool, splitCaliber: Bool = false) {
-        let diskFrac = Float(readings.components[.disk]?.fraction ?? 0.5)
+    /// Pure deterministic geometry shared 1:1 between the closed `HistoryCrossbar` central cartridge, the 9-leaf
+    /// reverse switchboard sub-chassis (`drawSSDBackSkeleton`), the opened `SSD` switchboard (`drawSSDPart`), and
+    /// `HistorySplitCaliber.HeroKinematics` so the `-90°`-pivoted cartridge docks cleanly onto the upper rocker shaft!
+    struct SSDLayout: Sendable {
+        let bank: Rect2D
+        let shaftY: Float
+        let dockCenter: Point2D
+        let dockHalfSpan: Float
+        let crankCenter: Point2D
+        let matrix: Rect2D
+        let coilX: Float
+        let gridX0: Float
+        let gridX1: Float
+        let springX: Float
+        let topBusY: Float
+        let botBusY: Float
+    }
+
+    static func ssdLayout(closedBox: Rect2D? = nil) -> SSDLayout {
+        let box = closedBox ?? Rect2D(x: 189.1, y: 102.2, width: 49.6, height: 78.3)
+        let cb = HistoryCrossbar(frame: box, level: 0.5, hot: false)
         let bank = Rect2D(x: bed.x + 4, y: bed.y + 4, width: bed.width - 8, height: 26)
         let shaftY = bank.y + 13.5
+        let dockCenter = Point2D(x: bank.midX, y: shaftY)
+        let dockHalfSpan = cb.cartridgeSize.height * 0.5 // height becomes horizontal half-width after -90° pivot!
+        let crankCenter = Point2D(x: bank.x + 5.5, y: shaftY)
         let matrix = Rect2D(x: bed.x + 4, y: bank.maxY + 5, width: bed.width - 8, height: bed.maxY - bank.maxY - 9)
         let coilX = matrix.x + 71.0
         let gridX0 = coilX + 14.0
@@ -1255,6 +1276,58 @@ enum HistoryCaliberMachines {
         let springX = gridX1 + 9.0
         let topBusY = matrix.y + 5.5
         let botBusY = matrix.maxY - 5.5
+        return SSDLayout(
+            bank: bank, shaftY: shaftY, dockCenter: dockCenter, dockHalfSpan: dockHalfSpan,
+            crankCenter: crankCenter, matrix: matrix, coilX: coilX,
+            gridX0: gridX0, gridX1: gridX1, springX: springX, topBusY: topBusY, botBusY: botBusY
+        )
+    }
+
+    /// Structural watch sub-chassis mounted directly on the reverse faces of the 9 turning leaves during `SSD`'s
+    /// right-to-left shutter wave (zero blank black box during flip; solid foreground bridges clamp over all seams!).
+    static func drawSSDBackSkeleton(_ out: inout PrimitiveEmitter, contrast: Bool) {
+        let s = ssdLayout()
+        // 1. Upper shutter-bank recessed trough + central cartridge dock pocket
+        out.roundedRect(s.bank, fill: F.rivetShadow, cornerRadius: 1.5,
+                        border: contrast ? F.ivory.opacity(0.28) : F.brassDark.opacity(0.55), borderWidth: 0.7)
+        out.roundedRect(Rect2D(x: s.dockCenter.x - s.dockHalfSpan - 2, y: s.shaftY - 9,
+                               width: s.dockHalfSpan * 2 + 4, height: 18),
+                        fill: F.sootCharcoal.opacity(0.65), cornerRadius: 1.0,
+                        border: contrast ? F.ivory.opacity(0.25) : F.brass.opacity(0.45), borderWidth: 0.65)
+        // 2. Lower 8-trunk vertical conduit bay + 5 horizontal solenoid relay bay dividers
+        out.roundedRect(s.matrix, fill: F.rivetShadow, cornerRadius: 1.5,
+                        border: contrast ? F.ivory.opacity(0.25) : F.brassDark.opacity(0.45), borderWidth: 0.65)
+        let trunkStep = (s.gridX1 - s.gridX0) / 7.0
+        for t in 0..<8 {
+            let tx = s.gridX0 + Float(t) * trunkStep
+            out.line(from: Point2D(x: tx, y: s.topBusY), to: Point2D(x: tx, y: s.botBusY),
+                     color: contrast ? F.ivory.opacity(0.18) : F.brassDark.opacity(0.35), width: 0.75, glow: 0)
+        }
+        let trackAreaY = s.topBusY + 5.5
+        let trackH = (s.botBusY - 5.5 - trackAreaY) / 5.0
+        for i in 1..<5 {
+            let ty = trackAreaY + Float(i) * trackH
+            out.line(from: Point2D(x: s.matrix.x + 4, y: ty), to: Point2D(x: s.matrix.maxX - 4, y: ty),
+                     color: contrast ? F.ivory.opacity(0.18) : F.brassDark.opacity(0.35), width: 0.6, glow: 0)
+        }
+        // 3. Upper crown mounting cleat recess
+        out.roundedRect(crownRect.expanded(-1.5), fill: F.rivetShadow, cornerRadius: 1.5,
+                        border: contrast ? F.ivory.opacity(0.25) : F.brassDark.opacity(0.5), borderWidth: 0.65)
+    }
+
+    private static func drawSSDPart(_ out: inout PrimitiveEmitter, part: Part, rows: [ZoneProcessRow],
+                                    readings: CutawayReadings, isPrimed: Bool, still: Bool, contrast: Bool, splitCaliber: Bool = false) {
+        let s = ssdLayout()
+        let diskFrac = Float(readings.components[.disk]?.fraction ?? 0.5)
+        let bank = s.bank
+        let shaftY = s.shaftY
+        let matrix = s.matrix
+        let coilX = s.coilX
+        let gridX0 = s.gridX0
+        let gridX1 = s.gridX1
+        let springX = s.springX
+        let topBusY = s.topBusY
+        let botBusY = s.botBusY
         let trunkCount = 8
         let trunkStep = (gridX1 - gridX0) / Float(trunkCount - 1)
         let trackAreaY = topBusY + 5.5
@@ -1264,6 +1337,20 @@ enum HistoryCaliberMachines {
         case .chassis:
             break
         case .busB:
+            // Solid continuous cast-iron switchboard main deck sealing ALL inter-leaf seams!
+            let fullDeck = Rect2D(x: bed.x + 2.5, y: bed.y + 2.5, width: bed.width - 5.0, height: bed.height - 5.0)
+            out.chamferRect(fullDeck.expanded(0.45), cut: 1.8, fill: F.rivetShadow)
+            out.chamferRect(fullDeck, cut: 1.6, fill: F.sootCharcoal,
+                            border: contrast ? F.ivory : F.brassDark, borderWidth: 0.75,
+                            gradient: contrast ? nil : F.lit(F.sootCharcoal, 0.08, 0.30))
+            if !contrast {
+                for (sx, sy, slot) in [(fullDeck.x + 3.6, fullDeck.y + 3.6, Float(0.6)),
+                                       (fullDeck.maxX - 3.6, fullDeck.y + 3.6, 2.2),
+                                       (fullDeck.x + 3.6, fullDeck.maxY - 3.6, 1.4),
+                                       (fullDeck.maxX - 3.6, fullDeck.maxY - 3.6, 2.8)] {
+                    F.screw(&out, at: Point2D(x: sx, y: sy), slot: slot)
+                }
+            }
             // Left vertical solenoid mounting frame & right return-spring anchor baluster post
             castBaluster(&out, x: coilX - 3.5, from: topBusY + 2, to: botBusY - 2, contrast: contrast)
             F.rod(&out, Point2D(x: springX, y: topBusY), Point2D(x: springX, y: botBusY), gauge: 2.2, shadows: false)
@@ -1289,7 +1376,8 @@ enum HistoryCaliberMachines {
             }
 
         case .seed:
-            // Recessed mahogany/iron latch well + horizontal rocker shaft + 16 true `HistoryCrossbar` tilted 3D levers
+            // Recessed mahogany/iron latch well + horizontal rocker shaft + flanking tilted 3D levers + center 1:1
+            // machined docking bay cradling the `-90°`-pivoted Hero Crossbar Cartridge!
             out.roundedRect(bank.expanded(0.5), fill: F.brassDark, cornerRadius: 2.2)
             out.roundedRect(bank, fill: F.rivetShadow, cornerRadius: 1.6,
                             border: contrast ? F.ivory : F.brassDark, borderWidth: 0.65)
@@ -1297,16 +1385,25 @@ enum HistoryCaliberMachines {
             drawPillowBlock(&out, at: Point2D(x: bank.x + 11.5, y: shaftY), width: 5.0, height: 11.0, accent: F.brassBright, contrast: contrast)
             drawPillowBlock(&out, at: Point2D(x: bank.maxX - 5.0, y: shaftY), width: 5.0, height: 11.0, accent: F.brassBright, contrast: contrast)
 
+            // Center machined cartridge docking cradle (`44 × 18 pt`) with twin brass chuck collars
+            if splitCaliber {
+                let bayRect = Rect2D(x: s.dockCenter.x - s.dockHalfSpan - 1.5, y: shaftY - 8.8,
+                                     width: s.dockHalfSpan * 2 + 3.0, height: 17.6)
+                out.roundedRect(bayRect, fill: F.sootCharcoal, cornerRadius: 1.2,
+                                border: contrast ? F.ivory : F.brass, borderWidth: 0.75)
+                drawPillowBlock(&out, at: Point2D(x: bayRect.x - 1.6, y: shaftY), width: 4.0, height: 11.0, accent: F.brassBright, contrast: contrast)
+                drawPillowBlock(&out, at: Point2D(x: bayRect.maxX + 1.6, y: shaftY), width: 4.0, height: 11.0, accent: F.brassBright, contrast: contrast)
+            }
+
             let latchCount = 16
             let usedLatches = Int((diskFrac * Float(latchCount)).rounded())
             let innerX0 = bank.x + 18.0
             let innerW = bank.width - 28.0
             let pitch = innerW / Float(latchCount)
             for i in 0..<latchCount {
-                if splitCaliber && i >= 6 && i <= 9 { continue } // Center slot receives the 90°-pivoted Hero Shutter Cartridge!
+                if splitCaliber && i >= 6 && i <= 9 { continue }
                 let c = Point2D(x: innerX0 + (Float(i) + 0.5) * pitch, y: shaftY)
                 let isUsed = i < usedLatches
-                // `HistoryCrossbar` tilted lever geometry: upright = free (`0°`), lying = used (`-41°`)
                 let turn: Float = isUsed ? -0.72 : 0.0
                 let way = SIMD2(sin(turn), -cos(turn))
                 let across = SIMD2(-way.y, way.x)
@@ -1327,10 +1424,9 @@ enum HistoryCaliberMachines {
                 out.circle(.disk(c, 0.8), fill: F.rivetShadow)
             }
 
-            // ZERO STATIONARY-PILLOW-BLOCK VIOLATION:
             // Rotating brass sector crank mounted on the LEFT SHAFT END outside the pillow block, driving an
             // articulated clevis connecting rod down to the horizontal solenoid bank clutch bar!
-            let crankC = Point2D(x: bank.x + 5.5, y: shaftY)
+            let crankC = s.crankCenter
             F.bayMiniGear(&out, center: crankC, radius: 4.8, teeth: 8, color: contrast ? F.ivory : F.brassBright,
                           contrast: contrast, rotor: GPURotor(), pawlLocked: false)
             let crankPin = Point2D(x: crankC.x - 1.5, y: crankC.y + 3.2)

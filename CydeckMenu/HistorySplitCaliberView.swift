@@ -457,15 +457,8 @@ struct HistorySplitCaliberView: SwiftalView {
             proj.drawStaticSnapshot(&out, includeIris: !omitHero)
 
         case .disk:
-            let well = Rect2D(x: box.x + 5, y: box.y + 5, width: box.width - 10, height: box.height - 34)
-            out.roundedRect(well, fill: F.rivetShadow, cornerRadius: 1.5, border: F.brassDark, borderWidth: 0.7)
-            if !omitHero {
-                for c in 0..<6 {
-                    let x = well.x + 4 + Float(c) * ((well.width - 8) / 5)
-                    out.line(from: Point2D(x: x, y: well.y + 2), to: Point2D(x: x, y: well.maxY - 2),
-                             color: F.brass, width: 1.2, glow: 0)
-                }
-            }
+            let cb = HistoryCrossbar(frame: box, level: level, hot: level >= 0.85, still: true)
+            cb.drawStaticSnapshot(&out, includeCartridge: !omitHero)
 
         case .network:
             let post = HistoryPost(frame: box, inlet: level, outlet: level * 0.6, still: true, belts: [GPURotor(), GPURotor()])
@@ -550,6 +543,8 @@ struct HistorySplitCaliberView: SwiftalView {
                             HistoryCaliberMachines.drawCPUBackSkeleton(&full, contrast: contrast)
                         case .gpu:
                             HistoryCaliberMachines.drawGPUBackSkeleton(&full, contrast: contrast)
+                        case .disk:
+                            HistoryCaliberMachines.drawSSDBackSkeleton(&full, contrast: contrast)
                         default:
                             break
                         }
@@ -652,6 +647,16 @@ struct HistorySplitCaliberView: SwiftalView {
                 local.chamferRect(elbowBox.expanded(0.4), cut: 1.4, fill: F.rivetShadow)
                 local.chamferRect(elbowBox, cut: 1.2, fill: contrast ? F.sootCharcoal : F.castIron,
                                   border: bright, borderWidth: 0.9)
+                if hero.zone == .disk {
+                    // Circular `-90°` brass quadrant turntable ring at the elbow physically rotating the vertical SSD cartridge horizontal!
+                    local.circle(.disk(corner, 10.2), fill: F.rivetShadow, ringWidth: 2.2)
+                    local.circle(.disk(corner, 9.4), fill: bright, ringWidth: 1.2)
+                    for k in 0..<4 {
+                        let a = Float(k) * (.pi / 2)
+                        local.line(from: .polar(corner, 7.6, a), to: .polar(corner, 11.2, a),
+                                   color: bright, width: 1.3, glow: 0)
+                    }
+                }
                 F.jewel(&local, at: corner, radius: 1.6)
 
                 local.circle(.disk(p1, 5.4), fill: F.rivetShadow)
@@ -714,28 +719,12 @@ struct HistorySplitCaliberView: SwiftalView {
                 proj.drawHeroIris(&local, at: c, radius: proj.radius)
 
             case .disk:
-                // Vertical brass louver shutter cartridge (`w = 18, h = 44`) that physically pivots `-90°` to lock
-                // horizontally onto the opened `SSD` crossbar upper shutter shaft at `(129, 56.5)`!
-                let body = Rect2D(x: c.x - 9.0, y: c.y - 26.0, width: 18.0, height: 52.0)
-                local.roundedRect(body.expanded(1.0), fill: F.rivetShadow, cornerRadius: 2.0)
-                local.roundedRect(body, fill: contrast ? F.sootCharcoal : F.castIron, cornerRadius: 1.6,
-                                  border: contrast ? F.ivory : F.brassBright, borderWidth: 1.0)
-                // Central rocker arbor running along the tall axis (becomes horizontal shaft after -90° pivot!)
-                F.rod(&local, Point2D(x: c.x, y: body.y + 2), Point2D(x: c.x, y: body.maxY - 2), gauge: 2.2, shadows: false)
-                let slats = 8
-                let used = Int((diskFrac * Float(slats)).rounded())
-                for i in 0..<slats {
-                    let sy = body.y + 5.5 + Float(i) * ((body.height - 11.0) / Float(slats - 1))
-                    let isUsed = i < used
-                    let col: ColorRGBA = contrast ? (isUsed ? F.ivory : F.sootCharcoal)
-                        : (isUsed ? F.amberWarm : F.verdigrisBright)
-                    local.line(from: Point2D(x: body.x + 3.0, y: sy), to: Point2D(x: body.maxX - 3.0, y: sy),
-                               color: F.rivetShadow, width: 3.4, glow: 0)
-                    local.line(from: Point2D(x: body.x + 3.0, y: sy), to: Point2D(x: body.maxX - 3.0, y: sy),
-                               color: col, width: 2.2, glow: 0)
-                }
-                F.jewel(&local, at: Point2D(x: c.x, y: body.y + 3.5), radius: 1.3)
-                F.jewel(&local, at: Point2D(x: c.x, y: body.maxY - 3.5), radius: 1.3)
+                // Exact 1:1 rigid `HistoryCrossbar` central 2-column relay cartridge (`16.0 × ~41.9 pt`, `scale == .one`,
+                // `0 px` Frame-0 jump!) that pivots `-90°` on the elbow turntable to lock horizontally onto the
+                // opened `SSD` crossbar upper rocker shaft at `(129, 56.5)`!
+                let ssdBox = board.packages[.disk].map(Rect2D.init) ?? Rect2D(x: 189.1, y: 102.2, width: 49.6, height: 78.3)
+                let cb = HistoryCrossbar(frame: ssdBox, level: diskFrac, hot: diskFrac >= 0.85, still: true)
+                cb.drawHeroCartridge(&local, at: c, size: cb.cartridgeSize, contrast: contrast)
 
             case .network:
                 // Precision Bourdon pressure dial gauge (`r = 13.5`, with 16 outer brass gear teeth for no-slip vertical climb!)

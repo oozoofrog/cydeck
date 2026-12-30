@@ -378,6 +378,65 @@ struct HistorySplitCaliberTests {
         }
     }
 
+    // MARK: - Metal 2x Beat-by-Beat Visual Snapshot Verification for `SSD` -90° Turntable Cartridge + Solenoid Switchboard
+
+    @Test func renderSplitCaliberSSDBeats() throws {
+        guard let output = ProcessInfo.processInfo.environment["CYDECK_SSD_SNAPSHOTS"], !output.isEmpty else { return }
+        let directory = URL(fileURLWithPath: output)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        var screen = try PanelFixtures.processScreen()
+        screen.panelAppearance = .dem
+        screen.zoneProcesses = ZoneProcessSnapshot(observedAt: Date(), rows: [
+            .disk: [
+                ZoneProcessRow(pid: 4120, name: "xcodebuild", fraction: 0.85, secondaryFraction: 0.68, primaryValue: 482_000_000),
+                ZoneProcessRow(pid: 65512, name: "mds_stores", fraction: 0.42, secondaryFraction: 0.22, primaryValue: 124_000_000),
+                ZoneProcessRow(pid: 173, name: "backupd", fraction: 0.18, secondaryFraction: 0.54, primaryValue: 86_000_000),
+                ZoneProcessRow(pid: 8821, name: "Chrome", fraction: 0.14, secondaryFraction: 0.10, primaryValue: 24_000_000),
+                ZoneProcessRow(pid: 545, name: "launchd", fraction: 0.05, secondaryFraction: 0.02, primaryValue: 4_200_000)
+            ]
+        ], isPrimed: true, networkSocketFallback: false)
+        let data = PanelData(screen)
+        let viewport = Size2D(width: 360, height: Float(HistoryBoard.panelHeight))
+
+        var state = SwiftalPanelState(data: data, theme: Theme(options: .init()),
+                                      size: CGSize(width: 360, height: HistoryBoard.panelHeight),
+                                      pinnedPhase: 0, language: .ko)
+        state.historyBay = HistoryBayState(zone: .disk, phase: .open)
+
+        let streams = SwiftalPanelChartStreams(state.data.screen)
+        let root = SwiftalMainPanelView(state: state, streams: streams,
+                                        processes: SwiftalProcessController(state.processState))
+        let scene = SwiftalEngine(root: root, viewport: viewport, scale: 2, clearColor: .clear).buildSceneSync()
+
+        let scDrive = HistorySplitCaliberDrive()
+        let bayDrive = HistoryProcessBayDrive()
+        let allFlights = scDrive.advance(scene, at: 0) + bayDrive.advance(scene, at: 0)
+        #expect(!allFlights.isEmpty)
+
+        for (tag, clock) in [("00_start_000ms", 0.00),
+                             ("01_wave1_rail_180ms", 0.18),
+                             ("02_pivot_340ms", 0.34),
+                             ("03_bridges_540ms", 0.54),
+                             ("04_dock_680ms", 0.68),
+                             ("05_settled_860ms", 0.86)] {
+            var overrides: [String: Transform3D] = [:]
+            for f in allFlights { overrides[f.id] = f.transform(at: clock) }
+            let image = try SwiftalSnapshot.render(
+                root: root,
+                viewport: viewport,
+                scale: 2,
+                clearColor: Ink.ground.rgba,
+                streams: [streams.cpu, streams.gpu],
+                animationClock: clock,
+                spatialTransforms: overrides
+            ).image
+            let rep = NSBitmapImageRep(cgImage: image)
+            try #require(rep.representation(using: .png, properties: [:]))
+                .write(to: directory.appendingPathComponent(tag + ".png"))
+        }
+    }
+
     // MARK: - Metal 2x 6-Zone Visual Snapshot Verification (Mid-Flight + Dock Spark + Settled)
 
     @Test func renderSplitCaliberAllSixZones() throws {

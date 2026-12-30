@@ -167,4 +167,68 @@ struct HistoryCrossbar: HistoryWork {
     var parts: [HistoryPart] {
         [HistoryPart("disk.bars", height: 1.4) { drawBars(&$0) }, HistoryPart("disk.latches", height: 3) { drawLatches(&$0) }]
     }
+
+    // MARK: - 1:1 Split Caliber Hero Crossbar Cartridge
+
+    /// Exact center & dimensions of the central 2-column crossbar relay cassette (`16.0 × ~41.9 pt`) lifted straight
+    /// out of `well` with `0.00 px` jump and pivoted `-90°` to dock horizontally onto the opened `SSD` rocker shaft!
+    var cartridgeCenter: Point2D { well.center }
+    var cartridgeSize: Size2D { Size2D(width: 16.0, height: max(28.0, min(44.0, well.height - 2.0))) }
+
+    /// Static snapshot helper used by Split Caliber closed front face (`includeCartridge: false` lifts the central
+    /// 2-column crossbar relay cassette while preserving the outer 4 columns, row bars, and brass frame!).
+    func drawStaticSnapshot(_ out: inout PrimitiveEmitter, includeCartridge: Bool) {
+        drawBase(&out)
+        let drop = length * 0.36
+        for row in 0..<rows {
+            let y = cell(row, 0).y + drop
+            out.line(from: Point2D(x: well.x + 0.8, y: y), to: Point2D(x: well.maxX - 0.8, y: y),
+                     color: F.mix(F.brass, F.rivetShadow, 0.35), width: 1.4, glow: 0)
+        }
+        if level != nil {
+            let taken = hot ? F.mix(F.rustRed, F.copper, 0.25) : Self.taken
+            for row in 0..<rows {
+                for column in 0..<Self.columns {
+                    if !includeCartridge && (column == 2 || column == 3) { continue }
+                    let c = cell(row, column), lies = row * Self.columns + column < used
+                    latch(&out, c, turn: lies ? Self.lying : 0, color: lies ? taken : Self.free)
+                }
+            }
+        }
+        if includeCartridge {
+            drawHeroCartridge(&out, at: cartridgeCenter, size: cartridgeSize, contrast: false)
+        }
+    }
+
+    /// Rigid 1:1 vertical crossbar relay latch cassette (`16.0 × ~41.9 pt`, `scale == .one`, `0 px` Frame-0 jump!)
+    /// that pivots `-90°` along the transfer rail to become a horizontal `41.9 × 16.0 pt` shutter cartridge on the
+    /// opened `SSD` rocker shaft!
+    func drawHeroCartridge(_ out: inout PrimitiveEmitter, at c: Point2D, size s: Size2D, contrast: Bool) {
+        let body = Rect2D(x: c.x - s.width * 0.5, y: c.y - s.height * 0.5, width: s.width, height: s.height)
+        out.roundedRect(body.expanded(0.9), fill: F.rivetShadow, cornerRadius: 1.8)
+        out.roundedRect(body, fill: contrast ? F.sootCharcoal : F.castIron, cornerRadius: 1.4,
+                        border: contrast ? F.ivory : F.brassBright, borderWidth: 0.95)
+        // Central rocker shaft running along the tall axis (becomes horizontal crossbar shaft after -90° pivot!)
+        F.rod(&out, Point2D(x: c.x, y: body.y + 1.8), Point2D(x: c.x, y: body.maxY - 1.8), gauge: 2.0, shadows: false)
+        let slats = 6
+        let frac = level ?? 0.5
+        let usedCount = Int((min(1, max(0, frac)) * Float(slats)).rounded())
+        for i in 0..<slats {
+            let sy = body.maxY - 5.2 - Float(i) * ((body.height - 10.4) / Float(slats - 1))
+            let isUsed = i < usedCount
+            let col: ColorRGBA = contrast ? (isUsed ? F.ivory : F.sootCharcoal)
+                : (isUsed ? F.amberWarm : F.verdigrisBright)
+            // After +90° CW turntable pivot, bottom used slats land on the LEFT leaning `\` (`-41°`),
+            // and top free slats land on the RIGHT upright `|`, matching the flanking levers on the rocker shaft 1:1!
+            let half: Float = 5.2
+            let tilt: Float = isUsed ? -2.4 : 0.0
+            let p0 = Point2D(x: c.x - half, y: sy - tilt)
+            let p1 = Point2D(x: c.x + half, y: sy + tilt)
+            out.line(from: p0, to: p1, color: F.rivetShadow, width: 3.2, glow: 0)
+            out.line(from: p0, to: p1, color: col, width: 2.1, glow: 0)
+            out.circle(.disk(Point2D(x: c.x, y: sy), 0.7), fill: F.rivetShadow)
+        }
+        F.jewel(&out, at: Point2D(x: c.x, y: body.y + 3.0), radius: 1.2)
+        F.jewel(&out, at: Point2D(x: c.x, y: body.maxY - 3.0), radius: 1.2)
+    }
 }

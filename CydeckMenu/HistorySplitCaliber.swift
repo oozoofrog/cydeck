@@ -61,7 +61,7 @@ enum HistorySplitCaliber {
     /// True when the zone mounts its opened machine's structural sub-chassis skeleton directly onto the reverse side
     /// of the 9 turning leaves AND deploys a physical brass transfer guide rail for its rigid 1:1 Hero Organ.
     static func hasIntegralBackSkeleton(zone: MetricID) -> Bool {
-        zone == .memory || zone == .cpu || zone == .gpu
+        zone == .memory || zone == .cpu || zone == .gpu || zone == .disk
     }
 
     // MARK: - 9-Leaf Partition Identifiers
@@ -232,17 +232,17 @@ enum HistorySplitCaliber {
             }
 
         case .disk:
-            // Right-to-left shutter bank cascade starting from `.ssd` vertical louvers!
+            // Crisp right-to-left shutter bank cascade starting from `.ssd` vertical louvers (`0.08..0.54 s`)!
             switch id {
-            case .ssd:      return (.y, 0.10, 0.35)
-            case .pwr:      return (.x, 0.14, 0.32)
-            case .b1Right:  return (.x, 0.16, 0.30)
-            case .cpu:      return (.x, 0.22, 0.25)
-            case .gpu:      return (.x, 0.24, 0.23)
-            case .b1Center: return (.x, 0.26, 0.21)
-            case .mem:      return (.y, 0.34, 0.18)
-            case .net:      return (.x, 0.36, 0.16)
-            case .b1Left:   return (.x, 0.38, 0.14)
+            case .ssd:      return (.y, 0.08, 0.35)
+            case .pwr:      return (.x, 0.12, 0.32)
+            case .b1Right:  return (.x, 0.14, 0.30)
+            case .cpu:      return (.x, 0.19, 0.25)
+            case .gpu:      return (.x, 0.21, 0.23)
+            case .b1Center: return (.x, 0.23, 0.21)
+            case .mem:      return (.y, 0.28, 0.18)
+            case .net:      return (.x, 0.30, 0.16)
+            case .b1Left:   return (.x, 0.32, 0.14)
             }
 
         case .network:
@@ -498,18 +498,20 @@ enum HistorySplitCaliber {
 
             case .disk:
                 let box = board.packages[.disk].map(Rect2D.init) ?? Rect2D(x: 189.1, y: 102.2, width: 49.6, height: 78.3)
-                let cCenter = Point2D(x: box.midX, y: box.y + (box.height - 28.0) * 0.5)
-                // Matches `HistoryCaliberMachines.drawSSDPart`: upper shutter bank `(bed.midX, bed.y + 17.5)`.
-                let bank = Rect2D(x: bed.x + 4, y: bed.y + 4, width: bed.width - 8, height: 26)
-                let oCenter = Point2D(x: bank.midX, y: bank.y + 13.5)
+                let cb = HistoryCrossbar(frame: box, level: 0.5, hot: false)
+                let cCenter = cb.cartridgeCenter
+                // Exact 1:1 shared `HistoryCaliberMachines.ssdLayout` upper rocker-shaft cartridge dock (0.00 px jump!).
+                let ssdL = HistoryCaliberMachines.ssdLayout(closedBox: box)
+                let oCenter = ssdL.dockCenter
                 self.closedCenter = cCenter
                 self.closedRadius = 14.0
                 self.openedCenter = oCenter
-                self.secondarySparkCenter = Point2D(x: bank.x + 5.5, y: bank.y + 13.5) // left shaft-end sector crank
+                self.secondarySparkCenter = ssdL.crankCenter // left shaft-end sector crank
                 self.leg1DeltaX = oCenter.x - cCenter.x
                 self.leg2DeltaY = oCenter.y - cCenter.y
-                // Vertical SSD louver cartridge physically pivots -90° to lock horizontally as the crossbar shutter rail!
-                self.roll1Radians = -0.5 * .pi
+                // Vertical SSD crossbar cartridge physically pivots +90° CW on the turntable so bottom used slats
+                // land on the left (`\`) and top free slats land on the right (`|`), matching all flanking levers 1:1!
+                self.roll1Radians = 0.5 * .pi
                 self.roll2Radians = 0
                 self.cockAngleRadians = 16.0 * .pi / 180
 
@@ -654,7 +656,7 @@ enum HistorySplitCaliber {
         //     behind the newly bolted 4 pt chassis walls (`0.48..0.52 s` open / `0.10..0.14 s` close).
         let bayGateStowed = Transform3D(translation: SIMD3(0, 0, -90.0), anchor: centerAnchor)
         let bayGateReady = Transform3D(anchor: centerAnchor)
-        let gateStart: Float = (zone == .memory || zone == .cpu || zone == .gpu) ? 0.47 : 0.48
+        let gateStart: Float = (zone == .memory || zone == .cpu || zone == .gpu || zone == .disk) ? 0.47 : 0.48
         if open {
             flight(RigLayer.bayGate.id, from: bayGateStowed, to: bayGateReady,
                    start: gateStart, duration: 0.04, curve: .easeOut)

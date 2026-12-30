@@ -41,8 +41,9 @@ enum HistorySplitCaliber {
     static let heroCarriageZ: Float = 64.0
     /// Visible L-shaped brass transfer rack rail plane (`2.0 pt` behind Hero `+64.0`, `>= 2.9 pt` clear of max leaf sweep `59.1`).
     static let transferRailZ: Float = 62.0
-    /// Stowed inside the solid double-capped 4 pt Pass 1 slabs (`z ∈ [-2.0, +2.0]`) so 100% hardware-occluded at rest!
-    static let transferRailStowedZ: Float = -1.5
+    /// Stowed strictly behind the continuous Pass 1 `rear.caseplate` (`-38..-40` closed, `-86..-88` sunk open)
+    /// so it is 100% hardware-occluded at every pixel including inter-leaf gaps (`scale == .one, opacity == 1`)!
+    static let transferRailStowedZ: Float = -92.0
     /// Docks coaxially right in front of the opened `.seed` cradle (`+2.90`) & converted `4 pt` slabs (`+2.18`).
     static let heroDockedZ: Float = 3.10
     static let rearSunkDeltaZ: Float = -48.0 // pushes `rear.small` (-18) -> -66.0, `rear.large` (-34) -> -82.0
@@ -57,11 +58,10 @@ enum HistorySplitCaliber {
         return true
     }
 
-    /// True when the zone mounts its opened machine's real structural skeleton (`chassis` + `busA` + `busB` + `seed` + `crown`)
-    /// directly onto the reverse side of the 9 turning leaves AND deploys a physical brass transfer guide rail for its Hero Organ.
-    /// Rolling out on `MEM` first for live owner verification before enabling across the remaining 5 zones.
+    /// True when the zone mounts its opened machine's structural sub-chassis skeleton directly onto the reverse side
+    /// of the 9 turning leaves AND deploys a physical brass transfer guide rail for its rigid 1:1 Hero Organ.
     static func hasIntegralBackSkeleton(zone: MetricID) -> Bool {
-        zone == .memory
+        zone == .memory || zone == .cpu
     }
 
     // MARK: - 9-Leaf Partition Identifiers
@@ -190,17 +190,17 @@ enum HistorySplitCaliber {
     private static func leafSchedule(for id: LeafID, zone: MetricID) -> (axis: PrincipalAxis, openStart: Float, closeStart: Float) {
         switch zone {
         case .cpu:
-            // Central radial explosion from `.cpu` outward; `.mem` & `.ssd` swing on vertical `.y` flank hinges!
+            // Crisp radial explosion from `.cpu` outward (`0.08..0.54 s`); `.mem` & `.ssd` swing on vertical `.y` flank hinges!
             switch id {
-            case .cpu:      return (.x, 0.10, 0.35)
-            case .gpu:      return (.x, 0.14, 0.32)
-            case .mem:      return (.y, 0.20, 0.26)
-            case .ssd:      return (.y, 0.20, 0.26)
-            case .b1Center: return (.x, 0.24, 0.22)
-            case .b1Left:   return (.x, 0.32, 0.18)
-            case .b1Right:  return (.x, 0.32, 0.18)
-            case .net:      return (.x, 0.36, 0.14)
-            case .pwr:      return (.x, 0.36, 0.14)
+            case .cpu:      return (.x, 0.08, 0.35)
+            case .gpu:      return (.x, 0.12, 0.32)
+            case .mem:      return (.y, 0.17, 0.26)
+            case .ssd:      return (.y, 0.17, 0.26)
+            case .b1Center: return (.x, 0.21, 0.22)
+            case .b1Left:   return (.x, 0.27, 0.18)
+            case .b1Right:  return (.x, 0.27, 0.18)
+            case .net:      return (.x, 0.31, 0.14)
+            case .pwr:      return (.x, 0.31, 0.14)
             }
 
         case .memory:
@@ -444,24 +444,20 @@ enum HistorySplitCaliber {
             case .cpu:
                 let box = board.packages[.cpu].map(Rect2D.init) ?? Rect2D(x: 80.6, y: 102.2, width: 96.8, height: 41.5)
                 let calc = HistoryCalculator(frame: box, level: 0.5, hot: false, rotor: GPURotor(), blurred: false, still: true)
-                let cCenter = Point2D(x: (calc.run.from + calc.run.to) * 0.5, y: calc.drumY)
-                // Matches `HistoryCaliberMachines.drawCPUPart`: `drumLeft = 58.6, drumRight = 182.0, axleY = bed.y + 28.0`.
-                let splineX = bed.maxX - 48.0
-                let leftG = bed.x + 16.0
-                let pinG = leftG + 11.5 + 6.2 - 0.6
-                let drumLeft = pinG + 6.2 + 7.0
-                let drumRight = splineX - 13.0
-                let oCenter = Point2D(x: (drumLeft + drumRight) * 0.5, y: bed.y + 28.0)
+                let cCenter = calc.drumCenter
+                // Exact 1:1 shared `HistoryCaliberMachines.cpuLayout` headstock/tailstock cradle (0.00 px dock jump!).
+                let cpuL = HistoryCaliberMachines.cpuLayout(closedBox: box)
+                let oCenter = cpuL.drumCenter
                 self.closedCenter = cCenter
-                self.closedRadius = 13.5
+                self.closedRadius = calc.drumRadius
                 self.openedCenter = oCenter
-                self.secondarySparkCenter = Point2D(x: splineX, y: bed.y + 28.0) // 90° bevel miter gearbox
+                self.secondarySparkCenter = Point2D(x: cpuL.splineX, y: cpuL.axleY) // 90° bevel miter gearbox
                 self.leg1DeltaX = oCenter.x - cCenter.x
                 self.leg2DeltaY = oCenter.y - cCenter.y
-                // Leibniz drum stays horizontal while seating cleanly between pillow blocks (net 0° turn, slight cock recoil).
+                // Leibniz drum stays horizontal while hoisting up twin vertical lead-screw elevator rails (net 0° turn).
                 self.roll1Radians = 0
                 self.roll2Radians = 0
-                self.cockAngleRadians = -14.0 * .pi / 180
+                self.cockAngleRadians = -10.0 * .pi / 180
 
             case .memory:
                 let box = board.packages[.memory].map(Rect2D.init) ?? Rect2D(x: 19.3, y: 102.2, width: 49.6, height: 78.3)
@@ -657,7 +653,7 @@ enum HistorySplitCaliber {
         //     behind the newly bolted 4 pt chassis walls (`0.48..0.52 s` open / `0.10..0.14 s` close).
         let bayGateStowed = Transform3D(translation: SIMD3(0, 0, -90.0), anchor: centerAnchor)
         let bayGateReady = Transform3D(anchor: centerAnchor)
-        let gateStart: Float = zone == .memory ? 0.47 : 0.48
+        let gateStart: Float = (zone == .memory || zone == .cpu) ? 0.47 : 0.48
         if open {
             flight(RigLayer.bayGate.id, from: bayGateStowed, to: bayGateReady,
                    start: gateStart, duration: 0.04, curve: .easeOut)

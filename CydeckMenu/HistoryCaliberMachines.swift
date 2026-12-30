@@ -305,36 +305,138 @@ enum HistoryCaliberMachines {
 
     // MARK: - 1. CPU: `HistoryCalculator` Leibniz Stepped-Drum + Vertical Spline-Arbor Rack-and-Pinion Lathe
 
-    private static func drawCPUPart(_ out: inout PrimitiveEmitter, part: Part, rows: [ZoneProcessRow],
-                                    load: Double, isPrimed: Bool, still: Bool, contrast: Bool, splitCaliber: Bool = false) {
-        let heat = contrast ? F.ivory : HistoryPhysicalLoad.temperColor(heat: max(0.38, load), highContrast: contrast)
-        let axleY = bed.y + 28.0
-        let leftR: Float = 11.5
-        let pinR: Float = 6.2
-        let leftG = Point2D(x: bed.x + 16.0, y: axleY)
-        let pinG = Point2D(x: leftG.x + leftR + pinR - 0.6, y: axleY)
-        let splineX = bed.maxX - 48.0
-        let drumLeft = pinG.x + pinR + 7.0
-        let drumRight = splineX - 13.0
-        let drumR: Float = 13.5
-        let arborBot = bed.maxY - 6.0
-        let deckTop = bed.y + 54.0
+    /// Pure deterministic geometry shared 1:1 between the closed `HistoryCalculator` drum, the 9-leaf reverse
+    /// lathe sub-chassis skeleton (`drawCPUBackSkeleton`), the opened `CPU` lathe (`drawCPUPart`), and
+    /// `HistorySplitCaliber.HeroKinematics` so the rigid Leibniz stepped drum (`65.8 × 16.2 pt`) docks to `0.00 px`.
+    struct CPULayout: Sendable {
+        let axleY: Float
+        let leftG: Point2D
+        let leftR: Float
+        let pinG: Point2D
+        let pinR: Float
+        let idlerG: Point2D
+        let idlerR: Float
+        let drumLeft: Float
+        let drumRight: Float
+        let drumWidth: Float
+        let drumRadius: Float
+        let drumCenter: Point2D
+        let splineX: Float
+        let deckTop: Float
+        let railX0: Float
+        let railX1: Float
+        let arborBot: Float
+        let rowH: Float
+    }
+
+    static func cpuLayout(closedBox: Rect2D? = nil) -> CPULayout {
+        let box = closedBox ?? Rect2D(x: 80.6, y: 102.2, width: 96.8, height: 41.5)
+        let calc = HistoryCalculator(frame: box, level: 0.5, hot: false, rotor: GPURotor(), blurred: false, still: true)
+        let drumW = calc.drumWidth      // ~65.8 pt exact 1:1 match with Main Panel CPU tile!
+        let drumR = calc.drumRadius     // ~8.07 pt exact 1:1 match with Main Panel CPU tile!
+        let axleY = bed.y + 30.0        // 69.0 pt (gives generous headroom for upper square pinion shaft + ticks!)
+        let drumMidX = bed.midX - 1.0   // 128.0 pt (nearly dead-vertical hoist from closed center ~131.5!)
+        let drumLeft = drumMidX - drumW * 0.5
+        let drumRight = drumMidX + drumW * 0.5
+        let leftR: Float = 11.2
+        let pinR: Float = 6.6
+        let idlerR: Float = 7.4
+        let leftG = Point2D(x: bed.x + 15.5, y: axleY)
+        let pinG = Point2D(x: leftG.x + leftR + pinR - 0.5, y: axleY)
+        let idlerG = Point2D(x: pinG.x + pinR + idlerR - 0.5, y: axleY)
+        let splineX = bed.maxX - 48.0   // 195.0 pt
+        let deckTop = bed.y + 56.0
         let railX0 = bed.x + 84.0
         let railX1 = splineX - 7.0
+        let arborBot = bed.maxY - 6.0
         let rowH = (bed.maxY - 8 - deckTop) / 5.0
+        return CPULayout(
+            axleY: axleY, leftG: leftG, leftR: leftR, pinG: pinG, pinR: pinR,
+            idlerG: idlerG, idlerR: idlerR,
+            drumLeft: drumLeft, drumRight: drumRight, drumWidth: drumW, drumRadius: drumR,
+            drumCenter: Point2D(x: drumMidX, y: axleY),
+            splineX: splineX, deckTop: deckTop, railX0: railX0, railX1: railX1,
+            arborBot: arborBot, rowH: rowH
+        )
+    }
+
+    /// Structural watch sub-chassis mounted directly on the reverse faces of the 9 turning leaves during `CPU`'s
+    /// Split Caliber flip (zero blank black box during flip; solid foreground bridges then clamp over all seams!).
+    static func drawCPUBackSkeleton(_ out: inout PrimitiveEmitter, contrast: Bool) {
+        let l = cpuLayout()
+        // 1. Upper lathe headstock & drum trough bed
+        let upperBed = Rect2D(x: bed.x + 4, y: bed.y + 4, width: bed.width - 8, height: l.deckTop - bed.y - 8)
+        out.roundedRect(upperBed, fill: F.rivetShadow, cornerRadius: 1.5,
+                        border: contrast ? F.ivory.opacity(0.28) : F.brassDark.opacity(0.55), borderWidth: 0.7)
+        // Recessed chuck cradle alignment tracks
+        out.roundedRect(Rect2D(x: l.drumLeft - 3, y: l.axleY - l.drumRadius - 2,
+                               width: l.drumWidth + 6, height: l.drumRadius * 2 + 4),
+                        fill: F.sootCharcoal.opacity(0.65), cornerRadius: 1.2,
+                        border: contrast ? F.ivory.opacity(0.25) : F.brass.opacity(0.42), borderWidth: 0.65)
+        // 2. Vertical spline-arbor trough & 5 horizontal rack-carriage channel beds
+        out.roundedRect(Rect2D(x: l.splineX - 4.5, y: l.deckTop, width: 9.0, height: l.arborBot - l.deckTop + 2),
+                        fill: F.rivetShadow, cornerRadius: 1.0)
+        for i in 0..<5 {
+            let y = l.deckTop + Float(i) * l.rowH
+            let channel = Rect2D(x: bed.x + 4, y: y + 2, width: bed.width - 8, height: l.rowH - 4)
+            out.roundedRect(channel, fill: F.rivetShadow.opacity(0.75), cornerRadius: 1.2,
+                            border: contrast ? F.ivory.opacity(0.2) : F.brassDark.opacity(0.38), borderWidth: 0.6)
+        }
+        // 3. Upper crown mounting cleat recess
+        out.roundedRect(crownRect.expanded(-1.5), fill: F.rivetShadow, cornerRadius: 1.5,
+                        border: contrast ? F.ivory.opacity(0.25) : F.brassDark.opacity(0.5), borderWidth: 0.65)
+    }
+
+    private static func drawCPUPart(_ out: inout PrimitiveEmitter, part: Part, rows: [ZoneProcessRow],
+                                    load: Double, isPrimed: Bool, still: Bool, contrast: Bool, splitCaliber: Bool = false) {
+        let l = cpuLayout()
+        let heat = contrast ? F.ivory : HistoryPhysicalLoad.temperColor(heat: max(0.38, load), highContrast: contrast)
+        let axleY = l.axleY
+        let leftG = l.leftG, leftR = l.leftR
+        let pinG = l.pinG, pinR = l.pinR
+        let idlerG = l.idlerG, idlerR = l.idlerR
+        let splineX = l.splineX
+        let drumLeft = l.drumLeft
+        let drumRight = l.drumRight
+        let drumR = l.drumRadius
+        let arborBot = l.arborBot
+        let deckTop = l.deckTop
+        let railX0 = l.railX0
+        let railX1 = l.railX1
+        let rowH = l.rowH
         let rate: Float = still ? 0 : Float(0.24 + 1.25 * load)
+        let maxRowFrac = max(0.01, rows.prefix(5).map { Float($0.fraction) }.max() ?? 1.0)
 
         switch part {
         case .chassis:
             break
         case .busB:
-            // Rear structural horizontal dividing plate + left baroque baluster stanchion + rear bearing bridge
+            // Solid continuous cast-iron lower process carriage deck + upper lathe backplate sealing ALL leaf seams!
+            let lowerDeck = Rect2D(x: bed.x + 2.5, y: deckTop - 1.5, width: bed.width - 5.0, height: bed.maxY - deckTop - 1.0)
+            out.chamferRect(lowerDeck.expanded(0.45), cut: 1.8, fill: F.rivetShadow)
+            out.chamferRect(lowerDeck, cut: 1.6, fill: F.sootCharcoal,
+                            border: contrast ? F.ivory : F.brassDark, borderWidth: 0.75,
+                            gradient: contrast ? nil : F.lit(F.sootCharcoal, 0.08, 0.30))
+            let upperDeck = Rect2D(x: bed.x + 2.5, y: bed.y + 2.5, width: bed.width - 5.0, height: deckTop - bed.y - 6.5)
+            out.chamferRect(upperDeck.expanded(0.45), cut: 1.8, fill: F.rivetShadow)
+            out.chamferRect(upperDeck, cut: 1.6, fill: F.sootCharcoal,
+                            border: contrast ? F.ivory : F.brassDark, borderWidth: 0.75,
+                            gradient: contrast ? nil : F.lit(F.sootCharcoal, 0.10, 0.35))
+            // Continuous horizontal brass dividing bridge + left baroque baluster stanchion + rear bearing girder
             castPlate(&out, from: bed.x + 3, to: bed.maxX - 3, y: deckTop - 3.0, contrast: contrast)
             castBaluster(&out, x: railX0, from: deckTop, to: bed.maxY - 4.0, contrast: contrast)
-            F.girder(&out, Point2D(x: bed.x + 4, y: axleY), Point2D(x: drumLeft, y: axleY), width: 3.8)
+            F.girder(&out, Point2D(x: bed.x + 6, y: axleY), Point2D(x: drumLeft, y: axleY), width: 3.6)
             // Bridge bushing collar where the vertical spline arbor cleanly passes through the dividing plate
-            castBarrel(&out, Rect2D(x: splineX - 4.2, y: deckTop - 5.6, width: 8.4, height: 5.2),
-                       F.brass, cornerRadius: 0.7, contrast: contrast)
+            castBarrel(&out, Rect2D(x: splineX - 4.4, y: deckTop - 5.8, width: 8.8, height: 5.4),
+                       F.brassBright, cornerRadius: 0.7, contrast: contrast)
+            if !contrast {
+                for (sx, sy, slot) in [(lowerDeck.x + 3.6, lowerDeck.maxY - 3.6, Float(0.7)),
+                                       (lowerDeck.maxX - 3.6, lowerDeck.maxY - 3.6, 2.1),
+                                       (upperDeck.x + 3.6, upperDeck.y + 3.6, 1.4),
+                                       (upperDeck.maxX - 3.6, upperDeck.y + 3.6, 0.3)] {
+                    F.screw(&out, at: Point2D(x: sx, y: sy), slot: slot)
+                }
+            }
 
         case .busA:
             // Continuous vertical blued-steel splined arbor seated through the dividing bridge bushing down to bottom thrust bearing
@@ -348,87 +450,75 @@ enum HistoryCaliberMachines {
                             accent: F.brassBright, contrast: contrast)
 
         case .seed:
-            // True `HistoryCalculator` stepped drum + meshing input gear + edge-on spur wheel + miter gearbox
-            let ratio = leftR / pinR
+            // 3-gear reduction headstock (`leftG -> pinG -> idlerG`) driving the exact 1:1 `HistoryCalculator`
+            // Leibniz stepped drum (`65.8 × 16.2 pt`) cradled between bolted brass chuck pillow blocks -> 90° miter gearbox!
+            let ratio1 = leftR / pinR
+            let ratio2 = leftR / idlerR
             F.bayMiniGear(&out, center: leftG, radius: leftR, teeth: 14, color: heat, contrast: contrast,
                           rotor: still ? GPURotor() : GPURotor(rate: rate), pawlLocked: still)
             F.bayMiniGear(&out, center: pinG, radius: pinR, teeth: 8, color: contrast ? F.ivory : F.verdigrisBright,
-                          contrast: contrast, rotor: still ? GPURotor() : GPURotor(rate: -rate * ratio), pawlLocked: still)
-            F.jewel(&out, at: leftG, radius: 1.9)
-            F.jewel(&out, at: pinG, radius: 1.4)
+                          contrast: contrast, rotor: still ? GPURotor() : GPURotor(rate: -rate * ratio1), pawlLocked: still)
+            F.bayMiniGear(&out, center: idlerG, radius: idlerR, teeth: 10, color: contrast ? F.ivory : F.brass,
+                          contrast: contrast, rotor: still ? GPURotor() : GPURotor(rate: rate * ratio2), pawlLocked: still)
+            F.jewel(&out, at: leftG, radius: 1.8)
+            F.jewel(&out, at: pinG, radius: 1.35)
+            F.jewel(&out, at: idlerG, radius: 1.45)
 
-            // Main horizontal steel arbor from pinion through Leibniz drum straight into the miter gearbox
-            F.rod(&out, Point2D(x: pinG.x, y: axleY), Point2D(x: splineX, y: axleY), gauge: 3.0, shadows: false)
+            // Continuous horizontal steel arbor from headstock reduction train through the Leibniz drum to miter gearbox
+            F.rod(&out, Point2D(x: idlerG.x, y: axleY), Point2D(x: splineX, y: axleY), gauge: 2.8, shadows: false)
 
-            // Edge-on brass drive spur wheel beside drum (`HistoryCalculator` craft)
-            let driveWheelX = drumLeft - 3.6
-            castBarrel(&out, Rect2D(x: driveWheelX - 1.8, y: axleY - drumR - 0.8, width: 3.6, height: 2 * drumR + 1.6),
-                       F.brass, cornerRadius: 0.5, contrast: contrast)
+            // Edge-on brass headstock drive spur wheel directly left of the drum (`HistoryCalculator` craft!)
+            let driveWheelX = drumLeft - 7.8
+            castBarrel(&out, Rect2D(x: driveWheelX - 1.9, y: axleY - drumR - 1.4, width: 3.8, height: 2 * drumR + 2.8),
+                       F.brassBright, cornerRadius: 0.5, contrast: contrast)
+            // Output coupling collar directly right of the drum feeding the 90° bevel miter gearbox
+            let couplerX = drumRight + 9.0
+            castBarrel(&out, Rect2D(x: couplerX - 2.2, y: axleY - 5.2, width: 4.4, height: 10.4),
+                       F.brass, cornerRadius: 0.6, contrast: contrast)
 
-            // 3D turned cast-iron Leibniz cylinder barrel (in Split Caliber mode, leave a recessed docking trough
-            // while the live foreground Hero Leibniz Drum seats cleanly between both brass pillow blocks!).
-            let cyl = Rect2D(x: drumLeft, y: axleY - drumR, width: max(42, drumRight - drumLeft), height: 2 * drumR)
+            // Recessed machined brass-rimmed chuck trough sized 1:1 for the rigid `65.8 × 16.2 pt` Hero Leibniz Drum!
+            let cyl = Rect2D(x: drumLeft, y: axleY - drumR, width: l.drumWidth, height: 2 * drumR)
             if splitCaliber {
-                out.roundedRect(cyl, fill: F.rivetShadow, cornerRadius: 1.4,
-                                border: contrast ? F.ivory.opacity(0.4) : F.brassDark, borderWidth: 0.7)
-            } else {
-                castBarrel(&out, cyl, F.castIron, cornerRadius: 1.4, contrast: contrast)
-                let engaged = Int((min(1, max(0, load)) * 9.0).rounded())
-                let brightTooth = contrast ? F.ivory : F.mix(heat, F.ivory, 0.35)
-                let idleTooth = contrast ? F.ivory.opacity(0.32) : F.mix(F.brassDark, F.castIron, 0.45)
-
-                if still {
-                    for step in 1...9 {
-                        let frac = Float(step) / 9.0
-                        let sy = cyl.y + 2.5 + Float(step - 1) * ((cyl.height - 5.0) / 8.0)
-                        let startX = cyl.x + 3.0 + (cyl.width - 7.0) * (1.0 - frac) * 0.78
-                        let lit = step <= max(1, engaged)
-                        out.line(from: Point2D(x: startX, y: sy), to: Point2D(x: cyl.maxX - 3.0, y: sy),
-                                 color: lit ? brightTooth : idleTooth, width: lit ? 1.55 : 0.9, glow: 0)
-                    }
-                } else {
-                    // Live 3D rotating stepped teeth (`HistoryCalculator.tooth` idiom)
-                    for k in 1...9 {
-                        let fromX = cyl.x + 3.5 + (cyl.width - 7.0) * (Float(k) - 0.5) / 9.0
-                        let toX = cyl.maxX - 3.0
-                        let col = k <= max(1, engaged) ? brightTooth : idleTooth
-                        let count = max(2, Int((toX - fromX) / 3.2))
-                        let a = Float(k) / 10.0 * 2 * .pi
-                        for i in 0...count {
-                            let tx = fromX + (toX - fromX) * Float(i) / Float(count)
-                            out.spinningPoint(SIMD3(0, (drumR - 1.2) * sin(a), (drumR - 1.2) * cos(a)),
-                                              about: Point2D(x: tx, y: axleY), axis: SIMD3(1, 0, 0),
-                                              rate: Double(rate), phase: 0, focalDistance: drumR * 4.2,
-                                              color: col, diameter: 2.1)
-                        }
-                    }
+                out.roundedRect(cyl.expanded(0.8), fill: F.rivetShadow, cornerRadius: 1.4,
+                                border: contrast ? F.ivory.opacity(0.45) : F.brassDark, borderWidth: 0.75)
+                // Bottom recessed brass saddle ribs showing where the drum bayonets in
+                for rx in stride(from: cyl.x + 8, through: cyl.maxX - 8, by: 12) {
+                    out.line(from: Point2D(x: rx, y: cyl.y + 1.5), to: Point2D(x: rx, y: cyl.maxY - 1.5),
+                             color: contrast ? F.ivory.opacity(0.18) : F.brassDark.opacity(0.35), width: 0.7, glow: 0)
                 }
+            } else {
+                let calc = HistoryCalculator(frame: Rect2D(x: 80.6, y: 102.2, width: 96.8, height: 41.5),
+                                             level: Float(load), hot: load >= 0.85,
+                                             rotor: still ? GPURotor() : GPURotor(rate: rate),
+                                             blurred: false, still: still)
+                calc.drawHeroDrum(&out, at: l.drumCenter, radius: drumR, width: l.drumWidth, contrast: contrast)
             }
-            // Turned brass end flanges & pillow-block bearings cradling the Leibniz drum
-            for fx in [cyl.x, cyl.maxX] {
-                castBarrel(&out, Rect2D(x: fx - 1.4, y: cyl.y - 1.0, width: 2.8, height: cyl.height + 2.0),
-                           F.brass, cornerRadius: 0.5, contrast: contrast)
-            }
-            drawPillowBlock(&out, at: Point2D(x: cyl.x - 2.0, y: axleY), width: 5.0, height: 11.5, accent: F.brassBright, contrast: contrast)
-            drawPillowBlock(&out, at: Point2D(x: cyl.maxX + 2.0, y: axleY), width: 5.0, height: 11.5, accent: F.brassBright, contrast: contrast)
+            // Bolted headstock & tailstock brass chuck pillow blocks cradling `drumLeft` & `drumRight`!
+            drawPillowBlock(&out, at: Point2D(x: drumLeft - 2.6, y: axleY), width: 5.4, height: 13.5, accent: F.brassBright, contrast: contrast)
+            drawPillowBlock(&out, at: Point2D(x: drumRight + 2.6, y: axleY), width: 5.4, height: 13.5, accent: F.brassBright, contrast: contrast)
 
-            // Upper square pinion shaft with 0..10 scale notches & edge-on sliding brass spur pinion (`HistoryCalculator`)
-            let guideY = cyl.y - 6.2
-            F.rod(&out, Point2D(x: cyl.x - 2, y: guideY), Point2D(x: cyl.maxX + 2, y: guideY), gauge: 2.2, shadows: false)
+            // Upper square pinion shaft matching `HistoryCalculator` 1:1 (0..10 scale notches + glowing load bar + sliding spur pinion!)
+            let guideY = axleY - drumR - 6.8
+            F.rod(&out, Point2D(x: drumLeft - 4, y: guideY), Point2D(x: drumRight + 4, y: guideY), gauge: 2.4, shadows: false)
             for i in 0...10 {
-                let nx = cyl.x + 3.0 + (cyl.width - 6.0) * Float(i) / 10.0
-                out.line(from: Point2D(x: nx, y: guideY - 1.8), to: Point2D(x: nx, y: guideY - (i.isMultiple(of: 5) ? 4.2 : 3.2)),
-                         color: i >= 8 && !contrast ? F.rustBright : F.parchment.opacity(0.85), width: 0.65, glow: 0)
+                let nx = drumLeft + 3.0 + (l.drumWidth - 6.0) * Float(i) / 10.0
+                out.line(from: Point2D(x: nx, y: guideY - 1.8), to: Point2D(x: nx, y: guideY - (i.isMultiple(of: 5) ? 4.4 : 3.2)),
+                         color: i >= 8 && !contrast ? F.rustBright : F.ivory.opacity(0.86), width: 0.7, glow: 0)
             }
-            let masterX = cyl.x + 5.0 + Float(min(1, max(0, load))) * (cyl.width - 10.0)
-            out.line(from: Point2D(x: cyl.x + 2, y: guideY), to: Point2D(x: masterX, y: guideY),
-                     color: heat, width: 1.9, glow: 0)
+            let masterX = drumLeft + 3.0 + Float(min(1, max(0, load))) * (l.drumWidth - 6.0)
+            out.line(from: Point2D(x: drumLeft + 2, y: guideY), to: Point2D(x: masterX, y: guideY),
+                     color: heat, width: 2.1, glow: 0)
             castBarrel(&out, Rect2D(x: masterX - 4.4, y: guideY - 2.0, width: 8.8, height: 4.0),
                        HistoryMovement.blued, cornerRadius: 0.6, contrast: contrast)
-            castBarrel(&out, Rect2D(x: masterX - 2.2, y: guideY - 4.2, width: 4.4, height: 8.8),
+            castBarrel(&out, Rect2D(x: masterX - 2.2, y: guideY - 4.4, width: 4.4, height: 8.8),
                        F.brassBright, cornerRadius: 0.6, contrast: contrast)
+            // Vertical brass stanchions tying the upper square pinion shaft down to the headstock & tailstock chucks
+            for sx in [drumLeft - 2.6, drumRight + 2.6] {
+                F.rod(&out, Point2D(x: sx, y: guideY - 1.5), Point2D(x: sx, y: axleY - 6.0), gauge: 1.8, shadows: false)
+                F.rivet(&out, at: Point2D(x: sx, y: guideY), radius: 1.2, cap: F.brassBright)
+            }
 
-            // Bolted 90° bevel miter gearbox housing seated cleanly IN FRONT of both shafts
+            // Bolted 90° bevel miter gearbox housing seated cleanly IN FRONT of both shafts at `splineX`
             let miter = Rect2D(x: splineX - 7.5, y: axleY - 7.5, width: 15.0, height: 15.0)
             out.chamferRect(miter.expanded(0.55), cut: 2.2, fill: F.rivetShadow)
             out.chamferRect(miter, cut: 2.0, fill: contrast ? F.sootCharcoal : F.castIron,
@@ -447,14 +537,15 @@ enum HistoryCaliberMachines {
             let row = idx < rows.count ? rows[idx] : nil
             let midY = y + rowH / 2
             let frac = Float(min(1, max(0, row?.fraction ?? 0)))
+            let relShare = row.map { Float($0.fraction) / maxRowFrac } ?? 0
             let rowColor = contrast ? F.ivory : (row != nil ? HistoryPhysicalLoad.temperColor(heat: max(0.28, row!.fraction), highContrast: contrast) : F.brassDark)
 
             if idx > 0 {
-                out.line(from: Point2D(x: bed.x + 4, y: y), to: Point2D(x: bed.maxX - 4, y: y),
-                         color: contrast ? F.ivory.opacity(0.25) : F.brassDark.opacity(0.42), width: 0.6, glow: 0)
+                out.line(from: Point2D(x: bed.x + 5, y: y), to: Point2D(x: bed.maxX - 5, y: y),
+                         color: contrast ? F.ivory.opacity(0.25) : F.brassDark.opacity(0.45), width: 0.65, glow: 0)
             }
-            let nameBox = Rect2D(x: bed.x + 5, y: y + 2.5, width: 74, height: 11.5)
-            let pidBox = Rect2D(x: bed.x + 5, y: y + 14.0, width: 74, height: 9.0)
+            let nameBox = Rect2D(x: bed.x + 6, y: y + 2.2, width: 73, height: 11.5)
+            let pidBox = Rect2D(x: bed.x + 6, y: y + 13.8, width: 73, height: 9.0)
             if let row {
                 out.plinthText("\(idx + 1). \(row.name)", nameBox, size: 6.6, least: 5.0, F.ivory, bold: idx == 0)
                 out.plinthText("PID \(row.pid)", pidBox, size: 5.2, least: 4.8, contrast ? F.ivory.opacity(0.75) : F.parchment)
@@ -468,26 +559,28 @@ enum HistoryCaliberMachines {
             let takeoff = Rect2D(x: splineX - 4.6, y: midY - 4.6, width: 9.2, height: 9.2)
             out.chamferRect(takeoff.expanded(0.4), cut: 1.2, fill: F.rivetShadow)
             out.chamferRect(takeoff, cut: 1.0, fill: contrast ? F.sootCharcoal : F.castIron,
-                            border: row == nil ? F.brassDark : rowColor, borderWidth: 0.7,
+                            border: row == nil ? F.brassDark : rowColor, borderWidth: 0.75,
                             gradient: contrast ? nil : F.lit(F.castIron, 0.25, 0.45))
             F.jewel(&out, at: Point2D(x: splineX, y: midY), radius: row == nil ? 0.9 : 1.35)
 
-            // Square steel lead-screw with machined rack teeth
+            // Square steel lead-screw with machined rack teeth (engaged teeth glow warm brass up to pinion carriage!)
             F.rod(&out, Point2D(x: railX0 + 2.2, y: midY), Point2D(x: splineX - 4.6, y: midY), gauge: 2.2, shadows: false)
+            let cx = railX0 + 7.5 + max(frac, relShare * 0.25) * max(1, (railX1 - railX0) - 12.0)
             let toothCount = 13
             for t in 1..<toothCount {
                 let tx = railX0 + 3.5 + Float(t) * ((railX1 - railX0 - 4.5) / Float(toothCount))
-                out.line(from: Point2D(x: tx, y: midY - 3.4), to: Point2D(x: tx, y: midY - 1.3),
-                         color: contrast ? F.ivory.opacity(0.48) : F.brassDark, width: 0.65, glow: 0)
+                let engagedTooth = row != nil && tx <= cx
+                out.line(from: Point2D(x: tx, y: midY - 3.6), to: Point2D(x: tx, y: midY - 1.3),
+                         color: engagedTooth ? rowColor : (contrast ? F.ivory.opacity(0.48) : F.brassDark),
+                         width: engagedTooth ? 0.95 : 0.65, glow: 0)
             }
             if row != nil {
-                let cx = railX0 + 7.5 + frac * max(1, (railX1 - railX0) - 12.0)
                 out.line(from: Point2D(x: railX0 + 2.2, y: midY), to: Point2D(x: cx, y: midY),
-                         color: rowColor, width: 1.9, glow: 0)
+                         color: rowColor, width: 2.0, glow: 0)
                 // Edge-on blued-steel sleeve + machined brass spur pinion carriage
-                castBarrel(&out, Rect2D(x: cx - 5.0, y: midY - 2.4, width: 10.0, height: 4.8),
+                castBarrel(&out, Rect2D(x: cx - 5.2, y: midY - 2.5, width: 10.4, height: 5.0),
                            HistoryMovement.blued, cornerRadius: 0.6, contrast: contrast)
-                castBarrel(&out, Rect2D(x: cx - 2.8, y: midY - 6.6, width: 5.6, height: 13.2),
+                castBarrel(&out, Rect2D(x: cx - 2.8, y: midY - 6.8, width: 5.6, height: 13.6),
                            rowColor, cornerRadius: 0.7, contrast: contrast)
                 out.circle(.disk(Point2D(x: cx, y: midY), 1.3), fill: F.rivetShadow)
             }

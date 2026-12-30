@@ -446,13 +446,7 @@ struct HistorySplitCaliberView: SwiftalView {
         case .cpu:
             let calc = HistoryCalculator(frame: box, level: level, hot: level >= 0.85,
                                          rotor: GPURotor(), blurred: false, still: true)
-            // Keep upper pinion rail on the tile; omit the Leibniz stepped drum when CPU is the active Hero Organ!
-            F.rod(&out, Point2D(x: box.x + 7, y: calc.shaftY), Point2D(x: box.maxX - 7, y: calc.shaftY), gauge: 2.2, shadows: false)
-            if !omitHero {
-                let drum = Rect2D(x: calc.run.from - 3, y: calc.drumY - calc.drumRadius + 0.8,
-                                  width: calc.run.to - calc.run.from + 7, height: 2 * calc.drumRadius - 1.6)
-                F.barrel(&out, drum, F.castIron)
-            }
+            calc.drawStaticSnapshot(&out, includeDrum: !omitHero)
 
         case .memory:
             let cam = HistoryCamStack(frame: box, level: level, hot: level >= 0.85, pressure: pressure, rotor: GPURotor())
@@ -553,7 +547,14 @@ struct HistorySplitCaliberView: SwiftalView {
                         // Mount the structural cast-iron & brass watch sub-chassis directly on the 9 turning leaves
                         // (zero blank black box during flip!), while continuous foreground watch bridges (`busB`, `busA`,
                         // `seed`, `crown`) seat over the locked seams post-turn so zero inter-leaf gaps ever slice text!
-                        HistoryCaliberMachines.drawMEMBackSkeleton(&full, load: load, contrast: contrast)
+                        switch zone {
+                        case .memory:
+                            HistoryCaliberMachines.drawMEMBackSkeleton(&full, load: load, contrast: contrast)
+                        case .cpu:
+                            HistoryCaliberMachines.drawCPUBackSkeleton(&full, contrast: contrast)
+                        default:
+                            break
+                        }
                     }
                 }
                 out.emitTranslated(full, dx: f.x - r.x, dy: f.y - r.y)
@@ -564,7 +565,7 @@ struct HistorySplitCaliberView: SwiftalView {
         }.frame(width: size.width, height: size.height, alignment: .topLeading)
     }
 
-    // MARK: - 3b. Physical L-Shaped Brass Transfer Rack Rail (`closedCenter -> corner -> openedCenter`)
+    // MARK: - 3b. Physical Brass Transfer Rack / Elevator Hoist Rail (`closedCenter -> openedCenter`)
 
     private func transferRailCanvas(hero: SC.HeroKinematics, contrast: Bool) -> some SwiftalView {
         let size = stage
@@ -573,51 +574,92 @@ struct HistorySplitCaliberView: SwiftalView {
         let p1 = hero.openedCenter
         let metal = contrast ? F.ivory : F.brass
         let bright = contrast ? F.ivory : F.brassBright
+        let cpuBox = board.packages[.cpu].map(Rect2D.init) ?? Rect2D(x: 80.6, y: 102.2, width: 96.8, height: 41.5)
+        let cpuL = HistoryCaliberMachines.cpuLayout(closedBox: cpuBox)
         return Canvas(size: size) { f, out in
             var local = PrimitiveEmitter(bounds: Rect2D(origin: .zero, size: size))
-            // 1. Machined cast-iron & brass L-shaped transfer rail spine
-            let railPts = [p0, corner, p1]
-            local.path(railPts, color: F.rivetShadow, width: 7.4)
-            local.path(railPts, color: contrast ? F.sootCharcoal : F.castIron, width: 5.4)
-            local.path(railPts, color: metal, width: 2.2)
-            local.path(railPts, color: bright.opacity(0.75), width: 0.8)
+            if hero.zone == .cpu {
+                // Twin vertical machined brass lead-screw elevator hoist columns flanking the exact 65.8 pt Leibniz drum!
+                let leftX = cpuL.drumLeft - 2.6
+                let rightX = cpuL.drumRight + 2.6
+                let topY = min(p0.y, p1.y) - 6.0
+                let botY = max(p0.y, p1.y) + 6.0
+                // Cross-tie gantry beam connecting left & right elevator columns at top & bottom
+                for gy in [p1.y, p0.y] {
+                    local.line(from: Point2D(x: leftX, y: gy), to: Point2D(x: rightX, y: gy),
+                               color: F.rivetShadow, width: 4.8, glow: 0)
+                    local.line(from: Point2D(x: leftX, y: gy), to: Point2D(x: rightX, y: gy),
+                               color: contrast ? F.sootCharcoal : F.castIron, width: 3.2, glow: 0)
+                    local.line(from: Point2D(x: leftX, y: gy), to: Point2D(x: rightX, y: gy),
+                               color: metal.opacity(0.85), width: 1.1, glow: 0)
+                }
+                for rx in [leftX, rightX] {
+                    local.line(from: Point2D(x: rx, y: topY), to: Point2D(x: rx, y: botY),
+                               color: F.rivetShadow, width: 6.4, glow: 0)
+                    local.line(from: Point2D(x: rx, y: topY), to: Point2D(x: rx, y: botY),
+                               color: contrast ? F.sootCharcoal : F.castIron, width: 4.6, glow: 0)
+                    local.line(from: Point2D(x: rx, y: topY), to: Point2D(x: rx, y: botY),
+                               color: metal, width: 2.0, glow: 0)
+                    // Vertical lead-screw rack teeth along both elevator columns
+                    let steps = max(4, Int((botY - topY) / 4.2))
+                    for i in 1..<steps {
+                        let ty = topY + (botY - topY) * Float(i) / Float(steps)
+                        let sign: Float = rx == leftX ? -1 : 1
+                        local.line(from: Point2D(x: rx + sign * 1.8, y: ty), to: Point2D(x: rx + sign * 4.2, y: ty),
+                                   color: bright, width: 1.1, glow: 0)
+                    }
+                    // Top chuck-centering fork & bottom pickup collar with ruby jewels
+                    for cy in [p1.y, p0.y] {
+                        let box = Rect2D(x: rx - 4.0, y: cy - 4.0, width: 8.0, height: 8.0)
+                        local.chamferRect(box.expanded(0.4), cut: 1.2, fill: F.rivetShadow)
+                        local.chamferRect(box, cut: 1.0, fill: contrast ? F.sootCharcoal : F.castIron,
+                                          border: bright, borderWidth: 0.85)
+                        F.jewel(&local, at: Point2D(x: rx, y: cy), radius: 1.4)
+                    }
+                }
+            } else {
+                // 1. Machined cast-iron & brass L-shaped transfer rail spine
+                let railPts = [p0, corner, p1]
+                local.path(railPts, color: F.rivetShadow, width: 7.4)
+                local.path(railPts, color: contrast ? F.sootCharcoal : F.castIron, width: 5.4)
+                local.path(railPts, color: metal, width: 2.2)
+                local.path(railPts, color: bright.opacity(0.75), width: 0.8)
 
-            // 2. Machined rack-and-pinion teeth along Leg 1 (horizontal) meshing with the Hero Organ!
-            let dx = corner.x - p0.x
-            let hSteps = max(2, Int(abs(dx) / 3.6))
-            for i in 1..<hSteps {
-                let tx = p0.x + dx * Float(i) / Float(hSteps)
-                local.line(from: Point2D(x: tx, y: p0.y - 4.4), to: Point2D(x: tx, y: p0.y - 2.2),
-                           color: bright, width: 1.15, glow: 0)
+                // 2. Machined rack-and-pinion teeth along Leg 1 (horizontal) meshing with the Hero Organ!
+                let dx = corner.x - p0.x
+                let hSteps = max(2, Int(abs(dx) / 3.6))
+                for i in 1..<hSteps {
+                    let tx = p0.x + dx * Float(i) / Float(hSteps)
+                    local.line(from: Point2D(x: tx, y: p0.y - 4.4), to: Point2D(x: tx, y: p0.y - 2.2),
+                               color: bright, width: 1.15, glow: 0)
+                }
+
+                // 3. Machined vertical rack-and-pinion teeth along Leg 2 (vertical climb) meshing with the 12-tooth Hero wheel!
+                let dy = p1.y - corner.y
+                let vSteps = max(3, Int(abs(dy) / 3.6))
+                for i in 1..<vSteps {
+                    let ty = corner.y + dy * Float(i) / Float(vSteps)
+                    local.line(from: Point2D(x: corner.x - 4.4, y: ty), to: Point2D(x: corner.x - 2.2, y: ty),
+                               color: bright, width: 1.15, glow: 0)
+                    local.line(from: Point2D(x: corner.x + 2.2, y: ty), to: Point2D(x: corner.x + 4.4, y: ty),
+                               color: metal.opacity(0.85), width: 1.0, glow: 0)
+                }
+
+                // 4. Start clutch collar (`closedCenter`), ruby-jeweled corner miter pivot (`corner`), and docking fork (`openedCenter`)
+                local.circle(.disk(p0, 4.6), fill: F.rivetShadow)
+                local.circle(.disk(p0, 3.6), fill: metal, ringWidth: 1.4)
+                F.jewel(&local, at: p0, radius: 1.3)
+
+                let elbowBox = Rect2D(x: corner.x - 4.4, y: corner.y - 4.4, width: 8.8, height: 8.8)
+                local.chamferRect(elbowBox.expanded(0.4), cut: 1.4, fill: F.rivetShadow)
+                local.chamferRect(elbowBox, cut: 1.2, fill: contrast ? F.sootCharcoal : F.castIron,
+                                  border: bright, borderWidth: 0.9)
+                F.jewel(&local, at: corner, radius: 1.6)
+
+                local.circle(.disk(p1, 5.4), fill: F.rivetShadow)
+                local.circle(.disk(p1, 4.4), fill: bright, ringWidth: 1.5)
+                F.jewel(&local, at: p1, radius: 1.5)
             }
-
-            // 3. Machined vertical rack-and-pinion teeth along Leg 2 (vertical climb) meshing with the 16-tooth Hero wheel!
-            let dy = p1.y - corner.y
-            let vSteps = max(3, Int(abs(dy) / 3.6))
-            for i in 1..<vSteps {
-                let ty = corner.y + dy * Float(i) / Float(vSteps)
-                local.line(from: Point2D(x: corner.x - 4.4, y: ty), to: Point2D(x: corner.x - 2.2, y: ty),
-                           color: bright, width: 1.15, glow: 0)
-                local.line(from: Point2D(x: corner.x + 2.2, y: ty), to: Point2D(x: corner.x + 4.4, y: ty),
-                           color: metal.opacity(0.85), width: 1.0, glow: 0)
-            }
-
-            // 4. Start clutch collar (`closedCenter`), ruby-jeweled corner miter pivot (`corner`), and docking fork (`openedCenter`)
-            local.circle(.disk(p0, 4.6), fill: F.rivetShadow)
-            local.circle(.disk(p0, 3.6), fill: metal, ringWidth: 1.4)
-            F.jewel(&local, at: p0, radius: 1.3)
-
-            let elbowBox = Rect2D(x: corner.x - 4.4, y: corner.y - 4.4, width: 8.8, height: 8.8)
-            local.chamferRect(elbowBox.expanded(0.4), cut: 1.4, fill: F.rivetShadow)
-            local.chamferRect(elbowBox, cut: 1.2, fill: contrast ? F.sootCharcoal : F.castIron,
-                              border: bright, borderWidth: 0.9)
-            F.jewel(&local, at: corner, radius: 1.6)
-
-            // Open-jaw docking fork cradling `openedCenter`
-            local.circle(.disk(p1, 5.4), fill: F.rivetShadow)
-            local.circle(.disk(p1, 4.4), fill: bright, ringWidth: 1.5)
-            F.jewel(&local, at: p1, radius: 1.5)
-
             out.emitTranslated(local, dx: f.x, dy: f.y)
         }.frame(width: size.width, height: size.height)
     }
@@ -636,56 +678,15 @@ struct HistorySplitCaliberView: SwiftalView {
             var local = PrimitiveEmitter(bounds: Rect2D(origin: .zero, size: size))
             switch hero.zone {
             case .cpu:
-                // Turned cast-iron Leibniz stepped drum (`w = 123, h = 27`, matching opened `drawCPUPart` pillow-block span!)
-                // with 3D live rotating stepped brass teeth & turned brass end flanges!
-                let drumW: Float = 114.0
-                let drumR: Float = 13.5
-                let cyl = Rect2D(x: c.x - drumW * 0.5, y: c.y - drumR, width: drumW, height: drumR * 2)
-                local.roundedRect(cyl.expanded(1.2), fill: F.rivetShadow, cornerRadius: 2.0)
-                if contrast {
-                    local.roundedRect(cyl, fill: F.sootCharcoal, cornerRadius: 1.4, border: F.ivory, borderWidth: 0.9)
-                } else {
-                    F.barrel(&local, cyl, F.castIron, cornerRadius: 1.4)
-                }
-                let engaged = Int((min(1, max(0, load)) * 9.0).rounded())
-                let brightTooth = contrast ? F.ivory : F.mix(heat, F.ivory, 0.35)
-                let idleTooth = contrast ? F.ivory.opacity(0.32) : F.mix(F.brassDark, F.castIron, 0.45)
-                let rate: Float = still ? 0 : Float(0.24 + 1.25 * load)
-                if still {
-                    for step in 1...9 {
-                        let frac = Float(step) / 9.0
-                        let sy = cyl.y + 2.5 + Float(step - 1) * ((cyl.height - 5.0) / 8.0)
-                        let startX = cyl.x + 3.0 + (cyl.width - 7.0) * (1.0 - frac) * 0.78
-                        let lit = step <= max(1, engaged)
-                        local.line(from: Point2D(x: startX, y: sy), to: Point2D(x: cyl.maxX - 3.0, y: sy),
-                                   color: lit ? brightTooth : idleTooth, width: lit ? 1.55 : 0.9, glow: 0)
-                    }
-                } else {
-                    for k in 1...9 {
-                        let fromX = cyl.x + 3.5 + (cyl.width - 7.0) * (Float(k) - 0.5) / 9.0
-                        let toX = cyl.maxX - 3.0
-                        let col = k <= max(1, engaged) ? brightTooth : idleTooth
-                        let count = max(2, Int((toX - fromX) / 3.4))
-                        let a = Float(k) / 10.0 * 2 * .pi
-                        for i in 0...count {
-                            let tx = fromX + (toX - fromX) * Float(i) / Float(count)
-                            local.spinningPoint(SIMD3(0, (drumR - 1.2) * sin(a), (drumR - 1.2) * cos(a)),
-                                                about: Point2D(x: tx, y: c.y), axis: SIMD3(1, 0, 0),
-                                                rate: Double(rate), phase: 0, focalDistance: drumR * 4.2,
-                                                color: col, diameter: 2.1)
-                        }
-                    }
-                }
-                for fx in [cyl.x, cyl.maxX] {
-                    let fl = Rect2D(x: fx - 1.5, y: cyl.y - 1.2, width: 3.0, height: cyl.height + 2.4)
-                    if contrast {
-                        local.roundedRect(fl, fill: F.sootCharcoal, cornerRadius: 0.5, border: F.ivory, borderWidth: 0.7)
-                    } else {
-                        F.barrel(&local, fl, F.brassBright, cornerRadius: 0.5)
-                    }
-                }
-                F.jewel(&local, at: Point2D(x: cyl.x + 4.0, y: c.y), radius: 1.4)
-                F.jewel(&local, at: Point2D(x: cyl.maxX - 4.0, y: c.y), radius: 1.4)
+                // Exact 1:1 rigid `HistoryCalculator` Leibniz stepped drum (`65.8 × 16.2 pt`, `scale == .one`, `0 px`
+                // Frame-0 size jump!) lifting straight off the closed `CPU` tile up the twin brass lead-screw elevator
+                // columns and bayoneting between the opened lathe headstock & tailstock brass chucks!
+                let cpuBox = board.packages[.cpu].map(Rect2D.init) ?? Rect2D(x: 80.6, y: 102.2, width: 96.8, height: 41.5)
+                let rate: Float = still ? 0 : Float(HistoryCalculator.speed(load))
+                let calc = HistoryCalculator(frame: cpuBox, level: Float(load), hot: load >= 0.85,
+                                             rotor: still ? GPURotor() : GPURotor(rate: rate),
+                                             blurred: false, still: still)
+                calc.drawHeroDrum(&local, at: c, radius: calc.drumRadius, width: calc.drumWidth, contrast: contrast)
 
             case .memory:
                 // Exact 1:1 rigid knurled bronze press-head wheel (`r = 9.2 pt`, matching `HistoryCamStack.pressWheelRadius`!)

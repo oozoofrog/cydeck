@@ -39,6 +39,11 @@ struct HistoryCalculator: HistoryWork {
     /// The run of the pinion.
     var run: (from: Float, to: Float) { (frame.x + 21, frame.maxX - 17) }
     var travel: Float { (run.to - run.from) * level }
+    /// Exact drum horizontal bounds & center (shared 1:1 between Main Panel `CPU` tile & Split Caliber Hero Organ).
+    var drumLeft: Float { run.from - 3 }
+    var drumRight: Float { run.to + 4 }
+    var drumWidth: Float { drumRight - drumLeft }
+    var drumCenter: Point2D { Point2D(x: (drumLeft + drumRight) * 0.5, y: drumY) }
 
     /// Teeth that the pinion meets at a load.
     static func engaged(_ level: Float) -> Int { Int((min(1, max(0, level)) * Float(teeth)).rounded()) }
@@ -51,6 +56,82 @@ struct HistoryCalculator: HistoryWork {
         F.consoles(&out, frame)
         for x in [frame.x + 7, frame.maxX - 7] { F.baluster(&out, x: x, from: shaftY - 2, to: zone.bottom) }
         F.plate(&out, from: frame.x + 4, to: frame.maxX - 4, y: zone.bottom + 0.4)
+    }
+
+    /// Static snapshot helper used by Split Caliber closed front face (`includeDrum: false` lifts the exact rigid
+    /// Leibniz stepped drum onto the foreground Hero Carriage with `0.00 px` jump while keeping balusters, drive
+    /// spur wheel, graduated upper square shaft, glowing heat bar, and sliding pinion intact!).
+    func drawStaticSnapshot(_ out: inout PrimitiveEmitter, includeDrum: Bool) {
+        drawBase(&out)
+        let r = drumRadius, y = drumY
+        // Horizontal main arbor & left edge-on brass drive spur wheel stay seated on the tile
+        F.rod(&out, Point2D(x: frame.x + 8, y: y), Point2D(x: frame.maxX - 8, y: y), gauge: 2.6, shadows: false)
+        wheel(&out, x: frame.x + 13, y: y, radius: r + 1, width: 3.4, teeth: Self.pitches, rotor: GPURotor())
+        if includeDrum {
+            drawHeroDrum(&out, at: drumCenter, radius: r, width: drumWidth, contrast: false)
+        }
+        // Upper square pinion shaft + 0..10 capacity ticks + heat glow bar + sliding pinion at current load
+        F.rod(&out, Point2D(x: frame.x + 7, y: shaftY), Point2D(x: frame.maxX - 7, y: shaftY), gauge: 3, shadows: false)
+        for i in 0...10 {
+            let x = run.from + (run.to - run.from) * Float(i) / 10
+            out.line(from: Point2D(x: x, y: shaftY - 2.6), to: Point2D(x: x, y: shaftY - (i.isMultiple(of: 5) ? 5 : 4)),
+                     color: i >= 8 ? F.rustBright : F.parchment, width: 0.7, glow: 0)
+        }
+        let heatW = max(0.5, (run.to - run.from) * min(1, max(0, level)))
+        out.roundedRect(Rect2D(x: run.from, y: shaftY - 1.6, width: heatW, height: 3.2), fill: F.glow(level), cornerRadius: 0.4)
+        let px = run.from + travel
+        F.barrel(&out, Rect2D(x: px - 4.2, y: shaftY - 2.1, width: 8.4, height: 4.2), HistoryMovement.blued)
+        wheel(&out, x: px, y: shaftY, radius: pinionRadius, width: 4.4, teeth: Self.pitches, rotor: GPURotor())
+    }
+
+    /// Rigid 1:1 Leibniz stepped drum barrel (`width = drumWidth`, `radius = drumRadius`) shared identically by
+    /// the closed Main Panel tile and the Split Caliber foreground Hero Carriage (`scale == .one`, `0 px` jump!).
+    func drawHeroDrum(_ out: inout PrimitiveEmitter, at center: Point2D, radius r: Float, width w: Float, contrast: Bool) {
+        let left = center.x - w * 0.5
+        let right = center.x + w * 0.5
+        let cyl = Rect2D(x: left, y: center.y - r + 0.8, width: w, height: max(4, 2 * r - 1.6))
+        out.roundedRect(cyl.expanded(0.9), fill: F.rivetShadow, cornerRadius: 1.5)
+        if contrast {
+            out.roundedRect(cyl, fill: F.sootCharcoal, cornerRadius: 1.0, border: F.ivory, borderWidth: 0.85)
+        } else {
+            F.barrel(&out, cyl, F.castIron, cornerRadius: 1.0)
+        }
+        let engaged = Self.engaged(level)
+        let bright = contrast ? F.ivory : F.mix(F.glow(level), F.ivory, 0.35)
+        let idle = contrast ? F.ivory.opacity(0.32) : F.mix(F.brassDark, F.castIron, 0.45)
+        let toothRunFrom = left + 3.0
+        let toothRunTo = right - 4.0
+        if still || !rotor.isSpinning {
+            for k in 1...Self.teeth {
+                let frac = Float(k) / Float(Self.teeth)
+                let sy = cyl.y + 1.8 + Float(k - 1) * ((cyl.height - 3.6) / Float(Self.teeth - 1))
+                let fromX = toothRunFrom + (toothRunTo - toothRunFrom) * (1.0 - frac) * 0.82
+                let lit = k <= max(1, engaged)
+                out.line(from: Point2D(x: fromX, y: sy), to: Point2D(x: right - 2.0, y: sy),
+                         color: lit ? bright : idle, width: lit ? 1.25 : 0.75, glow: 0)
+            }
+        } else {
+            for k in 1...Self.teeth {
+                let fromX = toothRunFrom + (toothRunTo - toothRunFrom) * (Float(k) - 0.5) / Float(Self.teeth)
+                let color = k <= engaged ? bright : idle
+                let count = max(2, Int((right - 2 - fromX) / 2.2))
+                for i in 0...count {
+                    tooth(&out, x: fromX + (right - 2 - fromX) * Float(i) / Float(count), y: center.y,
+                          radius: r - 0.5, turn: Float(k) / Float(Self.pitches),
+                          rotor: rotor, color: color, width: 2.0)
+                }
+            }
+        }
+        for fx in [left, right] {
+            let fl = Rect2D(x: fx - 1.2, y: center.y - r - 0.6, width: 2.4, height: 2 * r + 1.2)
+            if contrast {
+                out.roundedRect(fl, fill: F.sootCharcoal, cornerRadius: 0.4, border: F.ivory, borderWidth: 0.7)
+            } else {
+                F.barrel(&out, fl, F.brassBright, cornerRadius: 0.5)
+            }
+        }
+        F.jewel(&out, at: Point2D(x: left + 3.2, y: center.y), radius: 1.25)
+        F.jewel(&out, at: Point2D(x: right - 3.2, y: center.y), radius: 1.25)
     }
 
     var parts: [HistoryPart] {

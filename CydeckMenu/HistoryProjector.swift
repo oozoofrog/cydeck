@@ -63,6 +63,87 @@ struct HistoryProjector: HistoryWork {
         out.circle(.disk(c, r * Self.opening * 0.55), fill: F.mix(lamp, F.ivory, 0.6 * level))
     }
 
+    /// Static snapshot helper used by Split Caliber closed front face (`includeIris: false` lifts the exact rigid
+    /// 8-blade Leica optical iris cartridge onto the foreground Hero Carriage with `0.00 px` jump while preserving
+    /// the baroque scrolls, 35mm film strip, and BOTH spoked brass cinema reels!).
+    func drawStaticSnapshot(_ out: inout PrimitiveEmitter, includeIris: Bool) {
+        let c = center, r = radius
+        for (x, y) in [(Float(-1), Float(-1)), (1, -1), (-1, 1), (1, 1)] {
+            let stem = F.curl(from: Point2D(x: r * 0.7, y: r * 0.78), heading: 0.1, length: 20, bend: (0.02, -0.5), steps: 18)
+            F.scroll(&out, stem.map { Point2D(x: c.x + x * $0.point.x, y: c.y + y * $0.point.y) }, width: (2, 1), height: 2)
+        }
+        // Film strip & static sprocket frames behind the housing
+        let band = strip, edge = band.height * 0.17
+        let light = contrast ? F.ivory : F.mix(lamp, F.ivory, 0.35 + 0.4 * level)
+        let picture = F.mix(F.mix(F.walnut, F.amberWarm, 0.35), light, 0.25 * level)
+        out.roundedRect(band, fill: F.mix(F.rivetShadow, F.walnut, 0.25), cornerRadius: 0.5)
+        out.roundedRect(Rect2D(x: band.x, y: band.y + edge, width: band.width, height: band.height - 2 * edge),
+                        fill: picture, cornerRadius: 0)
+        // Recessed lamp well awaiting/holding the 8-blade iris barrel
+        out.circle(.disk(c, r + 0.6), fill: F.rivetShadow)
+        out.circle(.disk(c, r * (Self.opening + 0.02)), fill: lamp)
+        // Left & right brass cinema reels
+        let rr = Self.reelRadius
+        for x in [strip.x, strip.maxX] {
+            let rc = Point2D(x: x, y: strip.midY)
+            out.circle(.disk(rc, rr + 0.5), fill: F.rivetShadow)
+            out.circle(.disk(rc, rr), fill: contrast ? F.ivory : F.brass, gradient: contrast ? nil : F.lit(F.brass, 0.45, 0.5))
+            for i in 0..<3 {
+                out.circle(.disk(.polar(rc, rr * 0.56, Float(i) * 2 * .pi / 3), rr * 0.29), fill: F.rivetShadow)
+            }
+            F.jewel(&out, at: rc, radius: 0.9)
+        }
+        if includeIris {
+            drawHeroIris(&out, at: c, radius: r)
+        }
+    }
+
+    /// Rigid 1:1 8-blade Leica optical iris cartridge (`radius = proj.radius`, `scale == .one`, `0 px` Frame-0 jump!)
+    /// shared identically between the closed Main Panel `GPU` tile and the Split Caliber foreground Hero Carriage,
+    /// bayonet-locking coaxially into the opened `GPU` condenser turret (`innerMountR = radius + 1.4`)!
+    func drawHeroIris(_ out: inout PrimitiveEmitter, at c: Point2D, radius r: Float) {
+        let fLoad = min(1, max(0, level))
+        let aperture = r * (0.18 + 0.42 * fLoad)
+        let bladeW = max(2.8, r * 0.28)
+        // 4 subtle exterior PL-mount bayonet index lugs
+        for k in 0..<4 {
+            let a = Float(k) * (.pi / 2) + .pi / 4
+            out.line(from: .polar(c, r - 0.3, a), to: .polar(c, r + 1.5, a),
+                     color: contrast ? F.ivory : F.brassBright, width: 2.0, glow: 0)
+        }
+        // Hollow interior so warm tungsten condenser light shines right through the live iris aperture!
+        for k in 0..<Self.blades {
+            let a0 = Float(k) * (2 * .pi / Float(Self.blades)) + fLoad * 0.48
+            let pts = (0...6).map { step -> Point2D in
+                let t = Float(step) / 6.0
+                let rad = aperture + (r * 0.86 - aperture) * t
+                let ang = a0 + t * 0.76
+                return .polar(c, rad, ang)
+            }
+            let metal = contrast ? F.sootCharcoal : F.mix(HistoryMovement.steel, F.castIron, k.isMultiple(of: 2) ? 0.30 : 0.48)
+            out.path(pts, color: F.rivetShadow, width: bladeW + 0.8)
+            out.path(pts, color: hot ? F.mix(metal, F.rustRed, 0.35) : metal, width: bladeW)
+            out.path(pts, color: contrast ? F.ivory.opacity(0.8) : F.mix(HistoryMovement.steel, F.ivory, 0.42), width: 0.55)
+        }
+        // Graduated brass aperture bezel + 20 tick marks + bottom blued screw + aperture pointer
+        out.circle(.disk(c, r + 0.6), fill: F.rivetShadow, ringWidth: r * 0.2 + 1.2)
+        out.circle(.disk(c, r), fill: contrast ? F.ivory : F.brass, ringWidth: r * 0.2,
+                   gradient: contrast ? nil : F.lit(F.brass, 0.55, 0.6))
+        out.circle(.disk(c, r * 0.83), fill: hot ? F.rustBright : (contrast ? F.ivory : F.brassDark), ringWidth: 0.7)
+        for i in 0...20 {
+            let a = Self.sweep(Float(i) / 20) - .pi / 2, major = i.isMultiple(of: 2)
+            out.line(from: .polar(c, r * 0.97, a), to: .polar(c, r * (major ? 0.83 : 0.9), a),
+                     color: i >= 16 && !contrast ? F.rustRed : F.rivetShadow, width: major ? 0.85 : 0.45, glow: 0)
+        }
+        if !contrast {
+            F.screw(&out, at: Point2D(x: c.x, y: c.y + r * 0.9), slot: 0.5)
+        }
+        let ptrA = Self.sweep(fLoad) - .pi / 2
+        out.line(from: .polar(c, r * 0.68, ptrA), to: .polar(c, r * 1.06, ptrA), color: F.rivetShadow, width: 2.6, glow: 0)
+        out.line(from: .polar(c, r * 0.68, ptrA), to: .polar(c, r * 1.03, ptrA),
+                 color: hot ? F.rustBright : F.ivory, width: 1.5, glow: 0)
+    }
+
     var parts: [HistoryPart] {
         // The film lies behind the blades, so it comes first.
         [HistoryPart("gpu.film", height: 0.8) { drawFilm(&$0) }] + (0..<Self.blades).map { k in

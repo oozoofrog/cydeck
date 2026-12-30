@@ -454,11 +454,7 @@ struct HistorySplitCaliberView: SwiftalView {
 
         case .gpu:
             let proj = HistoryProjector(frame: box, level: level, hot: level >= 0.85, contrast: contrast)
-            out.circle(.disk(proj.center, proj.radius + 1.2), fill: F.rivetShadow)
-            if !omitHero {
-                out.circle(.disk(proj.center, proj.radius), fill: F.brass, ringWidth: 2.6)
-                out.circle(.disk(proj.center, proj.radius * 0.55), fill: F.amberWarm)
-            }
+            proj.drawStaticSnapshot(&out, includeIris: !omitHero)
 
         case .disk:
             let well = Rect2D(x: box.x + 5, y: box.y + 5, width: box.width - 10, height: box.height - 34)
@@ -552,6 +548,8 @@ struct HistorySplitCaliberView: SwiftalView {
                             HistoryCaliberMachines.drawMEMBackSkeleton(&full, load: load, contrast: contrast)
                         case .cpu:
                             HistoryCaliberMachines.drawCPUBackSkeleton(&full, contrast: contrast)
+                        case .gpu:
+                            HistoryCaliberMachines.drawGPUBackSkeleton(&full, contrast: contrast)
                         default:
                             break
                         }
@@ -659,6 +657,17 @@ struct HistorySplitCaliberView: SwiftalView {
                 local.circle(.disk(p1, 5.4), fill: F.rivetShadow)
                 local.circle(.disk(p1, 4.4), fill: bright, ringWidth: 1.5)
                 F.jewel(&local, at: p1, radius: 1.5)
+                if hero.zone == .gpu {
+                    // 4-lug PL-mount bayonet docking ring awaiting the ascending 1:1 Leica 8-blade iris barrel!
+                    let ringR = hero.closedRadius + 1.5
+                    local.circle(.disk(p1, ringR + 0.8), fill: F.rivetShadow, ringWidth: 2.4)
+                    local.circle(.disk(p1, ringR), fill: bright, ringWidth: 1.5)
+                    for k in 0..<4 {
+                        let a = Float(k) * (.pi / 2) + .pi / 4
+                        local.line(from: .polar(p1, ringR - 0.5, a), to: .polar(p1, ringR + 2.8, a),
+                                   color: bright, width: 2.2, glow: 0)
+                    }
+                }
             }
             out.emitTranslated(local, dx: f.x, dy: f.y)
         }.frame(width: size.width, height: size.height)
@@ -697,34 +706,12 @@ struct HistorySplitCaliberView: SwiftalView {
                 cam.drawPressWheel(&local, at: c, radius: HistoryCamStack.pressWheelRadius, rotating: false)
 
             case .gpu:
-                // True 8-blade Leica curved metallic iris ring (`r = 25.0`, hollow center so live GPU % shines through!)
-                // twisting 360° into the opened `r = 34.0` graduated brass projector lens barrel at `(129, 86)`!
-                let fLoad = Float(min(1, max(0, load)))
-                let outerR: Float = 26.2
-                let aperture: Float = 10.5 + fLoad * 5.0
-                local.circle(.disk(c, outerR + 1.2), fill: F.rivetShadow, ringWidth: 4.5)
-                for k in 0..<8 {
-                    let a0 = Float(k) * (2 * .pi / 8) + fLoad * 0.46
-                    let pts = (0...6).map { step -> Point2D in
-                        let t = Float(step) / 6.0
-                        let rad = aperture + (outerR - 2.6 - aperture) * t
-                        let ang = a0 + t * 0.72
-                        return .polar(c, rad, ang)
-                    }
-                    let metal = contrast ? F.sootCharcoal : F.mix(HistoryMovement.steel, F.castIron, k.isMultiple(of: 2) ? 0.25 : 0.46)
-                    local.path(pts, color: F.rivetShadow, width: 5.8)
-                    local.path(pts, color: metal, width: 4.6)
-                    local.path(pts, color: contrast ? F.ivory.opacity(0.8) : F.mix(HistoryMovement.steel, F.ivory, 0.45), width: 0.65)
-                }
-                // Bayonet outer brass index lugs (4 tabs) + knurled brass collar
-                for k in 0..<4 {
-                    let a = Float(k) * (.pi / 2) + .pi / 4
-                    local.line(from: .polar(c, outerR - 0.5, a), to: .polar(c, outerR + 2.6, a),
-                               color: contrast ? F.ivory : F.brassBright, width: 3.0, glow: 0)
-                }
-                local.circle(.disk(c, outerR), fill: contrast ? F.ivory : F.brassBright, ringWidth: 2.8,
-                             gradient: contrast ? nil : F.lit(F.brassBright, 0.5, 0.55))
-                local.circle(.disk(c, aperture), fill: contrast ? F.ivory : heat, ringWidth: 1.2)
+                // Exact 1:1 rigid `HistoryProjector` 8-blade Leica optical iris cartridge (`r = proj.radius ~ 13.4 pt`,
+                // `scale == .one`, `0 px` Frame-0 jump!) twisting 360° up the optical focus rail and bayonet-locking
+                // coaxially into the opened `GPU` condenser turret (`innerMountR = 14.8 pt`)!
+                let gpuBox = board.packages[.gpu].map(Rect2D.init) ?? Rect2D(x: 80.6, y: 149.8, width: 96.8, height: 30.8)
+                let proj = HistoryProjector(frame: gpuBox, level: Float(load), hot: load >= 0.85, contrast: contrast)
+                proj.drawHeroIris(&local, at: c, radius: proj.radius)
 
             case .disk:
                 // Vertical brass louver shutter cartridge (`w = 18, h = 44`) that physically pivots `-90°` to lock

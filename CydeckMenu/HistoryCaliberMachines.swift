@@ -948,23 +948,90 @@ enum HistoryCaliberMachines {
         }
     }
 
-    // MARK: - 3. GPU: `HistoryProjector` 8-Blade Curved Iris, Coiled Reels & Tangent 35 mm Film Gate
+    // MARK: - 3. GPU: `HistoryProjector` 8-Blade Leica PL-Mount Iris, Coiled Reels & 35 mm Cinema Film Gate
 
-    private static func drawGPUPart(_ out: inout PrimitiveEmitter, part: Part, rows: [ZoneProcessRow],
-                                    readings: CutawayReadings, load: Double, isPrimed: Bool,
-                                    still: Bool, contrast: Bool, lowPower: Bool, splitCaliber: Bool = false) {
-        let heat = contrast ? F.ivory : HistoryPhysicalLoad.temperColor(heat: max(0.35, load), highContrast: contrast)
+    /// Pure deterministic geometry shared 1:1 between the closed `HistoryProjector` 8-blade iris, the 9-leaf reverse
+    /// optical sub-chassis skeleton (`drawGPUBackSkeleton`), the opened `GPU` projector (`drawGPUPart`), and
+    /// `HistorySplitCaliber.HeroKinematics` so the rigid `r = 13.4 pt` Leica iris docks to `0.00 px` error!
+    struct GPULayout: Sendable {
+        let reelY: Float
+        let leftReel: Point2D
+        let rightReel: Point2D
+        let center: Point2D
+        let reelR: Float
+        let turretR: Float
+        let irisR: Float
+        let strip: Rect2D
+        let leftRoller: Point2D
+        let rightRoller: Point2D
+    }
+
+    static func gpuLayout(closedBox: Rect2D? = nil) -> GPULayout {
+        let box = closedBox ?? Rect2D(x: 80.6, y: 149.8, width: 96.8, height: 30.8)
+        let proj = HistoryProjector(frame: box, level: 0.5, hot: false, contrast: false)
         let reelY = bed.y + 44.0
         let leftReel = Point2D(x: bed.x + 34.0, y: reelY)
         let rightReel = Point2D(x: bed.maxX - 34.0, y: reelY)
         let center = Point2D(x: bed.midX, y: reelY + 3.0)
         let reelR: Float = 22.0
-        let irisR: Float = 34.0
-        let reelRate: Float = still ? 0 : Float(0.22 + 1.18 * load)
+        let turretR: Float = 32.0
+        let irisR = proj.radius // ~13.4 pt exact 1:1 match with Main Panel GPU tile!
         let strip = Rect2D(x: bed.x + 6, y: bed.y + 104, width: bed.width - 12, height: bed.height - 109)
-        // Sprocket rollers positioned DIRECTLY TANGENT below outer edges of supply & take-up reels!
         let leftRoller = Point2D(x: leftReel.x - reelR + 5.5, y: strip.y - 5.5)
         let rightRoller = Point2D(x: rightReel.x + reelR - 5.5, y: strip.y - 5.5)
+        return GPULayout(
+            reelY: reelY, leftReel: leftReel, rightReel: rightReel, center: center,
+            reelR: reelR, turretR: turretR, irisR: irisR,
+            strip: strip, leftRoller: leftRoller, rightRoller: rightRoller
+        )
+    }
+
+    /// Structural watch sub-chassis mounted directly on the reverse faces of the 9 turning leaves during `GPU`'s
+    /// symmetrical aperture flip (zero blank black box during flip; solid foreground bridges clamp over all seams!).
+    static func drawGPUBackSkeleton(_ out: inout PrimitiveEmitter, contrast: Bool) {
+        let g = gpuLayout()
+        // 1. Upper projector optical bay + circular condenser turret cradle ring + left/right reel wells
+        let upperBay = Rect2D(x: bed.x + 4, y: bed.y + 4, width: bed.width - 8, height: g.strip.y - bed.y - 9)
+        out.roundedRect(upperBay, fill: F.rivetShadow, cornerRadius: 1.5,
+                        border: contrast ? F.ivory.opacity(0.28) : F.brassDark.opacity(0.55), borderWidth: 0.7)
+        out.circle(.disk(g.center, g.turretR + 2.0), fill: F.sootCharcoal.opacity(0.6),
+                   ringWidth: 1.4)
+        out.circle(.disk(g.center, g.irisR + 1.5), fill: contrast ? F.ivory.opacity(0.25) : F.brassDark.opacity(0.55),
+                   ringWidth: 1.0)
+        for rc in [g.leftReel, g.rightReel] {
+            out.circle(.disk(rc, g.reelR - 1.0), fill: contrast ? F.ivory.opacity(0.2) : F.brassDark.opacity(0.35),
+                       ringWidth: 1.0)
+        }
+        // 2. Lower 35mm cinema film-gate recessed track with 5 frame bays
+        out.roundedRect(g.strip, fill: F.rivetShadow, cornerRadius: 1.2,
+                        border: contrast ? F.ivory.opacity(0.25) : F.brassDark.opacity(0.5), borderWidth: 0.65)
+        let segW = g.strip.width / 5.0
+        for i in 1..<5 {
+            let sx = g.strip.x + Float(i) * segW
+            out.line(from: Point2D(x: sx, y: g.strip.y + 3), to: Point2D(x: sx, y: g.strip.maxY - 3),
+                     color: contrast ? F.ivory.opacity(0.2) : F.brassDark.opacity(0.4), width: 0.65, glow: 0)
+        }
+        // 3. Upper crown mounting cleat recess
+        out.roundedRect(crownRect.expanded(-1.5), fill: F.rivetShadow, cornerRadius: 1.5,
+                        border: contrast ? F.ivory.opacity(0.25) : F.brassDark.opacity(0.5), borderWidth: 0.65)
+    }
+
+    private static func drawGPUPart(_ out: inout PrimitiveEmitter, part: Part, rows: [ZoneProcessRow],
+                                    readings: CutawayReadings, load: Double, isPrimed: Bool,
+                                    still: Bool, contrast: Bool, lowPower: Bool, splitCaliber: Bool = false) {
+        let g = gpuLayout()
+        let heat = contrast ? F.ivory : HistoryPhysicalLoad.temperColor(heat: max(0.35, load), highContrast: contrast)
+        let reelY = g.reelY
+        let leftReel = g.leftReel
+        let rightReel = g.rightReel
+        let center = g.center
+        let reelR = g.reelR
+        let irisR = g.turretR
+        let mountR = g.irisR
+        let reelRate: Float = still ? 0 : Float(0.22 + 1.18 * load)
+        let strip = g.strip
+        let leftRoller = g.leftRoller
+        let rightRoller = g.rightRoller
         let filmCol = contrast ? F.ivory.opacity(0.85) : F.amberWarm.opacity(0.9)
 
         func drawReelWing(reel: Point2D, roller: Point2D, isLeft: Bool) {
@@ -998,7 +1065,6 @@ enum HistoryCaliberMachines {
             out.circle(.disk(reel, reelR + 1.6), fill: F.rivetShadow)
             out.circle(.disk(reel, reelR), fill: F.sootCharcoal,
                        gradient: contrast ? nil : F.hollow(F.rivetShadow, 0.35))
-            // Coiled dark amber/walnut film pack wound on hub
             let coilR = reelR * (isLeft ? 0.68 : 0.56)
             out.circle(.disk(reel, coilR), fill: contrast ? F.sootCharcoal : F.mix(F.walnut, F.amberWarm, 0.22))
             out.circle(.disk(reel, coilR), fill: contrast ? F.ivory.opacity(0.45) : F.amberWarm.opacity(0.45), ringWidth: 0.6)
@@ -1028,10 +1094,27 @@ enum HistoryCaliberMachines {
         switch part {
         case .chassis:
             break
+        case .busB:
+            // Solid continuous cast-iron projector main deck + lower film-gate chassis sealing ALL inter-leaf seams!
+            let fullDeck = Rect2D(x: bed.x + 2.5, y: bed.y + 2.5, width: bed.width - 5.0, height: bed.height - 5.0)
+            out.chamferRect(fullDeck.expanded(0.45), cut: 1.8, fill: F.rivetShadow)
+            out.chamferRect(fullDeck, cut: 1.6, fill: F.sootCharcoal,
+                            border: contrast ? F.ivory : F.brassDark, borderWidth: 0.75,
+                            gradient: contrast ? nil : F.lit(F.sootCharcoal, 0.08, 0.32))
+            if !contrast {
+                for (sx, sy, slot) in [(fullDeck.x + 3.6, fullDeck.y + 3.6, Float(0.5)),
+                                       (fullDeck.maxX - 3.6, fullDeck.y + 3.6, 2.0),
+                                       (fullDeck.x + 3.6, fullDeck.maxY - 3.6, 1.3),
+                                       (fullDeck.maxX - 3.6, fullDeck.maxY - 3.6, 2.7)] {
+                    F.screw(&out, at: Point2D(x: sx, y: sy), slot: slot)
+                }
+            }
+            // Recessed 35mm film-gate base housing welcoming the 5 continuous film frames
+            out.roundedRect(strip.expanded(1.2), fill: F.rivetShadow, cornerRadius: 1.2,
+                            border: contrast ? F.ivory.opacity(0.4) : F.brassDark, borderWidth: 0.65)
+            drawReelWing(reel: rightReel, roller: rightRoller, isLeft: false)
         case .busA:
             drawReelWing(reel: leftReel, roller: leftRoller, isLeft: true)
-        case .busB:
-            drawReelWing(reel: rightReel, roller: rightRoller, isLeft: false)
         case .seed:
             // Condenser snout & optical projection cone onto film gate
             if !contrast && !lowPower {
@@ -1041,15 +1124,15 @@ enum HistoryCaliberMachines {
                     Point2D(x: strip.maxX - 14, y: strip.y + 1),
                     Point2D(x: center.x + 15, y: center.y + irisR - 4)
                 ]
-                out.path(cone, color: heat.opacity(0.14), width: 1.4)
+                out.path(cone, color: heat.opacity(0.16), width: 1.4)
             }
-            let snout = Rect2D(x: center.x - 15, y: center.y + irisR - 3, width: 30, height: max(5, strip.y - (center.y + irisR - 3) + 1))
+            let snout = Rect2D(x: center.x - 16, y: center.y + irisR - 3, width: 32, height: max(5, strip.y - (center.y + irisR - 3) + 1))
             castBarrel(&out, snout, F.castIron, cornerRadius: 1.0, contrast: contrast)
-            castBarrel(&out, Rect2D(x: center.x - 16.5, y: strip.y - 3.5, width: 33, height: 3.5),
-                       F.brass, cornerRadius: 0.6, contrast: contrast)
+            castBarrel(&out, Rect2D(x: center.x - 18.0, y: strip.y - 3.8, width: 36, height: 3.8),
+                       F.brassBright, cornerRadius: 0.6, contrast: contrast)
 
             // Upper worm-drive aperture actuator barrel with pillow blocks
-            let wormRect = Rect2D(x: center.x - 18, y: center.y - irisR - 6.2, width: 36, height: 5.2)
+            let wormRect = Rect2D(x: center.x - 18, y: center.y - irisR - 6.0, width: 36, height: 5.0)
             castBarrel(&out, wormRect, F.castIron, cornerRadius: 1.0, contrast: contrast)
             for k in 0..<7 {
                 let wx = wormRect.x + 4 + Float(k) * 4.6
@@ -1059,56 +1142,52 @@ enum HistoryCaliberMachines {
             drawPillowBlock(&out, at: Point2D(x: wormRect.x - 1.5, y: wormRect.midY), width: 4.5, height: 7.0, accent: F.brass, contrast: contrast)
             drawPillowBlock(&out, at: Point2D(x: wormRect.maxX + 1.5, y: wormRect.midY), width: 4.5, height: 7.0, accent: F.brass, contrast: contrast)
 
-            // True `HistoryProjector` 8-blade overlapping curved metallic iris + warm tungsten lamp + graduated brass ring
+            // Full-scale Condenser & Optical Turret (`turretR = 32.0`) featuring an inner machined PL-Mount bayonet
+            // receptor ring (`mountR + 1.4 = 14.8 pt`) sized 1:1 for the rigid `r = 13.4 pt` Hero 8-Blade Leica Iris!
             let fLoad = Float(min(1, max(0, load)))
             let lamp: ColorRGBA = contrast ? F.sootCharcoal
                 : (fLoad < 0.5 ? F.mix(F.walnut, F.amberWarm, fLoad * 2) : F.mix(F.amberWarm, F.ivory, fLoad * 2 - 1))
             out.circle(.disk(center, irisR + 2.2), fill: F.rivetShadow)
-            out.circle(.disk(center, irisR), fill: F.rivetShadow)
-            out.circle(.disk(center, irisR * 0.72), fill: lamp)
+            out.circle(.disk(center, irisR), fill: F.sootCharcoal,
+                       gradient: contrast ? nil : F.hollow(F.rivetShadow, 0.35))
+            // Machined stepped dark-brass optical condenser rings surrounding the central PL-mount lens bay
+            out.circle(.disk(center, irisR - 6.5), fill: contrast ? F.ivory.opacity(0.28) : F.castIron, ringWidth: 4.5)
+            out.circle(.disk(center, irisR - 11.5), fill: contrast ? F.ivory.opacity(0.22) : F.brassDark, ringWidth: 1.2)
+            // 4 structural radial spider struts tying the outer graduated turret ring into the central PL-mount collar
+            for k in 0..<4 {
+                let a = Float(k) * (.pi / 2) + .pi / 4
+                out.line(from: .polar(center, mountR + 1.5, a), to: .polar(center, irisR - 4.2, a),
+                         color: F.rivetShadow, width: 3.4, glow: 0)
+                out.line(from: .polar(center, mountR + 1.5, a), to: .polar(center, irisR - 4.2, a),
+                         color: contrast ? F.ivory : F.brass, width: 1.6, glow: 0)
+            }
+            // Central warm tungsten condenser lamp shining straight through the docked 8-blade Leica iris opening!
+            out.circle(.disk(center, mountR + 1.6), fill: F.rivetShadow)
+            out.circle(.disk(center, mountR * 0.84), fill: lamp)
             if !contrast {
-                out.circle(.disk(center, irisR * 0.42), fill: F.mix(lamp, F.ivory, 0.55 * fLoad))
+                out.circle(.disk(center, mountR * 0.46), fill: F.mix(lamp, F.ivory, 0.65 * fLoad))
             }
-
-            // 8 overlapping curved shutter blades whose central hole opens with GPU load (`HistoryProjector` craft).
-            // In Split Caliber mode, the live foreground Hero 8-Blade Leica Iris Ring twists 360° and bayonets into this well!
+            // Machined brass PL-mount bayonet receptor collar (`r = 14.8 pt`)
+            out.circle(.disk(center, mountR + 1.4), fill: contrast ? F.ivory : F.brassBright, ringWidth: 1.8)
             if !splitCaliber {
-                let aperture = 9.0 + fLoad * (irisR - 18.5)
-                let bladeWidth: Float = 6.2
-                for k in 0..<8 {
-                    let a0 = Float(k) * (2 * .pi / 8) + fLoad * 0.46
-                    let pts = (0...7).map { step -> Point2D in
-                        let t = Float(step) / 7.0
-                        let rad = aperture + (irisR - 6.6 - aperture) * t
-                        let ang = a0 + t * 0.78
-                        return .polar(center, rad, ang)
-                    }
-                    let metal = contrast ? F.sootCharcoal : F.mix(HistoryMovement.steel, F.castIron, k.isMultiple(of: 2) ? 0.28 : 0.46)
-                    out.path(pts, color: F.rivetShadow, width: bladeWidth)
-                    out.path(pts, color: metal, width: bladeWidth - 1.0)
-                    out.path(pts, color: contrast ? F.ivory.opacity(0.8) : F.mix(HistoryMovement.steel, F.ivory, 0.42), width: 0.65)
-                }
-            } else {
-                out.circle(.disk(center, irisR - 7.0), fill: contrast ? F.ivory.opacity(0.4) : F.brassDark, ringWidth: 1.2)
+                let proj = HistoryProjector(frame: Rect2D(x: 80.6, y: 149.8, width: 96.8, height: 30.8),
+                                            level: fLoad, hot: load >= 0.85, contrast: contrast)
+                proj.drawHeroIris(&out, at: center, radius: mountR)
             }
 
-            // Heavy graduated brass aperture housing bezel masking blade roots cleanly + 20 tick marks + bottom blued screw
-            out.circle(.disk(center, irisR), fill: contrast ? F.ivory : F.brass, ringWidth: 6.0,
+            // Outer heavy graduated brass aperture housing bezel + 20 f-stop tick marks + bottom blued screw
+            out.circle(.disk(center, irisR), fill: contrast ? F.ivory : F.brass, ringWidth: 5.5,
                        gradient: contrast ? nil : F.lit(F.brass, 0.52, 0.58))
-            out.circle(.disk(center, irisR - 4.2), fill: contrast ? F.ivory : F.brassDark, ringWidth: 0.85)
+            out.circle(.disk(center, irisR - 4.0), fill: contrast ? F.ivory : F.brassDark, ringWidth: 0.85)
             for i in 0...20 {
                 let a = (Float(i) / 20.0 - 0.5) * 1.5 * .pi - .pi / 2
                 let major = i.isMultiple(of: 2)
-                out.line(from: .polar(center, irisR - 0.5, a), to: .polar(center, irisR - (major ? 4.4 : 2.6), a),
+                out.line(from: .polar(center, irisR - 0.5, a), to: .polar(center, irisR - (major ? 4.2 : 2.5), a),
                          color: i >= 16 && !contrast ? F.rustRed : F.rivetShadow, width: major ? 0.9 : 0.55, glow: 0)
             }
             if !contrast {
-                F.screw(&out, at: Point2D(x: center.x, y: center.y + irisR - 2.6), slot: 0.5)
+                F.screw(&out, at: Point2D(x: center.x, y: center.y + irisR - 2.4), slot: 0.5)
             }
-            // Recessed odometer plaque centered cleanly in the aperture lens
-            let irisBox = Rect2D(x: center.x - 19, y: center.y - 6.0, width: 38, height: 12.0)
-            out.plinthCounter(liveTileValue(.gpu, readings: readings), irisBox, F.ivory,
-                              alignment: .center, fills: true, contrast: contrast)
 
         case .stage(let idx):
             // 5 continuous 35 mm cinema film gate frames with dual opposing mechanical shutter curtains & odometer drums

@@ -319,6 +319,65 @@ struct HistorySplitCaliberTests {
         }
     }
 
+    // MARK: - Metal 2x Beat-by-Beat Visual Snapshot Verification for `GPU` Optical Bayonet + 1:1 Leica Iris
+
+    @Test func renderSplitCaliberGPUBeats() throws {
+        guard let output = ProcessInfo.processInfo.environment["CYDECK_GPU_SNAPSHOTS"], !output.isEmpty else { return }
+        let directory = URL(fileURLWithPath: output)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        var screen = try PanelFixtures.processScreen()
+        screen.panelAppearance = .dem
+        screen.zoneProcesses = ZoneProcessSnapshot(observedAt: Date(), rows: [
+            .gpu: [
+                ZoneProcessRow(pid: 173, name: "WindowServer", fraction: 0.88, primaryValue: 48.5),
+                ZoneProcessRow(pid: 4120, name: "Blender", fraction: 0.54, primaryValue: 26.2),
+                ZoneProcessRow(pid: 65512, name: "CydeckMenu", fraction: 0.28, primaryValue: 11.4),
+                ZoneProcessRow(pid: 8821, name: "Chrome", fraction: 0.16, primaryValue: 6.8),
+                ZoneProcessRow(pid: 545, name: "Dock", fraction: 0.07, primaryValue: 2.1)
+            ]
+        ], isPrimed: true, networkSocketFallback: false)
+        let data = PanelData(screen)
+        let viewport = Size2D(width: 360, height: Float(HistoryBoard.panelHeight))
+
+        var state = SwiftalPanelState(data: data, theme: Theme(options: .init()),
+                                      size: CGSize(width: 360, height: HistoryBoard.panelHeight),
+                                      pinnedPhase: 0, language: .ko)
+        state.historyBay = HistoryBayState(zone: .gpu, phase: .open)
+
+        let streams = SwiftalPanelChartStreams(state.data.screen)
+        let root = SwiftalMainPanelView(state: state, streams: streams,
+                                        processes: SwiftalProcessController(state.processState))
+        let scene = SwiftalEngine(root: root, viewport: viewport, scale: 2, clearColor: .clear).buildSceneSync()
+
+        let scDrive = HistorySplitCaliberDrive()
+        let bayDrive = HistoryProcessBayDrive()
+        let allFlights = scDrive.advance(scene, at: 0) + bayDrive.advance(scene, at: 0)
+        #expect(!allFlights.isEmpty)
+
+        for (tag, clock) in [("00_start_000ms", 0.00),
+                             ("01_wave1_rail_180ms", 0.18),
+                             ("02_bayonet_340ms", 0.34),
+                             ("03_bridges_540ms", 0.54),
+                             ("04_dock_680ms", 0.68),
+                             ("05_settled_860ms", 0.86)] {
+            var overrides: [String: Transform3D] = [:]
+            for f in allFlights { overrides[f.id] = f.transform(at: clock) }
+            let image = try SwiftalSnapshot.render(
+                root: root,
+                viewport: viewport,
+                scale: 2,
+                clearColor: Ink.ground.rgba,
+                streams: [streams.cpu, streams.gpu],
+                animationClock: clock,
+                spatialTransforms: overrides
+            ).image
+            let rep = NSBitmapImageRep(cgImage: image)
+            try #require(rep.representation(using: .png, properties: [:]))
+                .write(to: directory.appendingPathComponent(tag + ".png"))
+        }
+    }
+
     // MARK: - Metal 2x 6-Zone Visual Snapshot Verification (Mid-Flight + Dock Spark + Settled)
 
     @Test func renderSplitCaliberAllSixZones() throws {

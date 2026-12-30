@@ -61,7 +61,7 @@ enum HistorySplitCaliber {
     /// True when the zone mounts its opened machine's structural sub-chassis skeleton directly onto the reverse side
     /// of the 9 turning leaves AND deploys a physical brass transfer guide rail for its rigid 1:1 Hero Organ.
     static func hasIntegralBackSkeleton(zone: MetricID) -> Bool {
-        zone == .memory || zone == .cpu
+        zone == .memory || zone == .cpu || zone == .gpu
     }
 
     // MARK: - 9-Leaf Partition Identifiers
@@ -218,17 +218,17 @@ enum HistorySplitCaliber {
             }
 
         case .gpu:
-            // Symmetrical cinema-aperture opening centered on `.gpu`: vertical `.y` wings part symmetrically!
+            // Symmetrical cinema-aperture opening centered on `.gpu` (`0.08..0.54 s`): vertical `.y` wings part cleanly!
             switch id {
-            case .gpu:      return (.x, 0.10, 0.35)
-            case .cpu:      return (.x, 0.14, 0.32)
-            case .mem:      return (.y, 0.22, 0.26)
-            case .ssd:      return (.y, 0.22, 0.26)
-            case .net:      return (.x, 0.30, 0.20)
-            case .pwr:      return (.x, 0.30, 0.20)
-            case .b1Center: return (.x, 0.34, 0.17)
-            case .b1Left:   return (.x, 0.37, 0.14)
-            case .b1Right:  return (.x, 0.37, 0.14)
+            case .gpu:      return (.x, 0.08, 0.35)
+            case .cpu:      return (.x, 0.12, 0.32)
+            case .mem:      return (.y, 0.17, 0.26)
+            case .ssd:      return (.y, 0.17, 0.26)
+            case .net:      return (.x, 0.23, 0.20)
+            case .pwr:      return (.x, 0.23, 0.20)
+            case .b1Center: return (.x, 0.28, 0.17)
+            case .b1Left:   return (.x, 0.31, 0.14)
+            case .b1Right:  return (.x, 0.31, 0.14)
             }
 
         case .disk:
@@ -482,18 +482,19 @@ enum HistorySplitCaliber {
                 let box = board.packages[.gpu].map(Rect2D.init) ?? Rect2D(x: 80.6, y: 149.8, width: 96.8, height: 30.8)
                 let proj = HistoryProjector(frame: box, level: 0.5, hot: false, contrast: false)
                 let cCenter = proj.center
-                // Matches `HistoryCaliberMachines.drawGPUPart`: `center = (bed.midX, bed.y + 47.0)`.
-                let oCenter = Point2D(x: bed.midX, y: bed.y + 47.0)
+                // Exact 1:1 shared `HistoryCaliberMachines.gpuLayout` PL-mount turret center (0.00 px dock jump!).
+                let gpuL = HistoryCaliberMachines.gpuLayout(closedBox: box)
+                let oCenter = gpuL.center
                 self.closedCenter = cCenter
-                self.closedRadius = max(11.0, proj.radius)
+                self.closedRadius = proj.radius
                 self.openedCenter = oCenter
-                self.secondarySparkCenter = Point2D(x: bed.midX, y: bed.y + 104.0) // 35 mm film gate snout lock
+                self.secondarySparkCenter = Point2D(x: gpuL.center.x, y: gpuL.strip.y - 2.0) // 35 mm film gate snout lock
                 self.leg1DeltaX = oCenter.x - cCenter.x
                 self.leg2DeltaY = oCenter.y - cCenter.y
                 // Bayonet optical mount lock: twists +180° during Leg 1 + +180° during Leg 2 (full 360° precision lock).
                 self.roll1Radians = .pi
                 self.roll2Radians = .pi
-                self.cockAngleRadians = -36.0 * .pi / 180
+                self.cockAngleRadians = -32.0 * .pi / 180
 
             case .disk:
                 let box = board.packages[.disk].map(Rect2D.init) ?? Rect2D(x: 189.1, y: 102.2, width: 49.6, height: 78.3)
@@ -653,7 +654,7 @@ enum HistorySplitCaliber {
         //     behind the newly bolted 4 pt chassis walls (`0.48..0.52 s` open / `0.10..0.14 s` close).
         let bayGateStowed = Transform3D(translation: SIMD3(0, 0, -90.0), anchor: centerAnchor)
         let bayGateReady = Transform3D(anchor: centerAnchor)
-        let gateStart: Float = (zone == .memory || zone == .cpu) ? 0.47 : 0.48
+        let gateStart: Float = (zone == .memory || zone == .cpu || zone == .gpu) ? 0.47 : 0.48
         if open {
             flight(RigLayer.bayGate.id, from: bayGateStowed, to: bayGateReady,
                    start: gateStart, duration: 0.04, curve: .easeOut)

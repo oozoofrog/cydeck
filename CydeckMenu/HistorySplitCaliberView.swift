@@ -519,14 +519,7 @@ struct HistorySplitCaliberView: SwiftalView {
         let r = leaf.rect
         let frame = HistoryCaliberMachines.frame
         let integralBack = SC.hasIntegralBackSkeleton(zone: zone)
-        let readings = self.readings
-        let pressureVal = self.pressure
-        let rows = zoneProcesses.rows(for: zone.zoneProcessMetric)
-        let isPrimed = zoneProcesses.isPrimed
-        let socketsFallback = zoneProcesses.networkSocketFallback
-        let still = options.still
         let language = self.language
-        let focusedCrown = focusedID == "history.bay.close"
         return ZStack(alignment: .topLeading) {
             Canvas(size: Size2D(width: r.width, height: r.height)) { f, out in
                 var full = PrimitiveEmitter(bounds: Rect2D(origin: .zero, size: HistoryBoard.size))
@@ -557,17 +550,10 @@ struct HistorySplitCaliberView: SwiftalView {
                         }
                     }
                     if integralBack {
-                        for part: HistoryCaliberMachines.Part in [.busB, .busA, .seed] {
-                            HistoryCaliberMachines.drawPart(
-                                &full, part: part, zone: zone, rows: rows, readings: readings,
-                                pressure: pressureVal, isPrimed: isPrimed, socketsFallback: socketsFallback,
-                                still: still, contrast: contrast, lowPower: lowPower, splitCaliber: true
-                            )
-                        }
-                        HistoryCaliberMachines.drawCrownHeader(
-                            &full, zone: zone, readings: readings, pressure: pressureVal,
-                            focused: focusedCrown, contrast: contrast, lowPower: lowPower
-                        )
+                        // Mount the structural cast-iron & brass watch sub-chassis directly on the 9 turning leaves
+                        // (zero blank black box during flip!), while continuous foreground watch bridges (`busB`, `busA`,
+                        // `seed`, `crown`) seat over the locked seams post-turn so zero inter-leaf gaps ever slice text!
+                        HistoryCaliberMachines.drawMEMBackSkeleton(&full, load: load, contrast: contrast)
                     }
                 }
                 out.emitTranslated(full, dx: f.x - r.x, dy: f.y - r.y)

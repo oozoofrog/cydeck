@@ -204,17 +204,17 @@ enum HistorySplitCaliber {
             }
 
         case .memory:
-            // Left-to-right screw-press wave starting from `.mem` vertical gate!
+            // Crisp left-to-right Babbage-Zuse shutter wave starting from `.mem` vertical gate!
             switch id {
-            case .mem:      return (.y, 0.10, 0.35)
-            case .net:      return (.x, 0.14, 0.32)
-            case .b1Left:   return (.x, 0.16, 0.30)
-            case .cpu:      return (.x, 0.22, 0.25)
-            case .gpu:      return (.x, 0.24, 0.23)
-            case .b1Center: return (.x, 0.26, 0.21)
-            case .ssd:      return (.y, 0.34, 0.18)
-            case .pwr:      return (.x, 0.36, 0.16)
-            case .b1Right:  return (.x, 0.38, 0.14)
+            case .mem:      return (.y, 0.08, 0.35)
+            case .net:      return (.x, 0.12, 0.32)
+            case .b1Left:   return (.x, 0.14, 0.30)
+            case .cpu:      return (.x, 0.19, 0.25)
+            case .gpu:      return (.x, 0.21, 0.23)
+            case .b1Center: return (.x, 0.23, 0.21)
+            case .ssd:      return (.y, 0.28, 0.18)
+            case .pwr:      return (.x, 0.30, 0.16)
+            case .b1Right:  return (.x, 0.32, 0.14)
             }
 
         case .gpu:
@@ -466,21 +466,21 @@ enum HistorySplitCaliber {
             case .memory:
                 let box = board.packages[.memory].map(Rect2D.init) ?? Rect2D(x: 19.3, y: 102.2, width: 49.6, height: 78.3)
                 let cam = HistoryCamStack(frame: box, level: memoryLevel, hot: false, pressure: nil, rotor: GPURotor())
-                // Exact live center of the Main Panel `HistoryCamStack` knurled bronze press wheel (0 px frame-0 jump!).
+                // Exact live center of the Main Panel `HistoryCamStack` 12-tooth brass address-selector wheel (0 px jump!).
                 let cCenter = cam.liveWheelCenter
-                // Matches `HistoryCaliberMachines.drawMEMPart`: `tower = (bed.x+4, bed.y+4, 78, ...)`, top press collar `(58.0, 73.0)`.
-                let tower = Rect2D(x: bed.x + 4, y: bed.y + 4, width: 78, height: bed.height - 8)
-                let oCenter = Point2D(x: tower.midX, y: tower.y + 30.0)
+                // Exact shared deterministic docking saddle center on the opened `MEM` Clamp Yoke (0 px error at any RAM %!).
+                let memLayout = HistoryCaliberMachines.memLayout(load: Double(memoryLevel))
+                let oCenter = memLayout.wheelCenter
                 self.closedCenter = cCenter
                 self.closedRadius = HistoryCamStack.pressWheelRadius
                 self.openedCenter = oCenter
-                self.secondarySparkCenter = Point2D(x: tower.maxX + 9.0, y: bed.midY) // fulcrum post jewel
+                self.secondarySparkCenter = Point2D(x: memLayout.fulcrumX, y: memLayout.clampJawY) // lead-screw watermark jewel
                 self.leg1DeltaX = oCenter.x - cCenter.x
                 self.leg2DeltaY = oCenter.y - cCenter.y
-                // Full 360° screw-press calibration turn during vertical press ascent!
-                self.roll1Radians = 0
-                self.roll2Radians = 2.0 * .pi
-                self.cockAngleRadians = -24.0 * .pi / 180
+                // Meshes continuously along BOTH legs of the toothed brass L-rail (+90° Leg 1 + +270° Leg 2 = full 360°!).
+                self.roll1Radians = 0.5 * .pi
+                self.roll2Radians = 1.5 * .pi
+                self.cockAngleRadians = -28.0 * .pi / 180
 
             case .gpu:
                 let box = board.packages[.gpu].map(Rect2D.init) ?? Rect2D(x: 80.6, y: 149.8, width: 96.8, height: 30.8)
@@ -657,9 +657,10 @@ enum HistorySplitCaliber {
         //     behind the newly bolted 4 pt chassis walls (`0.48..0.52 s` open / `0.10..0.14 s` close).
         let bayGateStowed = Transform3D(translation: SIMD3(0, 0, -90.0), anchor: centerAnchor)
         let bayGateReady = Transform3D(anchor: centerAnchor)
+        let gateStart: Float = zone == .memory ? 0.47 : 0.48
         if open {
             flight(RigLayer.bayGate.id, from: bayGateStowed, to: bayGateReady,
-                   start: 0.48, duration: 0.04, curve: .easeOut)
+                   start: gateStart, duration: 0.04, curve: .easeOut)
         } else {
             flight(RigLayer.bayGate.id, from: bayGateReady, to: bayGateStowed,
                    start: 0.10, duration: 0.04, curve: .easeInOut)

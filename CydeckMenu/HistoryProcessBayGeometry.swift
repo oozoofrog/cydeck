@@ -308,12 +308,12 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
             return Transform3D(translation: SIMD3(0, open ? 0 : 8, open ? 2.90 : -1.2),
                                anchor: anchor(mount.x, mount.y), depthBrightness: open ? 1.0 : 0.75)
         case .stage:
-            // On MEM, the 5 Zuse memory cartridges slide horizontally LEFT->RIGHT (`-8 -> 0 pt`) into the slotted
+            // On MEM, the 5 Zuse memory cartridges slide horizontally LEFT->RIGHT (`-14 -> 0 pt`) into the slotted
             // bus wall (strictly inside `frame.x = 7..251`!), engaging the lead-screw selector arms on dock!
             let offset: SIMD3<Float> = if open {
                 SIMD3(0, 0, 3.25)
             } else if zone == .memory {
-                SIMD3(-8, 0, -1.2)
+                SIMD3(-14, 0, -1.2)
             } else {
                 SIMD3(0, -10, -1.2)
             }
@@ -329,18 +329,28 @@ struct HistoryProcessBayGeometry: Equatable, Sendable {
     }
 
     static func splitUnfoldWindow(for part: HistoryProcessBayLayer, zone: MetricID = .battery) -> StageWindow {
-        // Every sub-assembly rises strictly AFTER `bay.gate` lifts at `0.48..0.52 s` behind the bolted chassis walls.
+        // Every sub-assembly rises strictly AFTER `bay.gate` lifts behind the bolted chassis walls.
+        if zone == .memory {
+            switch part {
+            case .busB:        return StageWindow(start: 0.49, duration: 0.10, curve: .easeOut)
+            case .busA:        return StageWindow(start: 0.50, duration: 0.10, curve: .easeOut)
+            case .seed:        return StageWindow(start: 0.51, duration: 0.11, curve: .easeOut)
+            case .chassis:     return StageWindow(start: 0.51, duration: 0.10, curve: .easeOut)
+            case .link:        return StageWindow(start: 0.52, duration: 0.10, curve: .easeOut)
+            case .hatch:       return StageWindow(start: 0.52, duration: 0.10, curve: .easeOut)
+            case .crown:       return StageWindow(start: 0.54, duration: 0.11, curve: .easeOut)
+            case .stage(let i):
+                // MEM slams Zuse memory cartridges bottom-up (`#5 -> #1`, `28 ms` crisp cadence) horizontally into
+                // the slotted bus wall strictly as the 12-tooth Hero wheel docks onto the Clamp Yoke (`0.60..0.82 s`)!
+                let order = rowCount - 1 - i
+                return StageWindow(start: 0.60 + Float(order) * 0.028, duration: 0.11, curve: .easeOut)
+            }
+        }
         switch part {
         case .busB:        return StageWindow(start: 0.50, duration: 0.14, curve: .easeOut)
         case .busA:        return StageWindow(start: 0.52, duration: 0.14, curve: .easeOut)
         case .seed:        return StageWindow(start: 0.54, duration: 0.16, curve: .easeOut)
         case .stage(let i):
-            // MEM stacks bronze cam-weights bottom-up (`4 -> 0`) onto the anvil strictly as press power docks (`0.58..0.82 s`);
-            // all other zones cascade `0 -> 4`.
-            if zone == .memory {
-                let order = rowCount - 1 - i
-                return StageWindow(start: 0.58 + Float(order) * 0.024, duration: 0.14, curve: .easeOut)
-            }
             return StageWindow(start: 0.56 + Float(i) * 0.025, duration: 0.15, curve: .easeOut)
         case .chassis:     return StageWindow(start: 0.56, duration: 0.14, curve: .easeOut)
         case .link:        return StageWindow(start: 0.58, duration: 0.14, curve: .easeOut)

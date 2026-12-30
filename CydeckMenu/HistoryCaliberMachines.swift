@@ -502,12 +502,28 @@ enum HistoryCaliberMachines {
 
     // MARK: - 2. MEM: Babbage–Zuse Slotted Address-Magazine Cabinet & Lead-Screw Selector Ledger
 
-    private static func drawMEMPart(_ out: inout PrimitiveEmitter, part: Part, rows: [ZoneProcessRow],
-                                    pressure: Double?, load: Double, isPrimed: Bool, contrast: Bool, splitCaliber: Bool = false) {
-        let springCol: ColorRGBA = contrast ? F.ivory
-            : (pressure ?? 0) >= 0.9 ? F.rustBright
-            : (pressure ?? 0) >= 0.4 ? F.amberWarm : F.verdigrisBright
+    /// Pure deterministic geometry shared 1:1 between the opened `MEM` cabinet (`drawMEMPart`), the 9-leaf reverse
+    /// sub-chassis skeleton (`drawMEMBackSkeleton`), and `HistorySplitCaliber.HeroKinematics` so the rigid `r = 6.2`
+    /// 12-tooth brass address-selector wheel docks to `0.00 px` error at every RAM level `0..100%`.
+    struct MEMLayout: Sendable {
+        let tower: Rect2D
+        let leftColX: Float
+        let rightColX: Float
+        let topCrossheadY: Float
+        let botAnvilY: Float
+        let cavityTop: Float
+        let cavityBot: Float
+        let stackTotalH: Float
+        let stackTopY: Float
+        let clampJawY: Float
+        let wheelCenter: Point2D
+        let springTop: Float
+        let springBot: Float
+        let fulcrumX: Float
+        let ledger: Rect2D
+    }
 
+    static func memLayout(load: Double) -> MEMLayout {
         let tower = Rect2D(x: bed.x + 4, y: bed.y + 4, width: 78, height: bed.height - 8)
         let leftColX = tower.x + 5.5
         let rightColX = tower.maxX - 5.5
@@ -515,40 +531,110 @@ enum HistoryCaliberMachines {
         let botAnvilY = tower.maxY - 9.0
         let cavityTop = topCrossheadY + 5.5
         let cavityBot = botAnvilY - 4.5
-        let cavityH = cavityBot - cavityTop
+        let clampedLoad = Float(min(1.0, max(0.0, load)))
+        let stackTotalH: Float = 68.0 + clampedLoad * 38.0
+        let stackTopY = cavityBot - stackTotalH
+        let clampJawY = stackTopY - 2.6
+        let wheelCenter = Point2D(x: tower.midX, y: clampJawY - 10.6)
+        let springTop = cavityTop + 3.2
+        let springBot = wheelCenter.y - 10.0
+        let fulcrumX = tower.maxX + 9.0
+        let ledgerX = fulcrumX + 9.5
+        let ledger = Rect2D(x: ledgerX, y: tower.y + 3, width: bed.maxX - 4 - ledgerX, height: tower.height - 6)
+        return MEMLayout(
+            tower: tower, leftColX: leftColX, rightColX: rightColX,
+            topCrossheadY: topCrossheadY, botAnvilY: botAnvilY,
+            cavityTop: cavityTop, cavityBot: cavityBot,
+            stackTotalH: stackTotalH, stackTopY: stackTopY,
+            clampJawY: clampJawY, wheelCenter: wheelCenter,
+            springTop: springTop, springBot: springBot,
+            fulcrumX: fulcrumX, ledger: ledger
+        )
+    }
 
-        let weights: [Float] = (0..<5).map { i in
-            guard i < rows.count else { return 0.25 }
-            return max(0.30, Float(rows[i].fraction))
+    /// Structural watch sub-chassis mounted directly on the reverse faces of the 9 turning leaves during `MEM`'s
+    /// Split Caliber flip (no sliced foreground text or thin borders!). Solid continuous watch bridges (`busB`,
+    /// `busA`, `seed`, `crown`) then clamp over the locked 9-leaf joints so the opened `MEM` cabinet has zero seam slashes.
+    static func drawMEMBackSkeleton(_ out: inout PrimitiveEmitter, load: Double, contrast: Bool) {
+        let m = memLayout(load: load)
+        let cavityH = m.cavityBot - m.cavityTop
+        // 1. Recessed 8-bank magazine structural bay & horizontal shelf ribs
+        let well = Rect2D(x: m.leftColX + 1.0, y: m.cavityTop - 1.0,
+                          width: m.rightColX - m.leftColX - 2.0, height: cavityH + 2.0)
+        out.roundedRect(well, fill: F.rivetShadow, cornerRadius: 1.5,
+                        border: contrast ? F.ivory.opacity(0.3) : F.brassDark.opacity(0.55), borderWidth: 0.7)
+        for bank in 0..<8 {
+            let sy = m.cavityBot - (Float(bank) + 0.5) * (cavityH / 8.0)
+            out.line(from: Point2D(x: m.leftColX + 3.0, y: sy), to: Point2D(x: m.rightColX - 3.0, y: sy),
+                     color: contrast ? F.ivory.opacity(0.2) : F.brassDark.opacity(0.38), width: 0.8, glow: 0)
         }
-        let totalW = max(1, weights.reduce(0, +))
-        let fillRatio = Float(min(0.74, max(0.44, load * 0.84)))
-        let stackTotalH = cavityH * fillRatio
+        // 2. Central lead-screw channel & upper/lower bolster mounting pads
+        out.roundedRect(Rect2D(x: m.fulcrumX - 3.0, y: m.topCrossheadY, width: 6.0, height: m.botAnvilY - m.topCrossheadY),
+                        fill: F.rivetShadow, cornerRadius: 1.0)
+        // 3. Right ledger sub-bay mounting rails (5 horizontal brass cleats welcoming the solid ledger bridge!)
+        out.roundedRect(m.ledger.expanded(-1.5), fill: F.rivetShadow.opacity(0.85), cornerRadius: 1.8,
+                        border: contrast ? F.ivory.opacity(0.25) : F.brassDark.opacity(0.45), borderWidth: 0.65)
+        let slotH = (m.ledger.height - 8.0) / 5.0
+        for i in 1..<5 {
+            let sy = m.ledger.y + 4.0 + Float(i) * slotH
+            out.line(from: Point2D(x: m.ledger.x + 5, y: sy), to: Point2D(x: m.ledger.maxX - 5, y: sy),
+                     color: contrast ? F.ivory.opacity(0.2) : F.brassDark.opacity(0.45), width: 0.7, glow: 0)
+        }
+        // 4. Upper crown mounting cleat recess
+        out.roundedRect(crownRect.expanded(-1.5), fill: F.rivetShadow, cornerRadius: 1.5,
+                        border: contrast ? F.ivory.opacity(0.25) : F.brassDark.opacity(0.5), borderWidth: 0.65)
+    }
+
+    private static func drawMEMPart(_ out: inout PrimitiveEmitter, part: Part, rows: [ZoneProcessRow],
+                                    pressure: Double?, load: Double, isPrimed: Bool, contrast: Bool, splitCaliber: Bool = false) {
+        let springCol: ColorRGBA = contrast ? F.ivory
+            : (pressure ?? 0) >= 0.9 ? F.rustBright
+            : (pressure ?? 0) >= 0.4 ? F.amberWarm : F.verdigrisBright
+
+        let m = memLayout(load: load)
+        let tower = m.tower
+        let leftColX = m.leftColX
+        let rightColX = m.rightColX
+        let topCrossheadY = m.topCrossheadY
+        let botAnvilY = m.botAnvilY
+        let cavityTop = m.cavityTop
+        let cavityBot = m.cavityBot
+        let cavityH = cavityBot - cavityTop
+        let fulcrumX = m.fulcrumX
+        let ledger = m.ledger
+        let slotH = (ledger.height - 8.0) / 5.0
+
+        // Distribute exact `m.stackTotalH` proportionally across `#1..#5` so cartridge heights visually reflect real
+        // memory footprint AND cartridge #1's top ALWAYS meets `m.stackTopY` (`0.00 px` clamp-jaw gap!).
+        let gap: Float = 2.4
+        let minCardH: Float = 10.6
+        let extraBudget = max(0, m.stackTotalH - gap * 4.0 - minCardH * 5.0)
+        let rawWeights: [Float] = (0..<5).map { i in
+            guard i < rows.count else { return 0.12 }
+            return pow(max(0.08, Float(rows[i].fraction)), 0.85)
+        }
+        let totalW = max(0.001, rawWeights.reduce(0, +))
+        let maxRowFrac = max(0.01, rows.prefix(5).map { Float($0.fraction) }.max() ?? 1.0)
 
         var discRects: [Rect2D] = Array(repeating: .zero, count: 5)
         var cursorY = cavityBot
         for idx in (0..<5).reversed() {
-            let dh = max(12.5, stackTotalH * (weights[idx] / totalW) - 2.0)
+            let dh = minCardH + extraBudget * (rawWeights[idx] / totalW)
             let dy = cursorY - dh
-            // Fixed-width Babbage–Zuse memory cartridges keyed cleanly between left address rack & right bus wall!
             let innerL = leftColX + 4.0
             let innerR = rightColX - 4.0
             discRects[idx] = Rect2D(x: innerL, y: dy, width: max(20, innerR - innerL), height: dh)
-            cursorY = dy - 2.0
+            cursorY = dy - gap
         }
-        let fulcrumX = tower.maxX + 9.0
-        let ledgerX = fulcrumX + 9.5
-        let ledger = Rect2D(x: ledgerX, y: tower.y + 3, width: bed.maxX - 4 - ledgerX, height: tower.height - 6)
-        let slotH = (ledger.height - 8.0) / 5.0
 
         switch part {
         case .chassis:
             break
         case .busB:
-            // Unified heavy cast-iron & brass engraved address ledger cabinet with 4 corner blued screws + capacity scale
-            out.chamferRect(ledger.expanded(0.5), cut: 2.2, fill: F.rivetShadow)
+            // Solid continuous cast-iron & brass engraved address ledger bridge clamping across the leaf seams!
+            out.chamferRect(ledger.expanded(0.6), cut: 2.2, fill: F.rivetShadow)
             out.chamferRect(ledger, cut: 2.0, fill: F.sootCharcoal,
-                            border: contrast ? F.ivory : F.brass, borderWidth: 0.85,
+                            border: contrast ? F.ivory : F.brass, borderWidth: 0.9,
                             gradient: contrast ? nil : F.lit(F.sootCharcoal, 0.10, 0.35))
             if !contrast {
                 for (lx, ly, slot) in [(ledger.x + 3.6, ledger.y + 3.6, Float(0.4)), (ledger.maxX - 3.6, ledger.y + 3.6, 1.8),
@@ -556,16 +642,17 @@ enum HistoryCaliberMachines {
                     F.screw(&out, at: Point2D(x: lx, y: ly), slot: slot)
                 }
             }
-            // Graduated brass address/capacity scale along the central lead-screw bus
+            // Graduated 0..10 brass capacity scale along the central lead-screw bus
             for i in 0...10 {
                 let ty = cavityBot - (cavityBot - cavityTop) * Float(i) / 10.0
                 out.line(from: Point2D(x: fulcrumX + 2.5, y: ty),
-                         to: Point2D(x: fulcrumX + (i.isMultiple(of: 5) ? 6.2 : 4.6), y: ty),
-                         color: i >= 8 && !contrast ? F.rustBright : F.parchment.opacity(0.8), width: 0.65, glow: 0)
+                         to: Point2D(x: fulcrumX + (i.isMultiple(of: 5) ? 6.4 : 4.6), y: ty),
+                         color: i >= 8 && !contrast ? F.rustBright : F.ivory.opacity(0.82),
+                         width: i.isMultiple(of: 5) ? 0.85 : 0.65, glow: 0)
             }
 
         case .busA:
-            // Central vertical threaded steel lead-screw address selector bus anchored in top & bottom pillow blocks
+            // Continuous vertical threaded steel lead-screw address selector bus anchored in top & bottom pillow blocks
             F.rod(&out, Point2D(x: fulcrumX, y: topCrossheadY), Point2D(x: fulcrumX, y: botAnvilY), gauge: 2.6, shadows: false)
             if !contrast {
                 for k in 0..<24 {
@@ -578,20 +665,18 @@ enum HistoryCaliberMachines {
             drawPillowBlock(&out, at: Point2D(x: fulcrumX, y: botAnvilY), width: 7.4, height: 5.8, accent: F.brass, contrast: contrast)
 
         case .seed:
-            // Fixed-capacity Babbage–Zuse Address Magazine Tower:
-            // recessed empty slot bays (visible headroom rails!), left notched address rail, right slotted bus wall,
-            // bolted top crosshead & headroom compression clamp, 3D helical pressure spring, and bottom floor bolster!
-            let innerWell = Rect2D(x: leftColX + 1.6, y: cavityTop, width: rightColX - leftColX - 3.2, height: cavityH)
+            // Solid continuous Babbage–Zuse Address Magazine Frame bridging the left leaf seams:
+            // recessed 8-bank headroom rails, turned balusters, top/bottom bolsters, unobstructed compression spring
+            // strictly ABOVE the machined cast-iron Clamp Yoke & Wheel Bearing Saddle (`wheelCenter`)!
+            let innerWell = Rect2D(x: leftColX + 1.4, y: cavityTop, width: rightColX - leftColX - 2.8, height: cavityH)
             out.roundedRect(innerWell, fill: F.rivetShadow, cornerRadius: 1.5,
                             border: contrast ? F.ivory.opacity(0.35) : F.brassDark.opacity(0.45), borderWidth: 0.6)
-            // Fixed 8-bank horizontal address shelf rails & address notches across the full magazine height
             for bank in 0..<8 {
                 let sy = cavityBot - (Float(bank) + 0.5) * (cavityH / 8.0)
                 out.line(from: Point2D(x: leftColX + 3.2, y: sy), to: Point2D(x: rightColX - 3.2, y: sy),
-                         color: contrast ? F.ivory.opacity(0.18) : F.brassDark.opacity(0.28), width: 0.65, glow: 0)
-                // Left address rack tooth notch + right bus-port slot opening
-                out.line(from: Point2D(x: leftColX + 1.8, y: sy), to: Point2D(x: leftColX + 4.2, y: sy),
-                         color: contrast ? F.ivory.opacity(0.45) : F.brass.opacity(0.55), width: 1.1, glow: 0)
+                         color: contrast ? F.ivory.opacity(0.18) : F.brassDark.opacity(0.32), width: 0.65, glow: 0)
+                out.line(from: Point2D(x: leftColX + 1.8, y: sy), to: Point2D(x: leftColX + 4.4, y: sy),
+                         color: contrast ? F.ivory.opacity(0.45) : F.brass.opacity(0.60), width: 1.1, glow: 0)
                 out.roundedRect(Rect2D(x: rightColX - 1.4, y: sy - 1.4, width: 2.8, height: 2.8),
                                 fill: F.rivetShadow, cornerRadius: 0.4)
             }
@@ -623,14 +708,12 @@ enum HistoryCaliberMachines {
                 F.rivet(&out, at: Point2D(x: rx, y: botAnvilY), radius: 1.4, cap: F.brassBright)
             }
 
-            // Headroom pressure helical spring + horizontal compression jaw clamping down onto the highest memory cartridge!
-            let springTop = cavityTop + 3.5
-            let springBot = max(springTop + 16.0, cursorY - 2.2)
-            let turns = 7
-            let pitch = (springBot - springTop) / Float(turns)
-            let halfW: Float = 10.5
+            // 1) Unobstructed 3D Helical Compression Spring strictly ABOVE the Wheel Saddle Anvil Pad (`springTop..springBot`)!
+            let turns = 6
+            let pitch = max(2.0, (m.springBot - m.springTop) / Float(turns))
+            let halfW: Float = 9.2
             for i in 0..<turns {
-                let ty = springTop + Float(i) * pitch
+                let ty = m.springTop + Float(i) * pitch
                 let a = Point2D(x: tower.midX + halfW, y: ty)
                 let b = Point2D(x: tower.midX - halfW, y: ty + pitch * 0.42)
                 let c = Point2D(x: tower.midX + halfW, y: ty + pitch)
@@ -638,20 +721,45 @@ enum HistoryCaliberMachines {
                 out.line(from: b, to: c, color: F.rivetShadow, width: 3.0, glow: 0)
                 out.line(from: b, to: c, color: springCol, width: 1.7, glow: 0)
             }
-            // Horizontal cast-iron headroom compression clamp jaw pressing directly on top of cartridge #1
-            let jawRect = Rect2D(x: leftColX + 3.6, y: springBot - 2.2, width: rightColX - leftColX - 7.2, height: 4.4)
+
+            // 2) Machined Cast-Iron Headroom Clamp Yoke + Circular Wheel Bearing Saddle (`wheelCenter`, ZERO spring overlap!)
+            let dockC = m.wheelCenter
+            // Flat brass top spring-anvil pad receiving the bottom coil of the compression spring
+            let anvilPad = Rect2D(x: tower.midX - 11.5, y: m.springBot - 1.2, width: 23.0, height: 2.8)
+            castBarrel(&out, anvilPad, F.brassBright, cornerRadius: 0.6, contrast: contrast)
+            // Cast-iron arched yoke housing connecting the top spring-anvil pad down to the horizontal clamp jaw
+            let yokeBox = Rect2D(x: tower.midX - 10.2, y: dockC.y - 8.2, width: 20.4, height: (m.clampJawY - (dockC.y - 8.2)))
+            out.chamferRect(yokeBox.expanded(0.4), cut: 2.0, fill: F.rivetShadow)
+            out.chamferRect(yokeBox, cut: 1.8, fill: contrast ? F.sootCharcoal : F.castIron,
+                            border: contrast ? F.ivory : F.brass, borderWidth: 0.75,
+                            gradient: contrast ? nil : F.lit(F.castIron, 0.24, 0.48))
+            // Machined brass circular docking collar (`r = 8.0`, cradling the rigid `r = 6.2` Hero Address-Selector Wheel!)
+            out.circle(.disk(dockC, 8.4), fill: F.rivetShadow)
+            out.circle(.disk(dockC, 7.8), fill: contrast ? F.ivory : F.brass, ringWidth: 1.6)
+            if !splitCaliber {
+                let cam = HistoryCamStack(frame: Rect2D(x: dockC.x - 20, y: dockC.y - 30, width: 49.6, height: 78.3),
+                                          level: Float(load), hot: load >= 0.85, pressure: pressure, rotor: GPURotor())
+                cam.drawPressWheel(&out, at: dockC, radius: HistoryCamStack.pressWheelRadius, rotating: false)
+            }
+
+            // 3) Horizontal cast-iron headroom clamp jaw pressing directly on top of cartridge #1 + right watermark shuttle
+            let jawRect = Rect2D(x: leftColX + 3.2, y: m.clampJawY - 2.2, width: rightColX - leftColX - 6.4, height: 4.4)
             castBarrel(&out, jawRect, F.castIron, cornerRadius: 0.7, contrast: contrast)
             out.line(from: Point2D(x: jawRect.x + 2, y: jawRect.y + 0.8),
                      to: Point2D(x: jawRect.maxX - 2, y: jawRect.y + 0.8),
-                     color: springCol, width: 1.1, glow: 0)
-
-            if splitCaliber {
-                // Machined brass docking collar (`r = 9.8`) centered at `(tower.midX, tower.y + 30.0)`
-                // cradling the rigid `r = 8.4` Hero Address-Selector Wheel after it climbs the transfer rail!
-                let dockC = Point2D(x: tower.midX, y: tower.y + 30.0)
-                out.circle(.disk(dockC, 10.6), fill: F.rivetShadow)
-                out.circle(.disk(dockC, 9.8), fill: contrast ? F.ivory : F.brass, ringWidth: 1.8)
-            }
+                     color: springCol, width: 1.15, glow: 0)
+            // Mirror Main Panel's right watermark linkage: clamp jaw -> right slotted bushing -> lead-screw ruby shuttle!
+            castBarrel(&out, Rect2D(x: rightColX - 2.4, y: m.clampJawY - 2.6, width: 4.8, height: 5.2),
+                       F.brassBright, cornerRadius: 0.6, contrast: contrast)
+            out.line(from: Point2D(x: rightColX + 2.0, y: m.clampJawY), to: Point2D(x: fulcrumX, y: m.clampJawY),
+                     color: F.rivetShadow, width: 2.6, glow: 0)
+            out.line(from: Point2D(x: rightColX + 2.0, y: m.clampJawY), to: Point2D(x: fulcrumX, y: m.clampJawY),
+                     color: springCol, width: 1.3, glow: 0)
+            out.roundedRect(Rect2D(x: fulcrumX - 2.8, y: m.clampJawY - 2.8, width: 5.6, height: 5.6),
+                            fill: F.castIron, cornerRadius: 0.8, border: F.brassBright, borderWidth: 0.7)
+            F.jewel(&out, at: Point2D(x: fulcrumX, y: m.clampJawY), radius: 1.35)
+            out.line(from: Point2D(x: fulcrumX + 2.5, y: m.clampJawY), to: Point2D(x: fulcrumX + 6.8, y: m.clampJawY),
+                     color: contrast ? F.ivory : springCol, width: 1.25, glow: 0)
 
         case .stage(let idx):
             let row = idx < rows.count ? rows[idx] : nil
@@ -660,30 +768,44 @@ enum HistoryCaliberMachines {
             let metal: ColorRGBA = contrast ? F.ivory : (row == nil ? F.castIron : metals[idx % metals.count])
 
             // Zuse-style Machined Slotted Brass/Bronze Memory Cartridge keyed between left address rail & right bus wall!
-            let bodyRect = Rect2D(x: disc.x, y: disc.y + 0.6, width: disc.width, height: max(8, disc.height - 1.2))
-            out.roundedRect(bodyRect.expanded(0.45), fill: F.rivetShadow, cornerRadius: 1.8)
-            castBarrel(&out, bodyRect, metal, cornerRadius: 1.5, contrast: contrast)
+            let bodyRect = Rect2D(x: disc.x, y: disc.y + 0.5, width: disc.width, height: max(8.5, disc.height - 1.0))
+            out.roundedRect(bodyRect.expanded(0.45), fill: F.rivetShadow, cornerRadius: 1.6)
+            castBarrel(&out, bodyRect, metal, cornerRadius: 1.4, contrast: contrast)
             // Left address-rack locking tab keyed into `leftColX`
-            castBarrel(&out, Rect2D(x: leftColX + 1.4, y: bodyRect.midY - 2.2, width: 3.2, height: 4.4),
+            castBarrel(&out, Rect2D(x: leftColX + 1.4, y: bodyRect.midY - 2.1, width: 3.2, height: 4.2),
                        F.brassBright, cornerRadius: 0.4, contrast: contrast)
-            // Engraved vertical page-allocation slot grooves along the cartridge face
             if !contrast {
-                for seg in 1...4 {
-                    let gx = bodyRect.x + bodyRect.width * Float(seg) / 5.0
-                    out.line(from: Point2D(x: gx, y: bodyRect.y + 1.4), to: Point2D(x: gx, y: bodyRect.maxY - 1.4),
-                             color: F.rivetShadow.opacity(0.45), width: 0.65, glow: 0)
-                }
-                out.line(from: Point2D(x: bodyRect.x + 2.0, y: bodyRect.y + 0.9),
-                         to: Point2D(x: bodyRect.maxX - 2.0, y: bodyRect.y + 0.9),
-                         color: F.mix(metal, F.ivory, 0.58), width: 0.85, glow: 0)
+                out.line(from: Point2D(x: bodyRect.x + 2.0, y: bodyRect.y + 0.8),
+                         to: Point2D(x: bodyRect.maxX - 2.0, y: bodyRect.y + 0.8),
+                         color: F.mix(metal, F.ivory, 0.60), width: 0.85, glow: 0)
             }
-            // Centered engraved rank plaque on cartridge
-            let badgeW: Float = 13.0
-            let badge = Rect2D(x: bodyRect.midX - badgeW * 0.5, y: bodyRect.midY - 4.5, width: badgeW, height: 9.0)
-            out.roundedRect(badge, fill: F.rivetShadow.opacity(0.72), cornerRadius: 1.0,
+
+            // Left engraved rank plaque (`#1..#5`) + Right segmented brass page-block teeth proportional to RAM share!
+            let badgeW: Float = 13.5
+            let badge = Rect2D(x: bodyRect.x + 2.4, y: bodyRect.midY - 4.3, width: badgeW, height: 8.6)
+            out.roundedRect(badge, fill: F.rivetShadow.opacity(0.82), cornerRadius: 1.0,
                             border: contrast ? F.ivory : F.brassDark, borderWidth: 0.5)
             out.plinthText("#\(idx + 1)", badge,
-                           size: 5.8, least: 4.8, contrast ? F.ivory : F.ivory, alignment: .center, bold: true)
+                           size: 5.8, least: 4.8, F.ivory, alignment: .center, bold: true)
+
+            let teethWell = Rect2D(x: badge.maxX + 3.0, y: bodyRect.midY - 3.6,
+                                   width: max(12, bodyRect.maxX - badge.maxX - 5.4), height: 7.2)
+            out.roundedRect(teethWell, fill: F.rivetShadow.opacity(0.75), cornerRadius: 0.9,
+                            border: contrast ? F.ivory.opacity(0.4) : F.brassDark.opacity(0.7), borderWidth: 0.45)
+            let cellCount = 5
+            let relShare = row.map { Float($0.fraction) / maxRowFrac } ?? 0
+            let litCells = row == nil ? 0 : max(1, Int((relShare * Float(cellCount)).rounded()))
+            let cellGap: Float = 1.2
+            let cellW = max(2.0, (teethWell.width - 2.4 - cellGap * Float(cellCount - 1)) / Float(cellCount))
+            for c in 0..<cellCount {
+                let cx = teethWell.x + 1.2 + Float(c) * (cellW + cellGap)
+                let cellRect = Rect2D(x: cx, y: teethWell.y + 1.1, width: cellW, height: teethWell.height - 2.2)
+                if c < litCells {
+                    castBarrel(&out, cellRect, idx == 0 ? F.brassBright : metal, cornerRadius: 0.45, contrast: contrast)
+                } else {
+                    out.roundedRect(cellRect, fill: F.sootCharcoal.opacity(0.7), cornerRadius: 0.4)
+                }
+            }
 
             let sy = ledger.y + 4.0 + Float(idx) * slotH
             let midY = sy + slotH / 2
@@ -693,27 +815,24 @@ enum HistoryCaliberMachines {
             }
 
             // ZERO SOLID-THROUGH-SOLID CROSSING:
-            // Feeler rod exits horizontally from cam rim -> passes THROUGH a machined bronze guide bushing seated on
-            // `rightColX` -> pivots cleanly at `fulcrumX` on a ruby jewel -> points into the ledger row!
+            // Brass bus-contact tongue exits horizontally from cartridge -> passes THROUGH machined bronze guide bushing
+            // seated on `rightColX` -> pivots cleanly at `fulcrumX` on a ruby jewel -> points into the ledger row!
             let guidePt = Point2D(x: rightColX, y: disc.midY)
             let pivotY = (disc.midY + midY) * 0.5
             let fulcrumPt = Point2D(x: fulcrumX, y: pivotY)
             let pointerPt = Point2D(x: ledger.x + 3.0, y: midY)
 
-            // 1) Horizontal feeler rod from cam rim to right baluster guide bushing
-            out.line(from: Point2D(x: disc.maxX - 0.5, y: disc.midY), to: guidePt, color: F.rivetShadow, width: 2.6, glow: 0)
+            out.line(from: Point2D(x: disc.maxX - 0.5, y: disc.midY), to: guidePt, color: F.rivetShadow, width: 2.8, glow: 0)
             out.line(from: Point2D(x: disc.maxX - 0.5, y: disc.midY), to: guidePt,
-                     color: contrast ? F.ivory : (row == nil ? F.brassDark : HistoryMovement.steel), width: 1.3, glow: 0)
+                     color: contrast ? F.ivory : (row == nil ? F.brassDark : F.brassBright), width: 1.5, glow: 0)
             out.circle(.disk(Point2D(x: disc.maxX, y: disc.midY), 1.5),
                        fill: contrast ? F.ivory : (row == nil ? F.castIron : springCol))
 
-            // 2) Machined slotted bronze guide bushing mounted ON `rightColX` (clean aperture through the column!)
             castBarrel(&out, Rect2D(x: rightColX - 2.6, y: disc.midY - 2.8, width: 5.2, height: 5.6),
                        F.brassBright, cornerRadius: 0.7, contrast: contrast)
             out.roundedRect(Rect2D(x: rightColX - 1.5, y: disc.midY - 1.0, width: 3.0, height: 2.0),
                             fill: F.rivetShadow, cornerRadius: 0.4)
 
-            // 3) Articulated bell-crank lever from bushing exit -> fulcrum jewel -> ledger pointer
             let armPts = [Point2D(x: rightColX + 1.8, y: disc.midY), fulcrumPt, pointerPt]
             out.path(armPts, color: F.rivetShadow, width: 2.5)
             out.path(armPts, color: contrast ? F.ivory.opacity(row == nil ? 0.35 : 0.95) : (row == nil ? F.brassDark : F.brassBright), width: 1.2)

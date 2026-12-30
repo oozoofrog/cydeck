@@ -50,17 +50,8 @@ struct HistoryProcessBayView: SwiftalView {
         let crown = HistoryCaliberMachines.crownRect
 
         let splitCaliber = self.splitCaliber
-        let integralBackSkeleton = self.integralBackSkeleton
 
         func draw(_ part: HistoryCaliberMachines.Part) -> @Sendable (inout PrimitiveEmitter) -> Void {
-            if integralBackSkeleton {
-                switch part {
-                case .busB, .busA, .seed:
-                    return { _ in }
-                case .chassis, .stage:
-                    break
-                }
-            }
             return { out in
                 HistoryCaliberMachines.drawPart(
                     &out,
@@ -104,9 +95,8 @@ struct HistoryProcessBayView: SwiftalView {
                 bayLayer(.hatch, g, still: still) { out in
                     HistoryProcessBayMechanisms.drawTileHatch(&out, geometry: g, contrast: contrast)
                 }
-                // 8. Top engraved hardware nameplate & live reading bridge (already bolted to leaf backs when integralBackSkeleton).
+                // 8. Top engraved hardware nameplate & live reading bridge (seats continuously over leaf seams!).
                 bayLayer(.crown, g, still: still) { out in
-                    guard !integralBackSkeleton else { return }
                     HistoryCaliberMachines.drawCrownHeader(
                         &out,
                         zone: zone,

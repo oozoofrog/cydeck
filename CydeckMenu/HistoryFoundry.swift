@@ -69,6 +69,23 @@ enum HistoryFoundry {
         LinearGradient(startColor: mix(color, .black, 0.75), endColor: mix(color, castIron, up), angleRadians: lightAngle)
     }
 
+    /// Bar for a layer that is squeezed along one axis (`HistoryPart.widen` or `stretch`). Swiftal smooths an edge by one
+    /// pixel of the squeezed axis on both axes, so a thin bar would run out along the other axis. There the bar reaches
+    /// past `rect`, and its clip, which smooths nothing, cuts it. The gradient goes on at the same slope.
+    static func squeezedBar(_ out: inout PrimitiveEmitter, _ rect: Rect2D, widens: Bool, fill: ColorRGBA, gradient: LinearGradient? = nil) {
+        func grown(_ along: Float, _ across: Float) -> Rect2D {
+            let (x, y) = widens ? (along, across) : (across, along)
+            return Rect2D(x: rect.x - x, y: rect.y - y, width: rect.width + 2 * x, height: rect.height + 2 * y)
+        }
+        let long = grown(0, 60)
+        let slope = gradient.map { g in
+            func extent(_ r: Rect2D) -> Float { abs(cos(g.angleRadians)) * r.width + abs(sin(g.angleRadians)) * r.height }
+            let middle = mix(g.startColor, g.endColor, 0.5), k = extent(long) / extent(rect)
+            return LinearGradient(startColor: mix(middle, g.startColor, k), endColor: mix(middle, g.endColor, k), angleRadians: g.angleRadians)
+        }
+        out.translated(by: Point2D(x: 0, y: 0), clip: grown(1000, 0)) { $0.roundedRect(long, fill: fill, cornerRadius: 0, gradient: slope) }
+    }
+
     /// Shadow of a round part that stands `height` points above what is drawn so far.
     static func cast(_ out: inout PrimitiveEmitter, _ c: Point2D, _ r: Float, height h: Float, _ strength: Float = 0.7) {
         out.shadow(.disk(c, r), shape: .circle, color: ColorRGBA.black.opacity(strength), radius: h * 1.1, offsetX: h * 0.45, offsetY: h * 0.75)
@@ -104,7 +121,7 @@ enum HistoryFoundry {
         cut: Float = 3.0,
         fill: ColorRGBA = sootCharcoal,
         bevel: ColorRGBA = castIron,
-        rim: ColorRGBA = brass,
+        rim: ColorRGBA? = brass,
         doubleHairline: Bool = true,
         rivets: Bool = true,
         rivetInset: Float = 4.2,
@@ -114,7 +131,12 @@ enum HistoryFoundry {
         // Outer ambient occlusion shadow & heavy cast-iron flange.
         out.chamferRect(rect.expanded(0.8), cut: cut + 0.5, fill: rivetShadow)
         out.chamferRect(rect, cut: cut, fill: bevel, gradient: lit(bevel, 0.35))
-        out.chamferRect(rect.expanded(-1.0), cut: max(1, cut - 0.8), fill: fill, border: rim, borderWidth: 1.0)
+        if let rim {
+            out.chamferRect(rect.expanded(-1.0), cut: max(1, cut - 0.8), fill: fill, border: rim, borderWidth: 1.0)
+        } else {
+            // A layer above draws the rim. The face ends below the middle of it, so no edge of the face shows.
+            out.chamferRect(rect.expanded(-1.5), cut: max(1, cut - 1.1), fill: fill)
+        }
         // Top brushed-brass specular bevel highlight strictly along the outer flange edge.
         let topW = max(2, rect.width - cut * 2 - 4)
         out.line(from: Point2D(x: rect.x + cut + 2, y: rect.y + 0.5),

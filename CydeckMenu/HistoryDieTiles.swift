@@ -127,7 +127,7 @@ struct HistoryDieTiles {
             let band = Rect2D(x: box.x + 5, y: box.maxY - 0.6, width: box.width - 10, height: 1.2)
             // The SSD tile speaks of the room that is left.
             return [HistoryPart(name + ".band", height: -3, widen: max(0.001, id == .disk ? 1 - load : load), about: Point2D(x: band.x, y: band.y),
-                                opacity: load > 0 ? 1 : 0, glides: true) { $0.roundedRect(band, fill: F.mix(accent, .white, 0.2), cornerRadius: 0) },
+                                opacity: load > 0 ? 1 : 0, glides: true) { F.squeezedBar(&$0, band, widens: true, fill: F.mix(accent, .white, 0.2)) },
                     HistoryPhysicalLoad.tileHalo(name, frame: box, heat: heat, options: options)]
         }
     }
@@ -144,15 +144,18 @@ struct HistoryDieTiles {
         HistoryPhysicalLoad.drawValve(&out, at: Point2D(x: box.midX, y: box.y), heat: heat(.cpu), options: options)
     }
 
-    /// The red rim of a hot tile, and the fire under its works.
+    /// The rim of a tile, and the fire under its works. The brass rim goes when the red one comes, because it would show
+    /// at the smoothed edges. With a fault both layers are empty and the plate has the rim, so an alert is red at once.
     func fires(_ ids: [MetricID]) -> [HistoryPart] {
-        loadParts(ids) { id, name, box in
-            let load = level(id), well = box.expanded(-HistoryCaliber.wellInset)
-            let rim = HistoryPart(name + ".rim", height: 0, opacity: isHot(id) ? 1 : 0, glides: true) {
-                $0.chamferRect(box.expanded(-1), cut: 2.2, fill: .clear, border: F.rustRed, borderWidth: 1)
+        loadParts(ids.filter { readings.components[$0] != nil }) { id, name, box in
+            let load = level(id), hot = isHot(id), alert = fault(id) != .none, well = box.expanded(-HistoryCaliber.wellInset)
+            let rims = [(".rim", F.brass, !hot), (".rim.hot", F.rustRed, hot)].map { rim, color, shows in
+                HistoryPart(name + rim, height: 0, opacity: shows ? 1 : 0, glides: true) {
+                    if !alert { $0.chamferRect(box.expanded(-1), cut: 2.2, fill: .clear, border: color, borderWidth: 1) }
+                }
             }
-            guard burns(id) else { return [rim] }
-            return [rim, HistoryPart(name + ".furnace", height: 0, stretch: 0.3 + 0.7 * load, about: Point2D(x: well.midX, y: well.maxY), opacity: load, glides: true) {
+            guard burns(id) else { return rims }
+            return rims + [HistoryPart(name + ".furnace", height: 0, stretch: 0.3 + 0.7 * load, about: Point2D(x: well.midX, y: well.maxY), opacity: load, glides: true) {
                 furnace(&$0, id, well, light: 1)
             }]
         }
@@ -207,10 +210,10 @@ struct HistoryDieTiles {
         mechanism(&out, id)
     }
 
-    /// The plate below `fires`. On the board only a fault colors its rim, so an alert is red at once.
+    /// The plate below `fires`. On the board it has a rim only with a fault. The picture on a leaf always has one.
     func plate(_ out: inout PrimitiveEmitter, _ id: MetricID, hot: Bool? = nil) {
         guard let r = board.packages[id].map(Rect2D.init), readings.components[id] != nil else { return }
-        F.rivetedPlate(&out, r, cut: 3, rim: hot ?? (fault(id) != .none) ? F.rustRed : F.brass, doubleHairline: false, rivets: false)
+        F.rivetedPlate(&out, r, cut: 3, rim: hot ?? (fault(id) != .none) ? F.rustRed : hot == nil ? nil : F.brass, doubleHairline: false, rivets: false)
         if !options.increaseContrast { opening(&out, id, r) }
     }
 

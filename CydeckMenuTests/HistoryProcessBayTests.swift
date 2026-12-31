@@ -244,6 +244,17 @@ struct HistoryProcessBayTests {
         #expect(!HistoryCaliberMachines.gauges(1, zone: zone, rows: [], socketsFallback: false, still: false, contrast: false).contains { _ in true })
     }
 
+    /// The gauges of the rows are squeezed too. A small share is a short bar and no wide smear.
+    @Test(arguments: [MetricID.cpu, .gpu, .battery]) func aSqueezedRowGaugeChangesNoPixelOutsideItself(_ zone: MetricID) async throws {
+        var state = try bayState(zone: zone), screen = state.data.screen
+        let rows = [0.9, 0.15, 0.05, 0.01, 0].enumerated().map { ZoneProcessRow(pid: Int32($0 + 1), name: "a", fraction: $1, primaryValue: $1) }
+        screen.zoneProcesses = ZoneProcessSnapshot(observedAt: Date(), rows: [zone.zoneProcessMetric: rows], isPrimed: true)
+        state.data = PanelData(screen)
+        let reaches = try await scene(state).reachOfSqueezedLayers().filter { $0.key.contains("Row") }
+        #expect(reaches.count == rows.count)
+        for (id, reach) in reaches.sorted(by: { $0.key < $1.key }) { #expect(reach <= 0.75, "\(id) runs \(reach) pt out") }
+    }
+
     @Test func b2ProcessBayDocksFlatInStationaryViewportAndRoutesPTOStepClearOfTiles() async throws {
         let s = try bayState(zone: .cpu, formFactor: .macBookPro, language: .ko, width: 360)
         let built = await scene(s)

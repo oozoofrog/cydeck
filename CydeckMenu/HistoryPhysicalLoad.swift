@@ -206,12 +206,8 @@ enum HistoryPhysicalLoad {
     /// Load floor below which meshing gears stay calm and spark-free.
     static let sparkThreshold: Double = 0.22
 
-    /// Opacity of the layer around the sparks of a train. They light and die out over a short range of load above
-    /// the floor, and the layer eases a jump over that range.
-    static func sparkOpacity(load: Double, runaway: Bool) -> Float {
-        let t = runaway ? 1 : Float(min(1, max(0, (load - sparkThreshold) / 0.12)))
-        return t * t * (3 - 2 * t)
-    }
+    /// Opacity of the layer around the sparks of a train. The layer eases the step at the floor.
+    static func sparkOpacity(load: Double, runaway: Bool) -> Float { runaway || load >= sparkThreshold ? 1 : 0 }
 
     /// Emits GPU-driven tangential sparks (`flowPoint`) and ballistic additive flame embers (`.ember`) from physical
     /// gear-to-gear meshing nips, scaling progressively from quiet (< 22 %) to fierce showers at 100 % / runaway.

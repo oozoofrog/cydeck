@@ -56,6 +56,8 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
     /// Main Panel 2.5D choreography. When set, die / I/O matrix / port alphas follow its phases and the
     /// panel draws the leaders and bus traces itself (internal leaders only at rest).
     var spatial: AnatomyChoreography? = nil
+    /// Load on its way to a new reading. The dies fill with the cards beside them.
+    var smoothedFractions: [MetricID: Float] = [:]
 
     var body: some SwiftalView {
         Canvas { frame, out in
@@ -490,7 +492,7 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
             let ink = id.ink(metric, fault)
             for (index, unit) in bank.enumerated() {
                 let rect = unit.applying(transform)
-                let level = Float(min(1, max(0, metric.fraction ?? 0)))
+                let level = min(1, max(0, smoothedFractions[id] ?? Float(metric.fraction ?? 0)))
                 let active = id == selection && implantBlend < 0.5
                 let busy = active || (miniature && level > 0) || (id == .disk && readings.diskThroughputActive)
                 let outline = options.increaseContrast && metric.available && fault != .critical ? Ink.text : ink

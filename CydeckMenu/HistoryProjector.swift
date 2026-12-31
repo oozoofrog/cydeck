@@ -150,8 +150,13 @@ struct HistoryProjector: Sendable {
             let pin = pin(k)
             return HistoryPart("gpu.blade.\(k)", height: 1 + Float(k) * 0.1, turn: Self.turn(level), about: pin, glides: true) { drawBlade(&$0, k) }
         } + [HistoryPart("gpu.housing", height: 3.5) { drawHousing(&$0) },
-             HistoryPart("gpu.reels", height: 2) { drawReels(&$0) },
-             HistoryPart("gpu.pointer", height: 4.2, turn: Self.sweep(level), about: center, glides: true) { drawPointer(&$0) }]
+             HistoryPart("gpu.reels", height: 2) { drawReels(&$0) }] + reelAxles.enumerated().map { i, c in
+            HistoryPart("gpu.reel.\(i)", height: 2, about: c, spins: true) { out in
+                out.rotating(about: c, rotor: reels) { out in
+                    for i in 0..<3 { out.circle(.disk(.polar(c, Self.reelRadius * 0.56, Float(i) * 2 * .pi / 3), Self.reelRadius * 0.29), fill: F.rivetShadow) }
+                }
+            }
+        } + [HistoryPart("gpu.pointer", height: 4.2, turn: Self.sweep(level), about: center, glides: true) { drawPointer(&$0) }]
     }
 
     /// Only the perforation and the lines between the pictures move. Both have the pitch of a picture. They fade out
@@ -181,17 +186,15 @@ struct HistoryProjector: Sendable {
         }
     }
 
-    /// The reels pull the film through the iris.
+    private var reelAxles: [Point2D] { [strip.x, strip.maxX].map { Point2D(x: $0, y: strip.midY) } }
+
+    /// The reels pull the film through the iris. Their holes turn in layers of their own.
     private func drawReels(_ out: inout PrimitiveEmitter) {
         let r = Self.reelRadius
-        for x in [strip.x, strip.maxX] {
-            let c = Point2D(x: x, y: strip.midY)
+        for c in reelAxles {
             F.cast(&out, c, r, height: 2)
             out.circle(.disk(c, r + 0.5), fill: F.rivetShadow)
             out.circle(.disk(c, r), fill: F.brass, gradient: F.lit(F.brass, 0.45, 0.5))
-            out.rotating(about: c, rotor: reels) { out in
-                for i in 0..<3 { out.circle(.disk(.polar(c, r * 0.56, Float(i) * 2 * .pi / 3), r * 0.29), fill: F.rivetShadow) }
-            }
             F.jewel(&out, at: c, radius: 0.9)
         }
     }

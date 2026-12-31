@@ -80,17 +80,9 @@ struct HistoryDieTiles {
         }
         for id in ids {
             guard let box = board.packages[id].map(place) else { continue }
-            let load = level(id)
-            let heat = HistoryPhysicalLoad.effectiveHeat(sensorHeat: readings.componentHeat(id),
-                                                         load: HistoryPhysicalLoad.drive(id, readings))
-            let temper = HistoryPhysicalLoad.temperColor(heat: heat, highContrast: options.increaseContrast)
+            let temper = HistoryPhysicalLoad.temperColor(heat: heat(id), highContrast: options.increaseContrast)
             mesh.block(box.expanded(2), cut: 4, bottom: -30, top: -8, face: F.castIron, wall: F.rivetShadow, rim: temper)
             mesh.block(box, cut: 3, bottom: -8, top: -0.35, face: F.sootCharcoal, wall: temper, rim: temper)
-            guard load > 0 else { continue }
-            let accent = isHot(id) || heat >= 0.65 ? temper : F.verdigrisBright
-            // The SSD tile speaks of the room that is left.
-            let band = Rect2D(x: box.x + 5, y: box.maxY - 0.6, width: (box.width - 10) * (id == .disk ? 1 - load : load), height: 1.2)
-            mesh.append(.extrudedDie(rect: band, baseZ: -7, height: 4, topColor: accent, sideColor: accent, emissive: 0.85))
         }
         return mesh.bakedLight()
     }
@@ -111,9 +103,59 @@ struct HistoryDieTiles {
         return Float(min(1, max(0, metric.fraction ?? 0)))
     }
 
+    private func heat(_ id: MetricID) -> Double {
+        HistoryPhysicalLoad.effectiveHeat(sensorHeat: readings.componentHeat(id), load: HistoryPhysicalLoad.drive(id, readings))
+    }
+
     /// A full battery is no danger, so only a fault heats it.
     private func isHot(_ id: MetricID) -> Bool {
         fault(id) != .none || (id == .battery ? !readings.hasBattery && level(id) >= 0.92 : level(id) >= 0.78)
+    }
+
+    // MARK: - Load
+
+    /// Parts of a tile whose size or light is its load. Each has a layer, so a new load eases.
+    private func loadParts(_ ids: [MetricID], _ parts: (_ id: MetricID, _ name: String, _ box: Rect2D) -> [HistoryPart]) -> [HistoryPart] {
+        ids.flatMap { id in board.packages[id].map { marked(id, parts(id, id == .battery ? "power" : id.rawValue, Rect2D($0))) } ?? [] }
+    }
+
+    /// The band below the face, and the halo around the tile.
+    func edges(_ ids: [MetricID]) -> [HistoryPart] {
+        loadParts(ids) { id, name, box in
+            let load = level(id), heat = heat(id)
+            let accent = isHot(id) || heat >= 0.65 ? HistoryPhysicalLoad.temperColor(heat: heat, highContrast: options.increaseContrast) : F.verdigrisBright
+            let band = Rect2D(x: box.x + 5, y: box.maxY - 0.6, width: box.width - 10, height: 1.2)
+            // The SSD tile speaks of the room that is left.
+            return [HistoryPart(name + ".band", height: -3, widen: max(0.001, id == .disk ? 1 - load : load), about: Point2D(x: band.x, y: band.y),
+                                opacity: load > 0 ? 1 : 0, glides: true) { $0.roundedRect(band, fill: F.mix(accent, .white, 0.2), cornerRadius: 0) },
+                    HistoryPhysicalLoad.tileHalo(name, frame: box, heat: heat, options: options)]
+        }
+    }
+
+    /// Steam over the CPU, GPU and SSD tiles.
+    func steams(_ ids: [MetricID]) -> [HistoryPart] {
+        loadParts(ids.filter { [.cpu, .gpu, .disk].contains($0) }) { id, name, box in
+            [HistoryPhysicalLoad.steam(name + ".steam", at: Point2D(x: box.midX, y: box.y), heat: heat(id), valve: id == .cpu, options: options)]
+        }
+    }
+
+    func drawValve(_ out: inout PrimitiveEmitter) {
+        guard let box = board.packages[.cpu].map(Rect2D.init), heat(.cpu) > 0 else { return }
+        HistoryPhysicalLoad.drawValve(&out, at: Point2D(x: box.midX, y: box.y), heat: heat(.cpu), options: options)
+    }
+
+    /// The red rim of a hot tile, and the fire under its works.
+    func fires(_ ids: [MetricID]) -> [HistoryPart] {
+        loadParts(ids) { id, name, box in
+            let load = level(id), well = box.expanded(-HistoryCaliber.wellInset)
+            let rim = HistoryPart(name + ".rim", height: 0, opacity: isHot(id) ? 1 : 0, glides: true) {
+                $0.chamferRect(box.expanded(-1), cut: 2.2, fill: .clear, border: F.rustRed, borderWidth: 1)
+            }
+            guard burns(id) else { return [rim] }
+            return [rim, HistoryPart(name + ".furnace", height: 0, stretch: 0.3 + 0.7 * load, about: Point2D(x: well.midX, y: well.maxY), opacity: load, glides: true) {
+                furnace(&$0, id, well, light: 1)
+            }]
+        }
     }
 
     // MARK: - Mechanisms
@@ -124,7 +166,8 @@ struct HistoryDieTiles {
         func rear(_ teeth: Int) -> GPURotor { trains.rotor(.rear, teeth: teeth) }
         let blurred = gait == .runaway
         switch id {
-        case .cpu: return .calculator(HistoryCalculator(frame: frame, level: level, hot: hot, rotor: trains.drum, blurred: blurred, still: options.still || !metric.available))
+        case .cpu: return .calculator(HistoryCalculator(frame: frame, level: level, hot: hot, rotor: trains.drum, blurred: blurred, still: options.still || !metric.available,
+                                                         sparkLoad: trains.sparkLoad(nil, Double(level))))
         case .gpu: return .projector(HistoryProjector(frame: frame, level: level, hot: hot, contrast: options.increaseContrast, film: trains.film, reels: trains.reels))
         case .memory: return .camStack(HistoryCamStack(frame: frame, level: level, hot: hot, pressure: pressure, rotor: rear(24)))
         case .disk:
@@ -139,8 +182,7 @@ struct HistoryDieTiles {
     }
 
     /// Marks gliding layers of a tile whose reading is missing, so coming or going snaps the gauge at once.
-    private func tileParts(_ id: MetricID) -> [HistoryPart] {
-        guard let parts = work(id)?.parts else { return [] }
+    private func marked(_ id: MetricID, _ parts: [HistoryPart]) -> [HistoryPart] {
         let known = readings.components[id].map { $0.available && $0.fraction != nil } ?? false
         guard !known else { return parts }
         return parts.map { $0.glides ? $0.renamed("-." + $0.id) : $0 }
@@ -148,21 +190,34 @@ struct HistoryDieTiles {
 
     /// The parts of the mechanisms that stand above the faces.
     func works(_ ids: [MetricID]) -> some SwiftalView {
-        HistoryPartLayers(parts: ids.flatMap(tileParts) + ids.flatMap(registers).flatMap(\.parts), still: options.still)
+        HistoryPartLayers(parts: ids.flatMap { marked($0, work($0)?.parts ?? []) } + ids.flatMap(registers).flatMap(\.parts), still: options.still)
     }
 
     // MARK: - Faces
 
+    /// The whole face of a tile in one picture. The leaves of an open bay carry it.
     func face(_ out: inout PrimitiveEmitter, _ id: MetricID) {
         guard let work = work(id) else { return }
-        let r = work.frame
-        let hot = isHot(id)
-        F.rivetedPlate(&out, r, cut: 3, rim: hot ? F.rustRed : F.brass, doubleHairline: false, rivets: false)
-        if !options.increaseContrast {
-            opening(&out, id, r)
-            furnace(&out, id, r)
+        let load = level(id), well = work.frame.expanded(-HistoryCaliber.wellInset)
+        plate(&out, id, hot: isHot(id))
+        if load > 0, burns(id) {
+            let height = well.height * (0.3 + 0.7 * load)
+            furnace(&out, id, Rect2D(x: well.x, y: well.maxY - height, width: well.width, height: height), light: load)
         }
-        let label = label(work), contrast = options.increaseContrast
+        mechanism(&out, id)
+    }
+
+    /// The plate below `fires`. On the board only a fault colors its rim, so an alert is red at once.
+    func plate(_ out: inout PrimitiveEmitter, _ id: MetricID, hot: Bool? = nil) {
+        guard let r = board.packages[id].map(Rect2D.init), readings.components[id] != nil else { return }
+        F.rivetedPlate(&out, r, cut: 3, rim: hot ?? (fault(id) != .none) ? F.rustRed : F.brass, doubleHairline: false, rivets: false)
+        if !options.increaseContrast { opening(&out, id, r) }
+    }
+
+    /// The name, the bed of the works and the wells of the figures above `fires`.
+    func mechanism(_ out: inout PrimitiveEmitter, _ id: MetricID) {
+        guard let work = work(id) else { return }
+        let label = label(work), hot = isHot(id), contrast = options.increaseContrast
         F.ironPlate(&out, label.plates, contrast: contrast)
         work.drawBase(&out)
 
@@ -280,12 +335,13 @@ struct HistoryDieTiles {
 
     /// Fire under the works. It climbs and glows with the load of the tile. What is stored is no load, so the SSD and
     /// the battery have none, and the network shows its load in the tubes.
-    private func furnace(_ out: inout PrimitiveEmitter, _ id: MetricID, _ rect: Rect2D) {
-        let load = level(id), well = rect.expanded(-HistoryCaliber.wellInset)
-        guard load > 0, [.cpu, .gpu, .memory].contains(id) || id == .battery && !readings.hasBattery else { return }
-        let height = well.height * (0.3 + 0.7 * load), color = F.glow(load)
-        out.linearGradient(Rect2D(x: well.x, y: well.maxY - height, width: well.width, height: height), startColor: color.opacity(0), endColor: color.opacity(0.75 * load),
-                           angleRadians: .pi / 2, cornerRadius: 3)
+    private func furnace(_ out: inout PrimitiveEmitter, _ id: MetricID, _ rect: Rect2D, light: Float) {
+        let color = F.glow(level(id))
+        out.linearGradient(rect, startColor: color.opacity(0), endColor: color.opacity(0.75 * light), angleRadians: .pi / 2, cornerRadius: 3)
+    }
+
+    private func burns(_ id: MetricID) -> Bool {
+        !options.increaseContrast && ([.cpu, .gpu, .memory].contains(id) || id == .battery && !readings.hasBattery)
     }
 
     /// Cuts the face open over a dark train. Increase Contrast keeps the plain plate.

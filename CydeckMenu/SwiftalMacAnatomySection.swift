@@ -400,7 +400,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
                                    strainTier: data.strain.tier, strainScore: data.strain.score,
                                    ice: data.screen.iceShield, dynamics: state.overloadDynamics,
                                    selectionPulse: state.animated ? state.transitions.selectionPulse : 1,
-                                   spatial: phases)
+                                   spatial: phases, smoothedFractions: state.transitions.smoothedFractions)
     }
 
     /// Core plane (stage-local): the cutaway, then — mid-morph — the contracting internal traces, the cards

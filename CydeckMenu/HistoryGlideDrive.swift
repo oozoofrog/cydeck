@@ -6,11 +6,12 @@ import Swiftal
 /// Confined to the serial layout queue of one engine, which publishes every scene, so it needs no lock.
 final class HistoryGlideDrive: @unchecked Sendable {
     static let prefix = "history.glide."
-    static let duration: Float = 0.3
+    /// Pointers, slides and blades are light. Heavy works and everything that heats or cools take longer.
+    static let duration: Float = 0.45, heavyDuration: Float = 0.8
     static let roll = "history.roll."
     /// The two layers of one turn of a register.
     static let comes = ".in", leaves = ".out"
-    static let rollDuration: Float = 0.36
+    static let rollDuration: Float = 0.42
 
     private var rests: [String: Transform3D] = [:]
     private var flights: [String: SpatialTransition] = [:]
@@ -39,18 +40,27 @@ final class HistoryGlideDrive: @unchecked Sendable {
             // A part that returns, or whose tile has moved, may still hold its last flight. It snaps to its place.
             if let previous, !moved.contains(Self.tile(id)) {
                 from = flights[id]?.transform(at: now) ?? previous
-                duration = Self.duration
+                duration = Self.isHeavy(id) ? Self.heavyDuration : Self.duration
             }
-            let flight = SpatialTransition(id: id, from: from, to: place, timeline: GPUTimeline(startTime: now, duration: duration, curve: .easeOut))
+            let flight = SpatialTransition(id: id, from: from, to: place, timeline: GPUTimeline(startTime: now, duration: duration, curve: .easeInOut))
             flights[id] = flight
             changes.append(flight)
         }
         return changes
     }
 
-    private static func tile(_ id: String) -> Substring {
+    /// The name of a part without the prefix of its layer and the mark of a missing reading.
+    private static func name(_ id: String) -> Substring {
         let tail = id.dropFirst(prefix.count)
-        return (tail.hasPrefix("-.") ? tail.dropFirst(2) : tail).prefix { $0 != "." }
+        return tail.hasPrefix("-.") ? tail.dropFirst(2) : tail
+    }
+
+    private static func tile(_ id: String) -> Substring { name(id).prefix { $0 != "." } }
+
+    /// The cam stack and the power machine, the boiler glasses, then the parts that carry heat or load on every tile and fan.
+    static func isHeavy(_ id: String) -> Bool {
+        let words = name(id).split(separator: ".")
+        return id.hasPrefix(prefix) && (["memory", "power"].contains(words.first) || words.contains { ["halo", "steam", "furnace", "band", "rim", "column"].contains($0) })
     }
 
     /// Each change of a figure uses the other pair of layers, so a layer turns when it appears.
@@ -100,11 +110,74 @@ final class HistoryGlideDrive: @unchecked Sendable {
             behind.opacity = 1
             let step = max(0.001, abs(gone.rotationEuler.x))
             let travel = abs(gone.rotationEuler.x - front.rotationEuler.x)
-            let duration = min(0.4, max(0.08, Self.rollDuration * travel / step))
+            let duration = min(0.45, max(0.08, Self.rollDuration * travel / step))
             let timeline = GPUTimeline(startTime: now, duration: duration, curve: .easeInOut)
             let arrival = SpatialTransition(id: other, from: behind, to: rest, timeline: timeline)
             arrivals[key] = Arrival(flight: arrival, slots: slots(of: restLayer.groupId))
             return [SpatialTransition(id: id, from: front, to: gone, timeline: timeline), arrival]
         }
+    }
+}
+
+/// Eases the change of speed of the wheels that face the viewer: gears, fan blades and film reels.
+/// A `GPURotor` keeps its angle but takes a new speed at once. The layer around it turns against the difference and
+/// comes to rest, so the wheel starts with its old speed and ends with the new one. Uses no layout pass and no timer.
+/// Confined to the serial layout queue of one engine, which publishes every scene, so it needs no lock.
+final class HistoryRotorDrive: @unchecked Sendable {
+    static let prefix = "history.spin."
+    static let duration: Float = 0.8
+
+    private struct Wheel {
+        let pivot: SIMD3<Float>
+        let rotor: GPURotor
+        let flight: SpatialTransition
+    }
+
+    private var wheels: [String: Wheel] = [:]
+    /// Angles of the layers saved when the panel was covered (`ANI-008`).
+    private var held: [String: Float]
+
+    init(angles: [String: Float] = [:]) { held = angles }
+
+    func advance(_ scene: RenderScene, at now: Double) -> [SpatialTransition] {
+        let layers = scene.spatialLayers.filter { $0.id.hasPrefix(Self.prefix) }
+        guard !layers.isEmpty else {
+            wheels = [:]
+            return []
+        }
+        // Every shape in such a layer turns with the same rotor.
+        var rotors: [UInt32: GPURotor] = [:]
+        for shape in scene.primitives where rotors[shape.scrollGroup] == nil {
+            rotors[shape.scrollGroup] = GPURotor(rate: shape.motion.rate, phase: shape.motion.phase)
+        }
+        var changes: [SpatialTransition] = [], next: [String: Wheel] = [:]
+        for layer in layers {
+            let rotor = rotors[UInt32(layer.groupId)] ?? GPURotor(), circle = 2 * Float.pi
+            func fly(from: Float, to: Float, _ duration: Float) {
+                var (start, end) = (layer.declared, layer.declared)
+                (start.rotationEuler.z, end.rotationEuler.z) = (from, to)
+                let flight = SpatialTransition(id: layer.id, from: start, to: end, timeline: GPUTimeline(startTime: now, duration: duration, curve: .easeOut))
+                next[layer.id] = Wheel(pivot: layer.declared.anchor, rotor: rotor, flight: flight)
+                changes.append(flight)
+            }
+            guard let last = wheels[layer.id], last.pivot == layer.declared.anchor else {
+                // A wheel that appears already has its speed.
+                let angle = held.removeValue(forKey: layer.id) ?? 0
+                fly(from: angle, to: angle, 0)
+                continue
+            }
+            guard last.rotor != rotor else {
+                next[layer.id] = last
+                continue
+            }
+            // Speed that the layer still adds: the slope of the cubic ease-out.
+            let run = last.flight.timeline, left = run.duration > 0 ? max(0, 1 - Float((now - run.startTime) / Double(run.duration))) : 0
+            let lag = left > 0 ? 3 * left * left * (last.flight.to.rotationEuler.z - last.flight.from.rotationEuler.z) / run.duration : 0
+            let seen = last.flight.transform(at: now).rotationEuler.z + Float(last.rotor.radians(at: now) - rotor.radians(at: now))
+            let from = seen.remainder(dividingBy: circle)
+            fly(from: from, to: from + (circle * (last.rotor.rate - rotor.rate) + lag) * Self.duration / 3, Self.duration)
+        }
+        wheels = next
+        return changes
     }
 }

@@ -221,6 +221,29 @@ struct HistoryProcessBayTests {
             < #require(fByID[HistoryProcessBayLayer.busB.id]).timeline.startTime)
     }
 
+    /// A new sample carries the gauges of a row and leaves the unfold flights alone.
+    @Test(arguments: [(MetricID.cpu, ["fill", "carriage"]), (.gpu, ["slit", "top", "bottom"]), (.network, ["capsule.0", "capsule.1"]), (.battery, ["column", "column.float"])])
+    func aNewShareGlidesTheRowGauges(_ zone: MetricID, _ parts: [String]) async throws {
+        func board(_ fraction: Double) async throws -> RenderScene {
+            var state = try bayState(zone: zone)
+            var screen = state.data.screen
+            let others = ZoneProcessRow(pid: 2, name: "b", fraction: 0.9, primaryValue: 9)
+            screen.zoneProcesses = ZoneProcessSnapshot(observedAt: Date(), rows: [zone.zoneProcessMetric: [
+                others, ZoneProcessRow(pid: 1, name: "a", fraction: fraction, secondaryFraction: fraction, primaryValue: 1)]], isPrimed: true)
+            state.data = PanelData(screen)
+            return await scene(state)
+        }
+        let bay = HistoryProcessBayDrive(), glides = HistoryGlideDrive(), low = try await board(0.3), high = try await board(0.8)
+        #expect(!bay.advance(low, at: 0).isEmpty)
+        #expect(glides.advance(low, at: 0).allSatisfy { $0.timeline.duration == 0 })
+        #expect(bay.advance(high, at: 0.2).isEmpty)
+        let flights = glides.advance(high, at: 0.2).filter { $0.id.contains("Row") }
+        #expect(Set(flights.map(\.id)) == Set(parts.map { HistoryGlideDrive.prefix + "\(zone.rawValue)Row1." + $0 }))
+        #expect(flights.allSatisfy { $0.from != $0.to && $0.timeline.curve == .easeInOut })
+        #expect(flights.allSatisfy { $0.timeline.duration == (zone == .battery ? HistoryGlideDrive.heavyDuration : HistoryGlideDrive.duration) })
+        #expect(!HistoryCaliberMachines.gauges(1, zone: zone, rows: [], socketsFallback: false, still: false, contrast: false).contains { _ in true })
+    }
+
     @Test func b2ProcessBayDocksFlatInStationaryViewportAndRoutesPTOStepClearOfTiles() async throws {
         let s = try bayState(zone: .cpu, formFactor: .macBookPro, language: .ko, width: 360)
         let built = await scene(s)

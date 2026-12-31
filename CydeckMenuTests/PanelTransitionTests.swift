@@ -136,6 +136,25 @@ extension PanelLifecycleTests {
         #expect(PanelTransitionTimeline.Track(from: 0, to: 2, start: 0, duration: 0.2).value(at: 0.2) == 2)
     }
 
+    /// The load gauges of the CYDECK theme start and stop gently, and the dies fill with them.
+    @Test func telemetryEasesInAndOutAndFillsTheDies() throws {
+        var timeline = PanelTransitionTimeline()
+        timeline.start(.telemetry, from: 0, to: 1, at: 0, duration: 1)
+        func value(_ time: Double) throws -> Float { try #require(timeline.value(.telemetry, at: time)) }
+        let peak = try value(0.51) - value(0.49)
+        #expect(try abs(value(0.5) - 0.5) < 1e-4)
+        #expect(try value(0.02) < 0.15 * peak && 1 - value(0.98) < 0.15 * peak)
+
+        let state = SwiftalPanelState(data: PanelData(try PanelFixtures.screen()), size: CGSize(width: 360, height: 760))
+        func light(_ fractions: [MetricID: Float]) -> Float {
+            var out = PrimitiveEmitter(bounds: Rect2D(width: 240, height: 220))
+            SwiftalMacSchematic(layout: state.anatomyLayout, readings: state.readings, selection: nil, options: .init(), phase: nil, smoothedFractions: fractions)
+                .packages(&out, transform: state.anatomyLayout.transform(in: CGSize(width: 240, height: 220)), miniature: false, scale: 1)
+            return out.primitives.reduce(0) { $0 + ($1.fill.a < 0.99 ? $1.fill.a : 0) }
+        }
+        #expect(light([.cpu: 0.95]) > light([.cpu: 0.05]))
+    }
+
     @Test func allElevenTransitionsSettleExactlyAndStopTheSharedTask() async throws {
         _ = PanelFonts.shared
         let directory = try transitionDirectory()

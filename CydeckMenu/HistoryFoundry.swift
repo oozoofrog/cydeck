@@ -211,25 +211,32 @@ enum HistoryFoundry {
 
     /// Train wheel with a dished web. At runaway speed its teeth blur into one band.
     static func wheel(_ out: inout PrimitiveEmitter, _ w: HistoryCaliber.Wheel, rotor: GPURotor, blurred: Bool, gloss: Float, shadows: Bool = true) {
+        wheelBody(&out, w, blurred: blurred, gloss: gloss, shadows: shadows)
+        wheelSpokes(&out, w, rotor: rotor, blurred: blurred)
+    }
+
+    /// The part of a train wheel that looks the same at every angle. Its shadow and light do not turn.
+    static func wheelBody(_ out: inout PrimitiveEmitter, _ w: HistoryCaliber.Wheel, blurred: Bool, gloss: Float, shadows: Bool = true) {
         let c = w.center, r = w.r, well = max(r * 0.55, r - 7), web = gloss > 0 ? lit(w.color) : lit(w.color, 0, 0.6)
         if shadows { cast(&out, c, r, height: min(6, 2 + r * 0.12)) }
         out.circle(.disk(c, r + 0.6), fill: rivetShadow)
-        if blurred {
-            out.circle(.disk(c, r), fill: w.color.opacity(0.45), ringWidth: 2)
-        } else {
-            out.rotating(about: c, rotor: rotor) { out in
-                for i in 0..<w.teeth {
-                    let a = Float(i) * 2 * .pi / Float(w.teeth)
-                    out.line(from: .polar(c, r - 2, a), to: .polar(c, r - 0.7, a), color: w.color, width: 1.6, glow: 0)
-                }
-            }
-        }
+        if blurred { out.circle(.disk(c, r), fill: w.color.opacity(0.45), ringWidth: 2) }
         out.circle(.disk(c, r - 1.7), fill: w.color, gradient: web)
         if gloss > 0 { out.circle(.disk(c, r - 2.3), fill: brassBright.opacity(gloss), ringWidth: 0.5) }
         // The web is as thick as its lip, which the lamp lights on the far side.
         out.circle(.disk(c, well + 0.8), fill: w.color, gradient: LinearGradient(startColor: rivetShadow, endColor: web.startColor, angleRadians: lightAngle))
         out.circle(.disk(c, well), fill: rivetShadow, gradient: hollow(rivetShadow, gloss > 0 ? 0.45 : 0.1))
+    }
+
+    /// Teeth, holes and spokes of a train wheel.
+    static func wheelSpokes(_ out: inout PrimitiveEmitter, _ w: HistoryCaliber.Wheel, rotor: GPURotor, blurred: Bool) {
+        let c = w.center, r = w.r, well = max(r * 0.55, r - 7)
         out.rotating(about: c, rotor: rotor) { out in
+            // The teeth end at the rim of the web.
+            for i in 0..<(blurred ? 0 : w.teeth) {
+                let a = Float(i) * 2 * .pi / Float(w.teeth)
+                out.line(from: .polar(c, r - 1.3, a), to: .polar(c, r - 0.7, a), color: w.color, width: 1.6, glow: 0)
+            }
             for i in 0..<w.holes {
                 let hole = Point2D.polar(c, (r - 1.7 + well) / 2, Float(i) * 2 * .pi / Float(w.holes))
                 out.line(from: hole, to: hole, color: rivetShadow, width: 2.2, glow: 0)

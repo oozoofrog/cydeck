@@ -8,7 +8,7 @@ final class LineageController: @unchecked Sendable {
     struct Inputs { var exposed = false; var closedPanel = false }
 
     /// Shared with the resource alerts, so one instance takes the writer claim for both.
-    let timeline: StorageTimeline
+    let timeline: LaneTimeline
     private let recorder: LineageRecorder
     private let presences: () -> [ActivityStore.Presence]
     private let drain: (@escaping () -> Void) async -> Void
@@ -21,7 +21,7 @@ final class LineageController: @unchecked Sendable {
     private var release: (() -> Void)?
     private var ended = false
 
-    init(timeline: StorageTimeline, recorder: LineageRecorder, presences: @escaping () -> [ActivityStore.Presence],
+    init(timeline: LaneTimeline, recorder: LineageRecorder, presences: @escaping () -> [ActivityStore.Presence],
          closedPanel: Bool, drain: @escaping (@escaping () -> Void) async -> Void = { $0() }, keepTimely: @escaping () -> () -> Void = { {} }) {
         self.timeline = timeline
         self.recorder = recorder
@@ -139,7 +139,7 @@ final class LineageController: @unchecked Sendable {
 }
 
 /// The termination consent of ADR 0009, captured at presentation.
-struct TerminationConsent: Consent {
+struct TerminationConsent {
     let row: OrphanReport.Row
     let capturedAt: Date
 

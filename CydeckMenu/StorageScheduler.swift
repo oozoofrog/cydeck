@@ -2,15 +2,8 @@ import Foundation
 import IOKit.ps
 import CydeckCore
 
-/// Time and delayed work. Blocks run one at a time, each to its end.
-protocol StorageTimeline: AnyObject {
-    func now() -> Date
-    /// Runs `block` on the timeline after `delay` seconds. Only a block of the timeline may call the returned closure,
-    /// which cancels it.
-    func after(_ delay: TimeInterval, _ block: @escaping () async -> Void) -> () -> Void
-}
-
-final class LaneTimeline: StorageTimeline {
+/// Time and delayed work. Blocks run one at a time, each to its end. Tests override `now` and `after` with a virtual clock.
+class LaneTimeline {
     private let lane = TaskLane(priority: .utility)
 
     /// Read and written only on the lane.
@@ -22,6 +15,8 @@ final class LaneTimeline: StorageTimeline {
 
     func now() -> Date { Date() }
 
+    /// Runs `block` on the timeline after `delay` seconds. Only a block of the timeline may call the returned closure,
+    /// which cancels it.
     func after(_ delay: TimeInterval, _ block: @escaping () async -> Void) -> () -> Void {
         let entry = Entry(block)
         let job: TaskLane.Job = { if !entry.cancelled { await entry.block() } }
@@ -38,7 +33,7 @@ final class LaneTimeline: StorageTimeline {
     }
 
     /// Runs `block` after the blocks that are already due, and no block after it.
-    func finish(_ block: @escaping () -> Void) async {
+    final func finish(_ block: @escaping () -> Void) async {
         let entry = Entry { block() }
         lane.add { await entry.block() }
         await lane.finish()
@@ -53,7 +48,7 @@ final class StorageScheduler: @unchecked Sendable {
     /// 15 min that ADR 0010 allows. The admission test after a deferral then reads the last 60 to 120 s.
     static let pause: TimeInterval = 60, recheck: TimeInterval = 60
 
-    private let timeline: StorageTimeline
+    private let timeline: LaneTimeline
     private let home: URL
     private let makePass: () -> StoragePass
     private let deferred: () -> Bool
@@ -63,7 +58,7 @@ final class StorageScheduler: @unchecked Sendable {
     private var observers: [NSObjectProtocol] = []
     private(set) var passesStarted = 0
 
-    init(timeline: StorageTimeline, home: URL, deferred: @escaping () -> Bool, makePass: @escaping () -> StoragePass) {
+    init(timeline: LaneTimeline, home: URL, deferred: @escaping () -> Bool, makePass: @escaping () -> StoragePass) {
         self.timeline = timeline
         self.home = home
         self.deferred = deferred

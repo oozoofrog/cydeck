@@ -7,7 +7,7 @@ private typealias F = HistoryFoundry
 ///
 /// A clock stores its power in the spring, and winding it pulls the chain from the barrel onto the fusee. The wound part
 /// of the fusee is the charge, so one length of chain is always shared between the two drums.
-struct HistoryFusee: HistoryWork {
+struct HistoryFusee: Sendable {
     static let turns = 6
 
     let frame: Rect2D

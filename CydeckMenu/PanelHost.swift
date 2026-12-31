@@ -513,7 +513,7 @@ final class PanelHost {
     private var pointerRevision: UInt64 = 0
     var hoveredFocusKey: String? { proximityFocus.hoveredFocusKey }
 
-    init(id: String, model: any PanelModel, theme: Theme,
+    init(id: String, model: PanelModel, theme: Theme,
          embedded: EmbeddedActions? = nil,
          standalone: Bool = false,
          bezelless: Bool = false,

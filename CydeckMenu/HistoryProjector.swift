@@ -8,7 +8,7 @@ private typealias F = HistoryFoundry
 /// The iris is the gate of the film. Eight blades turn on eight pins in the housing. Together they open one hole, whose
 /// width is the load. The ring that turns them carries a pointer over a scale. The film runs from reel to reel behind the
 /// blades, so the pictures pass through the hole. A busy GPU opens a wide, bright hole on a fast film.
-struct HistoryProjector: HistoryWork {
+struct HistoryProjector: Sendable {
     static let blades = 8
     /// Sizes as parts of the housing radius. With these the closed blades leave no gap in front of the lamp.
     static let bladeWidth: Float = 0.38, pinRadius: Float = 0.79, bladeSpan: Float = 130 * .pi / 180

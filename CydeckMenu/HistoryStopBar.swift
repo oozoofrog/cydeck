@@ -65,7 +65,7 @@ struct HistoryStopBar: Sendable {
 /// - Header: `CPU · MEM · DISK` shift gate | miniature brass alarm bell escapement + `ALERT` | `수납`.
 /// - Row 1: Threshold Control Cartridge — interactive brass lead-screw & sliding vernier nut + tabular odometer + `O | I` armed switch.
 /// - Rows 2–6: Top-5 process striker-rod cartridges crossed by one continuous vertical golden threshold wire aligned `±0 px` to Row 1's nut.
-struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
+struct HistoryStopBarView: SwiftalView {
     let panel: SwiftalPanelState
     let process: SwiftalProcessPanelState
     let controller: SwiftalProcessController
@@ -73,14 +73,13 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
     let onClose: @Sendable () -> Void
     let trace: @Sendable (Int32, String?, OriginMetric?) -> Void
 
-    var size: Size2D { Size2D(width: HistoryPlinth.bayWidth, height: bayHeight) }
-
     var body: some SwiftalView {
         L10n.withLocale(panel.language.rawValue) { machine }
     }
 
     private var machine: AnySwiftalView {
-        let contrast = contrast, lowPower = lowPower
+        let bay = HistoryBay(panel, height: bayHeight), size = bay.size
+        let contrast = bay.contrast, lowPower = bay.lowPower
         let still = panel.theme.options.reduceMotion || lowPower
         let stop = HistoryStopBar(panel.data.screen.tree, process)
         let tree = panel.data.screen.tree
@@ -158,7 +157,7 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
                     let isOver = rod.isOver && armed
                     return AnySwiftalView(Surface3D(id: HistoryGlideDrive.prefix + "stopbar.rod.\(i)",
                                                     transform: Transform3D(translation: SIMD3(reach, 0, 0))) {
-                        picture { out in
+                        bay.canvas { out in
                             Self.drawStrikerHammerHead(&out, tipX: scaleLeft, midY: chamber.midY,
                                                        isOver: isOver, contrast: contrast)
                         }
@@ -167,7 +166,7 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
                 // GPU-gliding lead-screw vernier nut & continuous vertical threshold stop-bar wire.
                 Surface3D(id: HistoryGlideDrive.prefix + "stopbar",
                           transform: Transform3D(translation: SIMD3(thresholdX - scaleLeft, 0, 0))) {
-                    picture { out in
+                    bay.canvas { out in
                         Self.drawThresholdAssembly(&out, atX: scaleLeft, screwY: screwY, firstStrikerY: firstStrikerY,
                                                    lastStrikerBottom: lastStrikerBottom, armed: armed,
                                                    wireColor: wireColor, contrast: contrast)
@@ -177,7 +176,7 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
         } : nil
 
         return AnySwiftalView(ZStack(alignment: .topLeading) {
-            bayPicture(rackRows: HistoryStopBar.rodLimit + 1, bodyOverlay: stopBarOverlay) { out in
+            bay.picture(rackRows: HistoryStopBar.rodLimit + 1, bodyOverlay: stopBarOverlay) { out in
                 // Vertical rack guide rails behind center chambers
                 for rx: Float in [tC.x + 12, tC.maxX - 12] {
                     F.girder(&out, Point2D(x: rx, y: hC.maxY - 1), Point2D(x: rx, y: lastStrikerBottom), width: 2.2)
@@ -464,7 +463,7 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
             OriginMetric.allCases.enumerated().map { idx, m in
                 let keyW = (hL.width - 10) / 3
                 let kx = hL.x + 5 + Float(idx) * keyW
-                return hitZone(id: "process.sort." + m.rawValue,
+                return bay.hitZone(id: "process.sort." + m.rawValue,
                                label: L10n.text("alerts.metric") + ", " + m.label,
                                rect: Rect2D(x: kx, y: hL.y + 4, width: keyW, height: hL.height - 8),
                                help: L10n.text("alerts.metricHelp"),
@@ -475,7 +474,7 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
                 }
             }
 
-            stowHitZone(onClose: onClose)
+            bay.stowHitZone(onClose: onClose)
 
             // Row 1 Center: Strictly disjoint hit zones (`[90, 102]` decrease | `[103, 173]` scrub track | `[174, 186]` increase).
             // Binds a unique per-capture `gestureID` on `.began` via `makeScrubHandler` so stale or overlapping captures never leak.
@@ -493,19 +492,19 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
                 .padding(EdgeInsets(top: scrubRect.y, leading: scrubRect.x))
 
             // Disjoint left/right knurled thumbwheel step buttons (0 pt overlap with scrub track)
-            hitZone(id: "process.decrease", label: "− " + thresholdLabel,
+            bay.hitZone(id: "process.decrease", label: "− " + thresholdLabel,
                     rect: Rect2D(x: tC.x + 2, y: tC.y + 4, width: 12, height: tC.height - 8),
                     isEnabled: stop.threshold > range.lowerBound) {
                 controller.adjust(-1)
             }
-            hitZone(id: "process.increase", label: "+ " + thresholdLabel,
+            bay.hitZone(id: "process.increase", label: "+ " + thresholdLabel,
                     rect: Rect2D(x: tC.maxX - 14, y: tC.y + 4, width: 12, height: tC.height - 8),
                     isEnabled: stop.threshold < range.upperBound) {
                 controller.adjust(1)
             }
 
             // Row 1 Right: Armed toggle switch (`process.alerts`)
-            hitZone(id: "process.alerts", label: toggleLabel,
+            bay.hitZone(id: "process.alerts", label: toggleLabel,
                     rect: Rect2D(x: tR.x + 4, y: tR.y + 14.5, width: tR.width - 8, height: 14.5),
                     role: .checkBox, isSelected: armed, isEnabled: !process.requesting) {
                 controller.toggleAlerts()
@@ -520,20 +519,20 @@ struct HistoryStopBarView: SwiftalView, HistoryPlinthDrawing {
                 let label = [rod.node.name, L10n.text("tree.selfValue", metric.label, rod.node.own.display(metric)), source]
                     .filter { !$0.isEmpty }.joined(separator: ", ")
                 let rowID = (i == 0 && ringing) ? "alerts.trace" : "alerts.rod.\(i)"
-                return hitZone(id: rowID, label: label, rect: rowRect, help: L10n.text("scan.hint")) {
+                return bay.hitZone(id: rowID, label: label, rect: rowRect, help: L10n.text("scan.hint")) {
                     trace(rod.node.pid, rod.node.startToken, metric)
                 }
             }
 
             // Alert state / permission banner accessibility & Settings button
             if let messageText {
-                spoken("process.alerts.message", messageText, bannerRect)
+                bay.spoken("process.alerts.message", messageText, bannerRect)
             } else {
-                spoken("process.alerts.state", spokenState, Rect2D(x: hC.x + 30, y: hC.y + 16, width: hC.width - 32, height: 11))
+                bay.spoken("process.alerts.state", spokenState, Rect2D(x: hC.x + 30, y: hC.y + 16, width: hC.width - 32, height: 11))
             }
             if process.offerSettings {
                 let sBtn = Rect2D(x: bannerRect.maxX - 62, y: bannerRect.y + 4, width: 56, height: bannerRect.height - 8)
-                hitZone(id: "process.settings", label: L10n.text("alerts.settings"), rect: sBtn) {
+                bay.hitZone(id: "process.settings", label: L10n.text("alerts.settings"), rect: sBtn) {
                     Task { @MainActor in OriginAlertRule.openSettings() }
                 }
             }

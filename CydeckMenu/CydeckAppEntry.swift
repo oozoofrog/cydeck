@@ -353,18 +353,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     private func confirmReplace(from host: PanelHost, target: AgentTarget) {
         guard let consent = ReplacementConsent(target: target, row: model.screen.registrations[target]) else { return }
-        present(consent, from: host)
+        present(consent.dialog, focus: consent.focus, from: host) { consent.confirm(model) }
     }
 
     private func confirmTermination(from host: PanelHost, row: OrphanReport.Row) {
-        present(TerminationConsent(row: row), from: host)
+        let consent = TerminationConsent(row: row)
+        present(consent.dialog, focus: consent.focus, from: host) { consent.confirm(model) }
     }
 
-    /// One app-modal panel per action (ADR 0007). The consent runs its action only after an explicit confirmation.
-    /// Focus returns to the initiating row or action if the Host remains open.
-    private func present(_ consent: some Consent, from host: PanelHost) {
+    /// One app-modal panel per action (ADR 0007). `confirm` runs only after an explicit confirmation.
+    /// `focus`, the initiating row or action, gets focus back if the Host remains open.
+    private func present(_ content: DialogContent, focus: FocusTarget, from host: PanelHost, confirm: () -> Void) {
         guard !updates.updateOwnsInput, dialog == nil, host.isExposed, !host.isClosingCRT else { return }
-        let modal = ConfirmationDialog(consent.dialog, theme: Theme(options: host.effectiveDisplayOptions),
+        let modal = ConfirmationDialog(content, theme: Theme(options: host.effectiveDisplayOptions),
                                        screen: host.window?.screen)
         let presentation = host.presentation
         dialog = modal
@@ -373,8 +374,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         dialog = nil
         deck.setModalSuspended(false)
         guard !updates.updateOwnsInput else { return }
-        if confirmed { consent.confirm(model) }
-        let focus = consent.focus
+        if confirmed { confirm() }
         Task { @MainActor [weak host] in
             guard let host, !host.updateOwnsInput else { return }
             host.restoreFocus(focus, presentation: presentation)

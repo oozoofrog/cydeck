@@ -2,12 +2,47 @@ import Foundation
 import Swiftal
 
 /// One mechanism of a `B2` tile. The metric decides what it is, and its position is the reading.
-protocol HistoryWork: Sendable {
-    var frame: Rect2D { get }
+enum HistoryWork: Sendable {
+    case calculator(HistoryCalculator), projector(HistoryProjector), camStack(HistoryCamStack), crossbar(HistoryCrossbar)
+    case post(HistoryPost), fusee(HistoryFusee), engine(HistoryEngine)
+
+    var frame: Rect2D {
+        switch self {
+        case let .calculator(work): work.frame
+        case let .projector(work): work.frame
+        case let .camStack(work): work.frame
+        case let .crossbar(work): work.frame
+        case let .post(work): work.frame
+        case let .fusee(work): work.frame
+        case let .engine(work): work.frame
+        }
+    }
+
     /// Everything that lies on the face of the tile and does not follow the reading on its own.
-    func drawBase(_ out: inout PrimitiveEmitter)
+    func drawBase(_ out: inout PrimitiveEmitter) {
+        switch self {
+        case let .calculator(work): work.drawBase(&out)
+        case let .projector(work): work.drawBase(&out)
+        case let .camStack(work): work.drawBase(&out)
+        case let .crossbar(work): work.drawBase(&out)
+        case let .post(work): work.drawBase(&out)
+        case let .fusee(work): work.drawBase(&out)
+        case let .engine(work): work.drawBase(&out)
+        }
+    }
+
     /// Parts that stand above the face, from low to high.
-    var parts: [HistoryPart] { get }
+    var parts: [HistoryPart] {
+        switch self {
+        case let .calculator(work): work.parts
+        case let .projector(work): work.parts
+        case let .camStack(work): work.parts
+        case let .crossbar(work): work.parts
+        case let .post(work): work.parts
+        case let .fusee(work): work.parts
+        case let .engine(work): work.parts
+        }
+    }
 }
 
 /// One layer of a mechanism.

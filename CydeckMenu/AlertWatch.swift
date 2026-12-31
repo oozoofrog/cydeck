@@ -38,7 +38,7 @@ final class AlertWatch: @unchecked Sendable {
         var clear: @Sendable () -> Void = {}
     }
 
-    private let timeline: StorageTimeline
+    private let timeline: LaneTimeline
     private let monitor: AlertMonitor
     private let claim: () -> Bool
     private let read: () -> AlertReport
@@ -62,7 +62,7 @@ final class AlertWatch: @unchecked Sendable {
     /// The one open question. Answers to other questions are dropped.
     private var question: (id: Int, cancel: () -> Void)?
 
-    init(timeline: StorageTimeline, monitor: AlertMonitor, claim: @escaping () -> Bool, read: @escaping () -> AlertReport, center: Center,
+    init(timeline: LaneTimeline, monitor: AlertMonitor, claim: @escaping () -> Bool, read: @escaping () -> AlertReport, center: Center,
          holds: @escaping (@escaping @Sendable (SimulatorHolds) -> Void) -> () -> Void = { $0(.notInstalled); return {} },
          log: AlertTrialLog? = nil, trial: Bool = false, keepTimely: @escaping () -> () -> Void = { {} }, publish: @escaping @Sendable (AlertList) -> Void) {
         self.timeline = timeline

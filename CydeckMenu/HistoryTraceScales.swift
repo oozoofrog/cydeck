@@ -505,15 +505,13 @@ extension SwiftalProcessController {
 
 // MARK: - Unified 240 pt PROC Drill-Down Cartridge Bay
 
-struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
+struct HistoryScalesView: SwiftalView {
     let panel: SwiftalPanelState
     let process: SwiftalProcessPanelState
     let controller: SwiftalProcessController
     let bayHeight: Float
     let onClose: @Sendable () -> Void
     let jumpToAgent: @Sendable (AgentTarget) -> Void
-
-    var size: Size2D { Size2D(width: HistoryPlinth.bayWidth, height: bayHeight) }
 
     /// Returns the full localized ended status when it fits without ellipsis, otherwise the concise `plinth.goneShort`
     /// label so the outcome never disappears in narrow or paged header subtitle slots (full text remains in AX).
@@ -526,7 +524,8 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
     }
 
     private var machine: AnySwiftalView {
-        let contrast = contrast, lowPower = lowPower, metric = process.metric
+        let bay = HistoryBay(panel, height: bayHeight), size = bay.size
+        let contrast = bay.contrast, lowPower = bay.lowPower, metric = process.metric
         let hL = HistoryPlinth.headerLeftRect
         let hC = HistoryPlinth.headerCenterRect
         let hR = HistoryPlinth.headerRightRect
@@ -586,7 +585,7 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
                     let beamCol = contrast ? F.ivory : HistoryPlinthLoad.metal(entry.heat, contrast: false)
                     return AnySwiftalView(Surface3D(id: HistoryGlideDrive.prefix + "scale.\(i)",
                                                     transform: Transform3D(translation: SIMD3(live.wx - rest.wx, live.wy - rest.wy, 0))) {
-                        picture { out in
+                        bay.canvas { out in
                             Self.drawPoiseCounterweight(&out, wx: rest.wx, wy: rest.wy, chamberMaxY: chamber.maxY,
                                                         heat: entry.heat, beamCol: beamCol, accent: entry.accent,
                                                         contrast: contrast)
@@ -597,7 +596,7 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
         } : nil
 
         return AnySwiftalView(ZStack(alignment: .topLeading) {
-            bayPicture(rackRows: HistoryProcDrilldown.rowLimit, inlineRange: inlineRange, bodyOverlay: scalePoiseOverlay) { out in
+            bay.picture(rackRows: HistoryProcDrilldown.rowLimit, inlineRange: inlineRange, bodyOverlay: scalePoiseOverlay) { out in
                 // Vertical guide rails linking the 5 cartridges into one rigid 240 pt rack
                 let lastBottom = (ys.last ?? HistoryPlinth.firstRowY) + (hs.last ?? HistoryPlinth.rowHeight)
                 for rx: Float in [HistoryPlinth.leftWidth + 12, HistoryPlinth.leftWidth + HistoryPlinth.centerWidth - 12] {
@@ -745,7 +744,7 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
             OriginMetric.allCases.enumerated().map { idx, m in
                 let keyW = (hL.width - 10) / 3
                 let kx = hL.x + 5 + Float(idx) * keyW
-                return hitZone(id: "process.sort." + m.rawValue,
+                return bay.hitZone(id: "process.sort." + m.rawValue,
                                label: L10n.text("process.sort") + ", " + m.label,
                                rect: Rect2D(x: kx, y: hL.y + 4, width: keyW, height: hL.height - 8),
                                role: .radioButton, isSelected: m == metric,
@@ -765,7 +764,7 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
                 let parentID = up?.parentID ?? model?.drilledParentID
                 let parentPage = up?.page ?? 0
                 let nextFocus = up?.focusID ?? (parentID != nil ? "history.proc.back" : "history.key.trace")
-                hitZone(id: "history.proc.back", label: drilledTitle, rect: backRect) {
+                bay.hitZone(id: "history.proc.back", label: drilledTitle, rect: backRect) {
                     controller.update(focus: nextFocus) {
                         $0.drilledGroupID = parentID
                         $0.selected = nil
@@ -775,7 +774,7 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
                 }
                 if (model?.totalPages ?? 1) > 1 {
                     let pages = model?.totalPages ?? 1
-                    hitZone(id: "history.page", label: L10n.text("plinth.next"), rect: pageRect) {
+                    bay.hitZone(id: "history.page", label: L10n.text("plinth.next"), rect: pageRect) {
                         controller.update(focus: "history.page") {
                             $0.page = ($0.page + 1) % pages
                             $0.selected = nil
@@ -784,7 +783,7 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
                     }
                 }
             } else {
-                hitZone(id: "history.leftovers", label: L10n.text("orphan.count", orphanCount),
+                bay.hitZone(id: "history.leftovers", label: L10n.text("orphan.count", orphanCount),
                         rect: leftoverRect, help: L10n.text("orphan.title"), role: .checkBox, isSelected: false) {
                     controller.update(focus: "history.leftovers") {
                         $0.tab = .orphan
@@ -797,13 +796,13 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
             }
 
             // Header Right: `수납`
-            stowHitZone(onClose: onClose)
+            bay.stowHitZone(onClose: onClose)
 
             // Loading / gone accessibility markers (synchronized across both top-level and drilled views)
             if tree == nil {
-                spoken("process.loading", L10n.text("origin.loading"), Rect2D(x: HistoryPlinth.leftWidth, y: HistoryPlinth.firstRowY, width: HistoryPlinth.centerWidth, height: HistoryPlinth.rowHeight))
+                bay.spoken("process.loading", L10n.text("origin.loading"), Rect2D(x: HistoryPlinth.leftWidth, y: HistoryPlinth.firstRowY, width: HistoryPlinth.centerWidth, height: HistoryPlinth.rowHeight))
             } else if isGone {
-                spoken("process.gone", L10n.text("plinth.gone"), drilledTitle != nil ? drilledSubRect : topSubRect)
+                bay.spoken("process.gone", L10n.text("plinth.gone"), drilledTitle != nil ? drilledSubRect : topSubRect)
             }
 
             // Interactive row hit zones + nested branch drill chevron + inline trace accessibility / agent jump
@@ -818,7 +817,7 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
                 let id = entry.isOverflow ? "history.proc.more" : "process.tree." + entry.id
                 let isSelected = selectedIdx == i
                 return AnySwiftalView(ZStack(alignment: .topLeading) {
-                    hitZone(id: id, label: entry.label, rect: rowRect, help: L10n.text("scan.hint"),
+                    bay.hitZone(id: id, label: entry.label, rect: rowRect, help: L10n.text("scan.hint"),
                             isSelected: isSelected) {
                         if entry.isOverflow {
                             let pages = model.totalPages
@@ -845,7 +844,7 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
 
                     // Dedicated nested drill detent on expandable non-section process rows (e.g., claude, Xcode, swift-build)
                     if entry.canDrill && !entry.isGroup && !entry.isOverflow {
-                        hitZone(id: "process.disclose." + entry.id,
+                        bay.hitZone(id: "process.disclose." + entry.id,
                                 label: entry.title + ", " + L10n.text("tree.collapsed"),
                                 rect: drillChevronRect) {
                             controller.update(focus: "history.proc.back") {
@@ -861,17 +860,17 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
                     if isSelected, let tree {
                         let strip = Rect2D(x: 4.0, y: y + baseH + 1.0, width: HistoryPlinth.bayWidth - 8.0, height: HistoryPlinth.inlineTraceStripHeight - 3.0)
                         let routeText = entry.node.map { tree.breadcrumb($0.pid) } ?? entry.title
-                        spoken("process.inspector", [L10n.text("tree.selected"), entry.title, routeText].joined(separator: ", "),
+                        bay.spoken("process.inspector", [L10n.text("tree.selected"), entry.title, routeText].joined(separator: ", "),
                                Rect2D(x: strip.x, y: strip.y, width: strip.width - (selectedAgent != nil ? 62 : 0), height: 13))
                         OriginMetric.allCases.enumerated().map { mIdx, m in
                             let colW = (strip.width - 6) / 3
                             let mBox = Rect2D(x: strip.x + 3 + Float(mIdx) * colW, y: strip.y + 14, width: colW - 2, height: 11)
                             let total = entry.reading.display(m, total: true)
-                            return spoken("process.inspector." + m.rawValue, m.label + " " + L10n.text("tree.totalValue", total), mBox)
+                            return bay.spoken("process.inspector." + m.rawValue, m.label + " " + L10n.text("tree.totalValue", total), mBox)
                         }
                         if let agent = selectedAgent {
                             let btn = Rect2D(x: strip.maxX - 58, y: strip.y + 1.5, width: 55, height: 11.5)
-                            hitZone(id: "process.originAgent", label: L10n.text("plinth.openAgent", agent.displayName), rect: btn) {
+                            bay.hitZone(id: "process.originAgent", label: L10n.text("plinth.openAgent", agent.displayName), rect: btn) {
                                 jumpToAgent(agent)
                             }
                         }
@@ -1131,15 +1130,13 @@ struct HistoryScalesView: SwiftalView, HistoryPlinthDrawing {
 
 // MARK: - Unified 240 pt PROC Leftovers Cartridge Bay
 
-struct HistoryLeftoverView: SwiftalView, HistoryPlinthDrawing {
+struct HistoryLeftoverView: SwiftalView {
     let panel: SwiftalPanelState
     let process: SwiftalProcessPanelState
     let controller: SwiftalProcessController
     let bayHeight: Float
     let onClose: @Sendable () -> Void
     let terminate: @Sendable (OrphanReport.Row) -> Void
-
-    var size: Size2D { Size2D(width: HistoryPlinth.bayWidth, height: bayHeight) }
 
     var body: some SwiftalView {
         L10n.withLocale(panel.language.rawValue) { machine }
@@ -1155,7 +1152,8 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthDrawing {
     }
 
     private var machine: AnySwiftalView {
-        let contrast = contrast, metric = process.metric
+        let bay = HistoryBay(panel, height: bayHeight), size = bay.size
+        let contrast = bay.contrast, still = bay.still, lowPower = bay.lowPower, metric = process.metric
         let hL = HistoryPlinth.headerLeftRect
         let hC = HistoryPlinth.headerCenterRect
         let hR = HistoryPlinth.headerRightRect
@@ -1185,14 +1183,14 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthDrawing {
         let titleText = report == nil ? L10n.text("orphan.loading") : L10n.text(danger ? "orphan.title" : "orphan.none")
 
         let recordSwitch: (Float, Float) -> AnySwiftalView = { originY, _ in
-            place(HistorySwitch(id: "orphan.record", on: process.closedPanel, contrast: contrast,
+            bay.place(HistorySwitch(id: "orphan.record", on: process.closedPanel, contrast: contrast,
                                 focused: panel.focusedID == "orphan.record", label: recordLabel) {
                 controller.update(focus: "orphan.record") { $0.closedPanel.toggle() }
             }, HistoryPlinth.bayWidth - 38, footerY + 5 - originY)
         }
 
         return AnySwiftalView(ZStack(alignment: .topLeading) {
-            bayPicture(rackRows: HistoryProcDrilldown.rowLimit, footerOverlay: recordSwitch) { out in
+            bay.picture(rackRows: HistoryProcDrilldown.rowLimit, footerOverlay: recordSwitch) { out in
                 // Header Left: metric gate
                 F.bayMetricShiftGate(&out, rect: hL, active: metric, focusedMetric: focusedMetric, contrast: contrast)
 
@@ -1323,7 +1321,7 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthDrawing {
             OriginMetric.allCases.enumerated().map { idx, m in
                 let keyW = (hL.width - 10) / 3
                 let kx = hL.x + 5 + Float(idx) * keyW
-                return hitZone(id: "process.sort." + m.rawValue, label: L10n.text("process.sort") + ", " + m.label,
+                return bay.hitZone(id: "process.sort." + m.rawValue, label: L10n.text("process.sort") + ", " + m.label,
                                rect: Rect2D(x: kx, y: hL.y + 4, width: keyW, height: hL.height - 8),
                                role: .radioButton, isSelected: m == metric) {
                     controller.update(focus: "process.sort." + m.rawValue) { $0.metric = m }
@@ -1331,7 +1329,7 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthDrawing {
             }
 
             // Header Center: toggle back to PROC tree
-            hitZone(id: "history.leftovers", label: L10n.text("orphan.count", count),
+            bay.hitZone(id: "history.leftovers", label: L10n.text("orphan.count", count),
                     rect: leftoverRect, help: L10n.text("orphan.title"), role: .checkBox, isSelected: true) {
                 controller.update(focus: "history.leftovers") {
                     $0.tab = .trace
@@ -1342,15 +1340,15 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthDrawing {
                 }
             }
             if pages > 1 {
-                hitZone(id: "history.page", label: L10n.text("plinth.next"), rect: pageRect) {
+                bay.hitZone(id: "history.page", label: L10n.text("plinth.next"), rect: pageRect) {
                     controller.update(focus: "history.page") { $0.page = (page + 1) % pages }
                 }
             }
 
-            stowHitZone(onClose: onClose)
-            spoken("orphan.title", titleText, Rect2D(x: hC.x + 22, y: hC.y + 17, width: hC.width - 26, height: 10))
+            bay.stowHitZone(onClose: onClose)
+            bay.spoken("orphan.title", titleText, Rect2D(x: hC.x + 22, y: hC.y + 17, width: hC.width - 26, height: 10))
             if let coverage {
-                spoken("orphan.coverage", coverage, Rect2D(x: 6, y: footerY + 13, width: HistoryPlinth.bayWidth - 46, height: 9))
+                bay.spoken("orphan.coverage", coverage, Rect2D(x: 6, y: footerY + 13, width: HistoryPlinth.bayWidth - 46, height: 9))
             }
 
             // Unified page slots: live termination levers + individual `orphan.result.*` AX nodes (disambiguated on same-PID name collision)
@@ -1373,19 +1371,19 @@ struct HistoryLeftoverView: SwiftalView, HistoryPlinthDrawing {
                 case .live(let item, let res):
                     let whole = item.summary(at: report?.observedAt ?? .now)
                     return AnySwiftalView(ZStack(alignment: .topLeading) {
-                        spoken(item.terminationFocusID + ".details", whole, rL,
+                        bay.spoken(item.terminationFocusID + ".details", whole, rL,
                                help: item.endedAt == nil ? L10n.text("orphan.estimate") : nil)
                         if let res {
-                            spoken(resultID(res), "\(res.name): \(res.message)", rC)
+                            bay.spoken(resultID(res), "\(res.name): \(res.message)", rC)
                         }
-                        hitZone(id: item.terminationFocusID,
+                        bay.hitZone(id: item.terminationFocusID,
                                 label: L10n.text("termination.label", item.name, item.pid),
                                 rect: rR.expanded(-3.5)) {
                             terminate(item)
                         }
                     })
                 case .unmatched(let res):
-                    return AnySwiftalView(spoken(resultID(res), "\(res.name): \(res.message)", rC))
+                    return AnySwiftalView(bay.spoken(resultID(res), "\(res.name): \(res.message)", rC))
                 }
             }
 

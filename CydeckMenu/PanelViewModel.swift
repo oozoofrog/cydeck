@@ -5,7 +5,7 @@ import Foundation
 /// One panel's presentation state and user intents. The host owns the window,
 /// focus, scroll offsets and motion. No surface is needed to inspect a panel.
 @MainActor final class PanelViewModel {
-    private let model: any PanelModel
+    private let model: PanelModel
     private let selection = PanelSelection()
     var stratum: PanelStratum { selection.stratum }
     var metric: MetricID { selection.metric }
@@ -21,7 +21,7 @@ import Foundation
     var chosenAppearance: PanelAppearance { model.screen.panelAppearance }
     var hasSample: Bool { model.screen.sample != nil }
 
-    init(model: any PanelModel) {
+    init(model: PanelModel) {
         self.model = model
         appearance = model.screen.panelAppearance
     }

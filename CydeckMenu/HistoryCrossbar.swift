@@ -7,7 +7,7 @@ private typealias F = HistoryFoundry
 /// The SSD: the crossbar switch of a telephone exchange. A row bar and a column bar choose one crossing, as flash memory
 /// chooses a cell, and a latch keeps what was set there. A lying latch is used room and an upright one is free. Work moves
 /// row bars: a read rocks the latches of its rows, and a write swings one latch of each of its rows between free and used.
-struct HistoryCrossbar: HistoryWork {
+struct HistoryCrossbar: Sendable {
     static let columns = 6
     /// Most rows that one direction can move. Both together fit the smallest grid.
     static let most = 4

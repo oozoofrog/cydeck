@@ -50,7 +50,7 @@ private func encoded(_ report: StorageReport) -> String {
     String(decoding: try! JSONEncoder().encode(report), as: UTF8.self)
 }
 
-final class VirtualTimeline: StorageTimeline {
+final class VirtualTimeline: LaneTimeline {
     var current: Date
     private var events: [(at: Date, seq: Int, block: () async -> Void)] = []
     private var seq = 0
@@ -60,9 +60,9 @@ final class VirtualTimeline: StorageTimeline {
 
     init(_ start: Date) { current = start }
 
-    func now() -> Date { current }
+    override func now() -> Date { current }
 
-    func after(_ delay: TimeInterval, _ block: @escaping () async -> Void) -> () -> Void {
+    override func after(_ delay: TimeInterval, _ block: @escaping () async -> Void) -> () -> Void {
         seq += 1
         let id = seq
         events.append((current.addingTimeInterval(max(0, delay)), id, block))

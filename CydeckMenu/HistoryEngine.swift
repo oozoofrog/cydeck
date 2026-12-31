@@ -7,7 +7,7 @@ private typealias F = HistoryFoundry
 ///
 /// The piston drives the flywheel through a slotted yoke, so the piston moves as the exact sine of the wheel. The
 /// flywheel turns faster with the measured watts, and the balls of the governor swing out with them.
-struct HistoryEngine: HistoryWork {
+struct HistoryEngine: Sendable {
     let frame: Rect2D
     /// Measured power on `0...1`. `nil` when the Mac does not report it: the engine stands.
     let level: Float?

@@ -141,7 +141,7 @@ struct HistoryCalculator: Sendable {
         return [HistoryPart("cpu.drum", height: 3) { drawDrum(&$0) },
          // The shaft is hot as far as the pinion.
          HistoryPart("cpu.heat", height: 4, widen: max(0.001, level), about: Point2D(x: run.from, y: shaftY), glides: true) { out in
-             out.roundedRect(Rect2D(x: run.from, y: shaftY - 1.6, width: run.to - run.from, height: 3.2), fill: F.glow(level), cornerRadius: 0.4)
+             F.squeezedBar(&out, Rect2D(x: run.from, y: shaftY - 1.6, width: run.to - run.from, height: 3.2), widens: true, fill: F.glow(level))
          },
          HistoryPart("cpu.pinion", height: 6, shift: SIMD2(travel, 0), glides: true) { drawPinion(&$0) },
          HistoryPart("cpu.sparks", height: 6, shift: SIMD2(travel, 0), opacity: sparks, glides: true) { drawPinionSparks(&$0) }]

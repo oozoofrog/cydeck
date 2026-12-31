@@ -17,6 +17,25 @@ struct HistoryDieTilesTests {
         return screen
     }
 
+    /// Every tile of a Mac without a battery at one load. The band of the SSD tile shows the free part.
+    private func screen(load: Double, _ edit: (inout ScreenSnapshot) -> Void = { _ in }) throws -> ScreenSnapshot {
+        try screen {
+            $0.sample?.battery = nil
+            $0.sample?.sensors?.systemWatts = load
+            $0.sample?.cpu.usagePercent = load
+            $0.sample?.cpu.pCorePercent = load
+            $0.sample?.cpu.eCorePercent = load
+            $0.sample?.gpu?.usagePercent = load
+            $0.sample?.memory.totalBytes = 100
+            $0.sample?.memory.usedBytes = UInt64(load)
+            $0.sample?.disk?.totalBytes = 100
+            $0.sample?.disk?.availableBytes = UInt64(load)
+            $0.sample?.network.receivedBytesPerSecond = load / 100 * SystemStrain.saturatedNetworkBytesPerSecond
+            $0.sample?.network.sentBytesPerSecond = 0
+            edit(&$0)
+        }
+    }
+
     private func tiles(_ screen: ScreenSnapshot, options: DisplayOptions = .init()) -> HistoryDieTiles {
         let state = SwiftalPanelState(data: PanelData(screen), size: .init(width: 360, height: HistoryBoard.panelHeight))
         return HistoryDieTiles(board: HistoryBoard(screen.sample), readings: state.readings, sample: screen.sample, options: options,
@@ -180,15 +199,7 @@ struct HistoryDieTilesTests {
     /// Light parts are quick. The heavy works, and all heat and light, take longer. Sparks die out and do not vanish.
     @Test func heavyWorksHeatAndSparksEaseWithTheirMass() async throws {
         func board(_ load: Double) async throws -> RenderScene {
-            await scene(try screen {
-                $0.sample?.battery = nil
-                $0.sample?.sensors?.systemWatts = load
-                $0.sample?.cpu.usagePercent = load
-                $0.sample?.cpu.pCorePercent = load
-                $0.sample?.gpu?.usagePercent = load
-                $0.sample?.memory.totalBytes = 100
-                $0.sample?.memory.usedBytes = UInt64(load)
-            })
+            await scene(try screen(load: load))
         }
         let drive = HistoryGlideDrive(), hot = try await board(82), cool = try await board(10)
         _ = drive.advance(hot, at: 0)
@@ -201,7 +212,7 @@ struct HistoryDieTilesTests {
                 #expect(flight.timeline.duration == duration && flight.timeline.curve == .easeInOut && flight.from != flight.to, "\(part)")
             }
             for (part, duration) in [("cpu.sparks", HistoryGlideDrive.duration), ("core.P.sparks", HistoryGlideDrive.duration), ("rear.sparks", HistoryGlideDrive.duration),
-                                     ("cpu.rim", HistoryGlideDrive.heavyDuration), ("cpu.halo", HistoryGlideDrive.heavyDuration), ("gpu.steam", HistoryGlideDrive.heavyDuration)] {
+                                     ("cpu.rim.hot", HistoryGlideDrive.heavyDuration), ("cpu.halo", HistoryGlideDrive.heavyDuration), ("gpu.steam", HistoryGlideDrive.heavyDuration)] {
                 let flight = try #require(flights.first { $0.id == HistoryGlideDrive.prefix + part }, "\(part)")
                 let (low, high) = cooling ? (flight.to.opacity, flight.from.opacity) : (flight.from.opacity, flight.to.opacity)
                 #expect(low < 0.5 && high > 0.6 && flight.timeline.duration == duration, "\(part) \(low) \(high)")
@@ -212,21 +223,48 @@ struct HistoryDieTilesTests {
         }
     }
 
-    /// Heat fades in, but an alert is red on the first frame.
+    /// A gauge that is squeezed to a low reading must stay a thin bar. It must not run out over the board.
+    @Test(arguments: [0.0, 1, 5, 15, 50, 100]) func aSqueezedGaugeChangesNoPixelOutsideItself(_ load: Double) async throws {
+        let reaches = try await scene(try screen(load: load)).reachOfSqueezedLayers()
+        // A full bar is not squeezed.
+        #expect(load == 100 || Set(["cpu", "gpu", "memory", "disk", "network", "power"].map { HistoryGlideDrive.prefix + $0 + ".band" }).isSubset(of: reaches.keys))
+        for (id, reach) in reaches.sorted(by: { $0.key < $1.key }) { #expect(reach <= 0.75, "\(id) runs \(reach) pt out at \(load) %") }
+    }
+
+    /// Heat fades in, but an alert is red on the first frame. At rest one rim shows, so no other colour is at its edges.
     @Test func onlyAFaultColorsTheRimWithoutAFade() throws {
-        func rims(cpu: Double, fault: ComponentFault) throws -> (plate: Bool, layer: Float) {
+        func rims(cpu: Double, fault: ComponentFault) throws -> (plate: [ColorRGBA], brass: Float, red: Float) {
             let screen = try screen { $0.sample?.cpu.usagePercent = cpu }
             var readings = SwiftalPanelState(data: PanelData(screen), size: .init(width: 360, height: HistoryBoard.panelHeight)).readings
             readings.faults = [.cpu: fault]
             let tiles = HistoryDieTiles(board: HistoryBoard(screen.sample), readings: readings, sample: screen.sample, options: .init(), trains: .init(), gait: .calm)
-            var out = PrimitiveEmitter(bounds: Rect2D(width: HistoryBoard.size.width, height: HistoryBoard.size.height))
-            tiles.plate(&out, .cpu)
-            let rim = try #require(tiles.fires([.cpu]).first { $0.id == "cpu.rim" })
-            return (out.primitives.contains { $0.borderColor == HistoryFoundry.rustRed }, rim.transform.opacity)
+            func colors(_ draw: (inout PrimitiveEmitter) -> Void) -> [ColorRGBA] {
+                var out = PrimitiveEmitter(bounds: Rect2D(width: HistoryBoard.size.width, height: HistoryBoard.size.height))
+                draw(&out)
+                return out.primitives.map(\.borderColor).filter { [HistoryFoundry.rustRed, HistoryFoundry.brass].contains($0) }
+            }
+            func light(_ id: String, _ color: ColorRGBA) throws -> Float {
+                let rim = try #require(tiles.fires([.cpu]).first { $0.id == id })
+                return colors(rim.draw) == [color] ? rim.transform.opacity : 0
+            }
+            return (colors { tiles.plate(&$0, .cpu) }, try light("cpu.rim", HistoryFoundry.brass), try light("cpu.rim.hot", HistoryFoundry.rustRed))
         }
-        #expect(try rims(cpu: 20, fault: .none) == (false, 0))
-        #expect(try rims(cpu: 82, fault: .none) == (false, 1))
-        #expect(try rims(cpu: 20, fault: .warning) == (true, 1))
+        #expect(try rims(cpu: 20, fault: .none) == ([], 1, 0))
+        #expect(try rims(cpu: 82, fault: .none) == ([], 0, 1))
+        #expect(try rims(cpu: 20, fault: .warning) == ([HistoryFoundry.rustRed], 0, 0))
+    }
+
+    /// An alert that comes or goes with the load must not stop the glide of its tile.
+    @Test func anAlertLetsTheOtherPartsOfItsTileGlide() async throws {
+        let calm = try screen(load: 15), alert = try screen(load: 95), drive = HistoryGlideDrive()
+        #expect(PanelData(alert).slotFault(.cpu) != .none && PanelData(calm).slotFault(.cpu) == .none)
+        _ = drive.advance(await scene(calm), at: 0)
+        for (screen, now) in [(alert, 2.0), (calm, 4)] {
+            let flights = drive.advance(await scene(screen), at: now)
+            for part in ["cpu.pinion", "cpu.sparks", "cpu.band", "cpu.rim", "cpu.rim.hot", "gpu.blade.0"] {
+                #expect(flights.contains { $0.id == HistoryGlideDrive.prefix + part && $0.timeline.duration > 0 && $0.from != $0.to }, "\(part) at \(now) s")
+            }
+        }
     }
 
     /// The parts of one mechanism must not part when their tile gets a new height.
@@ -535,12 +573,12 @@ struct HistoryDieTilesTests {
     }
 
     /// Without a fan the tiles grow. The spring, the cam and the finger must move as one, even mid-glide to 0 %. So must
-    /// the band, the halo, the rim and the fire of the tile.
+    /// the band, the halo, the two rims and the fire of the tile.
     @Test func aMovedTileCarriesAllItsPartsAtOnce() async throws {
         let drive = HistoryGlideDrive()
         _ = drive.advance(await scene(try screen()), at: 0)
         let moved = drive.advance(await scene(try screen { $0.sample?.sensors?.fans = [] }), at: 1).filter { $0.id.contains(".memory.") }
-        #expect(moved.count == 7 && moved.allSatisfy { $0.timeline.duration == 0 })
+        #expect(moved.count == 8 && moved.allSatisfy { $0.timeline.duration == 0 })
 
         let fan = try #require(try screen().sample?.sensors?.fans.first)
         func memBoard(fans: Int, used: UInt64) async throws -> RenderScene {
@@ -554,7 +592,7 @@ struct HistoryDieTilesTests {
         _ = midDrive.advance(try await memBoard(fans: 1, used: 500), at: 0)
         _ = midDrive.advance(try await memBoard(fans: 1, used: 0), at: 1.0)
         let snapped = midDrive.advance(try await memBoard(fans: 0, used: 0), at: 1.05).filter { $0.id.contains(".memory.") }
-        #expect(snapped.count == 7 && snapped.allSatisfy { $0.timeline.duration == 0 && $0.from == $0.to })
+        #expect(snapped.count == 8 && snapped.allSatisfy { $0.timeline.duration == 0 && $0.from == $0.to })
     }
 
     @Test func aFigureWithoutDigitsDoesNotTurn() {
@@ -974,6 +1012,7 @@ struct HistoryDieTilesTests {
                   options: .init(load: .stasis, lowPower: true))
         try await write("contrast-320-en", try PanelFixtures.screen(formFactor: .macStudio), width: 320, .en,
                   options: .init(increaseContrast: true), zones: true)
+        for load in [0.0, 5, 15] { try await write("load-\(Int(load))-360", try screen(load: load), width: 360) }
         var air = try PanelFixtures.screen(formFactor: .macBookAir)
         try await write("no-fan-360", air, width: 360)
         air.sample?.unavailable = ["cpu", "gpu", "memory", "memoryPressure", "disk", "network"]
@@ -987,17 +1026,7 @@ struct HistoryDieTilesTests {
     func renderLoadChanges() async throws {
         let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["CYDECK_HISTORY_SNAPSHOTS"]))
         func state(_ load: Double, _ appearance: PanelAppearance) throws -> SwiftalPanelState {
-            let screen = try screen {
-                $0.panelAppearance = appearance
-                $0.sample?.battery = nil
-                $0.sample?.sensors?.systemWatts = load
-                $0.sample?.cpu.usagePercent = load
-                $0.sample?.cpu.pCorePercent = load
-                $0.sample?.cpu.eCorePercent = load
-                $0.sample?.gpu?.usagePercent = load
-                $0.sample?.memory.totalBytes = 100
-                $0.sample?.memory.usedBytes = UInt64(load)
-            }
+            let screen = try screen(load: load) { $0.panelAppearance = appearance }
             return SwiftalPanelState(data: PanelData(screen), size: .init(width: 360, height: appearance == .dem ? HistoryBoard.panelHeight : 760))
         }
         for (name, from, to) in [("rise", 15.0, 85.0), ("fall", 85, 15)] {
@@ -1029,5 +1058,51 @@ struct HistoryDieTilesTests {
                 }
             }
         }
+    }
+}
+
+extension RenderScene {
+    /// How far the pixels of each layer that is scaled along one axis reach past its shapes, in points. Swiftal smooths an
+    /// edge by one length for both axes, so a thin shape in a squeezed layer can run out along the axis that is not squeezed.
+    @MainActor func reachOfSqueezedLayers() async throws -> [String: Float] {
+        let renderer = try MetalBackgroundRenderer(device: #require(MTLCreateSystemDefaultDevice()))
+        func picture(_ scene: RenderScene) async throws -> (bytes: [UInt8], row: Int, width: Int, height: Int) {
+            let image = try await renderer.renderOffscreen(scene: scene), data = try #require(image.dataProvider?.data)
+            return ([UInt8](data as Data), image.bytesPerRow, image.width, image.height)
+        }
+        func place(_ point: SIMD2<Float>, _ layer: SpatialLayerInfo) -> SIMD2<Float> {
+            let pose = layer.declared, scale = SIMD2(pose.scale.x, pose.scale.y)
+            let pivot = SIMD2(layer.frame.x + pose.anchor.x * layer.frame.width, layer.frame.y + pose.anchor.y * layer.frame.height)
+            let moved = pivot + (point - pivot) * scale + SIMD2(pose.translation.x, pose.translation.y)
+            return spatialLayers.first { $0.groupId == layer.parentGroup && layer.parentGroup != 0 }.map { place(moved, $0) } ?? moved
+        }
+        let full = try await picture(self), points = Float(full.width) / viewport.width
+        var reaches: [String: Float] = [:]
+        for (i, layer) in spatialLayers.enumerated() where layer.declared.scale.x != layer.declared.scale.y {
+            var low = SIMD2<Float>(repeating: .infinity), high = -low
+            for shape in primitives where shape.scrollGroup == UInt32(layer.groupId) {
+                var box = shape.frame.intersected(with: shape.clipRect)
+                if shape.kind == .lineSegment {
+                    box = Rect2D(x: min(shape.param0, shape.param2), y: min(shape.param1, shape.param3), width: abs(shape.param0 - shape.param2),
+                                 height: abs(shape.param1 - shape.param3)).expanded(shape.borderWidth / 2)
+                }
+                let corners = [place(SIMD2(box.x, box.y), layer), place(SIMD2(box.maxX, box.maxY), layer)]
+                (low, high) = (simd_min(low, corners[0]), simd_max(high, corners[1]))
+            }
+            var bare = self
+            bare.spatialLayers[i].declared.opacity = 0
+            let without = try await picture(bare)
+            var reach: Float = 0
+            for y in 0..<full.height {
+                for x in 0..<full.width {
+                    let k = y * full.row + 4 * x
+                    guard (0..<3).contains(where: { abs(Int(full.bytes[k + $0]) - Int(without.bytes[k + $0])) > 2 }) else { continue }
+                    let at = SIMD2(Float(x) + 0.5, Float(y) + 0.5) / points, out = simd_max(low - at, at - high)
+                    reach = max(reach, out.x, out.y)
+                }
+            }
+            reaches[layer.id] = reach
+        }
+        return reaches
     }
 }

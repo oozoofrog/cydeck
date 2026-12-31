@@ -186,7 +186,10 @@ struct HistoryCamStack: Sendable {
     }
 
     private func drawSpring(_ out: inout PrimitiveEmitter) {
-        drawHelicalSpring(&out, from: springTop, to: springTop + springLength)
+        // A pressed spring is squeezed. The clip keeps its smoothed edges from running out sideways (`F.squeezedBar`).
+        out.translated(by: Point2D(x: 0, y: 0), clip: Rect2D(x: shaftX - 5.7, y: springTop - 100, width: 11.4, height: springLength + 200)) {
+            drawHelicalSpring(&$0, from: springTop, to: springTop + springLength)
+        }
     }
 
     private func drawSpringCompressed(_ out: inout PrimitiveEmitter) {

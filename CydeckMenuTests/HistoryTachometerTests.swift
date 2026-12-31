@@ -49,7 +49,7 @@ struct HistoryTachometerTests {
         let drive = HistoryGlideDrive()
         _ = drive.advance(try await board(2275), at: 0)
         let next = try await board(2310), flights = drive.advance(next, at: 1)
-        #expect(Set(flights.map(\.id)) == ["history.glide.fan.pointer.0", "history.glide.fan.halo.0", "history.glide.fan.steam.0", "history.roll.fan.0.1.out", "history.roll.fan.0.1.in"])
+        #expect(Set(flights.map(\.id)) == ["history.glide.fan.pointer.0", "history.roll.fan.0.1.out", "history.roll.fan.0.1.in"])
         func layerText(_ id: String) -> String {
             guard let group = next.spatialLayers.first(where: { $0.id == id })?.groupId else { return "" }
             return next.textRuns.filter { $0.scrollGroup == UInt32(group) }.sorted { $0.frame.x < $1.frame.x }.map(\.text).joined()

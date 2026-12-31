@@ -11,6 +11,24 @@ enum HistorySheet {
 
 extension SwiftalPanelState {
     var isHistoryScreen: Bool { data.screen.panelAppearance == .dem }
+    /// The DEM board shows as a whole, without a bay, a screen or a theme change.
+    var isBareBoard: Bool { isHistoryScreen && historyBay == nil && historyPlinth == nil && assembly == nil }
+}
+
+/// A look that the DEM board leaves. It fades out over the next one (`HistoryChange`).
+struct HistoryLook: Equatable, Sendable {
+    let data: PanelData
+    /// Time of the change, as `GPUMotionClock` counts it.
+    let end: Double
+
+    static func == (a: Self, b: Self) -> Bool { a.end == b.end }
+
+    /// The looks behind a new state. Two are enough, because samples are further apart than a change is long.
+    static func next(after last: SwiftalPanelState, for state: SwiftalPanelState, at now: Double) -> [HistoryLook] {
+        let fading = last.looks.filter { now - $0.end < Double(HistoryChange.duration) }
+        guard last.readings != state.readings || last.data.metrics != state.data.metrics else { return fading }
+        return [HistoryLook(data: last.data, end: now)] + fading.prefix(1)
+    }
 }
 
 extension SwiftalMainPanelView {
@@ -25,6 +43,8 @@ extension SwiftalMainPanelView {
             let h = HistoryPlinth.bayHeight(screen: plinth.screen, process: processes.state.value, data: state.data)
             return HistoryPlinth.inPlaceTop(bayHeight: h)
         }()
+        // While the board eases, its shapes have a paint order of their own.
+        let above: Int32 = state.looks.isEmpty && !state.trains.runsUp ? 0 : 1 << 28
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             if let update = state.demUpdate, state.historyPlinth == nil, state.historyBay == nil {
                 HistoryUpdateBayView(panel: state, notice: update, actions: actions)
@@ -33,14 +53,14 @@ extension SwiftalMainPanelView {
             historyBoard(in: size)
             if state.data.screen.sample != nil {
                 HistoryCasePodsView(panel: state, process: processes.state.value, collaboration: collaboration,
-                                    onSelect: actions.onTogglePlinth)
+                                    onSelect: actions.onTogglePlinth).zIndex(above)
             }
             if let plinth = state.historyPlinth {
                 HistoryPlinthView(panel: state, state: plinth, actions: actions, processes: processes,
                                   collaboration: collaboration)
                     .padding(EdgeInsets(top: plinthTop, leading: bayLeading))
             }
-            if state.data.screen.debugZoneLabelsEnabled { HistoryZoneDebugOverlay(state: state) }
+            if state.data.screen.debugZoneLabelsEnabled { HistoryZoneDebugOverlay(state: state).zIndex(above) }
         }.frame(width: size.width, height: size.height, alignment: .topLeading))
     }
 

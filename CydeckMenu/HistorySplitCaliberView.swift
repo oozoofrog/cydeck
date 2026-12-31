@@ -398,7 +398,7 @@ struct HistorySplitCaliberView: SwiftalView {
                     case .b1Left, .b1Center, .b1Right:
                         let caliber = HistoryCaliber(board)
                         for w in caliber.wheels where !w.isLarge {
-                            F.wheel(&full, w, rotor: GPURotor(), blurred: false, gloss: 0.3, shadows: false)
+                            F.wheel(&full, w, rotor: trains.wheel(.rear, teeth: w.teeth, forward: w.forward), blurred: false, gloss: 0.3, shadows: false)
                         }
                         for (i, frame) in board.rotors.enumerated() {
                             let rect = Rect2D(frame)
@@ -407,7 +407,7 @@ struct HistorySplitCaliberView: SwiftalView {
                             full.circle(.disk(rect.center, well), fill: F.rivetShadow)
                             let known = i < readings.fans.count && readings.fans[i].isKnown
                             let blade = contrast ? F.ivory : (known ? F.brass : F.brassDark)
-                            let rotor = i < rotors.count ? rotors[i] : GPURotor()
+                            let rotor = i < trains.blades.count ? trains.blades[i] : i < rotors.count ? rotors[i] : GPURotor()
                             full.rotating(about: rect.center, rotor: rotor) { emitter in
                                 for b in 0..<HistoryBoard.bladeCount {
                                     let a = Float(b) * 2 * .pi / Float(HistoryBoard.bladeCount)
@@ -770,9 +770,10 @@ struct HistorySplitCaliberView: SwiftalView {
                     // Frame-0 size jump!) lifting straight off the closed `CPU` tile up the twin brass lead-screw elevator
                     // columns and bayoneting between the opened lathe headstock & tailstock brass chucks!
                     let cpuBox = board.packages[.cpu].map(Rect2D.init) ?? Rect2D(x: 80.6, y: 102.2, width: 96.8, height: 41.5)
-                    let rate: Float = still ? 0 : Float(HistoryCalculator.speed(load))
+                    // A state without a host has no drum that turns.
+                    let rotor = trains.drum.isSpinning ? trains.drum : GPURotor(rate: Float(HistoryCalculator.speed(load)))
                     let calc = HistoryCalculator(frame: cpuBox, level: Float(load), hot: load >= 0.85,
-                                                 rotor: still ? GPURotor() : GPURotor(rate: rate),
+                                                 rotor: still ? GPURotor() : rotor,
                                                  blurred: false, still: still)
                     calc.drawHeroDrum(&local, at: c, radius: calc.drumRadius, width: calc.drumWidth, contrast: contrast)
 

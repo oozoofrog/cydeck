@@ -316,9 +316,9 @@ enum HistoryCaliberMachines {
         switch zone {
         case .cpu:
             let l = cpuLayout(), midY = l.deckTop + (Float(idx) + 0.5) * l.rowH, color = heat(0.28)
-            let start = l.railX0 + 2.2, home = l.railX0 + 7.5, reach = l.railX1 - l.railX0, cx = cpuCarriage(idx, rows)
+            let start = l.railX0 + 1.2, home = l.railX0 + 7.5, reach = l.railX1 - l.railX0, cx = cpuCarriage(idx, rows)
             return [HistoryPart(name + "fill", height: 0, widen: (cx - start) / reach, about: Point2D(x: start, y: midY), glides: true) { out in
-                F.squeezedBar(&out, Rect2D(x: start, y: midY - 1, width: reach, height: 2), widens: true, fill: color)
+                F.squeezedBar(&out, Rect2D(x: start, y: midY - 1, width: reach, height: 2), to: (cx - start) / reach, widens: true, fill: color)
             }, HistoryPart(name + "carriage", height: 0, shift: SIMD2(cx - home, 0), glides: true) { out in
                 // Edge-on blued-steel sleeve + machined brass spur pinion carriage
                 castBarrel(&out, Rect2D(x: home - 5.2, y: midY - 2.5, width: 10.4, height: 5.0),
@@ -330,7 +330,7 @@ enum HistoryCaliberMachines {
         case .gpu:
             let win = gpuWindow(idx), full = win.height - 2.4, open = max(3.5, full * frac), color = heat(0.30)
             return [HistoryPart(name + "slit", height: 0, stretch: open / full, about: win.center, glides: true) { out in
-                F.squeezedBar(&out, Rect2D(x: win.x + 1.2, y: win.midY - full / 2, width: win.width - 2.4, height: full),
+                F.squeezedBar(&out, Rect2D(x: win.x + 1.2, y: win.midY - full / 2, width: win.width - 2.4, height: full), to: open / full,
                               widens: false, fill: color, gradient: contrast ? nil : F.lit(color, 0.35, 0.25))
             }] + [("top", -open / 2), ("bottom", open / 2)].map { edge, y in
                 // Opposing brass curtain blades framing top & bottom of open slit
@@ -361,7 +361,7 @@ enum HistoryCaliberMachines {
         case .battery:
             let tube = pwrTube(idx), full = tube.height - 3.2, fill = max(4.5, full * frac), foot = tube.maxY - 1.6, color = heat(0.30)
             return [HistoryPart(name + "column", height: 0, stretch: fill / full, about: Point2D(x: tube.midX, y: foot), glides: true) { out in
-                F.squeezedBar(&out, Rect2D(x: tube.x + 1.8, y: foot - full, width: tube.width - 3.6, height: full),
+                F.squeezedBar(&out, Rect2D(x: tube.x + 1.8, y: foot - full, width: tube.width - 3.6, height: full), to: fill / full,
                               widens: false, fill: color, gradient: contrast ? nil : F.lit(color, 0.35, 0.3))
             }, HistoryPart(name + "column.float", height: 0, shift: SIMD2(0, -fill), glides: true) { out in
                 castBarrel(&out, Rect2D(x: tube.x + 1.0, y: foot - 2.2, width: tube.width - 2.0, height: 3.0),

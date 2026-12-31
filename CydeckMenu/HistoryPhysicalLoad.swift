@@ -60,48 +60,33 @@ enum HistoryPhysicalLoad {
         out.circle(.init(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), fill: color, ringWidth: width)
     }
 
-    // MARK: - Heat
+    /// Temper ring and relief valve behind a rotor. Steam rises once the fan is hot or fast enough.
+    static func drawExhaust(_ out: inout PrimitiveEmitter, frame: CGRect, fan: CutawayReadings.FanReading,
+                            heat sensorHeat: Double, options: DisplayOptions) {
+        let center = Point2D(x: Float(frame.midX), y: Float(frame.midY))
+        let radius = Float(min(frame.width, frame.height)) / 2
+        let heat = fanHeat(fan, sensorHeat: sensorHeat)
+        ring(&out, center, radius + 1.5, temperColor(heat: heat).opacity(alpha(options) * Float(heat)), 1.4)
+        vent(&out, at: Point2D(x: center.x, y: center.y - radius), heat: heat, valve: true, options: options)
+    }
 
-    /// Heat has layers of its own: the opacity of a layer is the heat, so it eases when the load changes.
-    static func fanHalo(_ index: Int, frame: Rect2D, heat: Double, options: DisplayOptions) -> HistoryPart {
-        let alpha = alpha(options)
-        return HistoryPart("fan.halo.\(index)", height: 0, opacity: Float(heat), glides: true) {
-            ring(&$0, frame.center, min(frame.width, frame.height) / 2 + 1.5, temperColor(heat: heat).opacity(alpha), 1.4)
+    private static func vent(_ out: inout PrimitiveEmitter, at seat: Point2D, heat: Double, valve: Bool,
+                             options: DisplayOptions) {
+        let h = Float(heat), alpha = alpha(options)
+        let y = seat.y - (valve ? 4 + max(0, h - 0.5) * 6 : 2)
+        if valve {
+            out.line(from: seat, to: .init(x: seat.x, y: y), color: F.copper.opacity(alpha), width: 2.5, glow: 0)
+            out.chamferRect(.init(x: seat.x - 4, y: y - 1, width: 8, height: 2.5), cut: 0.7,
+                            fill: F.brass.opacity(alpha), border: F.parchment.opacity(alpha), borderWidth: 0.5)
         }
-    }
-
-    static func tileHalo(_ name: String, frame: Rect2D, heat: Double, options: DisplayOptions) -> HistoryPart {
-        let tint = temperColor(heat: heat, highContrast: options.increaseContrast), alpha = alpha(options)
-        return HistoryPart(name + ".halo", height: 0, opacity: Float(heat), glides: true) { out in
-            for halo: Float in [2.8, 4.2] {
-                out.chamferRect(frame.expanded(halo), cut: 5, fill: .clear, border: tint.opacity(alpha * (halo < 3 ? 0.74 : 0.26)), borderWidth: 1.5)
-            }
-        }
-    }
-
-    /// Relief valve over a rotor and the CPU. Its stem rises with the heat.
-    static func drawValve(_ out: inout PrimitiveEmitter, at seat: Point2D, heat: Double, options: DisplayOptions) {
-        let alpha = alpha(options), y = seat.y - lift(heat)
-        out.line(from: seat, to: .init(x: seat.x, y: y), color: F.copper.opacity(alpha), width: 2.5, glow: 0)
-        out.chamferRect(.init(x: seat.x - 4, y: y - 1, width: 8, height: 2.5), cut: 0.7,
-                        fill: F.brass.opacity(alpha), border: F.parchment.opacity(alpha), borderWidth: 0.5)
-    }
-
-    private static func lift(_ heat: Double) -> Float { 4 + max(0, Float(heat) - 0.5) * 6 }
-
-    /// Steam rises once the metal is hot enough.
-    static func steam(_ name: String, at seat: Point2D, heat: Double, valve: Bool, options: DisplayOptions) -> HistoryPart {
-        let h = max(0.28, Float(heat)), alpha = alpha(options), pace = pace(options)
-        let y = seat.y - (valve ? lift(heat) : 2)
+        guard h >= 0.28 else { return }
         let steam = RGB(hex: 0xACD8DE).toward(RGB(hex: 0xFFBC60), by: heat * heat).rgba
-        return HistoryPart(name, height: 0, opacity: heat >= 0.28 ? 0.14 + 0.68 * h : 0, glides: true) { out in
-            for strand: Float in [-1, 0, 1] {
-                // flowPoint is centered, including its trailing segment. Keep its foot at the valve.
-                let rise = (6 + 13 * h) * (1 - abs(strand) * 0.2)
-                out.flowPoint(at: .init(x: seat.x + strand * 4, y: y - rise / 2), travel: SIMD2(strand * 4, -rise),
-                              rate: pace * (0.38 + 0.96 * h), phase: 0.38 + 0.31 * strand,
-                              color: steam.opacity(alpha), diameter: 1.1 + h, trail: 0.32)
-            }
+        for strand: Float in [-1, 0, 1] {
+            // flowPoint is centered, including its trailing segment. Keep its foot at the valve.
+            let rise = (6 + 13 * h) * (1 - abs(strand) * 0.2)
+            out.flowPoint(at: .init(x: seat.x + strand * 4, y: y - rise / 2), travel: SIMD2(strand * 4, -rise),
+                          rate: pace(options) * (0.38 + 0.96 * h), phase: 0.38 + 0.31 * strand,
+                          color: steam.opacity((0.14 + 0.68 * h) * alpha), diameter: 1.1 + h, trail: 0.32)
         }
     }
 
@@ -114,9 +99,23 @@ enum HistoryPhysicalLoad {
         return min(1, max(0, value))
     }
 
-    /// Traffic on the pins between the tiles.
-    static func drawPins(_ out: inout PrimitiveEmitter, board: HistoryBoard, tiles: [MetricID], readings: CutawayReadings,
-                         pressure: Double?, options: DisplayOptions) {
+    /// Heat halo around each tile, the CPU, GPU and SSD vents, and the traffic on the pins between the tiles.
+    static func drawTileHeat(_ out: inout PrimitiveEmitter, board: HistoryBoard, tiles: [MetricID], readings: CutawayReadings,
+                             pressure: Double?, options: DisplayOptions) {
+        let alpha = alpha(options)
+        for id in tiles {
+            guard let rect = board.packages[id] else { continue }
+            let heat = effectiveHeat(sensorHeat: readings.componentHeat(id), load: drive(id, readings))
+            guard heat > 0 else { continue }
+            let tint = temperColor(heat: heat, highContrast: options.increaseContrast)
+            for halo: Float in [2.8, 4.2] {
+                out.chamferRect(Rect2D(rect).expanded(halo), cut: 5, fill: .clear,
+                                border: tint.opacity(Float(heat) * alpha * (halo < 3 ? 0.74 : 0.26)), borderWidth: 1.5)
+            }
+            if id == .cpu || id == .gpu || id == .disk {
+                vent(&out, at: Point2D(x: Float(rect.midX), y: Float(rect.minY)), heat: heat, valve: id == .cpu, options: options)
+            }
+        }
         let squeeze = (pressure ?? 0) >= 0.9 ? 1 : (pressure ?? 0) >= 0.4 ? 0.75 : 0.0
         let memory = drive(.memory, readings)
         pins(&out, tiles.contains(.memory) ? board.pins(left: true) : [], load: memory + squeeze * (1 - memory),
@@ -203,11 +202,8 @@ enum HistoryPhysicalLoad {
 
     // MARK: - Gear-mesh sparks and flames
 
-    /// Load floor below which meshing gears stay calm and spark-free.
-    static let sparkThreshold: Double = 0.22
-
-    /// Opacity of the layer around the sparks of a train. The layer eases the step at the floor.
-    static func sparkOpacity(load: Double, runaway: Bool) -> Float { runaway || load >= sparkThreshold ? 1 : 0 }
+    /// Load floor below which meshing gears stay calm and spark-free. A core has its load as `Float`, and `Float` 0.22 is less than `Double` 0.22.
+    static let sparkThreshold: Float = 0.22
 
     /// Emits GPU-driven tangential sparks (`flowPoint`) and ballistic additive flame embers (`.ember`) from physical
     /// gear-to-gear meshing nips, scaling progressively from quiet (< 22 %) to fierce showers at 100 % / runaway.
@@ -215,9 +211,9 @@ enum HistoryPhysicalLoad {
                                pace: Float, still: Bool, highContrast: Bool = false,
                                runaway: Bool = false, maxEmberHotspots: Int = 3) {
         guard !still, !meshes.isEmpty, load.isFinite else { return }
-        let clamped = min(1, max(0, load))
+        let clamped = Float(min(1, max(0, load)))
         guard clamped >= sparkThreshold || runaway else { return }
-        let intensity = runaway ? Float(1) : Float((clamped - sparkThreshold) / (1 - sparkThreshold))
+        let intensity = runaway ? 1 : (clamped - sparkThreshold) / (1 - sparkThreshold)
         let alpha: Float = highContrast ? 0.62 : 1
         let speedBoost: Float = runaway ? 1.4 : 1
         let activeCount = runaway ? meshes.count : max(1, min(meshes.count, Int(ceil(Double(intensity) * Double(meshes.count)))))

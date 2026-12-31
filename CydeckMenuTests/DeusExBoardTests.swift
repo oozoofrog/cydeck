@@ -372,7 +372,8 @@ struct DeusExBoardTests {
         }
     }
 
-    /// One sample is one layout pass. The parts then move on the GPU, and slow heat alone keeps the rate of a calm board.
+    /// One sample is one layout pass. The parts, the heat and the wheels then move on the GPU. The board draws 60 frames
+    /// per second only while a part glides, and slow heat alone keeps the rate of a calm board.
     @Test func aLoadChangeEasesWithoutAnotherLayoutPass() async throws {
         let fixture = try ThemeHostFixture(.dem)
         defer { fixture.tearDown() }
@@ -380,8 +381,9 @@ struct DeusExBoardTests {
         screen.panelAppearance = .dem
         func set(_ load: Double) {
             screen.sample?.cpu.usagePercent = load
-            screen.sample?.cpu.pCorePercent = load
-            screen.sample?.cpu.eCorePercent = load
+            // The number rings of a core need seconds for a long way.
+            screen.sample?.cpu.pCorePercent = load / 8
+            screen.sample?.cpu.eCorePercent = load / 8
             screen.sample?.gpu?.usagePercent = load
         }
         set(10)
@@ -393,23 +395,104 @@ struct DeusExBoardTests {
         let host = try #require(panel.swiftalHostView)
         try await Task.sleep(for: .milliseconds(100))
         await host.engine.waitUntilIdle()
-        let pinion = HistoryGlideDrive.prefix + "cpu.pinion", spin = HistoryRotorDrive.prefix + "core.P.0"
+        let pinion = HistoryGlideDrive.prefix + "cpu.pinion", heat = HistoryChange.fade.layer("board-0")
         for load in [88.0, 12] {
             let passes = host.engine.layoutPassCount
             set(load)
             source.send(screen)
             try await waitUntil { host.engine.layoutPassCount > passes }
             await host.engine.waitUntilIdle()
-            // The pinion is on its way, and the wheels still give back the old speed.
+            // The pinion is on its way, and so are the old colors and the reels.
             let rest = try #require(host.engine.latestScene?.spatialLayers.first { $0.id == pinion }).declared.translation.x
             let shown = try #require(host.spatialTransform(forLayer: pinion)).translation.x
             #expect(abs(shown - rest) > 0.5, "\(load)")
-            let angle = try #require(host.spatialTransform(forLayer: spin)).rotationEuler.z
-            try await Task.sleep(for: .milliseconds(120))
+            let spin = try #require(host.engine.latestScene?.spatialLayers.first { $0.id.hasPrefix(HistoryChange.spin.layer("gpu.reels")) }).id
+            let angle = try #require(host.spatialTransform(forLayer: spin)).rotationEuler.z, light = try #require(host.spatialTransform(forLayer: heat)).opacity
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(host.frameRatePolicy == .capped(Int(Motion.loopFPS)), "\(load)")
             #expect(try #require(host.spatialTransform(forLayer: spin)).rotationEuler.z != angle, "\(load)")
-            try await Task.sleep(for: .milliseconds(480))
+            #expect(try #require(host.spatialTransform(forLayer: heat)).opacity < light, "\(load)")
+            try await Task.sleep(for: .milliseconds(400))
             #expect(try abs(#require(host.spatialTransform(forLayer: pinion)).translation.x - rest) < 1e-3)
+            #expect(host.frameRatePolicy == .capped(Int(load == 12 ? HistoryCadence.calmFPS : Motion.loopFPS)), "\(load)")
             #expect(host.engine.layoutPassCount == passes + 1)
+        }
+    }
+
+    /// The parted board draws the fan blades and the wheels in layers of its own. They must stand where they stood, also when
+    /// the bay opens while they take up a new speed.
+    @Test func aBayOpensAndClosesWithoutAJumpOfAWheel() async throws {
+        let fixture = try ThemeHostFixture(.dem)
+        defer { fixture.tearDown() }
+        var screen = try PanelFixtures.screen(formFactor: .macBookPro)
+        screen.panelAppearance = .dem
+        func set(_ load: Double) {
+            screen.sample?.cpu.pCorePercent = load
+            screen.sample?.sensors?.fans = [.init(rpm: 1200 + load * 45, minRPM: 1200, maxRPM: 5777)]
+        }
+        set(10)
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(screen)
+        let panel = PanelHost(id: "dem-bay-wheels", model: fixture.model, theme: Theme(), environment: [:], confirm: { _, _ in })
+        panel.open(on: nil)
+        defer { panel.close() }
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        let host = try #require(panel.swiftalHostView)
+        try await Task.sleep(for: .milliseconds(100))
+        await host.engine.waitUntilIdle()
+        let origin = try #require(host.engine.latestScene?.spatialLayers.first { $0.id == "history.height.registers.still" }).frame.origin
+        let small = HistoryCaliber(HistoryBoard(screen.sample)).wheels.filter { !$0.isLarge }.map { Point2D(x: origin.x + $0.center.x, y: origin.y + $0.center.y) }
+        /// Angle in turns of everything that turns, with the layer that eases its speed. A `point` is a glint or a tooth of the drum.
+        func angles(_ scene: RenderScene, at now: Double) -> [(axle: Point2D, rate: Float, point: Bool, turns: Double)] {
+            let leads = Dictionary(uniqueKeysWithValues: HistoryChange.flights(scene, at: now).filter { $0.id.hasPrefix(HistoryChange.spin.layer("")) }.map { flight in
+                (flight.id, Double(flight.transform(at: now).rotationEuler.z) / (2 * .pi))
+            })
+            return [false, true].flatMap { point in
+                let wheels = Dictionary(scene.primitives.filter { $0.motion.isAnimated && $0.kind == .lineSegment && $0.isSpinningPoint == point }.map { ($0.motion, $0.scrollGroup) }) { a, _ in a }
+                return wheels.sorted { ($0.key.pivot.x, $0.key.pivot.y, $0.key.phase) < ($1.key.pivot.x, $1.key.pivot.y, $1.key.phase) }.map { motion, group in
+                    var turns = GPURotor(rate: motion.rate, phase: motion.phase).cycles(at: now), layer = scene.spatialLayers.first { UInt32($0.groupId) == group }
+                    while let at = layer {
+                        turns += leads[at.id] ?? 0
+                        layer = scene.spatialLayers.first { $0.groupId == at.parentGroup }
+                    }
+                    return (motion.pivot, motion.rate, point, turns)
+                }
+            }
+        }
+        // The blades and the wheels of the P core are on their way to a new speed when the bay opens.
+        let passes = host.engine.layoutPassCount
+        set(90)
+        source.send(screen)
+        try await waitUntil { host.engine.layoutPassCount > passes }
+        await host.engine.waitUntilIdle()
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(try #require(host.engine.latestScene).spatialLayers.contains { $0.id.hasPrefix(HistoryChange.spin.layer("board")) })
+        for change in ["open", "close"] {
+            let last = try #require(host.engine.latestScene), passes = host.engine.layoutPassCount, start = GPUMotionClock.now()
+            if change == "open" { panel.toggleHistoryZone(.cpu) } else { panel.closeHistoryBay() }
+            let end = GPUMotionClock.now()
+            try await waitUntil { host.engine.layoutPassCount > passes }
+            await host.engine.waitUntilIdle()
+            let next = try #require(host.engine.latestScene)
+            #expect(next.spatialLayers.allSatisfy { !$0.id.hasPrefix(HistoryChange.prefix) })
+            // The new scene takes over the angles at a moment between `start` and `end`.
+            let moments = (0...10).map { start + (end - start) * Double($0) / 10 }.map { (angles(last, at: $0), angles(next, at: $0)) }
+            // The wheels that the board and the parted board both show: the fan, those of the cores and the small ones behind.
+            var speeds: Set<Float> = [], axles: [Point2D] = []
+            for (i, wheel) in moments[0].1.enumerated() {
+                let olds = moments[0].0.indices.filter { k in
+                    let old = moments[0].0[k]
+                    return old.rate == wheel.rate && old.point == wheel.point && hypot(old.axle.x - wheel.axle.x, old.axle.y - wheel.axle.y) < 0.1
+                }
+                guard !olds.isEmpty else { continue }
+                let off = olds.flatMap { k in moments.map { abs(($0.0[k].turns - $0.1[i].turns).remainder(dividingBy: 1)) } }.min() ?? 1
+                #expect(off < 0.005, "\(change): a wheel at \(wheel.axle) with \(wheel.rate) turns per second jumps by \(off) turns")
+                speeds.insert(wheel.rate)
+                axles.append(wheel.axle)
+            }
+            let fan = try #require(panel.currentFanRotors.first).rate
+            #expect(speeds.contains(fan) && speeds.count > 5, "\(change) \(speeds)")
+            #expect(!small.isEmpty && small.allSatisfy { axle in axles.contains { hypot($0.x - axle.x, $0.y - axle.y) < 0.1 } }, "\(change): a wheel behind the board stands or has another speed")
+            if change == "open" { try await Task.sleep(for: .milliseconds(1200)) }
         }
     }
 

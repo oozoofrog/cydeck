@@ -65,6 +65,9 @@ struct HistoryMovement: Equatable, Sendable {
     /// Brass is the color of half load, so the fire starts above it.
     private var fire: ColorRGBA { F.glow(0.35 + 0.65 * load) }
 
+    /// Everything that a new load changes in the drawings, except the digits.
+    var look: [Double] { [Double(percent), gait == .runaway ? 1 : 0] }
+
     var name: String { isP ? "P" : "E" }
     private var isHot: Bool { percent >= 78 }
     private var alloy: ColorRGBA { isP ? F.brass : F.verdigris }
@@ -109,72 +112,31 @@ struct HistoryMovement: Equatable, Sendable {
 
     private func point(_ a: Arbor) -> Point2D { Point2D(x: a.x, y: a.y) }
 
-    /// One wheel of the work train. Its body and its cap lie still. Its spokes turn in a layer of their own.
-    struct Gear {
-        let arbor: Arbor
-        let metal: ColorRGBA
-        let spokes: Int
-        let forward: Bool
-    }
-
-    /// In paint order. The spin alternates along the `z = 0` work chain, mirrored identically on P and E.
-    var gears: [Gear] {
-        [Gear(arbor: third, metal: alloy, spokes: 4, forward: isP),
-         Gear(arbor: fourth, metal: dim, spokes: 3, forward: wide != isP)]
-            + extras.enumerated().map { Gear(arbor: $1, metal: dim, spokes: 3, forward: ($0 == 0) == isP) }
-            + [Gear(arbor: barrel, metal: alloy, spokes: 0, forward: isP)]
-    }
-
-    private func teeth(_ w: Arbor) -> Int {
-        let count = 2 * .pi * w.r / HistoryCaliber.Wheel.pitch
-        return Int(w == barrel ? count.rounded() : count)
-    }
-
-    /// Shadow, web and the light on them. They do not turn.
-    func drawBody(_ out: inout PrimitiveEmitter, _ gear: Gear) {
-        let w = gear.arbor, c = point(w), color = lit(gear.metal, w)
-        F.cast(&out, c, w.r, height: w == barrel ? 3.5 : 2.5)
-        if gait == .runaway { out.circle(.disk(c, w.r), fill: color.opacity(0.45), ringWidth: w == barrel ? 2 : w.r * 0.2) }
-        if w == barrel {
-            out.circle(.disk(c, w.r - 1.6), fill: color, gradient: F.lit(color, 0.4))
-            out.circle(.disk(c, w.r - 2.7), fill: F.rivetShadow, gradient: F.hollow(F.rivetShadow, 0.6))
+    private func gear(_ out: inout PrimitiveEmitter, _ w: Arbor, color metal: ColorRGBA, spokes: Int, forward: Bool) {
+        let color = lit(metal, w)
+        let c = point(w), teeth = Int(2 * .pi * w.r / HistoryCaliber.Wheel.pitch), rotor = trains.wheel(isP ? .p : .e, teeth: teeth, forward: forward)
+        F.cast(&out, c, w.r, height: 2.5)
+        if gait == .runaway {
+            out.circle(.disk(c, w.r), fill: color.opacity(0.45), ringWidth: w.r * 0.2)
         } else {
-            out.circle(.disk(c, w.r * 0.84), fill: color, ringWidth: max(1.1, w.r * 0.17), gradient: F.lit(color))
+            out.rotating(about: c, rotor: rotor) { out in
+                for i in 0..<teeth {
+                    let a = Float(i) * 2 * .pi / Float(teeth)
+                    out.line(from: .polar(c, w.r * 0.8, a), to: .polar(c, w.r - 0.5, a), color: color, width: w.r * 2.3 / Float(teeth), glow: 0)
+                }
+            }
         }
-    }
-
-    /// Teeth and spokes. The teeth end at the rim of the web.
-    func drawSpokes(_ out: inout PrimitiveEmitter, _ gear: Gear) {
-        let w = gear.arbor, c = point(w), color = lit(gear.metal, w), teeth = teeth(w)
-        out.rotating(about: c, rotor: trains.rotor(isP ? .p : .e, teeth: teeth, forward: gear.forward)) { out in
-            for i in 0..<(gait == .runaway ? 0 : teeth) {
-                let a = Float(i) * 2 * .pi / Float(teeth)
-                out.line(from: .polar(c, w == barrel ? w.r - 1.2 : w.r * 0.88, a), to: .polar(c, w.r - 0.5, a), color: color,
-                         width: w == barrel ? 1.5 : w.r * 2.3 / Float(teeth), glow: 0)
+        out.circle(.disk(c, w.r * 0.84), fill: color, ringWidth: max(1.1, w.r * 0.17), gradient: F.lit(color))
+        let pinion = w == third ? F.brassBright : F.brass
+        out.rotating(about: c, rotor: rotor) { out in
+            for i in 0..<spokes {
+                out.line(from: c, to: .polar(c, w.r * 0.72, Float(i) * 2 * .pi / Float(spokes)), color: color, width: max(0.9, w.r * 0.11), glow: 0)
             }
-            guard w != barrel else {
-                // The spring holds its ratchet tension until runaway lets it uncoil.
-                if gait == .runaway { drawSpring(&out) }
-                return
-            }
-            for i in 0..<gear.spokes {
-                out.line(from: c, to: .polar(c, w.r * 0.72, Float(i) * 2 * .pi / Float(gear.spokes)), color: color, width: max(0.9, w.r * 0.11), glow: 0)
-            }
-            for i in 0..<8 { out.line(from: c, to: .polar(c, w.r * 0.46, Float(i) * .pi / 4), color: pinion(w), width: 1, glow: 0) }
-        }
-    }
-
-    func drawCap(_ out: inout PrimitiveEmitter, _ gear: Gear) {
-        let w = gear.arbor, c = point(w), pinion = pinion(w)
-        guard w != barrel else {
-            if gait != .runaway { drawSpring(&out) }
-            return
+            for i in 0..<8 { out.line(from: c, to: .polar(c, w.r * 0.46, Float(i) * .pi / 4), color: pinion, width: 1, glow: 0) }
         }
         out.circle(.disk(c, w.r * 0.36), fill: pinion, gradient: F.lit(pinion, 0.4))
         F.jewel(&out, at: c, radius: w.r > 6.5 ? 1.2 : 0.9)
     }
-
-    private func pinion(_ w: Arbor) -> ColorRGBA { w == third ? F.brassBright : F.brass }
 
     private func spiral(_ out: inout PrimitiveEmitter, _ c: Point2D, from inner: Float, to outer: Float, turns: Float, phase: Float,
                         color: ColorRGBA, width: Float) {
@@ -207,7 +169,7 @@ struct HistoryMovement: Equatable, Sendable {
 
     // MARK: - Plate, train and mainspring
 
-    func drawPlate(_ out: inout PrimitiveEmitter) {
+    func drawTrain(_ out: inout PrimitiveEmitter) {
         // Contoured main plate: every part casts the outline of its own wheel.
         for (grow, color) in [(Float(2.6), F.brassDark), (1.9, F.sootCharcoal)] {
             func web(_ a: Arbor, _ b: Point2D, _ width: Float) { out.line(from: point(a), to: b, color: color, width: width + 2 * grow, glow: 0) }
@@ -225,37 +187,53 @@ struct HistoryMovement: Equatable, Sendable {
         for w in stations where light(w) > 0 {
             for (grow, alpha) in [(Float(2.4), Float(0.45)), (0.4, 0.85)] { out.circle(.disk(point(w), w.r + grow), fill: fire.opacity(alpha * light(w))) }
         }
-    }
-
-    /// Sparks at the meshes. Their layer brings them in and out (`sparkOpacity`).
-    func drawSparks(_ out: inout PrimitiveEmitter) {
+        // Strict alternating spin parity along the z = 0 work chain, mirrored identically on P and E.
+        func spin(_ baseForward: Bool) -> Bool { baseForward == isP }
+        gear(&out, third, color: alloy, spokes: 4, forward: spin(true))
+        gear(&out, fourth, color: dim, spokes: 3, forward: spin(wide ? false : true))
+        for (idx, w) in extras.enumerated() {
+            let baseForward: Bool = wide ? (idx == 0) : (idx == 0)
+            gear(&out, w, color: dim, spokes: 3, forward: spin(baseForward))
+        }
+        drawBarrel(&out, forward: spin(true))
         let speedPace = Float(min(2.2, max(0.55, HistoryTrains.speed(Double(load)) / 4.5)))
-        HistoryPhysicalLoad.drawGearSparks(&out, meshes: meshPoints, load: trains.sparkLoad(isP ? .p : .e, Double(load)), pace: speedPace,
+        HistoryPhysicalLoad.drawGearSparks(&out, meshes: meshPoints, load: Double(load), pace: speedPace,
                                            still: gait == .still, highContrast: contrast,
                                            runaway: gait == .runaway, maxEmberHotspots: 2)
     }
 
-    var sparkOpacity: Float { HistoryPhysicalLoad.sparkOpacity(load: Double(load), runaway: gait == .runaway) }
-
-    /// The whole train in one picture. The leaves of an open bay carry it.
-    func drawTrain(_ out: inout PrimitiveEmitter) {
-        drawPlate(&out)
-        for gear in gears {
-            drawBody(&out, gear)
-            drawSpokes(&out, gear)
-            drawCap(&out, gear)
+    /// The mainspring winds around its arbor with load while the outer barrel gear teeth turn with the work train.
+    private func drawBarrel(_ out: inout PrimitiveEmitter, forward: Bool) {
+        let c = point(barrel), r = barrel.r, alloy = lit(self.alloy, barrel)
+        let barrelTeeth = Int((2 * .pi * r / HistoryCaliber.Wheel.pitch).rounded())
+        let outerRotor = trains.wheel(isP ? .p : .e, teeth: barrelTeeth, forward: forward)
+        F.cast(&out, c, r, height: 3.5)
+        if gait == .runaway {
+            out.circle(.disk(c, r), fill: alloy.opacity(0.45), ringWidth: 2)
+        } else {
+            out.rotating(about: c, rotor: outerRotor) { out in
+                for i in 0..<barrelTeeth {
+                    let a = Float(i) * 2 * .pi / Float(barrelTeeth)
+                    out.line(from: .polar(c, r * 0.86, a), to: .polar(c, r - 0.5, a), color: alloy, width: 1.5, glow: 0)
+                }
+            }
         }
-        if sparkOpacity > 0 { drawSparks(&out) }
-    }
-
-    /// The mainspring winds around its arbor with load while the teeth of the barrel turn with the work train.
-    private func drawSpring(_ out: inout PrimitiveEmitter) {
-        let c = point(barrel), wall = barrel.r - 3.2, arbor: Float = 2.4, pack: Float = 2.8
+        out.circle(.disk(c, r - 1.6), fill: alloy, gradient: F.lit(alloy, 0.4))
+        out.circle(.disk(c, r - 2.7), fill: F.rivetShadow, gradient: F.hollow(F.rivetShadow, 0.6))
+        let wall = r - 3.2, arbor: Float = 2.4, pack: Float = 2.8
         let inner = wall - pack - (wall - pack - arbor) * load
         let color = F.mix(Self.steel, F.glow(load), load)
-        spiral(&out, c, from: inner, to: inner + pack, turns: 3, phase: 0, color: color, width: 0.95)
-        if inner - arbor > 0.4 { spiral(&out, c, from: 1.6, to: inner, turns: 0.75, phase: 0.5 * .pi, color: color, width: 0.75) }
-        if wall - inner - pack > 0.4 { spiral(&out, c, from: inner + pack, to: wall, turns: 0.75, phase: 0, color: color, width: 0.75) }
+        func draw(_ out: inout PrimitiveEmitter) {
+            spiral(&out, c, from: inner, to: inner + pack, turns: 3, phase: 0, color: color, width: 0.95)
+            if inner - arbor > 0.4 { spiral(&out, c, from: 1.6, to: inner, turns: 0.75, phase: 0.5 * .pi, color: color, width: 0.75) }
+            if wall - inner - pack > 0.4 { spiral(&out, c, from: inner + pack, to: wall, turns: 0.75, phase: 0, color: color, width: 0.75) }
+        }
+        // The internal spring holds its ratchet tension until runaway lets it uncoil.
+        if gait == .runaway {
+            out.rotating(about: c, rotor: outerRotor, draw)
+        } else {
+            draw(&out)
+        }
     }
 
     // MARK: - Escapement

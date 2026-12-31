@@ -88,6 +88,15 @@ struct HistoryTrains: Equatable, Sendable {
     /// The signals on those bars: one cycle is the way through the grid.
     private(set) var signals = [GPURotor(), GPURotor()]
 
+    /// Last load at which the sparks of each train, then of the calculator, burnt.
+    private var embers = [0.0, 0, 0, 0]
+
+    /// Load that the sparks show. Sparks that die out keep the strength they had. `nil` is the calculator.
+    func sparkLoad(_ train: Train?, _ load: Double) -> Double {
+        let floor = HistoryPhysicalLoad.sparkThreshold
+        return load > floor ? load : max(floor, embers[train?.rawValue ?? 3])
+    }
+
     /// Turns the balance wheels back against their eased layers. `HistoryMovementDrive` explains the beat.
     private(set) var balance = GPURotor(rate: -HistoryMovementDrive.balanceTurns / HistoryMovementDrive.beat)
 
@@ -117,6 +126,8 @@ struct HistoryTrains: Equatable, Sendable {
     /// `mail` holds the two network rates and `disk` the two disk rates on `0...1`.
     mutating func update(_ pace: HistoryPace, level: Int, power: Double? = nil, cpu: Double? = nil, gpu: Double? = nil, mail rates: [Float] = [0, 0],
                          disk: [Float] = [0, 0], at now: Double = GPUMotionClock.now()) {
+        let loads = [pace.loads.p, pace.loads.e, [pace.loads.p, pace.loads.e, power ?? 0, cpu ?? 0, gpu ?? 0].max() ?? 0, cpu ?? 0]
+        embers = zip(loads, embers).map { $0 > HistoryPhysicalLoad.sparkThreshold ? $0 : $1 }
         engine = engine.rebased(rate: power.map(HistoryEngine.speed) ?? 0, at: now)
         drum = drum.rebased(rate: cpu.map(HistoryCalculator.speed) ?? 0, at: now)
         let pictures = gpu.map(HistoryProjector.speed) ?? 0

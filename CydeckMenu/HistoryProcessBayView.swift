@@ -89,7 +89,8 @@ struct HistoryProcessBayView: SwiftalView {
                 bayLayer(.seed, g, still: still, draw(.seed))
                 // 6. Five independent articulated process sub-assemblies cascading along their true kinematic axes.
                 ForEach(0..<HistoryProcessBayGeometry.rowCount, id: \.self) { index in
-                    bayLayer(.stage(index), g, still: still, draw(.stage(index)))
+                    bayLayer(.stage(index), g, still: still, draw(.stage(index)), gauges: HistoryCaliberMachines.gauges(
+                        index, zone: zone, rows: machineRows, socketsFallback: useSocketFallback, still: still, contrast: contrast))
                 }
                 // 7. Four corner brass Z-elevator bayonet lock collars.
                 bayLayer(.hatch, g, still: still) { out in
@@ -149,12 +150,15 @@ struct HistoryProcessBayView: SwiftalView {
 
     /// Emits a fixed-ID `Surface3D` for animated GPU flights, or a static `history.height.*` layer when `still`.
     private func bayLayer(_ part: HistoryProcessBayLayer, _ g: HistoryProcessBayGeometry, still: Bool,
-                          _ draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) -> AnySwiftalView {
+                          _ draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void, gauges: [HistoryPart] = []) -> AnySwiftalView {
         let size = stageSize
         let pose = part.transform(in: g, open: true, splitCaliber: splitCaliber)
         let id = still ? ("history.height.bay." + part.id.dropFirst(HistoryProcessBayLayer.prefix.count)) : part.id
         return AnySwiftalView(Surface3D(id: id, transform: pose) {
-            stageCanvas(draw)
+            ZStack(alignment: .topLeading) {
+                stageCanvas(draw)
+                if !gauges.isEmpty { HistoryPartLayers(parts: gauges, still: still) }
+            }
         }.frame(width: size.width, height: size.height))
     }
 }

@@ -45,9 +45,14 @@ struct HistoryEngine: Sendable {
     }
 
     var parts: [HistoryPart] {
-        [HistoryPart("power.flywheel", height: 2) { drawFlywheel(&$0) },
-         HistoryPart("power.piston", height: 4) { drawPiston(&$0) },
-         HistoryPart("power.governor", height: 5) { drawGovernor(&$0) }]
+        let shut = 2 * Self.arm * cos(Self.spread(0)), drop = 2 * Self.arm * cos(Self.spread(level ?? 0))
+        return [HistoryPart("power.flywheel", height: 2) { drawFlywheel(&$0) },
+                HistoryPart("power.piston", height: 4) { drawPiston(&$0) },
+                HistoryPart("power.governor", height: 5) { drawGovernor(&$0) },
+                // The sleeve climbs as the balls swing out, and closes the valve.
+                HistoryPart("power.sleeve", height: 5, shift: SIMD2(0, drop - shut), glides: true) { out in
+                    F.hoop(&out, spindle.x, spindle.y + shut, 3, F.brass, width: 2.4)
+                }]
     }
 
     private func drawFlywheel(_ out: inout PrimitiveEmitter) {
@@ -121,8 +126,6 @@ struct HistoryEngine: Sendable {
             let y = top.y + 2 * Self.arm * cos(Self.spread(Float(i) / 4))
             out.line(from: Point2D(x: top.x + 4.4, y: y), to: Point2D(x: top.x + (i.isMultiple(of: 2) ? 7.6 : 6.4), y: y), color: i == 4 ? F.rustBright : F.parchment, width: 0.7, glow: 0)
         }
-        // The sleeve climbs as the balls swing out, and closes the valve.
-        F.hoop(&out, top.x, top.y + 2 * drop, 3, F.brass, width: 2.4)
         func orbit(_ side: Float, _ radius: Float, _ y: Float, color: ColorRGBA, width: Float) {
             out.spinningPoint(SIMD3(side * radius, 0, 0), about: Point2D(x: top.x, y: y), axis: SIMD3(0, 1, 0), rate: Double(governor.rate),
                               phase: governor.phase, focalDistance: 90, color: color, diameter: width)

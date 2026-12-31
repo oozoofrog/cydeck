@@ -19,6 +19,8 @@ struct HistoryCalculator: Sendable {
     let rotor: GPURotor
     let blurred: Bool
     var still = false
+    /// Load that the sparks show (`HistoryTrains.sparkLoad`).
+    var sparkLoad = HistoryPhysicalLoad.sparkThreshold
 
     /// Turns per second of the drum at a load on `0...1`.
     static func speed(_ level: Double) -> Double { 0.06 + 1.5 * min(1, max(0, level)) }
@@ -135,12 +137,14 @@ struct HistoryCalculator: Sendable {
     }
 
     var parts: [HistoryPart] {
-        [HistoryPart("cpu.drum", height: 3) { drawDrum(&$0) },
+        let sparks = HistoryPhysicalLoad.sparkOpacity(load: Double(level), runaway: blurred)
+        return [HistoryPart("cpu.drum", height: 3) { drawDrum(&$0) },
          // The shaft is hot as far as the pinion.
          HistoryPart("cpu.heat", height: 4, widen: max(0.001, level), about: Point2D(x: run.from, y: shaftY), glides: true) { out in
              out.roundedRect(Rect2D(x: run.from, y: shaftY - 1.6, width: run.to - run.from, height: 3.2), fill: F.glow(level), cornerRadius: 0.4)
          },
-         HistoryPart("cpu.pinion", height: 6, shift: SIMD2(travel, 0), glides: true) { drawPinion(&$0) }]
+         HistoryPart("cpu.pinion", height: 6, shift: SIMD2(travel, 0), glides: true) { drawPinion(&$0) },
+         HistoryPart("cpu.sparks", height: 6, shift: SIMD2(travel, 0), opacity: sparks, glides: true) { drawPinionSparks(&$0) }]
     }
 
     /// A row of points turns with the drum. A point fades as it passes behind.
@@ -198,10 +202,13 @@ struct HistoryCalculator: Sendable {
         F.barrel(&out, Rect2D(x: x - 4.2, y: shaftY - 2.1, width: 8.4, height: 4.2), HistoryMovement.blued)
         wheel(&out, x: x, y: shaftY, radius: r, width: 4.4, teeth: Self.pitches, rotor: GPURotor(rate: -rotor.rate, phase: -rotor.phase))
         if hot { out.roundedRect(Rect2D(x: x - 2.2, y: shaftY - r, width: 4.4, height: 2 * r), fill: F.rustBright.opacity(0.45), cornerRadius: 0.6) }
-        // Friction sparks & embers right where the sliding pinion bites into the spinning Leibniz drum teeth.
-        let nip = HistoryGearMesh(point: Point2D(x: x, y: shaftY + r - 0.5), tangent: SIMD2(0.82, -0.57), seed: 409)
+    }
+
+    /// Friction sparks & embers right where the sliding pinion bites into the spinning Leibniz drum teeth.
+    private func drawPinionSparks(_ out: inout PrimitiveEmitter) {
+        let nip = HistoryGearMesh(point: Point2D(x: run.from, y: shaftY + pinionRadius - 0.5), tangent: SIMD2(0.82, -0.57), seed: 409)
         let pace = Float(Self.speed(Double(level))) * 1.3
-        HistoryPhysicalLoad.drawGearSparks(&out, meshes: [nip], load: Double(level), pace: pace,
+        HistoryPhysicalLoad.drawGearSparks(&out, meshes: [nip], load: max(sparkLoad, Double(level)), pace: pace,
                                            still: still, runaway: blurred, maxEmberHotspots: 1)
     }
 }

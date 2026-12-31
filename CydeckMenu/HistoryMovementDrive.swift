@@ -8,6 +8,8 @@ import Swiftal
 final class HistoryMovementDrive: @unchecked Sendable {
     static let prefix = "history.core."
     static let run = ".run"
+    /// Layer around a number ring. It holds the ring back while a runaway gathers speed.
+    static func start(_ name: String, _ part: HistoryMovement.Part) -> String { "history.start." + part.rawValue + "." + name }
     /// Seconds per full swing of the balance. A balance keeps its beat at every load.
     static let beat: Float = 0.75
     /// The layer turns the balance forward by this many turns per beat, eased, while the balance turns back at a
@@ -16,7 +18,8 @@ final class HistoryMovementDrive: @unchecked Sendable {
     static let turnDuration: Float = 0.42
     /// Maximum units numeral steps per second during a multi-decade mechanical carry (2.4 rev/s < 3.0 rev/s Nyquist at 60 fps).
     static let maxUnitsStepsPerSecond: Float = 24
-    private static let catchDuration: Float = 0.6, liftDuration: Float = 0.18
+    static let catchDuration: Float = 0.8
+    private static let liftDuration: Float = 0.28
 
     private struct Core {
         var value: Int?
@@ -25,6 +28,8 @@ final class HistoryMovementDrive: @unchecked Sendable {
         /// Pivots of the layers. A new fan count moves them, and Swiftal then drops their flights.
         var pivots: [HistoryMovement.Part: SIMD3<Float>] = [:]
         var flights: [HistoryMovement.Part: SpatialTransition] = [:]
+        /// Flights of the layers around the rings.
+        var starts: [HistoryMovement.Part: SpatialTransition] = [:]
     }
 
     private var cores: [String: Core] = [:]
@@ -96,7 +101,7 @@ final class HistoryMovementDrive: @unchecked Sendable {
                     for part in [HistoryMovement.Part.balance, .escape] { play(part, turned(part, 0), turned(part, 0), 0, .linear) }
                     var seated = layers[.fork]!.rest
                     (seated.translation.x, seated.translation.y) = (0, 0)
-                    play(.fork, seated, layers[.fork]!.rest, core.beats && !core.runs ? Self.liftDuration : 0, .easeOut)
+                    play(.fork, seated, layers[.fork]!.rest, core.beats && !core.runs ? Self.liftDuration : 0, .easeInOut)
                 } else {
                     // P and E beat against each other.
                     let beat = Double(Self.beat), origin = epoch ?? now
@@ -112,8 +117,18 @@ final class HistoryMovementDrive: @unchecked Sendable {
             func digit(_ rest: Transform3D) -> Int { Int((-rest.rotationEuler.z / HistoryCoreDial.pitch).rounded()) }
             let value = digit(tens.rest) * 10 + digit(units.rest), circle = 2 * Float.pi
             func angle(_ part: HistoryMovement.Part) -> Float {
-                (core.flights[part]?.transform(at: now).rotationEuler.z ?? seeded?[part] ?? layers[part]!.rest.rotationEuler.z)
-                    .remainder(dividingBy: circle)
+                ((core.flights[part]?.transform(at: now).rotationEuler.z ?? seeded?[part] ?? layers[part]!.rest.rotationEuler.z)
+                    + (core.starts[part]?.transform(at: now).rotationEuler.z ?? 0)).remainder(dividingBy: circle)
+            }
+            /// The layer around a ring turns by `angle` against it, or stands at rest.
+            func start(_ part: HistoryMovement.Part, _ angle: Float = 0) {
+                guard let layer = scene.spatialLayers.first(where: { $0.id == Self.start(name, part) }) else { return }
+                var pose = layer.declared
+                pose.rotationEuler.z = angle
+                let flight = SpatialTransition(id: layer.id, from: layer.declared, to: pose,
+                                               timeline: GPUTimeline(startTime: now, duration: angle == 0 ? 0 : Self.catchDuration, curve: .easeOut))
+                core.starts[part] = flight
+                changes.append(flight)
             }
             if runs {
                 if !core.runs || moved {
@@ -121,6 +136,8 @@ final class HistoryMovementDrive: @unchecked Sendable {
                         // The value counts up, so both rings turn the way of a rising reading.
                         let from = angle(part)
                         play(part, turned(part, from), turned(part, from - circle), Float(1 / rate), .linear, repeats: true)
+                        // A ring that stood starts from rest. One that appears or moves already has its speed.
+                        start(part, core.beats && !core.runs && !moved ? circle * Float(rate) * Self.catchDuration / 3 : 0)
                     }
                 }
             } else if core.runs {
@@ -129,6 +146,7 @@ final class HistoryMovementDrive: @unchecked Sendable {
                     let from = angle(part), rest = layer.rest.rotationEuler.z
                     let way = (from - rest).truncatingRemainder(dividingBy: circle)
                     play(part, turned(part, rest + (way <= 0 ? way + circle : way)), layer.rest, Self.catchDuration, .easeOut)
+                    start(part)
                 }
             } else if let old = core.value, old != value {
                 let turn = HistoryCoreDial.Turn(from: old, to: value)
@@ -153,7 +171,10 @@ final class HistoryMovementDrive: @unchecked Sendable {
                 }
             } else if core.value == nil {
                 // A layer that returns may still hold its last flight.
-                for (part, layer) in [(HistoryMovement.Part.tens, tens), (.units, units)] { play(part, layer.rest, layer.rest, 0, .linear) }
+                for (part, layer) in [(HistoryMovement.Part.tens, tens), (.units, units)] {
+                    play(part, layer.rest, layer.rest, 0, .linear)
+                    start(part)
+                }
             }
             core.value = runs ? nil : value
             core.runs = runs

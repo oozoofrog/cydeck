@@ -40,7 +40,7 @@ struct PanelTransitionTimeline: Equatable, Sendable, Codable {
         var start: Double
         var duration: Double
         /// Quintic in-out (smootherstep) instead of ease-out cubic: the INTERNAL ↔ IMPLANTS choreography reads
-        /// its phases off the eased value, so it needs a symmetric curve.
+        /// its phases off the eased value, so it needs a symmetric curve. A load gauge starts and stops as gently.
         var quintic = false
 
         func progress(at now: Double) -> Float {
@@ -77,7 +77,7 @@ struct PanelTransitionTimeline: Equatable, Sendable, Codable {
     mutating func start(_ channel: PanelTransitionChannel, from: Float, to: Float, at now: Double,
                         duration: Double? = nil) {
         tracks[channel] = Track(from: from, to: to, start: now, duration: duration ?? channel.duration,
-                                quintic: channel == .implantBlend || channel == .stratum)
+                                quintic: channel == .implantBlend || channel == .stratum || channel == .telemetry)
     }
 
     func value(_ channel: PanelTransitionChannel, at now: Double) -> Float? { tracks[channel]?.value(at: now) }
@@ -309,6 +309,8 @@ final class PanelHost {
     private var beatEpoch = 0.0, heldBeat = 0.0
     /// Angles of runaway core rings captured at detach so occlusion resumes their phase (`ANI-008`).
     private var heldRunaways: [String: [HistoryMovement.Part: Float]] = [:]
+    /// Angles of the layers around the turning wheels, for the same reason.
+    private var heldSpins: [String: Float] = [:]
     private var allowsCRT: Bool { appearance.allowsCRT && !lowPower }
     private var transitionID: UInt64 = 0
     private var transition: CRTTransitionKind?
@@ -1077,6 +1079,7 @@ final class PanelHost {
         viewModel.send(.inspectedZone(nil))
         forgetPlinth()
         heldRunaways.removeAll()
+        heldSpins.removeAll()
         timeline.removeAll()
         stratumCompletion = nil
         transitions = .settled
@@ -1281,21 +1284,22 @@ final class PanelHost {
         }
         host.frame = controller.view.bounds
         host.autoresizingMask = [.width, .height]
-        let glides = HistoryGlideDrive(), movements = HistoryMovementDrive(epoch: beatEpoch, runaways: heldRunaways),
+        let glides = HistoryGlideDrive(), spins = HistoryRotorDrive(angles: heldSpins), movements = HistoryMovementDrive(epoch: beatEpoch, runaways: heldRunaways),
             clock = HistoryClockDrive(), partingDrive = HistoryPartingDrive(),
             splitCaliberDrive = HistorySplitCaliberDrive(),
             bayDrive = HistoryProcessBayDrive(), plinthDrive = HistoryPlinthDrive(),
             updateBayDrive = HistoryUpdateBayDrive()
         host.engine.onScenePublished = { [weak self, weak host, weak engine = host.engine] scene in
             guard let engine else { return }
-            let now = GPUMotionClock.now(), changes = glides.advance(scene, at: now) + movements.advance(scene, at: now)
+            let now = GPUMotionClock.now(), changes = glides.advance(scene, at: now) + spins.advance(scene, at: now) + movements.advance(scene, at: now)
                 + clock.advance(scene, at: now, seconds: HistoryClock.seconds(at: Date()))
                 + partingDrive.advance(scene, at: now)
                 + splitCaliberDrive.advance(scene, at: now)
                 + bayDrive.advance(scene, at: now) + plinthDrive.advance(scene, at: now)
                 + updateBayDrive.advance(scene, at: now)
             for change in changes { engine.playSpatialTransition(change) }
-            let end = changes.lazy.filter { !$0.timeline.repeats }.map { $0.timeline.startTime + Double($0.timeline.duration) }.max() ?? now
+            // Heat and the speed of a wheel change so slowly that the calm board keeps its frame rate.
+            let end = changes.lazy.filter { !$0.timeline.repeats && !HistoryGlideDrive.isHeavy($0.id) && !$0.id.hasPrefix(HistoryRotorDrive.prefix) }.map { $0.timeline.startTime + Double($0.timeline.duration) }.max() ?? now
             if end > now {
                 Task { @MainActor [weak self, weak host] in
                     guard let self, let host, self.swiftalHostView === host else { return }
@@ -3040,6 +3044,8 @@ final class PanelHost {
             trains.freeze(at: now)
             if let host = swiftalHostView {
                 heldBeat = (now - beatEpoch).truncatingRemainder(dividingBy: Double(HistoryMovementDrive.beat))
+                let spins = host.engine.latestScene?.spatialLayers.filter { $0.id.hasPrefix(HistoryRotorDrive.prefix) } ?? []
+                heldSpins = Dictionary(spins.compactMap { layer in host.spatialTransform(forLayer: layer.id).map { (layer.id, $0.rotationEuler.z) } }) { $1 }
                 if let scene = host.engine.latestScene, HistoryMovementDrive.hasContent(scene) {
                     var captured: [String: [HistoryMovement.Part: Float]] = [:]
                     for name in ["P", "E"] {
@@ -3050,7 +3056,10 @@ final class PanelHost {
                            scene.spatialLayers.contains(where: { $0.id == unitsID }),
                            let tens = host.spatialTransform(forLayer: tensID)?.rotationEuler.z,
                            let units = host.spatialTransform(forLayer: unitsID)?.rotationEuler.z {
-                            captured[name] = [.tens: tens, .units: units]
+                            func start(_ part: HistoryMovement.Part) -> Float {
+                                host.spatialTransform(forLayer: HistoryMovementDrive.start(name, part))?.rotationEuler.z ?? 0
+                            }
+                            captured[name] = [.tens: tens + start(.tens), .units: units + start(.units)]
                         }
                     }
                     heldRunaways = captured

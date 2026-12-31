@@ -303,6 +303,100 @@ enum HistoryCaliberMachines {
         }
     }
 
+    // MARK: - Row Gauges
+
+    /// Parts of one process row that follow its share. Each has a layer in the stage of the row, so a new sample eases
+    /// them and restarts no unfold flight. The cartridges of `MEM` and the latches of `SSD` are linkages and stay in the stage.
+    static func gauges(_ idx: Int, zone: MetricID, rows: [ZoneProcessRow], socketsFallback: Bool, still: Bool, contrast: Bool) -> [HistoryPart] {
+        guard idx < rows.count else { return [] }
+        let row = rows[idx], name = "\(zone.rawValue)Row\(idx).", frac = Float(min(1, max(0, row.fraction)))
+        func heat(_ least: Double) -> ColorRGBA {
+            contrast ? F.ivory : HistoryPhysicalLoad.temperColor(heat: max(least, row.fraction), highContrast: contrast)
+        }
+        switch zone {
+        case .cpu:
+            let l = cpuLayout(), midY = l.deckTop + (Float(idx) + 0.5) * l.rowH, color = heat(0.28)
+            let start = l.railX0 + 2.2, home = l.railX0 + 7.5, reach = l.railX1 - l.railX0, cx = cpuCarriage(idx, rows)
+            return [HistoryPart(name + "fill", height: 0, widen: (cx - start) / reach, about: Point2D(x: start, y: midY), glides: true) { out in
+                out.line(from: Point2D(x: start, y: midY), to: Point2D(x: start + reach, y: midY), color: color, width: 2.0, glow: 0)
+            }, HistoryPart(name + "carriage", height: 0, shift: SIMD2(cx - home, 0), glides: true) { out in
+                // Edge-on blued-steel sleeve + machined brass spur pinion carriage
+                castBarrel(&out, Rect2D(x: home - 5.2, y: midY - 2.5, width: 10.4, height: 5.0),
+                           HistoryMovement.blued, cornerRadius: 0.6, contrast: contrast)
+                castBarrel(&out, Rect2D(x: home - 2.8, y: midY - 6.8, width: 5.6, height: 13.6),
+                           color, cornerRadius: 0.7, contrast: contrast)
+                out.circle(.disk(Point2D(x: home, y: midY), 1.3), fill: F.rivetShadow)
+            }]
+        case .gpu:
+            let win = gpuWindow(idx), full = win.height - 2.4, open = max(3.5, full * frac), color = heat(0.30)
+            return [HistoryPart(name + "slit", height: 0, stretch: open / full, about: win.center, glides: true) { out in
+                out.roundedRect(Rect2D(x: win.x + 1.2, y: win.midY - full / 2, width: win.width - 2.4, height: full),
+                                fill: color, cornerRadius: 0.5, gradient: contrast ? nil : F.lit(color, 0.35, 0.25))
+            }] + [("top", -open / 2), ("bottom", open / 2)].map { edge, y in
+                // Opposing brass curtain blades framing top & bottom of open slit
+                HistoryPart(name + edge, height: 0, shift: SIMD2(0, y), glides: true) { out in
+                    out.line(from: Point2D(x: win.x + 1.0, y: win.midY), to: Point2D(x: win.maxX - 1.0, y: win.midY),
+                             color: F.ivory.opacity(0.85), width: 0.9, glow: 0)
+                }
+            }
+        case .network where !socketsFallback:
+            return [(Float(0), Float(row.fraction), F.steamBright), (1, Float(row.secondaryFraction ?? row.fraction * 0.6), F.amberWarm)].flatMap { lane, frac, tint in
+                let bore = netBore(idx, lane: lane), color = contrast ? F.ivory : tint
+                // Leather-and-felt pneumatic capsule resting at `frac`
+                let capsule = HistoryPart(name + "capsule.\(Int(lane))", height: 0, shift: SIMD2(min(1, frac) * max(1, bore.width - 10.5), 0),
+                                          opacity: frac > 0.01 ? 1 : 0, glides: true) { out in
+                    out.roundedRect(Rect2D(x: bore.x + 3.0, y: bore.y + 0.6, width: 6.0, height: bore.height - 1.2),
+                                    fill: contrast ? F.sootCharcoal : F.walnut, cornerRadius: 1.0)
+                    out.roundedRect(Rect2D(x: bore.x + 4.3, y: bore.y + 0.8, width: 3.4, height: bore.height - 1.6), fill: color, cornerRadius: 0.7)
+                }
+                guard frac > 0.01, !still else { return [capsule] }
+                return [capsule, HistoryPart(name + "flow.\(Int(lane))", height: 0) { out in
+                    let way: Float = lane == 0 ? 1 : -1
+                    for (diam, trail, col) in [(Float(3.8), Float(0.08), F.walnut), (2.8, 0.08, color), (1.2, 0.06, F.mix(tint, F.ivory, 0.65))] {
+                        out.flowPoint(at: bore.center, travel: SIMD2(way * (bore.width - 10), 0), rate: 0.42 + frac * 1.25,
+                                      phase: Float(idx) * 0.17 + lane * 0.5, color: col, diameter: diam, trail: trail)
+                    }
+                }]
+            }
+        case .battery:
+            let tube = pwrTube(idx), full = tube.height - 3.2, fill = max(4.5, full * frac), foot = tube.maxY - 1.6, color = heat(0.30)
+            return [HistoryPart(name + "column", height: 0, stretch: fill / full, about: Point2D(x: tube.midX, y: foot), glides: true) { out in
+                out.roundedRect(Rect2D(x: tube.x + 1.8, y: foot - full, width: tube.width - 3.6, height: full),
+                                fill: color, cornerRadius: 0.8, gradient: contrast ? nil : F.lit(color, 0.35, 0.3))
+            }, HistoryPart(name + "column.float", height: 0, shift: SIMD2(0, -fill), glides: true) { out in
+                castBarrel(&out, Rect2D(x: tube.x + 1.0, y: foot - 2.2, width: tube.width - 2.0, height: 3.0),
+                           F.brassBright, cornerRadius: 0.5, contrast: contrast)
+            }]
+        default: return []
+        }
+    }
+
+    /// Center of the pinion carriage on the lead-screw of a row.
+    private static func cpuCarriage(_ idx: Int, _ rows: [ZoneProcessRow]) -> Float {
+        let l = cpuLayout(), top = max(0.01, rows.prefix(5).map { Float($0.fraction) }.max() ?? 1.0)
+        let raw = idx < rows.count ? Float(rows[idx].fraction) : 0
+        return l.railX0 + 7.5 + max(min(1, max(0, raw)), raw / top * 0.25) * max(1, (l.railX1 - l.railX0) - 12.0)
+    }
+
+    /// Aperture of one film gate.
+    private static func gpuWindow(_ idx: Int) -> Rect2D {
+        let strip = gpuLayout().strip, width = strip.width / 5.0
+        return Rect2D(x: strip.x + Float(idx) * width + 6.0, y: strip.y + 19.0, width: width - 12.0, height: strip.height - 51.0)
+    }
+
+    /// Glass tube of one row, for received (`0`) or sent (`1`) mail.
+    private static func netBore(_ idx: Int, lane: Float) -> Rect2D {
+        let n = netLayout(), height = n.slotH - 13.8
+        return Rect2D(x: n.bayX + 11.0, y: n.slotTopY + Float(idx) * n.slotH + 12.3 + lane * (height * 0.52),
+                      width: n.exhaustX - n.bayX - 20.5, height: max(5.4, height * 0.44) - 1.0)
+    }
+
+    /// Boiler glass of one row.
+    private static func pwrTube(_ idx: Int) -> Rect2D {
+        let p = pwrLayout()
+        return Rect2D(x: bed.x + 6 + (Float(idx) + 0.5) * p.colSpan - 7.5, y: p.headerY + 11.0, width: 15.0, height: p.bottomRailY - (p.headerY + 14.5))
+    }
+
     // MARK: - 1. CPU: `HistoryCalculator` Leibniz Stepped-Drum + Vertical Spline-Arbor Rack-and-Pinion Lathe
 
     /// Pure deterministic geometry shared 1:1 between the closed `HistoryCalculator` drum, the 9-leaf reverse
@@ -405,7 +499,6 @@ enum HistoryCaliberMachines {
         let railX1 = l.railX1
         let rowH = l.rowH
         let rate: Float = still ? 0 : Float(0.24 + 1.25 * load)
-        let maxRowFrac = max(0.01, rows.prefix(5).map { Float($0.fraction) }.max() ?? 1.0)
 
         switch part {
         case .chassis:
@@ -536,8 +629,6 @@ enum HistoryCaliberMachines {
             let y = deckTop + Float(idx) * rowH
             let row = idx < rows.count ? rows[idx] : nil
             let midY = y + rowH / 2
-            let frac = Float(min(1, max(0, row?.fraction ?? 0)))
-            let relShare = row.map { Float($0.fraction) / maxRowFrac } ?? 0
             let rowColor = contrast ? F.ivory : (row != nil ? HistoryPhysicalLoad.temperColor(heat: max(0.28, row!.fraction), highContrast: contrast) : F.brassDark)
 
             if idx > 0 {
@@ -565,7 +656,7 @@ enum HistoryCaliberMachines {
 
             // Square steel lead-screw with machined rack teeth (engaged teeth glow warm brass up to pinion carriage!)
             F.rod(&out, Point2D(x: railX0 + 2.2, y: midY), Point2D(x: splineX - 4.6, y: midY), gauge: 2.2, shadows: false)
-            let cx = railX0 + 7.5 + max(frac, relShare * 0.25) * max(1, (railX1 - railX0) - 12.0)
+            let cx = cpuCarriage(idx, rows)
             let toothCount = 13
             for t in 1..<toothCount {
                 let tx = railX0 + 3.5 + Float(t) * ((railX1 - railX0 - 4.5) / Float(toothCount))
@@ -573,16 +664,6 @@ enum HistoryCaliberMachines {
                 out.line(from: Point2D(x: tx, y: midY - 3.6), to: Point2D(x: tx, y: midY - 1.3),
                          color: engagedTooth ? rowColor : (contrast ? F.ivory.opacity(0.48) : F.brassDark),
                          width: engagedTooth ? 0.95 : 0.65, glow: 0)
-            }
-            if row != nil {
-                out.line(from: Point2D(x: railX0 + 2.2, y: midY), to: Point2D(x: cx, y: midY),
-                         color: rowColor, width: 2.0, glow: 0)
-                // Edge-on blued-steel sleeve + machined brass spur pinion carriage
-                castBarrel(&out, Rect2D(x: cx - 5.2, y: midY - 2.5, width: 10.4, height: 5.0),
-                           HistoryMovement.blued, cornerRadius: 0.6, contrast: contrast)
-                castBarrel(&out, Rect2D(x: cx - 2.8, y: midY - 6.8, width: 5.6, height: 13.6),
-                           rowColor, cornerRadius: 0.7, contrast: contrast)
-                out.circle(.disk(Point2D(x: cx, y: midY), 1.3), fill: F.rivetShadow)
             }
 
             // Recessed mechanical odometer drum for process CPU %
@@ -1209,27 +1290,14 @@ enum HistoryCaliberMachines {
             }
             let fr = Rect2D(x: seg.x + 2.0, y: seg.y + 8.5, width: seg.width - 4.0, height: seg.height - 17.0)
             let row = idx < rows.count ? rows[idx] : nil
-            let frac = Float(min(1, max(0, row?.fraction ?? 0)))
             let col = contrast ? F.ivory : (row != nil ? HistoryPhysicalLoad.temperColor(heat: max(0.30, row!.fraction), highContrast: contrast) : F.brassDark)
             out.roundedRect(fr, fill: F.rivetShadow, cornerRadius: 1.0,
                             border: idx == 0 && row != nil ? col : .clear, borderWidth: idx == 0 && row != nil ? 0.85 : 0)
 
             // Cinema gate aperture window with dual opposing brass shutter curtains parting from center
-            let win = Rect2D(x: fr.x + 4.0, y: fr.y + 10.5, width: fr.width - 8.0, height: fr.height - 34.0)
+            let win = gpuWindow(idx)
             out.roundedRect(win, fill: F.sootCharcoal, cornerRadius: 1.0,
                             border: contrast ? F.ivory.opacity(0.45) : F.brassDark, borderWidth: 0.6)
-            if row != nil {
-                let openH = max(3.5, (win.height - 2.4) * frac)
-                let slitY = win.midY - openH / 2
-                out.roundedRect(Rect2D(x: win.x + 1.2, y: slitY, width: win.width - 2.4, height: openH),
-                                fill: col, cornerRadius: 0.5,
-                                gradient: contrast ? nil : F.lit(col, 0.35, 0.25))
-                // Opposing brass curtain blades framing top & bottom of open slit
-                for edgeY in [slitY, slitY + openH] {
-                    out.line(from: Point2D(x: win.x + 1.0, y: edgeY), to: Point2D(x: win.maxX - 1.0, y: edgeY),
-                             color: F.ivory.opacity(0.85), width: 0.9, glow: 0)
-                }
-            }
             out.plinthText("#\(idx + 1)", Rect2D(x: fr.x + 1, y: fr.y + 1.0, width: fr.width - 2, height: 9.0),
                            size: 5.5, least: 4.8, contrast ? F.ivory : F.parchment, alignment: .center, bold: true)
             let name = row?.name ?? (isPrimed ? "—" : "…")
@@ -1850,15 +1918,12 @@ enum HistoryCaliberMachines {
                 }
             } else {
                 // True `HistoryPost`-grade specular glass twin pneumatic tubes with flared brass mouths & leather-and-felt capsules
-                for (lane, frac, tint, arrow) in [
-                    (Float(0), Float(row?.fraction ?? 0), F.steamBright, "↓"),
-                    (Float(1), Float(row?.secondaryFraction ?? (row?.fraction ?? 0) * 0.6), F.amberWarm, "↑")
-                ] {
+                for (lane, tint, arrow) in [(Float(0), F.steamBright, "↓"), (1, F.amberWarm, "↑")] {
                     let ty = instRect.y + lane * (instRect.height * 0.52)
                     let th = max(5.4, instRect.height * 0.44)
                     out.plinthText(arrow, Rect2D(x: instRect.x, y: ty, width: 7, height: th),
                                    size: 5.4, least: 4.8, contrast ? F.ivory : tint, alignment: .center)
-                    let bore = Rect2D(x: instRect.x + 8, y: ty + 0.5, width: instRect.width - 10, height: th - 1.0)
+                    let bore = netBore(idx, lane: lane)
                     castGlassTube(&out, bore, vertical: false, contrast: contrast)
                     // Flared brass mouth + center brass clamp + hex flange union into exhaust manifold
                     castBarrel(&out, Rect2D(x: bore.x - 1.0, y: bore.y - 0.8, width: 2.2, height: bore.height + 1.6),
@@ -1869,27 +1934,6 @@ enum HistoryCaliberMachines {
                                F.brass, cornerRadius: 0.5, contrast: contrast)
                     out.line(from: Point2D(x: bore.maxX + 1.0, y: bore.midY), to: Point2D(x: exhaustX - 2.0, y: bore.midY),
                              color: contrast ? F.ivory.opacity(0.6) : F.copper, width: 1.5, glow: 0)
-
-                    if row != nil && frac > 0.01 {
-                        // Leather-and-felt pneumatic capsule resting at `frac`
-                        let px = bore.x + 3.5 + min(1, frac) * max(1, bore.width - 10.5)
-                        out.roundedRect(Rect2D(x: px - 0.5, y: bore.y + 0.6, width: 6.0, height: bore.height - 1.2),
-                                        fill: contrast ? F.sootCharcoal : F.walnut, cornerRadius: 1.0)
-                        out.roundedRect(Rect2D(x: px + 0.8, y: bore.y + 0.8, width: 3.4, height: bore.height - 1.6),
-                                        fill: contrast ? F.ivory : tint, cornerRadius: 0.7)
-                        if !still {
-                            let way: Float = lane == 0 ? 1 : -1
-                            for (diam, trail, col) in [(Float(3.8), Float(0.08), F.walnut),
-                                                       (2.8, 0.08, contrast ? F.ivory : tint),
-                                                       (1.2, 0.06, F.mix(tint, F.ivory, 0.65))] {
-                                out.flowPoint(at: Point2D(x: bore.midX, y: bore.midY),
-                                              travel: SIMD2(way * (bore.width - 10), 0),
-                                              rate: 0.42 + frac * 1.25,
-                                              phase: Float(idx) * 0.17 + lane * 0.5,
-                                              color: col, diameter: diam, trail: trail)
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -2294,7 +2338,6 @@ enum HistoryCaliberMachines {
             let cx = bed.x + 6 + Float(idx) * colSpan
             let midX = cx + colSpan / 2
             let row = idx < rows.count ? rows[idx] : nil
-            let frac = Float(min(1, max(0, row?.fraction ?? 0)))
             let col = contrast ? F.ivory : (row != nil ? HistoryPhysicalLoad.temperColor(heat: max(0.30, row!.fraction), highContrast: contrast) : F.brassDark)
 
             // Flanged brass inlet tee valve on header + feed pipe into top hex gland
@@ -2303,7 +2346,7 @@ enum HistoryCaliberMachines {
             F.rod(&out, Point2D(x: midX, y: headerY + 2.5), Point2D(x: midX, y: headerY + 11.0), gauge: 2.2, shadows: false)
 
             // Specular glass boiler sight-glass cylinder with external brass guard rods & machined hex compression nuts
-            let tube = Rect2D(x: midX - 7.5, y: headerY + 11.0, width: 15.0, height: bottomRailY - (headerY + 14.5))
+            let tube = pwrTube(idx)
             for tx in [tube.x - 2.2, tube.maxX + 2.2] {
                 out.line(from: Point2D(x: tx, y: tube.y - 1.5), to: Point2D(x: tx, y: bottomRailY),
                          color: contrast ? F.ivory.opacity(0.45) : F.brassDark, width: 0.8, glow: 0)
@@ -2320,14 +2363,8 @@ enum HistoryCaliberMachines {
                          color: contrast ? F.ivory.opacity(0.45) : F.parchment.opacity(0.65), width: 0.55, glow: 0)
             }
             if row != nil {
-                let fillH = max(4.5, (tube.height - 3.2) * frac)
-                out.roundedRect(Rect2D(x: tube.x + 1.8, y: tube.maxY - 1.6 - fillH, width: tube.width - 3.6, height: fillH),
-                                fill: col, cornerRadius: 0.8,
-                                gradient: contrast ? nil : F.lit(col, 0.35, 0.3))
-                let headY = tube.maxY - 3.8 - fillH
-                castBarrel(&out, Rect2D(x: tube.x + 1.0, y: headY, width: tube.width - 2.0, height: 3.0),
-                           F.brassBright, cornerRadius: 0.5, contrast: contrast)
-                out.line(from: Point2D(x: midX, y: tube.y + 1.0), to: Point2D(x: midX, y: headY),
+                // Guide rod of the float. The liquid covers its foot.
+                out.line(from: Point2D(x: midX, y: tube.y + 1.0), to: Point2D(x: midX, y: tube.maxY - 3.8),
                          color: contrast ? F.ivory.opacity(0.5) : HistoryMovement.steel, width: 1.0, glow: 0)
             }
 

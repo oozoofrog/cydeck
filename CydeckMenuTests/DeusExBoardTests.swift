@@ -372,6 +372,47 @@ struct DeusExBoardTests {
         }
     }
 
+    /// One sample is one layout pass. The parts then move on the GPU, and slow heat alone keeps the rate of a calm board.
+    @Test func aLoadChangeEasesWithoutAnotherLayoutPass() async throws {
+        let fixture = try ThemeHostFixture(.dem)
+        defer { fixture.tearDown() }
+        var screen = try PanelFixtures.screen(formFactor: .macBookPro)
+        screen.panelAppearance = .dem
+        func set(_ load: Double) {
+            screen.sample?.cpu.usagePercent = load
+            screen.sample?.cpu.pCorePercent = load
+            screen.sample?.cpu.eCorePercent = load
+            screen.sample?.gpu?.usagePercent = load
+        }
+        set(10)
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(screen)
+        let panel = PanelHost(id: "dem-load-ease", model: fixture.model, theme: Theme(), environment: [:], confirm: { _, _ in })
+        panel.open(on: nil)
+        defer { panel.close() }
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        let host = try #require(panel.swiftalHostView)
+        try await Task.sleep(for: .milliseconds(100))
+        await host.engine.waitUntilIdle()
+        let pinion = HistoryGlideDrive.prefix + "cpu.pinion", spin = HistoryRotorDrive.prefix + "core.P.0"
+        for load in [88.0, 12] {
+            let passes = host.engine.layoutPassCount
+            set(load)
+            source.send(screen)
+            try await waitUntil { host.engine.layoutPassCount > passes }
+            await host.engine.waitUntilIdle()
+            // The pinion is on its way, and the wheels still give back the old speed.
+            let rest = try #require(host.engine.latestScene?.spatialLayers.first { $0.id == pinion }).declared.translation.x
+            let shown = try #require(host.spatialTransform(forLayer: pinion)).translation.x
+            #expect(abs(shown - rest) > 0.5, "\(load)")
+            let angle = try #require(host.spatialTransform(forLayer: spin)).rotationEuler.z
+            try await Task.sleep(for: .milliseconds(120))
+            #expect(try #require(host.spatialTransform(forLayer: spin)).rotationEuler.z != angle, "\(load)")
+            try await Task.sleep(for: .milliseconds(480))
+            #expect(try abs(#require(host.spatialTransform(forLayer: pinion)).translation.x - rest) < 1e-3)
+            #expect(host.engine.layoutPassCount == passes + 1)
+        }
+    }
+
     /// DEM keeps exact zero pointer tilt (`0°` / `0 pt`) across both normal and Low Power modes even when a full core
     /// keeps GPU frames running, so clicking tiles and pods never drifts under the cursor.
     @Test func aRunawayInLowPowerModeDoesNotLetThePointerTiltTheBoard() async throws {

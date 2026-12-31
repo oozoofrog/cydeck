@@ -52,29 +52,38 @@ struct HistoryPart: Sendable {
     let glides: Bool
     /// The part turns a number wheel once (`HistoryRegister`).
     let rolls: Bool
+    /// Everything in the part turns with one rotor about its pivot. `HistoryRotorDrive` eases a change of its speed.
+    /// Shadows and light do not turn, so they belong to another part.
+    let spins: Bool
     let transform: Transform3D
     let draw: @Sendable (inout PrimitiveEmitter) -> Void
 
     init(_ id: String, height: Float, shift: SIMD2<Float> = .zero, tilt: Float = 0, turn: Float = 0, stretch: Float = 1, widen: Float = 1,
          about pivot: Point2D = Point2D(x: 0, y: 0), depth: Float = 0, opacity: Float = 1,
-         glides: Bool = false, rolls: Bool = false, draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) {
+         glides: Bool = false, rolls: Bool = false, spins: Bool = false, draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) {
         let size = HistoryBoard.size
         self.id = id
         self.glides = glides
         self.rolls = rolls
+        self.spins = spins
         self.draw = draw
         transform = Transform3D(translation: SIMD3(shift.x, shift.y, height), rotationEuler: SIMD3(tilt, 0, turn),
                                 scale: SIMD3(widen, stretch, 1), anchor: SIMD3(pivot.x / size.width, pivot.y / size.height, -depth), opacity: opacity)
     }
 
-    private init(id: String, glides: Bool, rolls: Bool, transform: Transform3D, draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) {
-        (self.id, self.glides, self.rolls, self.transform, self.draw) = (id, glides, rolls, transform, draw)
+    private init(id: String, glides: Bool, rolls: Bool, spins: Bool, transform: Transform3D, draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) {
+        (self.id, self.glides, self.rolls, self.spins, self.transform, self.draw) = (id, glides, rolls, spins, transform, draw)
     }
 
-    func renamed(_ id: String) -> Self { Self(id: id, glides: glides, rolls: rolls, transform: transform, draw: draw) }
+    func renamed(_ id: String) -> Self { Self(id: id, glides: glides, rolls: rolls, spins: spins, transform: transform, draw: draw) }
+
+    /// Name of the layer. Its first words tell which drive moves it. No drive moves a part of a still board.
+    func layer(still: Bool) -> String {
+        (rolls ? HistoryGlideDrive.roll : still ? "history.part." : glides ? HistoryGlideDrive.prefix : spins ? HistoryRotorDrive.prefix : "history.part.") + id
+    }
 }
 
-/// One layer for each part, from low to high. A still board has no gliding layer.
+/// One layer for each part, from low to high. A still board has no gliding or turning layer.
 struct HistoryPartLayers: SwiftalView {
     let parts: [HistoryPart]
     let still: Bool
@@ -83,7 +92,7 @@ struct HistoryPartLayers: SwiftalView {
         let size = HistoryBoard.size
         return ZStack(alignment: .topLeading) {
             ForEach(parts, id: \.id) { part in
-                Surface3D(id: (part.rolls ? HistoryGlideDrive.roll : part.glides && !still ? HistoryGlideDrive.prefix : "history.part.") + part.id, transform: part.transform) {
+                Surface3D(id: part.layer(still: still), transform: part.transform) {
                     Canvas(size: size) { f, out in
                         out.translated(by: f.origin) { part.draw(&$0) }
                     }

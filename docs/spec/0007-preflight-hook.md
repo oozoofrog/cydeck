@@ -155,6 +155,47 @@ The `memoryPressure` detail also states swap used, as the diagnosis does. Swap a
 | PRE-038 | `uninstall --hooks` MUST remove only the Cydeck handler. | Install, add an unrelated handler by hand, then uninstall. Verify that the unrelated handler and all other bytes remain. |
 | PRE-039 | `install --hooks` MUST fail with status 1 for `codex`, `antigravity`, `claude-desktop`, and `cursor`. | Run each. Verify status 1, an unchanged config, and a message that names the reason. |
 
+## Amendment of 1 January 2027: how much load the Mac can take
+
+[ADR 0018](../adr/0018-load-advice.md) adds advice to `diagnose_system` with the purpose `heavy_work` and to Preflight. The requirements of `heavy_work` are here, because both share their signals and their readiness.
+
+**Average**: the time average of a recorded metric over the last minute. A history point holds for the time since the point before it, at most 5 s. An Average needs 45 s of points, and the newest point must be less than 15 s old. Points from before a clock that was set back do not count.
+
+Two Caution Signals join Table 1:
+
+| Signal (`metric`) | Source | Caution condition | Unit |
+| --- | --- | --- | --- |
+| `cpuAverage` | Average of `cpuPercent` | at or above 90% | percent of all cores |
+| `memoryAverage` | Average of `memoryUsedPercent` | at or above 90% | percent of the memory |
+
+| ID | Requirement | Acceptance check |
+| --- | --- | --- |
+| PRE-040 | `heavy_work` and Preflight MUST report an Average at or above 90% as a Caution Signal, and `load.state` MUST then be `overloaded`. | `overloadIsAOneMinuteAverageOfNinetyPercent`, `heavyWorkSaysWhatTheAgentCanDo`, `preflightGivesTheSameNumber` |
+| PRE-041 | Without an Average of both metrics, `load.state` MUST be `unknown`, never `normal`. This alone MUST NOT change the Readiness. | `loadWithoutAFullFreshMinuteIsUnknown`, `pointsFromBeforeAClockThatWasSetBackDoNotCount`, `heavyWorkSaysWhatTheAgentCanDo` |
+| PRE-042 | `parallelJobs` MUST be the number of cores times the free CPU share, rounded down, and at least 1. A memory pressure of `warning` halves it. An overload or a memory pressure of `critical` makes it 1, also when no CPU share is known. | `parallelJobsAreTheFreeCoresOfTheLastMinute`, `aFullMemoryLeavesOneJobAndIsTheReason` |
+| PRE-043 | `heavy_work` MUST take the CPU share from the Average. Without an Average it MUST take the second that it measured. `parallelJobsSource` and `advice` MUST say which one. An overload of the memory comes from the last minute. | `parallelJobsAreTheFreeCoresOfTheLastMinute`, `aFullMemoryLeavesOneJobAndIsTheReason`, `theServerReadsTheRecordedMinute` |
+| PRE-044 | Preflight MUST NOT give `parallelJobs` from one reading of the CPU. Without a number, the Context Text MUST name `diagnose_system` and `cydeck diagnose` for the number. | `preflightGivesTheSameNumber` |
+| PRE-045 | `heavy_work` MUST give the cores and the footprint of the readable processes in four groups: simulators, builds, jobs below an agent that is connected to Cydeck, and apps. The agent programs are apps. | `everyProcessCountsInOneOfFourGroups` |
+| PRE-046 | `advice` MUST name the number and its reason. When the used memory is at or above 90%, it is part of the reason. When the Readiness is `caution` or the free CPU share is below half, `advice` MUST also say that a job that can wait can start later. | `heavyWorkSaysWhatTheAgentCanDo`, `aFullMemoryLeavesOneJobAndIsTheReason`, `aJobCanStartLaterWhenFewerThanHalfOfTheCoresAreFree` |
+| PRE-047 | The advice MUST NOT wait for a job, hold, stop or slow down a process. | Inspect the call sites. |
+| PRE-048 | `heavy_work` MUST take at most 0.1 s longer than without this amendment. | Call the release binary 20 times over stdio before and after. Compare the median and the highest time. |
+| PRE-049 | The result of the purpose `slowdown` MUST NOT change. | `aSlowdownDiagnosisStaysAsItWas` |
+| PRE-050 | When the summary of `heavy_work` does not fit into the [response budget](0005-response-size-budget.md), the text MUST still start with `advice`. | `worstCaseToolPayloadsRetainTheirFactsAndRankOrder` |
+
+### Table 4 · Fields for `heavy_work`
+
+| Field | Type | Meaning | Preflight `--json` |
+| --- | --- | --- | --- |
+| `load` | object | `state` (`normal`, `overloaded`, `unknown`), `cpuPercent`, `memoryUsedPercent`. | yes |
+| `parallelJobs` | integer | How many busy threads the Mac has room for. Absent when it is not known. | yes |
+| `parallelJobsSource` | string | `last_minute` or `last_second`. | no |
+| `makers` | object | `apps`, `builds`, `simulators` and `agentJobs`, each with `cores` and `memoryBytes`. | no |
+| `advice` | string | What the agent can do. | yes |
+
+Without `--agent` and `--json`, Preflight prints `advice` as its last line when it has a number.
+
+The number is a proposal. In a trial, agents used it (see the ADR). No trial compares it with another number.
+
 ## Non-goals
 
 - Blocking, delaying, or rewriting the agent's command.

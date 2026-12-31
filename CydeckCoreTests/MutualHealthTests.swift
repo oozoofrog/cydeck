@@ -799,7 +799,7 @@ struct HealthCheckTests {
 
         // The pointer sits in the part of the instructions that every client keeps.
         let text = MCPServer.instructions
-        let index = try #require(text.range(of: "\nHealth on demand: get_health\n"))
+        let index = try #require(text.range(of: "\nHealth: get_health\n"))
         #expect(text.utf8.distance(from: text.startIndex, to: index.upperBound) <= 512 && text.utf8.count <= 768)
         #expect(text.split(separator: "\n").count(where: { $0.contains("get_health") }) == 1)
     }

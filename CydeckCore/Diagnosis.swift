@@ -24,6 +24,16 @@ public struct Diagnosis: Codable, Sendable {
     public var observedAt: Date
     public var measuredSeconds: Double
     public var scope: String
+    /// heavy_work only, as everything below: the load of the last minute.
+    public var load: LoadLevel?
+    /// How many busy threads the Mac has room for. Nil when the CPU could not be read and nothing else limits it.
+    public var parallelJobs: Int?
+    /// `last_minute`, or `last_second` when the minute was not recorded.
+    public var parallelJobsSource: String?
+    /// Nil when the process table could not be read.
+    public var makers: LoadMakers?
+    /// What the agent can do. It decides: nothing waits for it, holds it or slows it down.
+    public var advice: String?
 
     public static let cpuBusyPercent = 85.0
     public static let lowDiskBytes: UInt64 = 10 * 1024 * 1024 * 1024
@@ -35,13 +45,22 @@ public struct Diagnosis: Codable, Sendable {
     public var summaryLine: String {
         var s = "\(purpose): \(status.replacingOccurrences(of: "_", with: " "))"
         if let readiness { s += ", readiness \(readiness)" }
-        if !evidence.isEmpty { s += " — " + evidence.map(\.detail).joined(separator: "; ") }
-        if let p = topProcesses.first { s += String(format: ". Busiest: %@ %.0f%%", p.name, p.cpuPercent) }
+        func add(_ sentence: String) { s += (s.hasSuffix(".") ? " " : ". ") + sentence }
+        // A long summary is cut at its end, so the advice comes before the findings.
+        if let advice { add(advice) }
+        if !evidence.isEmpty { s += (advice == nil ? " — " : " Findings: ") + evidence.map(\.detail).joined(separator: "; ") }
+        if let p = topProcesses.first { add(String(format: "Busiest: %@ %.0f%%", p.name, p.cpuPercent)) }
+        if let makers { add(makers.text) }
         return s
     }
 
-    static func signals(snapshot s: Snapshot, top: [ProcessUsage], cpuOK: Bool, loadOK: Bool) -> [Evidence] {
+    static func signals(snapshot s: Snapshot, top: [ProcessUsage], cpuOK: Bool, loadOK: Bool, load: LoadLevel = .unknown) -> [Evidence] {
         var evidence: [(rank: Int, e: Evidence)] = []
+        for (metric, name, average) in [("cpuAverage", "CPU", load.cpuPercent), ("memoryAverage", "memory", load.memoryUsedPercent)] {
+            guard let average, average >= LoadLevel.overloadPercent else { continue }
+            evidence.append((1, .init(metric: metric, observed: average, threshold: LoadLevel.overloadPercent, unit: "percent",
+                                  detail: String(format: "overloaded: %@ %.0f%% over the last minute", name, average))))
+        }
         if cpuOK, s.cpu.usagePercent >= cpuBusyPercent {
             var d = String(format: "CPU %.0f%% busy across %d cores", s.cpu.usagePercent, s.cpu.logicalCores)
             if let p = top.first { d += String(format: " (top: %@ %.0f%%)", p.name, p.cpuPercent) }
@@ -82,10 +101,12 @@ public struct Diagnosis: Codable, Sendable {
         return evidence.sorted { $0.rank < $1.rank }.map(\.e)
     }
 
-    public static func make(purpose: String, snapshot s: Snapshot, top: [ProcessUsage]) -> Diagnosis {
+    public static func make(purpose: String, snapshot s: Snapshot, top: [ProcessUsage], load: LoadLevel = .unknown,
+                            makers: LoadMakers? = nil) -> Diagnosis {
         let cpuOK = s.isAvailable("cpu")
         let memOK = s.isAvailable("memory")
-        let sorted = signals(snapshot: s, top: top, cpuOK: cpuOK, loadOK: cpuOK && s.isAvailable("loadAverage")).prefix(4)
+        let sorted = signals(snapshot: s, top: top, cpuOK: cpuOK, loadOK: cpuOK && s.isAvailable("loadAverage"),
+                             load: purpose == "heavy_work" ? load : .unknown).prefix(4)
         let status: String
         if !sorted.isEmpty { status = "issue_detected" }
         else if !cpuOK || !memOK { status = "insufficient_data" }
@@ -96,18 +117,32 @@ public struct Diagnosis: Codable, Sendable {
             let complete = cpuOK && s.isAvailable("memoryPressure") && s.isAvailable("disk") && s.disk != nil
             readiness = status == "issue_detected" ? "caution" : (complete && status == "no_clear_issue" ? "ready" : "unknown")
         }
-        return Diagnosis(purpose: purpose, status: status, readiness: readiness, evidence: Array(sorted),
-                         loadAverage: cpuOK ? [s.cpu.loadAverage1m, s.cpu.loadAverage5m, s.cpu.loadAverage15m] : nil,
-                         topProcesses: Array(top.prefix(3)), unavailable: s.unavailable, observedAt: s.timestamp,
-                         measuredSeconds: s.sampleIntervalSeconds, scope: "current_user")
+        var result = Diagnosis(purpose: purpose, status: status, readiness: readiness, evidence: Array(sorted),
+                               loadAverage: cpuOK ? [s.cpu.loadAverage1m, s.cpu.loadAverage5m, s.cpu.loadAverage15m] : nil,
+                               topProcesses: Array(top.prefix(3)), unavailable: s.unavailable, observedAt: s.timestamp,
+                               measuredSeconds: s.sampleIntervalSeconds, scope: "current_user")
+        guard purpose == "heavy_work" else { return result }
+        let room = LoadRoom(load, second: cpuOK ? s.cpu.usagePercent : nil, cores: s.cpu.logicalCores, pressure: s.memory.pressure)
+        result.load = load
+        result.parallelJobs = room?.parallelJobs
+        result.parallelJobsSource = room?.source.rawValue
+        result.makers = makers
+        result.advice = room?.advice(caution: readiness == "caution") ?? "How many parallel jobs fit is unknown."
+        return result
     }
 
     /// Measures for about a second and diagnoses.
-    public static func run(purpose: String, sampler: SystemSampler = SystemSampler()) async -> Diagnosis {
+    public static func run(purpose: String, sampler: SystemSampler = SystemSampler(), history: HistoryStore = HistoryStore(),
+                           activity: ActivityStore = ActivityStore()) async -> Diagnosis {
         let snapshot = await sampler.measure(interval: 1.0, includeProcesses: true)
         let top = sampler.processCPUIsFresh
             ? sampler.topProcesses(sortedBy: .cpu, limit: 3, from: snapshot.topProcesses ?? []) : []
-        return make(purpose: purpose, snapshot: snapshot, top: top)
+        guard purpose == "heavy_work" else { return make(purpose: purpose, snapshot: snapshot, top: top) }
+        var makers: LoadMakers?
+        if sampler.processCPUIsFresh, let processes = snapshot.topProcesses, let table = Proc.currentUserTable() {
+            makers = .make(processes, table: table, agents: activity.connectedRecords(pruneStale: false).compactMap(\.parent))
+        }
+        return make(purpose: purpose, snapshot: snapshot, top: top, load: .read(history), makers: makers)
     }
 }
 

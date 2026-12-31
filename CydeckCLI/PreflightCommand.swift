@@ -46,6 +46,7 @@ func preflight(_ raw: [String]) throws {
     else {
         print("Readiness: " + report.readiness)
         for signal in report.signals { print(signal.detail) }
+        if let advice = report.advice { print(advice) }
     }
     exit(report.readiness == "caution" ? 3 : report.readiness == "unknown" ? 4 : 0)
 }

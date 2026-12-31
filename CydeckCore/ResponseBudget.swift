@@ -6,10 +6,12 @@ enum ResponseBudget {
         let lineLimit = MCPServer.maxResponseBytes
         if payload.count <= MCPServer.maxResponseBytes && line.count <= lineLimit { return line }
         var fields = body
+        // A client that shows only the text keeps the advice.
+        let text = body["advice"] as? String ?? "Result details follow."
         func shortLine(_ data: Data) -> Data? {
             guard data.count <= MCPServer.maxResponseBytes else { return nil }
             var response = object
-            response["result"] = ["content": [["type": "text", "text": "Result details follow.\n\n" + String(decoding: data, as: UTF8.self)]],
+            response["result"] = ["content": [["type": "text", "text": text + "\n\n" + String(decoding: data, as: UTF8.self)]],
                                   "isError": false, "structuredContent": RawJSON(data: data)] as [String: Any]
             let candidate = MCPServer.encodeLine(response)
             return candidate.count <= lineLimit ? candidate : nil

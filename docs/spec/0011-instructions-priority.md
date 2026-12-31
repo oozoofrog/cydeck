@@ -40,7 +40,7 @@ Client behavior:
 
 - Claude Code 2.1.328 in its default configuration defers MCP tool schemas through tool search. Only tool names and server Instructions load before the model selects a tool. For cydeck this is about 1 KB. The Instructions are therefore the main routing text before a schema loads.
 - Claude Code caps the Instructions at 4,096 characters.
-- Codex is reported to give priority to the first 512 characters of the Instructions. This statement comes from Codex. It is not in official documentation.
+- Codex is reported to give priority to the first 512 characters of the Instructions. This statement comes from Codex. It is not in official documentation. A measurement of 1 January 2027 showed something else: see the amendment.
 
 ### Feasibility draft (informative)
 
@@ -74,6 +74,19 @@ The remaining 282 bytes up to the Baseline size can hold secondary detail, such 
 | INS-009 | A change to the Instructions SHOULD pass the selection check of [SDD 0012](0012-schema-dedup.md) with no loss against the Baseline. | Run the SCH-009 selection check with the Baseline Instructions and with the candidate. Compare the correct counts. |
 | INS-010 | The server MUST return the same Instructions to every client. | Stdio probe: send `initialize` with two different `clientInfo.name` values. Compare the two `instructions` strings. |
 
+## Amendment of 1 January 2027: the moment before a heavy job
+
+[ADR 0018](../adr/0018-load-advice.md) gives advice before a heavy job. An agent looks only when it knows that moment, and no other text reaches the model before it.
+
+Codex 0.180.0 gives its model only the first line of the Instructions, cut after 194 characters. The tools come through a search. This was measured with a stub server and two texts: of a long first line the model got 194 characters, and of a short first line nothing that followed it. In a trial with five sessions of Codex, none looked before a heavy job while the first line was "Current user only.".
+
+| ID | Requirement | Acceptance check |
+| --- | --- | --- |
+| INS-011 | The first line MUST have at most 190 characters. It MUST name the moment before a build, tests or another heavy job, `diagnose_system`, and the scope limit of INS-003. | Unit test `instructionsLeadToTheDiagnosisBeforeAHeavyJob`. |
+| INS-012 | The first line MUST name the purpose `heavy_work` and what it gives. | Same unit test. |
+
+The Instructions have 690 characters. The first line has 146, and the last tool name ends at character 511 of 512. The labels of the other tools are shorter to make room.
+
 ## Non-goals
 
 - Changes to tool descriptions and input schemas. See [SDD 0012](0012-schema-dedup.md).
@@ -90,7 +103,7 @@ The remaining 282 bytes up to the Baseline size can hold secondary detail, such 
 
 ## Open questions
 
-- The 512-character priority in Codex is reported, not documented. The counting unit (bytes, UTF-16 code units, or Unicode scalars) is unknown. INS-005 makes the unit irrelevant for ASCII text.
+- The 512-character priority that Codex reported is not what Codex 0.180.0 does (see the amendment). The Routing Prefix stays at 512 characters for clients that show the whole text. No client is known that cuts there. The limit of Codex can change with its version.
 - No measurement shows that the Baseline routes tools worse than the draft. INS-009 is the planned measurement.
 - Whether other clients cut or summarize the Instructions is not verified.
 - A tool added by SDD 0009 can make 512 characters too few for nine Routing Triggers with the scope sentence. The draft has 26 characters of space left.

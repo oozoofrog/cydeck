@@ -109,7 +109,7 @@ private func heldHealth(_ home: URL, _ gate: Gate) -> HealthSources {
         initialize(h, version: version, capabilities: ["roots": ["listChanged": true]], client: ["name": "client\u{7}-x", "version": " 2.5.1\n"])
         let answer = try #require(await h.response(0)?["result"] as? Object)
         #expect(answer["protocolVersion"] as? String == version)
-        #expect((answer["instructions"] as? String)?.contains("\nHealth on demand: get_health\n") == true)
+        #expect((answer["instructions"] as? String)?.contains("\nHealth: get_health\n") == true)
         #expect((answer["capabilities"] as? Object)?.keys.sorted() == ["tools"], "no resources, no subscriptions")
         let record = try #require(await h.record)
         #expect(record.protocolVersion == version && record.requestedProtocol == version && record.evidence == .unknown)

@@ -115,23 +115,60 @@ import Testing
 }
 
 @Test func aBatteryLevelIsNeverOlderThanItsLimitOrItsCable() async {
-    let reader = DeviceBatteryReader(), port = DeviceBatteryReader.Port(location: 7, entry: 1)
-    func read(_ ports: [DeviceBatteryReader.Port], at now: Double, _ percent: Int?) async -> (Int?, asked: Bool) {
-        var asked = false
-        let levels = await reader.read(ports, at: now) { locations in
-            asked = locations == [7]
-            return percent.map { [7: .init(percent: $0, state: .charging)] } ?? [7: .unknown]
+    typealias Port = DeviceBatteryReader.Port
+    let reader = DeviceBatteryReader(), start = ContinuousClock.now
+    /// The levels that the reader gives, -1 for unknown, and the locations it asked.
+    func read(_ ports: [Port], at second: Int, _ percent: Int?) async -> ([Port: Int], asked: [UInt32]) {
+        let (asked, ask) = AsyncStream<UInt32>.makeStream()
+        let levels = await reader.read(ports, at: start + .seconds(second)) { location in
+            ask.yield(location)
+            return percent.map { .init(percent: $0, state: .charging) } ?? .unknown
         }
-        return (levels[ports.first ?? port]?.percent, asked)
+        ask.finish()
+        return (levels.mapValues { $0.percent ?? -1 }, await asked.reduce(into: []) { $0.append($1) })
     }
-    #expect(await read([port], at: 0, 50) == (50, true))
-    #expect(await read([port], at: 29, 51) == (50, false))
-    #expect(await read([port], at: 30, 51) == (51, true))
+    let port = Port(location: 7, entry: 1), again = Port(location: 7, entry: 2), other = Port(location: 8, entry: 3)
+    #expect(await read([port], at: 0, 50) == ([port: 50], [7]))
+    #expect(await read([port], at: 29, 51) == ([port: 50], []))
+    #expect(await read([port], at: 30, 51) == ([port: 51], [7]))
     // Attached again on the same port: the old level is gone, also when the device does not answer.
-    let again = DeviceBatteryReader.Port(location: 7, entry: 2)
-    #expect(await read([again], at: 31, nil) == (nil, true))
-    #expect(await read([again], at: 32, 52) == (52, true))
+    #expect(await read([again], at: 31, nil) == ([again: -1], [7]))
+    #expect(await read([again], at: 40, 52) == ([again: -1], []))
+    #expect(await read([again], at: 41, 52) == ([again: 52], [7]))
+    #expect(await read([again, other], at: 42, 60) == ([again: 52, other: 60], [8]))
+    // Detached: nothing is asked and nothing is kept.
+    #expect(await read([], at: 43, 53) == ([:], []))
+    #expect(await read([again], at: 44, 54) == ([again: 54], [7]))
     // Too old and no answer.
-    #expect(await read([again], at: 70, nil) == (nil, true))
-    #expect(await read([], at: 71, 53) == (nil, false))
+    #expect(await read([again], at: 74, nil) == ([again: -1], [7]))
+}
+
+@Test(.timeLimit(.minutes(1))) func aSilentDeviceHoldsUpNoOther() async {
+    let (answered, answer) = AsyncStream<Void>.makeStream()
+    let levels = await DeviceBatteryReader().read([.init(location: 7, entry: 1), .init(location: 8, entry: 2)]) { location in
+        if location == 7 { for await _ in answered {} } else { answer.finish() }
+        return .init(percent: Int(location), state: .full)
+    }
+    #expect(levels.count == 2)
+}
+
+@Test func aDeviceIsAskedInAProcessThatEnds() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "cydeck-battery-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    func ask(_ script: String, limit: TimeInterval = 20) async throws -> DeviceBattery {
+        let tool = folder.appending(path: UUID().uuidString)
+        try Data("#!/bin/sh\n\(script)\n".utf8).write(to: tool)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        return await DeviceBatteryReader.ask(7, tool: tool.path, limit: limit)
+    }
+    let json = #"echo '{"percent":57,"state":"charging"}'"#
+    #expect(try await ask(#"[ "$*" = "device-battery 7" ] && "# + json) == .init(percent: 57, state: .charging))
+    #expect(try await ask(json + "; exit 1") == .unknown)
+    #expect(try await ask("echo 57") == .unknown)
+    #expect(await DeviceBatteryReader.ask(7, tool: folder.appending(path: "none").path) == .unknown)
+    #expect(await DeviceBatteryReader.ask(7, tool: nil) == .unknown)
+    let start = ContinuousClock.now
+    #expect(try await ask(json + "; exec sleep 60", limit: 0.2) == .unknown)
+    #expect(ContinuousClock.now - start < .seconds(20))
 }

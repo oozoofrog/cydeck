@@ -35,13 +35,14 @@ import Testing
         #expect(bars(.unknown).isEmpty && bars(nil).isEmpty)
     }
 
-    @Test(arguments: [("en", "Battery 88% · Charging", "Battery 100% · Plugged in", "Battery 88%"),
-                      ("ko", "배터리 88% · 충전 중", "배터리 100% · 전원 연결됨", "배터리 88%")])
-    func thePanelSaysTheLevelAndTheState(_ language: String, charging: String, full: String, noState: String) async throws {
+    @Test(arguments: [("en", ["Battery 88% · Charging", "Battery 100% · Full", "Battery 45% · Not charging", "Battery 88%"]),
+                      ("ko", ["배터리 88% · 충전 중", "배터리 100% · 완전히 충전됨", "배터리 45% · 충전 중이 아님", "배터리 88%"])])
+    func thePanelSaysTheLevelAndTheState(_ language: String, lines: [String]) async throws {
         try await L10n.withLocale(language) {
             let cases: [(DeviceBattery, badge: String, line: String)] = [
-                (.init(percent: 88, state: .charging), "88%", charging), (.init(percent: 100, state: .full), "100%", full),
-                (.init(percent: 88, state: .unknown), "88%", noState), (.unknown, "--%", L10n.text("implant.batteryUnknown")),
+                (.init(percent: 88, state: .charging), "88%", lines[0]), (.init(percent: 100, state: .full), "100%", lines[1]),
+                (.init(percent: 45, state: .notCharging), "45%", lines[2]), (.init(percent: 88, state: .unknown), "88%", lines[3]),
+                (.unknown, "--%", L10n.text("implant.batteryUnknown")),
             ]
             for (battery, badge, line) in cases {
                 let scene = await scene(try state(battery)), text = scene.textRuns.map(\.text)
@@ -53,11 +54,13 @@ import Testing
     }
 
     @Test(arguments: ["en", "ko", "ja", "de", "fr", "es", "it", "pl", "pt-BR", "zh-Hans", "zh-Hant"])
-    func theUnknownLineFits(_ language: String) async throws {
+    func everyLineFits(_ language: String) async throws {
         try await L10n.withLocale(language) {
             for width in [320, 380] as [CGFloat] {
-                let run = try #require(await scene(try state(.unknown, width: width)).textRuns.first { $0.text == L10n.text("implant.batteryUnknown") })
-                #expect(run.font.width(of: run.text) <= run.frame.width, "\(language) \(width): \(run.font.width(of: run.text)) > \(run.frame.width)")
+                for battery in [.unknown] + [.charging, .full, .notCharging].map({ DeviceBattery(percent: 100, state: $0) }) {
+                    let run = try #require(await scene(try state(battery, width: width)).textRuns.first { $0.text == battery.line })
+                    #expect(run.font.width(of: run.text) <= run.frame.width, "\(run.text) \(width): \(run.font.width(of: run.text)) > \(run.frame.width)")
+                }
             }
         }
     }

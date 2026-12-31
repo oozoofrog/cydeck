@@ -117,6 +117,8 @@
 "hud.help" = "Klicken öffnet das Panel · Ziehen verschiebt";
 "hud.label" = "Cydeck-Overlay-HUD";
 "implant.audio" = "Audio";
+"implant.batteryFull" = "Voll geladen";
+"implant.batteryNotCharging" = "Lädt nicht";
 "implant.batteryUnknown" = "Akku unbekannt · entsperren, Mac vertrauen";
 "implant.bus" = "Bus";
 "implant.devices" = "Geräte";

@@ -107,6 +107,12 @@ func run() async throws {
         try await diagnosticCommand(command, raw: Array(all.dropFirst(2)))
         return
     }
+    if command == "device-battery" {
+        // Not in the usage: `DeviceBatteryReader` runs it, and ends it when the device takes too long.
+        guard all.count == 3, let location = UInt32(all[2]) else { throw CLIError("usage: cydeck device-battery LOCATION") }
+        print(String(decoding: try JSONEncoder().encode(DeviceBatteryReader.measure(location)), as: UTF8.self))
+        return
+    }
     if command == "preflight" {
         try preflight(Array(all.dropFirst(2)))
         return

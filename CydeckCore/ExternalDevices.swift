@@ -649,6 +649,9 @@ public enum ExternalDeviceProbe {
 
 /// Reads the battery of an iPhone or iPad on a cable, with the framework that Finder uses for them. It only reads: it
 /// never asks a device to trust this Mac, and it does not look for devices on the network.
+///
+/// The framework waits up to 20 s for each message of a device, and nothing interrupts it. So each device is asked in a
+/// process of its own, `cydeck device-battery`, which is ended after `limit`.
 public actor DeviceBatteryReader {
     /// A device that is attached again has a new registry entry, so its old level is never shown.
     public struct Port: Sendable, Hashable {
@@ -657,55 +660,62 @@ public actor DeviceBatteryReader {
     }
 
     /// Charging adds about one percent each minute.
-    static let maxAge = 30.0
+    static let maxAge = Duration.seconds(30)
+    /// For a device that gave no level: somebody may have unlocked it since.
+    static let retryAfter = Duration.seconds(10)
+    static let limit: TimeInterval = 3
 
-    private typealias Device = UnsafeRawPointer
-    private typealias Call = @convention(c) (Device) -> Int32
-    private typealias Locate = @convention(c) (Device) -> UInt32
-    private typealias List = @convention(c) () -> Unmanaged<CFArray>?
-    private typealias Copy = @convention(c) (Device, CFString?, CFString?) -> Unmanaged<CFTypeRef>?
-
-    private var levels: [Port: (battery: DeviceBattery, at: Double)] = [:]
+    /// The clock counts the time that the Mac sleeps.
+    private var levels: [Port: (battery: DeviceBattery, at: ContinuousClock.Instant)] = [:]
 
     public init() {}
 
-    func read(_ ports: [Port]) -> [Port: DeviceBattery] {
-        read(ports, at: ProcessInfo.processInfo.systemUptime, ask: Self.ask)
-    }
-
-    /// Asks only for the devices whose level is missing or old. A device that gave no answer is asked again each time.
-    func read(_ ports: [Port], at now: Double, ask: (Set<UInt32>) -> [UInt32: DeviceBattery]) -> [Port: DeviceBattery] {
-        levels = levels.filter { ports.contains($0.key) && now - $0.value.at < Self.maxAge }
-        let missing = ports.filter { levels[$0] == nil }
-        guard !missing.isEmpty else { return levels.mapValues(\.battery) }
-        let answers = ask(Set(missing.map(\.location)))
-        for port in missing {
-            if let battery = answers[port.location], battery.percent != nil { levels[port] = (battery, now) }
+    /// Asks only the devices whose level is missing or old, all at the same time.
+    func read(_ ports: [Port], at now: ContinuousClock.Instant = .now,
+              ask: @escaping @Sendable (UInt32) async -> DeviceBattery = { await DeviceBatteryReader.ask($0) }) async -> [Port: DeviceBattery] {
+        levels = levels.filter { port, level in
+            ports.contains(port) && now - level.at < (level.battery.percent == nil ? Self.retryAfter : Self.maxAge)
+        }
+        await withTaskGroup { group in
+            for port in ports where levels[port] == nil { group.addTask { (port, await ask(port.location)) } }
+            for await (port, battery) in group { levels[port] = (battery, now) }
         }
         return levels.mapValues(\.battery)
     }
 
-    private static func ask(_ locations: Set<UInt32>) -> [UInt32: DeviceBattery] {
-        // The framework stays loaded: it has threads of its own.
-        guard let handle = dlopen("/System/Library/PrivateFrameworks/MobileDevice.framework/MobileDevice", RTLD_NOW) else { return [:] }
+    /// The `cydeck` of this installation: this command itself, or the one beside the executable of the app.
+    private static let tool = Proc.path(getpid()).map { URL(filePath: $0).deletingLastPathComponent().appending(path: "cydeck").path }
+
+    static func ask(_ location: UInt32, tool: String? = tool, limit: TimeInterval = limit) async -> DeviceBattery {
+        guard let tool, let answer = try? await Subprocess.run(tool, ["device-battery", String(location)], timeout: limit), answer.succeeded,
+              let battery = try? JSONDecoder().decode(DeviceBattery.self, from: Data(answer.stdout.utf8)) else { return .unknown }
+        return battery
+    }
+
+    /// Asks the device from this process, which can take minutes. Only for `cydeck device-battery`.
+    public static func measure(_ location: UInt32) -> DeviceBattery {
+        typealias Device = UnsafeRawPointer
+        typealias Call = @convention(c) (Device) -> Int32
+        typealias Locate = @convention(c) (Device) -> UInt32
+        typealias List = @convention(c) () -> Unmanaged<CFArray>?
+        typealias Copy = @convention(c) (Device, CFString?, CFString?) -> Unmanaged<CFTypeRef>?
+        // The location of a device on the network is 0.
+        guard location != 0, let handle = dlopen("/System/Library/PrivateFrameworks/MobileDevice.framework/MobileDevice", RTLD_NOW) else { return .unknown }
         func symbol<T>(_ name: String, _: T.Type) -> T? { dlsym(handle, name).map { unsafeBitCast($0, to: T.self) } }
         guard let list = symbol("AMDCreateDeviceList", List.self), let locate = symbol("AMDeviceUSBLocationID", Locate.self),
               let connect = symbol("AMDeviceConnect", Call.self), let disconnect = symbol("AMDeviceDisconnect", Call.self),
-              let isPaired = symbol("AMDeviceIsPaired", Call.self), let validate = symbol("AMDeviceValidatePairing", Call.self),
               let start = symbol("AMDeviceStartSession", Call.self), let stop = symbol("AMDeviceStopSession", Call.self),
               let copy = symbol("AMDeviceCopyValue", Copy.self),
-              let devices = list()?.takeRetainedValue() else { return [:] }
-        var out: [UInt32: DeviceBattery] = [:]
+              let devices = list()?.takeRetainedValue() else { return .unknown }
         for index in 0..<CFArrayGetCount(devices) {
-            // The location of a device on the network is 0.
-            guard let device = CFArrayGetValueAtIndex(devices, index), case let location = locate(device), locations.contains(location),
-                  connect(device) == 0 else { continue }
+            guard let device = CFArrayGetValueAtIndex(devices, index), locate(device) == location, connect(device) == 0 else { continue }
             defer { _ = disconnect(device) }
-            guard isPaired(device) != 0, validate(device) == 0, start(device) == 0 else { continue }
+            // Fails for a device that does not trust this Mac.
+            guard start(device) == 0 else { continue }
             defer { _ = stop(device) }
-            func value(_ key: String) -> Any? { copy(device, "com.apple.mobile.battery" as CFString, key as CFString)?.takeRetainedValue() }
-            out[location] = DeviceBattery(capacity: value("BatteryCurrentCapacity"), charging: value("BatteryIsCharging"), full: value("FullyCharged"))
+            let values = copy(device, "com.apple.mobile.battery" as CFString, nil)?.takeRetainedValue() as? [String: Any]
+            return DeviceBattery(capacity: values?["BatteryCurrentCapacity"], charging: values?["BatteryIsCharging"], full: values?["FullyCharged"])
         }
-        return out
+        return .unknown
     }
 }

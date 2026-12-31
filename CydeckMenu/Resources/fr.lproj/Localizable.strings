@@ -117,6 +117,8 @@
 "hud.help" = "Cliquez pour ouvrir le panneau · faites glisser pour déplacer";
 "hud.label" = "HUD superposé Cydeck";
 "implant.audio" = "Audio";
+"implant.batteryFull" = "Chargée";
+"implant.batteryNotCharging" = "Ne se charge pas";
 "implant.batteryUnknown" = "Batterie inconnue · déverrouillez, approuvez";
 "implant.bus" = "Bus";
 "implant.devices" = "Appareils";

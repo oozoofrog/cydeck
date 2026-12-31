@@ -117,6 +117,8 @@
 "hud.help" = "按一下打開面板 · 拖移即可移動";
 "hud.label" = "Cydeck 浮動 HUD";
 "implant.audio" = "音訊";
+"implant.batteryFull" = "已充滿";
+"implant.batteryNotCharging" = "未在充電";
 "implant.batteryUnknown" = "電池電量未知 · 請解鎖裝置並信任這部 Mac";
 "implant.bus" = "匯流排";
 "implant.devices" = "裝置";

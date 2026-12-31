@@ -702,9 +702,18 @@ enum SharedGPUBaseline {
         // baseline. Let pending main-actor work run before measuring the shared context.
         let context = try SwiftalMetalContext.shared()
         var idleSince = ContinuousClock.now
-        try await waitUntil(seconds: 15) {
-            if await context.resourceSnapshot().activeRendererCount != 0 { idleSince = .now }
-            return ContinuousClock.now - idleSince >= .milliseconds(100)
+        do {
+            try await waitUntil(seconds: 15) {
+                if await context.resourceSnapshot().activeRendererCount != 0 { idleSince = .now }
+                return ContinuousClock.now - idleSince >= .milliseconds(100)
+            }
+        } catch {
+            // What a renderer shows leads to the test that left it open. Swiftal has no API for this.
+            let scenes = (Mirror(reflecting: context).descendant("views") as? [Any] ?? []).compactMap {
+                Mirror(reflecting: $0).descendant("core", "some", "input", "scene", "some") as? RenderScene
+            }
+            Issue.record("Still open: \(scenes.map { "\($0.viewport) \($0.accessibilityNodes.prefix(3).compactMap(\.identifier))" })")
+            throw error
         }
         try await body()
     }

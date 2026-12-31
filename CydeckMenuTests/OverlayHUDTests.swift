@@ -674,6 +674,8 @@ struct OverlayHUDTests {
         defer { fixture.tearDown() }
         try await waitUntil { fixture.model.screen.sample != nil }
         let original = DeckHost(model: fixture.model, theme: Theme(), window: TestHUDPanel())
+        // A sample of the model can show its HUD again while the other decks open.
+        defer { original.hide() }
         original.restore()
         let frame = original.window.frame
         let focus = try #require(original.panel.deck.hud?.updatePose.focus)

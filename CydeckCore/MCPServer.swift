@@ -1183,7 +1183,8 @@ public final class MCPServer: @unchecked Sendable {
     static func argsNote(_ selector: ProcessSelector) -> String { selector.argsContain != nil ? " with args filter" : "" }
 
     private func record(_ tool: String, _ detail: String? = nil) {
-        activity.record(.init(agent: agentName, tool: tool, detail: detail, peer: initialized ? session.launch.peerID.uuidString : nil))
+        activity.record(.init(agent: agentName, tool: tool, detail: detail, peer: initialized ? session.launch.peerID.uuidString : nil,
+                              askedNS: Proc.nowNs()))
     }
 
     private struct ProcessList: Encodable {

@@ -502,7 +502,7 @@ public final class ActivityStore: @unchecked Sendable {
         public var connectedAt: Date
         public var lastSeen: Date
         /// Latest live wait deadline, epoch when idle, absent in older presence files.
-        var waitUntil: Date?
+        public var waitUntil: Date?
         /// The session process's start time, so a record isn't kept alive by a reused pid.
         public var startToken: String?
         public var agentPid: Int32?
@@ -616,10 +616,12 @@ public final class ActivityStore: @unchecked Sendable {
         public var detail: String?
         /// The `peerID` of the calling session, absent in a record of an older build. Names can repeat; this cannot.
         public var peer: String?
+        /// `Proc.nowNs()` at the call, absent in a record of an older build. `date` is cut to one second in the file.
+        public var askedNS: UInt64?
         public var id: String { "\(date.timeIntervalSince1970)-\(agent)-\(tool)" }
 
-        public init(date: Date = Date(), agent: String, tool: String, detail: String? = nil, peer: String? = nil) {
-            self.date = date; self.agent = agent; self.tool = tool; self.detail = detail; self.peer = peer
+        public init(date: Date = Date(), agent: String, tool: String, detail: String? = nil, peer: String? = nil, askedNS: UInt64? = nil) {
+            self.date = date; self.agent = agent; self.tool = tool; self.detail = detail; self.peer = peer; self.askedNS = askedNS
         }
     }
 

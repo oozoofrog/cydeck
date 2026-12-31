@@ -1039,7 +1039,7 @@ final class AppModel: PanelModel {
                 row.fingerprint = outcome.status.entryFingerprint
                 row.messageIsError = !outcome.ok
                 row.message = L10n.withLocale(language.rawValue) { Self.message(for: outcome) }
-                row.messageDetail = outcome.ok ? nil : outcome.message
+                row.messageDetail = outcome.ok ? outcome.backup : outcome.message
                 screen.registrations[target] = row
                 CyberSoundPlayer.shared.play(outcome.ok ? .success : .warning)
                 publishScreen()
@@ -1048,8 +1048,11 @@ final class AppModel: PanelModel {
     }
 
     nonisolated static func message(for o: RegistrationOutcome) -> String {
+        // The folder of the agent is short enough to read, and its newest file is the backup. The tooltip has the whole path.
+        let backup = o.backup.map {
+            L10n.text("agent.backup", (($0 as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath)
+        } ?? ""
         guard o.ok else {
-            let backup = o.backup.map { L10n.text("agent.backup", ($0 as NSString).abbreviatingWithTildeInPath) } ?? ""
             // A change was attempted (a backup exists) or may have been: report the state read back afterwards,
             // not a guess like "left unchanged". The registrar's exact words are in the row's tooltip.
             if o.backup == nil {
@@ -1062,10 +1065,9 @@ final class AppModel: PanelModel {
             }
             return L10n.text("agent.failure", stateLabel(o.status.state), backup)
         }
-        let backup = o.backup.map { L10n.text("agent.backup", ($0 as NSString).abbreviatingWithTildeInPath) } ?? ""
         switch o.action {
         case "replaced":
-            return L10n.text("agent.replaced", backup) + (o.target == .claudeDesktop ? L10n.text("agent.restart") : L10n.text("agent.newSession"))
+            return L10n.text("agent.replaced") + (o.target == .claudeDesktop ? L10n.text("agent.restart") : L10n.text("agent.newSession")) + backup
         case "registered", "updated", "already_registered":
             return o.target == .claudeDesktop ? L10n.text("agent.registeredRestart") : L10n.text("agent.registeredSession")
         case "removed", "not_registered":

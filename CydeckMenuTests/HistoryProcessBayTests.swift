@@ -488,10 +488,10 @@ struct HistoryProcessBayTests {
             let built = await scene(s)
             #expect(built.accessibilityNodes.contains { $0.identifier == "history.bay.close" })
             #expect(built.accessibilityNodes.contains { $0.identifier == "history.bay.row.0" })
-            // The name of a process may end in `…`, the words of Cydeck may not.
-            let names = Set(["Google Chrome"])
-            for run in built.textRuns where !names.contains(run.text) {
-                #expect(run.isWhole, "\(zone) \(language): '\(run.text)' at \(run.font.size) in \(run.frame.width) × \(run.frame.height)")
+            for run in built.textRuns {
+                // The name of a process may end in `…` after some characters, the words of Cydeck may not.
+                let isName = run.text == "Google Chrome" && run.frame.width >= 5 * run.font.size && run.font.size <= run.frame.height
+                #expect(run.isWhole || isName, "\(zone) \(language): '\(run.text)' at \(run.font.size) in \(run.frame.width) × \(run.frame.height)")
             }
         }
     }

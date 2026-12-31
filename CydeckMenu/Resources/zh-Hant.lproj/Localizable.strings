@@ -39,7 +39,7 @@
 "agent.registeredSession" = "已註冊 · 請開始新的代理程式工作階段";
 "agent.replace" = "取代…";
 "agent.replaceHelp" = "先備份目前的設定，再以此應用程式中的版本取代已註冊的 cydeck 指令。";
-"agent.replaced" = "已取代%@ · ";
+"agent.replaced" = "已取代 · ";
 "agent.replacing" = "正在取代…";
 "agent.restart" = "請重新啟動 Claude Desktop";
 "agent.retry" = "重新檢查";

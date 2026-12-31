@@ -39,7 +39,7 @@
 "agent.registeredSession" = "登録済み · エージェントで新しいセッションを開始してください";
 "agent.replace" = "置き換え…";
 "agent.replaceHelp" = "現在の設定をバックアップしてから、登録済みの cydeck コマンドをこのアプリのものに置き換えます。";
-"agent.replaced" = "置き換え済み%@ · ";
+"agent.replaced" = "置き換え済み · ";
 "agent.replacing" = "置き換え中…";
 "agent.restart" = "Claude Desktop を再起動してください";
 "agent.retry" = "再確認";

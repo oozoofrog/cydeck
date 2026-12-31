@@ -1,7 +1,7 @@
 import Swiftal
 import AppKit
 import Combine
-import CydeckCore
+@testable import CydeckCore
 import Testing
 @testable import CydeckMenu
 
@@ -148,6 +148,18 @@ private func temporaryDirectory() throws -> URL {
     #expect(await calls.value == [replace])
     #expect(model.screen.registrations[target]?.messageIsError == true)
     #expect(try String(contentsOf: config, encoding: .utf8) == otherEntry)
+}
+
+@Test @MainActor func resultsOfAllAgentsAreInTheOrderTheyEnded() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = AppModel(directory: directory, registration: .init(status: { .init(target: $0, state: .installed) }, perform: { _, target in
+        RegistrationOutcome(target: target, ok: true, action: "registered", message: "", status: .init(target: target, state: .installed), backup: nil)
+    }))
+    for (index, target) in [AgentTarget.cursor, .claudeCode, .cursor, .codex].enumerated() {
+        model.perform(.connect, target)
+        try await waitUntil { model.screen.registrations[target]?.resultID == UInt64(index + 1) }
+    }
 }
 
 @Test @MainActor func displayOptionsNotificationRunsInModalPanelMode() {

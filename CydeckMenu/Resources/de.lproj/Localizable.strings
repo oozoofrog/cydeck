@@ -39,7 +39,7 @@
 "agent.registeredSession" = "Registriert · Neue Agent-Sitzung starten";
 "agent.replace" = "Ersetzen …";
 "agent.replaceHelp" = "Aktuelle Einstellungen sichern und den registrierten cydeck-Befehl durch den dieser App ersetzen.";
-"agent.replaced" = "Ersetzt%@ · ";
+"agent.replaced" = "Ersetzt · ";
 "agent.replacing" = "Wird ersetzt …";
 "agent.restart" = "Claude Desktop neu starten";
 "agent.retry" = "Erneut prüfen";

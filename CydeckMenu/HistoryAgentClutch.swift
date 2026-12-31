@@ -270,7 +270,7 @@ struct HistoryClutchView: SwiftalView {
                                    bevel: contrast ? F.rivetShadow : F.castIron,
                                    rim: contrast ? F.ivory : F.brassDark,
                                    doubleHairline: false, rivets: !contrast, rivetInset: 3.0, rivetRadius: 0.7)
-                    out.plinthNotice(noteText, Rect2D(x: noteRect.x + 6.5, y: noteRect.y + 1.5, width: noteRect.width - 13.0, height: noteRect.height - 3.0),
+                    out.plinthNotice(noteText, Rect2D(x: noteRect.x + 6.5, y: noteRect.y + 1, width: noteRect.width - 13, height: noteRect.height - 2),
                                      size: 5.6, noteInk)
                 }
             }

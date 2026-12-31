@@ -255,6 +255,30 @@ struct HistoryProcessBayTests {
         for (id, reach) in reaches.sorted(by: { $0.key < $1.key }) { #expect(reach <= 0.75, "\(id) runs \(reach) pt out") }
     }
 
+    /// A squeezed bar has the colors of a bar that is drawn in its place.
+    @Test(arguments: [(MetricID.gpu, Float(0.25)), (.battery, 0.3)]) func aSqueezedRowGaugeKeepsItsColors(_ zone: MetricID, _ down: Float) async throws {
+        let size = HistoryBoard.size
+        func picture(_ root: some SwiftalView) async throws -> ShownBoard.Picture {
+            try ShownBoard.Picture(await SwiftalSnapshot.render(root: root, viewport: .init(width: size.width, height: size.height), clearColor: .black, streams: [], animationClock: 1).image)
+        }
+        for fraction in [0.1, 0.3, 0.45, 0.6, 0.68, 0.8, 0.88, 0.94, 1] {
+            let row = ZoneProcessRow(pid: 1, name: "a", fraction: fraction, primaryValue: 1), color = HistoryPhysicalLoad.temperColor(heat: max(0.3, fraction))
+            let part = try #require(HistoryCaliberMachines.gauges(0, zone: zone, rows: [row], socketsFallback: false, still: false, contrast: false).first)
+            var out = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
+            part.draw(&out)
+            let shape = try #require(out.primitives.first), stretch = part.transform.scale.y, foot = part.transform.anchor.y * size.height
+            let across = shape.frame.intersected(with: shape.clipRect)
+            let bar = Rect2D(x: across.x, y: foot + (shape.frame.y - foot) * stretch, width: across.width, height: shape.frame.height * stretch)
+            let squeezed = try await picture(HistoryPartLayers(parts: [part], still: false))
+            let plain = try await picture(Canvas(size: size) { f, out in
+                out.translated(by: f.origin) { $0.roundedRect(bar, fill: color, cornerRadius: 0, gradient: HistoryFoundry.lit(color, 0.35, down)) }
+            })
+            let inside = bar.expanded(-1), scale = Float(plain.width) / size.width
+            let most = squeezed.largestDifference(to: plain) { inside.contains(Point2D(x: (Float($0) + 0.5) / scale, y: (Float($1) + 0.5) / scale)) }
+            #expect(most.value <= 1, "\(fraction): \(most)")
+        }
+    }
+
     @Test func b2ProcessBayDocksFlatInStationaryViewportAndRoutesPTOStepClearOfTiles() async throws {
         let s = try bayState(zone: .cpu, formFactor: .macBookPro, language: .ko, width: 360)
         let built = await scene(s)

@@ -69,21 +69,27 @@ enum HistoryFoundry {
         LinearGradient(startColor: mix(color, .black, 0.75), endColor: mix(color, castIron, up), angleRadians: lightAngle)
     }
 
-    /// Bar for a layer that is squeezed along one axis (`HistoryPart.widen` or `stretch`). Swiftal smooths an edge by one
-    /// pixel of the squeezed axis on both axes, so a thin bar would run out along the other axis. There the bar reaches
-    /// past `rect`, and its clip, which smooths nothing, cuts it. The gradient goes on at the same slope.
-    static func squeezedBar(_ out: inout PrimitiveEmitter, _ rect: Rect2D, widens: Bool, fill: ColorRGBA, gradient: LinearGradient? = nil) {
-        func grown(_ along: Float, _ across: Float) -> Rect2D {
-            let (x, y) = widens ? (along, across) : (across, along)
-            return Rect2D(x: rect.x - x, y: rect.y - y, width: rect.width + 2 * x, height: rect.height + 2 * y)
+    /// Bar for a layer that is squeezed to `scale` along one axis (`HistoryPart.widen` or `stretch`). Swiftal smooths an
+    /// edge by one pixel of the squeezed axis on both axes, so a thin bar would run out along the other axis. There a short
+    /// bar reaches past `rect`, and its clip, which smooths nothing, cuts it. The gradient of a stretched bar goes on at
+    /// the same slope, and it is the one that a bar of the final height has. A bar of half the length keeps its smooth edges.
+    static func squeezedBar(_ out: inout PrimitiveEmitter, _ rect: Rect2D, to scale: Float, widens: Bool, fill: ColorRGBA, gradient: LinearGradient? = nil) {
+        var reach: Float = scale < 0.5 ? 60 : 0, slope = gradient
+        let margin: Float = scale < 0.5 ? 0 : 0.5
+        if let g = gradient {
+            let angle = atan2(scale * sin(g.angleRadians), cos(g.angleRadians)), middle = mix(g.startColor, g.endColor, 0.5)
+            let extent = cos(angle) * rect.width + sin(angle) * rect.height
+            // Swiftal cuts an end color to `0...1`, so the bar reaches only as far as that color can go on.
+            func room(_ m: Float, _ end: Float) -> Float { m == end ? .infinity : ((end > m ? 1 : 0) - m) / (end - m) }
+            let k = min(1 + 2 * reach * cos(angle) / extent, room(middle.r, g.endColor.r), room(middle.g, g.endColor.g), room(middle.b, g.endColor.b))
+            reach = (k - 1) * extent / (2 * cos(angle))
+            slope = LinearGradient(startColor: mix(middle, g.startColor, k), endColor: mix(middle, g.endColor, k), angleRadians: angle)
         }
-        let long = grown(0, 60)
-        let slope = gradient.map { g in
-            func extent(_ r: Rect2D) -> Float { abs(cos(g.angleRadians)) * r.width + abs(sin(g.angleRadians)) * r.height }
-            let middle = mix(g.startColor, g.endColor, 0.5), k = extent(long) / extent(rect)
-            return LinearGradient(startColor: mix(middle, g.startColor, k), endColor: mix(middle, g.endColor, k), angleRadians: g.angleRadians)
-        }
-        out.translated(by: Point2D(x: 0, y: 0), clip: grown(1000, 0)) { $0.roundedRect(long, fill: fill, cornerRadius: 0, gradient: slope) }
+        let long = widens ? Rect2D(x: rect.x, y: rect.y - reach, width: rect.width, height: rect.height + 2 * reach)
+            : Rect2D(x: rect.x - reach, y: rect.y, width: rect.width + 2 * reach, height: rect.height)
+        let clip = widens ? Rect2D(x: rect.x - 1000, y: rect.y - margin, width: rect.width + 2000, height: rect.height + 2 * margin)
+            : Rect2D(x: rect.x - margin, y: rect.y - 1000, width: rect.width + 2 * margin, height: rect.height + 2000)
+        out.translated(by: Point2D(x: 0, y: 0), clip: clip) { $0.roundedRect(long, fill: fill, cornerRadius: margin, gradient: slope) }
     }
 
     /// Shadow of a round part that stands `height` points above what is drawn so far.
@@ -121,7 +127,7 @@ enum HistoryFoundry {
         cut: Float = 3.0,
         fill: ColorRGBA = sootCharcoal,
         bevel: ColorRGBA = castIron,
-        rim: ColorRGBA? = brass,
+        rim: ColorRGBA = brass,
         doubleHairline: Bool = true,
         rivets: Bool = true,
         rivetInset: Float = 4.2,
@@ -131,12 +137,7 @@ enum HistoryFoundry {
         // Outer ambient occlusion shadow & heavy cast-iron flange.
         out.chamferRect(rect.expanded(0.8), cut: cut + 0.5, fill: rivetShadow)
         out.chamferRect(rect, cut: cut, fill: bevel, gradient: lit(bevel, 0.35))
-        if let rim {
-            out.chamferRect(rect.expanded(-1.0), cut: max(1, cut - 0.8), fill: fill, border: rim, borderWidth: 1.0)
-        } else {
-            // A layer above draws the rim. The face ends below the middle of it, so no edge of the face shows.
-            out.chamferRect(rect.expanded(-1.5), cut: max(1, cut - 1.1), fill: fill)
-        }
+        out.chamferRect(rect.expanded(-1.0), cut: max(1, cut - 0.8), fill: fill, border: rim, borderWidth: 1.0)
         // Top brushed-brass specular bevel highlight strictly along the outer flange edge.
         let topW = max(2, rect.width - cut * 2 - 4)
         out.line(from: Point2D(x: rect.x + cut + 2, y: rect.y + 0.5),
@@ -233,32 +234,25 @@ enum HistoryFoundry {
 
     /// Train wheel with a dished web. At runaway speed its teeth blur into one band.
     static func wheel(_ out: inout PrimitiveEmitter, _ w: HistoryCaliber.Wheel, rotor: GPURotor, blurred: Bool, gloss: Float, shadows: Bool = true) {
-        wheelBody(&out, w, blurred: blurred, gloss: gloss, shadows: shadows)
-        wheelSpokes(&out, w, rotor: rotor, blurred: blurred)
-    }
-
-    /// The part of a train wheel that looks the same at every angle. Its shadow and light do not turn.
-    static func wheelBody(_ out: inout PrimitiveEmitter, _ w: HistoryCaliber.Wheel, blurred: Bool, gloss: Float, shadows: Bool = true) {
         let c = w.center, r = w.r, well = max(r * 0.55, r - 7), web = gloss > 0 ? lit(w.color) : lit(w.color, 0, 0.6)
         if shadows { cast(&out, c, r, height: min(6, 2 + r * 0.12)) }
         out.circle(.disk(c, r + 0.6), fill: rivetShadow)
-        if blurred { out.circle(.disk(c, r), fill: w.color.opacity(0.45), ringWidth: 2) }
+        if blurred {
+            out.circle(.disk(c, r), fill: w.color.opacity(0.45), ringWidth: 2)
+        } else {
+            out.rotating(about: c, rotor: rotor) { out in
+                for i in 0..<w.teeth {
+                    let a = Float(i) * 2 * .pi / Float(w.teeth)
+                    out.line(from: .polar(c, r - 2, a), to: .polar(c, r - 0.7, a), color: w.color, width: 1.6, glow: 0)
+                }
+            }
+        }
         out.circle(.disk(c, r - 1.7), fill: w.color, gradient: web)
         if gloss > 0 { out.circle(.disk(c, r - 2.3), fill: brassBright.opacity(gloss), ringWidth: 0.5) }
         // The web is as thick as its lip, which the lamp lights on the far side.
         out.circle(.disk(c, well + 0.8), fill: w.color, gradient: LinearGradient(startColor: rivetShadow, endColor: web.startColor, angleRadians: lightAngle))
         out.circle(.disk(c, well), fill: rivetShadow, gradient: hollow(rivetShadow, gloss > 0 ? 0.45 : 0.1))
-    }
-
-    /// Teeth, holes and spokes of a train wheel.
-    static func wheelSpokes(_ out: inout PrimitiveEmitter, _ w: HistoryCaliber.Wheel, rotor: GPURotor, blurred: Bool) {
-        let c = w.center, r = w.r, well = max(r * 0.55, r - 7)
         out.rotating(about: c, rotor: rotor) { out in
-            // The teeth end at the rim of the web.
-            for i in 0..<(blurred ? 0 : w.teeth) {
-                let a = Float(i) * 2 * .pi / Float(w.teeth)
-                out.line(from: .polar(c, r - 1.3, a), to: .polar(c, r - 0.7, a), color: w.color, width: 1.6, glow: 0)
-            }
             for i in 0..<w.holes {
                 let hole = Point2D.polar(c, (r - 1.7 + well) / 2, Float(i) * 2 * .pi / Float(w.holes))
                 out.line(from: hole, to: hole, color: rivetShadow, width: 2.2, glow: 0)

@@ -108,6 +108,8 @@ struct HistoryMovementTests {
                     let old = before.rotor(train, teeth: teeth), new = trains.rotor(train, teeth: teeth)
                     let jump = (old.cycles(at: now) - new.cycles(at: now)).remainder(dividingBy: 1)
                     #expect(abs(jump) < 1e-4, "\(train) \(teeth)")
+                    // Without a run-up the wheels with a layer turn like all others.
+                    #expect(trains.wheel(train, teeth: teeth) == new, "\(train) \(teeth)")
                     #expect(new.isSpinning == (pace[train] != .still), "\(train) \(teeth) at level \(level)")
                     // Below half a tooth space per frame a wheel cannot seem to turn back. A runaway blurs its teeth.
                     if pace[train] == .calm { #expect(Double(new.rate) * Double(teeth) / Motion.loopFPS < 0.5) }
@@ -335,25 +337,45 @@ struct HistoryMovementTests {
         #expect(try sparkCounts(100, Self.low).flows > 0 && sparkCounts(100, Self.low).embers > 0)
     }
 
-    /// The layer of the sparks fades. What is in it must not turn small first.
-    @Test func sparksThatDieOutKeepTheirStrength() throws {
-        func drawn(_ core: HistoryMovement) -> (flows: Int, embers: Int) {
+    /// Sparks that die out fade with the strength that they had. The rear train sparks for the memory pressure and for
+    /// the watts of a Mac with a battery too.
+    @Test(arguments: ["core", "pressure", "watts"]) func sparksThatDieOutKeepTheirStrength(_ cause: String) async throws {
+        func loaded(_ high: Bool) throws -> SwiftalPanelState {
+            var state = try state(p: high && cause == "core" ? 85 : 10, e: 10), screen = state.data.screen
+            screen.sample?.cpu.usagePercent = 5
+            screen.sample?.gpu?.usagePercent = 5
+            screen.sample?.memory.pressure = high && cause == "pressure" ? "critical" : "normal"
+            screen.sample?.sensors?.systemWatts = high && cause == "watts" ? 200 : 2
+            state.data = PanelData(screen)
+            #expect(state.readings.hasBattery)
+            return state
+        }
+        func sparks(_ scene: RenderScene, _ layer: String) -> [RenderPrimitive] {
+            let groups = Set(scene.spatialLayers.filter { $0.id == layer }.map { UInt32($0.groupId) })
+            return scene.primitives.filter { groups.contains($0.scrollGroup) && ($0.isFlowPoint || $0.effect?.kind == .ember) }
+        }
+        let board = ShownBoard(), rear = "history.height.rear.small", fading = HistoryChange.fade.layer("rear.small-0"), rising = HistoryChange.rise.layer("rear.small-0")
+        await board.show(try loaded(true), at: 10)
+        let strong = sparks(board.scene, rear)
+        #expect(strong.contains(where: \.isFlowPoint) && strong.contains { !$0.isFlowPoint })
+        await board.show(try loaded(false), at: 12)
+        let dying = sparks(board.scene, fading)
+        #expect(sparks(board.scene, rear).isEmpty && sparks(board.scene, rising).isEmpty)
+        #expect(dying.map(\.frame.size) == strong.map(\.frame.size) && dying.map(\.opacity) == strong.map(\.opacity) && dying.map(\.fill) == strong.map(\.fill))
+        // They are gone with the next sample.
+        await board.show(try loaded(false), at: 14)
+        #expect(board.scene.spatialLayers.allSatisfy { !$0.id.hasPrefix(HistoryChange.prefix) } && sparks(board.scene, rear).isEmpty)
+    }
+
+    /// One place decides whether a gear sparks, so no other part can disagree about the limit.
+    @Test func gearsSparkFromTheThresholdOn() throws {
+        func drawn(_ percent: Double) throws -> (flows: Int, embers: Int) {
             var out = PrimitiveEmitter(bounds: Rect2D(width: HistoryBoard.size.width, height: HistoryBoard.size.height))
-            core.drawSparks(&out)
+            try #require(HistoryBoardView(state: try state(p: percent, e: 10)).cores.first).drawTrain(&out)
             return (out.primitives.count(where: \.isFlowPoint), out.primitives.count { $0.effect?.kind == .ember })
         }
-        var trains = HistoryTrains()
-        func core(_ p: Double) throws -> HistoryMovement {
-            var state = try state(p: p, e: 10)
-            trains.update(HistoryPace(state), level: 0, at: 1)
-            state.trains = trains
-            return try #require(HistoryBoardView(state: state).cores.first)
-        }
-        let quiet = try core(10), fierce = try core(85), dying = try core(10)
-        #expect(quiet.sparkOpacity == 0 && fierce.sparkOpacity == 1 && dying.sparkOpacity == 0)
-        #expect(drawn(fierce).embers > 0 && drawn(dying) == drawn(fierce) && drawn(quiet).embers == 0)
-        // The next small sparks do not take the strength of the old ones.
-        #expect(try drawn(core(30)).embers == 0 && drawn(core(10)).embers == 0)
+        #expect(try drawn(21.9) == (0, 0))
+        #expect(try drawn(22).flows > 0 && drawn(22).embers == 0)
     }
 
     @Test(arguments: 0...3) func rearCaliberAndInnerTileTrainsObeyPlanarMeshingAndBridgeSupport(_ fans: Int) throws {
@@ -464,7 +486,7 @@ struct HistoryMovementTests {
     /// A wheel cannot have its full speed at once. The layer around a ring takes it all away at the start.
     @Test func aRunawayStartsFromRestAndIsCaughtWhereItIs() async throws {
         let drive = HistoryMovementDrive(), calm = await scene(try state(p: 97)), full = await scene(try state(p: 100))
-        #expect(drive.advance(calm, at: 0).filter { $0.id.hasPrefix("history.start.") }.allSatisfy { $0.timeline.duration == 0 })
+        #expect(!drive.advance(calm, at: 0).isEmpty && !calm.spatialLayers.contains { $0.id.hasPrefix("history.start.") })
         let run = drive.advance(full, at: 3)
         let caught = { drive.advance(calm, at: 3.3) }
         var shown: [Part: Float] = [:]
@@ -482,68 +504,100 @@ struct HistoryMovementTests {
         for (part, pose) in shown {
             let ring = try #require(flights.first { $0.id == HistoryMovementDrive.prefix + "P.\(part.rawValue)" })
             #expect(abs((ring.from.rotationEuler.z - pose).remainder(dividingBy: 2 * .pi)) < 1e-3, "\(part)")
-            let start = try #require(flights.first { $0.id == HistoryMovementDrive.start("P", part) })
-            #expect(start.timeline.duration == 0 && start.to.rotationEuler.z == 0, "\(part)")
         }
     }
 
     // MARK: - Speed
 
-    /// A board with one turning wheel.
-    private func wheel(_ rotor: GPURotor) -> RenderScene {
-        var scene = RenderScene()
-        scene.spatialLayers = [SpatialLayerInfo(id: HistoryRotorDrive.prefix + "test", viewportID: HistoryBoard.viewportID, groupId: 1,
-                                                frame: Rect2D(width: 10, height: 10), declared: Transform3D(anchor: SIMD3(0.5, 0.5, 0)),
-                                                parentGroup: 0, clipRect: .infinite, zIndex: 0)]
-        scene.primitives = [RenderPrimitive(frame: Rect2D(width: 1, height: 1), kind: .lineSegment, fill: .white,
-                                            motion: PrimitiveMotion(pivot: Point2D(x: 5, y: 5), rate: rotor.rate, phase: rotor.phase), scrollGroup: 1)]
-        return scene
-    }
-
-    @Test func aNewSpeedTurnsNoWheelByAJump() throws {
-        let drive = HistoryRotorDrive()
-        var rotor = GPURotor(rate: 0.25)
-        var flight = try #require(drive.advance(wheel(rotor), at: 0).first)
-        #expect(flight.timeline.duration == 0 && flight.to.rotationEuler.z == 0)
-        #expect(drive.advance(wheel(rotor), at: 1).isEmpty)
-        // The second change comes while the wheel still gathers speed.
-        for (rate, now) in [(1.0, 2.0), (0.125, 2.25), (-0.5, 6)] {
-            func turned(_ time: Double) -> Double { rotor.radians(at: time) + Double(angle(flight, time)) }
-            func speed(_ time: Double) -> Double { (turned(time + 0.002) - turned(time - 0.002)) / 0.004 }
-            let (place, pace) = (turned(now), speed(now - 0.002))
-            rotor = rotor.rebased(rate: rate, at: now)
-            flight = try #require(drive.advance(wheel(rotor), at: now).first)
-            #expect(flight.timeline.duration == HistoryRotorDrive.duration)
-            #expect(abs((turned(now) - place).remainder(dividingBy: 2 * .pi)) < 1e-3, "angle at \(now)")
-            #expect(abs(speed(now + 0.002) - pace) < 0.12, "speed at \(now)")
-            #expect(abs(speed(now + 0.9) - rate * 2 * .pi) < 0.02, "speed after \(now)")
+    /// Angle in turns and speed in turns per second of a wheel with its layer.
+    private func shown(_ rotor: GPURotor, _ trains: HistoryTrains, at now: Double) -> (angle: Double, speed: Double) {
+        func angle(_ time: Double) -> Double {
+            guard let lead = trains.leads[rotor] else { return rotor.cycles(at: time) }
+            let layer = SpatialTransition(id: "", from: HistoryChange.spin.declared(at: lead.start, turns: lead.turns), to: .identity,
+                                          timeline: GPUTimeline(startTime: lead.start, duration: HistoryChange.duration, curve: .easeOut))
+            return rotor.cycles(at: time) + Double(layer.transform(at: time).rotationEuler.z) / (2 * .pi)
         }
+        return (angle(now), (angle(now + 0.002) - angle(now)) / 0.002)
     }
 
-    /// ANI-008. A new surface shows every wheel at the angle that the covered one had.
-    @Test func aNewSurfaceKeepsTheAngleOfAWheel() throws {
-        let id = HistoryRotorDrive.prefix + "test", drive = HistoryRotorDrive(angles: [id: 1.25])
-        #expect(drive.advance(RenderScene(), at: 1).isEmpty)
-        let first = try #require(drive.advance(wheel(GPURotor(rate: 0.25)), at: 2).first)
-        #expect(first.timeline.duration == 0 && first.to.rotationEuler.z == 1.25)
+    /// The wheels of a core, the blades of a fan and the reels of the film take up a new speed from the angle and the
+    /// speed that they show. So they do when the next change comes on the way, and when a bay opens on the way.
+    @Test func aNewSpeedTurnsNoWheelByAJump() throws {
+        var trains = HistoryTrains()
+        func update(_ load: Double, eases: Bool = true, at now: Double) {
+            trains.update(HistoryPace(p: load * 100, e: load * 100, options: .init()), level: 0, gpu: load, fans: [GPURotor(rate: Float(load * 2))], eases: eases, at: now)
+        }
+        var wheels: [(String, () -> GPURotor)] { [("P", { trains.wheel(.p, teeth: 14) }), ("E", { trains.wheel(.e, teeth: 21, forward: false) }), ("fan", { trains.blades[0] }), ("reels", { trains.reels })] }
+        update(0.1, eases: false, at: 0)
+        #expect(!trains.runsUp && trains.leads.isEmpty)
+        // At 2.25 and 6.3 the wheels still gather speed. At 6.3 a bay opens, so they have the new speed at once.
+        for (load, now, eases) in [(0.8, 2.0, true), (0.3, 2.25, true), (0.9, 6, true), (0.2, 6.3, false), (0.2, 9, true), (0.95, 12, true)] {
+            let before = wheels.map { shown($0.1(), trains, at: now - 1e-5) }
+            update(load, eases: eases, at: now)
+            for ((name, rotor), old) in zip(wheels, before) {
+                let new = shown(rotor(), trains, at: now)
+                #expect(abs((new.angle - old.angle).remainder(dividingBy: 1)) < 1e-3, "\(name) angle at \(now)")
+                #expect(rotor().phase >= 0 && rotor().phase < 1, "\(name)")
+                if eases { #expect(abs(new.speed - old.speed) < 0.02 + abs(old.speed) * 0.02, "\(name) speed at \(now): \(old.speed) -> \(new.speed)") }
+                #expect(abs(shown(rotor(), trains, at: now + 0.81).speed - Double(rotor().rate)) < 1e-2, "\(name) speed after \(now)")
+            }
+            #expect(trains.runsUp == (eases && now != 9))
+            trains.settle(at: now)
+            #expect(trains.runsUp == (eases && now != 9))
+        }
+        trains.settle(at: 12.9)
+        #expect(!trains.runsUp && trains.leads.isEmpty)
     }
 
-    /// Every train and fan wheel has a layer, and everything in it turns with one rotor about the pivot of the layer.
-    @Test func everyWheelTurnsInALayerOfItsOwn() async throws {
-        let size = HistoryBoard.size
-        for p in [74.0, 100] {
-            let view = try state(p: p), scene = await scene(view), board = HistoryBoard(view.data.screen.sample)
-            let spins = scene.spatialLayers.filter { $0.id.hasPrefix(HistoryRotorDrive.prefix) }
-            #expect(spins.count == HistoryCaliber(board).wheels.count + HistoryBoardView(state: view).cores.reduce(0) { $0 + $1.gears.count } + board.rotors.count + 2)
-            for layer in spins {
-                let shapes = scene.primitives.filter { $0.scrollGroup == UInt32(layer.groupId) }
-                let motion = shapes.first?.motion
-                #expect(shapes.allSatisfy { $0.motion == motion }, "\(layer.id)")
-                guard let motion, motion.isAnimated else { continue }
-                #expect(abs(motion.pivot.x - layer.frame.x - layer.declared.anchor.x * size.width) < 0.01
-                    && abs(motion.pivot.y - layer.frame.y - layer.declared.anchor.y * size.height) < 0.01, "\(layer.id)")
+    /// ANI-008. A covered panel stands at the angles that it showed, also when it was covered during a run-up.
+    @Test func aCoveredWheelResumesWhereItStoppedOnItsWay() {
+        var trains = HistoryTrains()
+        for (load, now) in [(0.1, 0.0), (0.9, 3)] {
+            trains.update(HistoryPace(p: load * 100, e: 5, options: .init()), level: 0, gpu: load, fans: [GPURotor(rate: Float(load))], eases: now > 0, at: now)
+        }
+        func angles() -> [Double] { [trains.wheel(.p, teeth: 20), trains.blades[0], trains.reels].map { shown($0, trains, at: 3.3).angle } }
+        let before = angles()
+        trains.freeze(at: 3.3)
+        #expect(!trains.runsUp)
+        for (old, new) in zip(before, angles()) { #expect(abs((old - new).remainder(dividingBy: 1)) < 1e-3) }
+    }
+
+    /// While a machine takes up its speed, each of its wheels has one layer about its axle with turning shapes in it.
+    @Test func everyWheelThatGathersSpeedTurnsInALayerOfItsOwn() async throws {
+        func loaded(_ load: Double) throws -> SwiftalPanelState {
+            var state = try state(p: load, e: load), screen = state.data.screen
+            screen.sample?.gpu?.usagePercent = load
+            screen.sample?.sensors?.fans = Array(repeating: .init(rpm: 1500 + load * 30, minRPM: 1200, maxRPM: 5777), count: 2)
+            state.data = PanelData(screen)
+            return state
+        }
+        let board = ShownBoard(), size = HistoryBoard.size
+        await board.show(try loaded(10), at: 10)
+        #expect(!board.scene.spatialLayers.contains { $0.id.hasPrefix(HistoryChange.prefix) })
+        await board.show(try loaded(80), at: 12)
+        let view = HistoryBoardView(state: try #require(board.state)), tile = Rect2D(try #require(view.board.packages[.gpu]))
+        let film = HistoryProjector(frame: tile, level: 0.8, hot: false, contrast: false).strip
+        let trains = view.cores.map { core in ([core.barrel, core.third, core.fourth] + core.extras).map { Point2D(x: $0.x, y: $0.y) } }
+        let expected: [(String, [Point2D])] = [
+            ("P", trains[0]), ("E", trains[1]), ("fan", view.board.rotors.map { Rect2D($0).center }),
+            ("reel", [film.x, film.maxX].map { Point2D(x: $0, y: film.midY) })]
+        let spins = board.scene.spatialLayers.filter { $0.id.hasPrefix(HistoryChange.spin.layer("")) }
+        #expect(spins.count == expected.reduce(0) { $0 + $1.1.count })
+        for (machine, axles) in expected {
+            #expect(!axles.isEmpty)
+            for axle in axles {
+                let layer = try #require(spins.first { hypot($0.declared.anchor.x * size.width - axle.x, $0.declared.anchor.y * size.height - axle.y) < 0.05 }, "\(machine) at \(axle)")
+                let inside = Set([layer.groupId] + board.scene.spatialLayers.filter { $0.parentGroup == layer.groupId }.map(\.groupId))
+                let shapes = board.scene.primitives.filter { $0.scrollGroup <= UInt32(UInt16.max) && inside.contains(UInt16($0.scrollGroup)) }
+                #expect(!shapes.isEmpty && layer.declared.rotationEuler.z != 0, "\(machine) at \(axle)")
+                for shape in shapes {
+                    #expect(shape.motion.isAnimated && hypot(shape.motion.pivot.x - layer.frame.x - axle.x, shape.motion.pivot.y - layer.frame.y - axle.y) < 0.05, "\(machine) at \(axle)")
+                }
             }
         }
+        // The next sample at the same load takes the layers away.
+        await board.show(try loaded(80), at: 14)
+        #expect(!board.scene.spatialLayers.contains { $0.id.hasPrefix(HistoryChange.prefix) })
     }
 
     /// A lost RPM reading moves the dials, and Swiftal drops the flights of moved layers.

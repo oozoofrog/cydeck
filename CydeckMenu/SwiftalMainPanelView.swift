@@ -205,6 +205,8 @@ struct SwiftalPanelState: Equatable, Sendable {
     var fanRotors: [GPURotor] = []
     /// Wheels of the DEM board.
     var trains = HistoryTrains()
+    /// Looks of the DEM board that still fade out, the last one first.
+    var looks: [HistoryLook] = []
     var figures = HistoryFigures()
     /// Local time of the DEM clock (`HistoryClock.minute`). A state without a host shows 10:08.
     var minute = 608
@@ -322,7 +324,7 @@ struct SwiftalPanelState: Equatable, Sendable {
             && lhs.theme == rhs.theme && lhs.size == rhs.size
             && lhs.selectedMetric == rhs.selectedMetric && lhs.anatomyMode == rhs.anatomyMode
             && lhs.selectedImplant == rhs.selectedImplant && lhs.implantBlend == rhs.implantBlend
-            && lhs.fanRotors == rhs.fanRotors && lhs.trains == rhs.trains && lhs.figures == rhs.figures && lhs.minute == rhs.minute
+            && lhs.fanRotors == rhs.fanRotors && lhs.trains == rhs.trains && lhs.looks == rhs.looks && lhs.figures == rhs.figures && lhs.minute == rhs.minute
             && lhs.historyBay == rhs.historyBay && lhs.historyPlinth == rhs.historyPlinth && lhs.assembly == rhs.assembly && a.screen.zoneProcesses == b.screen.zoneProcesses
             && lhs.stratum == rhs.stratum && lhs.canGoBack == rhs.canGoBack && lhs.processState == rhs.processState
             && lhs.focusedID == rhs.focusedID && lhs.bootEpoch == rhs.bootEpoch && lhs.pinnedPhase == rhs.pinnedPhase

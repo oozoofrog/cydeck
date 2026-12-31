@@ -309,8 +309,6 @@ final class PanelHost {
     private var beatEpoch = 0.0, heldBeat = 0.0
     /// Angles of runaway core rings captured at detach so occlusion resumes their phase (`ANI-008`).
     private var heldRunaways: [String: [HistoryMovement.Part: Float]] = [:]
-    /// Angles of the layers around the turning wheels, for the same reason.
-    private var heldSpins: [String: Float] = [:]
     private var allowsCRT: Bool { appearance.allowsCRT && !lowPower }
     private var transitionID: UInt64 = 0
     private var transition: CRTTransitionKind?
@@ -1079,7 +1077,6 @@ final class PanelHost {
         viewModel.send(.inspectedZone(nil))
         forgetPlinth()
         heldRunaways.removeAll()
-        heldSpins.removeAll()
         timeline.removeAll()
         stratumCompletion = nil
         transitions = .settled
@@ -1182,12 +1179,22 @@ final class PanelHost {
             let network = state.data.screen.sample.flatMap { $0.isAvailable("network") && !state.theme.options.still ? $0.network : nil }
             let mail = [network?.receivedBytesPerSecond, network?.sentBytesPerSecond].map { HistoryPost.level($0 ?? 0) }
             let disk = state.theme.options.still ? [0, 0] : [state.readings.diskRead, state.readings.diskWrite]
-            trains.update(pace, level: paceLevel, power: power, cpu: cpu, gpu: gpu, mail: mail, disk: disk)
+            // A board that opens or that a bay parts shows its new load at once.
+            let now = GPUMotionClock.now(), last = root?.peek()?.state
+            let eases = state.animated && !state.hideSharedElements && state.isBareBoard && last?.isBareBoard == true
+            trains.update(pace, level: paceLevel, power: power, cpu: cpu, gpu: gpu, mail: mail, disk: disk, fans: state.fanRotors, eases: eases, at: now)
             state.trains = trains
             figures.update(HistoryFigures.current(state.readings, state.data.screen.sample))
             state.figures = figures
             state.minute = HistoryClock.minute(at: Date(), since: openedAt)
             calmBoard = !runsAway && HistoryCadence.isCalm(pace, cpu: cpu, level: paceLevel)
+            state.looks = eases ? last?.looks ?? [] : []
+            // The changes that are over go with the next new scene. They cost no layout pass of their own.
+            if let last, last != state {
+                trains.settle(at: now)
+                state.trains = trains
+                if eases { state.looks = HistoryLook.next(after: last, for: state, at: now) }
+            }
         } else {
             (runsAway, calmBoard) = (false, false)
         }
@@ -1284,14 +1291,14 @@ final class PanelHost {
         }
         host.frame = controller.view.bounds
         host.autoresizingMask = [.width, .height]
-        let glides = HistoryGlideDrive(), spins = HistoryRotorDrive(angles: heldSpins), movements = HistoryMovementDrive(epoch: beatEpoch, runaways: heldRunaways),
+        let glides = HistoryGlideDrive(), movements = HistoryMovementDrive(epoch: beatEpoch, runaways: heldRunaways),
             clock = HistoryClockDrive(), partingDrive = HistoryPartingDrive(),
             splitCaliberDrive = HistorySplitCaliberDrive(),
             bayDrive = HistoryProcessBayDrive(), plinthDrive = HistoryPlinthDrive(),
             updateBayDrive = HistoryUpdateBayDrive()
         host.engine.onScenePublished = { [weak self, weak host, weak engine = host.engine] scene in
             guard let engine else { return }
-            let now = GPUMotionClock.now(), changes = glides.advance(scene, at: now) + spins.advance(scene, at: now) + movements.advance(scene, at: now)
+            let now = GPUMotionClock.now(), changes = glides.advance(scene, at: now) + HistoryChange.flights(scene, at: now) + movements.advance(scene, at: now)
                 + clock.advance(scene, at: now, seconds: HistoryClock.seconds(at: Date()))
                 + partingDrive.advance(scene, at: now)
                 + splitCaliberDrive.advance(scene, at: now)
@@ -1299,7 +1306,7 @@ final class PanelHost {
                 + updateBayDrive.advance(scene, at: now)
             for change in changes { engine.playSpatialTransition(change) }
             // Heat and the speed of a wheel change so slowly that the calm board keeps its frame rate.
-            let end = changes.lazy.filter { !$0.timeline.repeats && !HistoryGlideDrive.isHeavy($0.id) && !$0.id.hasPrefix(HistoryRotorDrive.prefix) }.map { $0.timeline.startTime + Double($0.timeline.duration) }.max() ?? now
+            let end = changes.lazy.filter { !$0.timeline.repeats && !HistoryGlideDrive.isHeavy($0.id) && !$0.id.hasPrefix(HistoryChange.prefix) }.map { $0.timeline.startTime + Double($0.timeline.duration) }.max() ?? now
             if end > now {
                 Task { @MainActor [weak self, weak host] in
                     guard let self, let host, self.swiftalHostView === host else { return }
@@ -3044,8 +3051,6 @@ final class PanelHost {
             trains.freeze(at: now)
             if let host = swiftalHostView {
                 heldBeat = (now - beatEpoch).truncatingRemainder(dividingBy: Double(HistoryMovementDrive.beat))
-                let spins = host.engine.latestScene?.spatialLayers.filter { $0.id.hasPrefix(HistoryRotorDrive.prefix) } ?? []
-                heldSpins = Dictionary(spins.compactMap { layer in host.spatialTransform(forLayer: layer.id).map { (layer.id, $0.rotationEuler.z) } }) { $1 }
                 if let scene = host.engine.latestScene, HistoryMovementDrive.hasContent(scene) {
                     var captured: [String: [HistoryMovement.Part: Float]] = [:]
                     for name in ["P", "E"] {

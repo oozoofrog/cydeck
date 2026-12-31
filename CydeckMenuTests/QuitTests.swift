@@ -60,6 +60,29 @@ struct QuitTests {
         }
     }
 
+    /// VoiceOver asks the window and keeps only a weak hold on the answer.
+    @Test func voiceOverReachesTheQuitButton() async throws {
+        let fixture = try ThemeHostFixture(.cydeck)
+        defer { fixture.tearDown() }
+        try await waitUntil { fixture.model.screen.sample != nil }
+        let panel = PanelHost(id: "voiceover", model: fixture.model, theme: Theme(options: .init(reduceMotion: true)), confirm: { _, _ in })
+        let window = NSWindow(contentViewController: panel.controller)
+        window.isReleasedWhenClosed = false
+        panel.open(on: nil)
+        defer { panel.close() }
+        panel.attachExposedContent()
+        let host = try #require(panel.swiftalHostView)
+        await host.engine.waitUntilIdle()
+        weak var quit: NSAccessibilityElement?
+        autoreleasepool {
+            quit = (host.metalView.accessibilityChildren() as? [NSAccessibilityElement])?.first { $0.accessibilityIdentifier() == PanelFocus.quit.id }
+        }
+        let frame = try #require(quit?.accessibilityFrame())
+        #expect(!frame.isEmpty)
+        let found = window.accessibilityHitTest(NSPoint(x: frame.midX, y: frame.midY)) as? NSAccessibilityElement
+        #expect(found?.accessibilityIdentifier() == PanelFocus.quit.id)
+    }
+
     /// The buttons of a confirmation dialog end its nested run loop from a main-actor job. A second click opens no second dialog.
     @Test func aConfirmationLetsItsButtonsRun() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

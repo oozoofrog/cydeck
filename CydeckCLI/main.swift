@@ -181,7 +181,7 @@ func run() async throws {
 
     case "devices":
         guard args.options.isEmpty, args.flags.isSubset(of: ["json"]) else { throw CLIError("usage: cydeck devices [--json]") }
-        let report = ExternalDeviceProbe.collect()
+        let report = await ExternalDeviceProbe.collect()
         if args.flags.contains("json") { try printJSON(report) } else { print(report.text()) }
 
     case "agents":

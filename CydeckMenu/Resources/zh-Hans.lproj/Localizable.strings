@@ -117,6 +117,7 @@
 "hud.help" = "点按打开面板 · 拖移即可移动";
 "hud.label" = "Cydeck 悬浮 HUD";
 "implant.audio" = "音频";
+"implant.batteryUnknown" = "电池电量未知 · 请解锁设备并信任此 Mac";
 "implant.bus" = "总线";
 "implant.devices" = "设备";
 "implant.dock" = "TB 扩展坞";

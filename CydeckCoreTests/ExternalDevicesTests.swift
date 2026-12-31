@@ -41,7 +41,7 @@ import Testing
     #expect(!report.text().contains("BILLBOARD"))
 }
 
-@Test func externalDeviceReportTrimsWithinMCPBudgetAndAnswersToolCall() throws {
+@Test func externalDeviceReportTrimsWithinMCPBudgetAndAnswersToolCall() async throws {
     let big = ExternalDeviceProbe.RawInputs(
         usb: (0..<40).map { i in .init(name: "External Device Number \(i) With A Very Long Product Descriptor", vendor: "Vendor \(i)", speedCode: 3) }
     )
@@ -57,7 +57,7 @@ import Testing
                            activity: ActivityStore(directory: dir),
                            tracks: TrackManager(),
                            name: "test")
-    let reply = try server.externalDevicesResponse(ExternalDeviceProbe.collect(), id: 42)
+    let reply = try server.externalDevicesResponse(await ExternalDeviceProbe.collect(), id: 42)
     let line = MCPServer.line(reply, toolCall: true)
     #expect(line.count <= MCPServer.maxResponseBytes)
     let parsed = try JSONSerialization.jsonObject(with: line)
@@ -67,4 +67,71 @@ import Testing
     let structured = try #require(result["structuredContent"] as? [String: Any])
     let slots = try #require(structured["slots"] as? [[String: Any]])
     #expect(slots.count == 6)
+}
+
+@Test func aBatteryIsTheLevelThatTheDeviceGives() {
+    func battery(_ capacity: Any?, _ charging: Any?, _ full: Any?) -> DeviceBattery { .init(capacity: capacity, charging: charging, full: full) }
+    #expect(battery(88, true, false) == .init(percent: 88, state: .charging))
+    #expect(battery(100, false, true) == .init(percent: 100, state: .full))
+    #expect(battery(80, false, false) == .init(percent: 80, state: .notCharging))
+    #expect(battery(0, true, false) == .init(percent: 0, state: .charging))
+    #expect(battery(88, nil, nil) == .init(percent: 88, state: .unknown))
+    // No level, or one that cannot be: never 0 %.
+    for capacity in [nil, "88", -1, 101] as [Any?] { #expect(battery(capacity, true, false) == .unknown) }
+}
+
+@Test func onlyMeasuredSlotsHaveAFraction() throws {
+    func report(_ battery: DeviceBattery?, volumes: [ExternalDeviceProbe.RawExternalVolume] = []) -> ExternalDeviceReport {
+        ExternalDeviceProbe.assemble(.init(
+            thunderbolt: [.init(depth: 1)],
+            usb: [.init(name: "USB Keyboard", speedCode: 2), .init(name: "iPad", vendor: "Apple Inc.", speedCode: 2, battery: battery),
+                  .init(name: "AX88179A", speedCode: 3), .init(name: "USB PnP Audio Device", speedCode: 1), .init(name: "External Disk 3.0", speedCode: 3)],
+            volumes: volumes, displays: [.init(name: "LS32D80xU", width: 3840, height: 2160, refreshHz: 60)]))
+    }
+    let charging = report(.init(percent: 57, state: .charging), volumes: [.init(name: "a", path: "/a", totalBytes: 1000, availableBytes: 950)])
+    #expect(charging.linkedCount == 6)
+    let link = charging.slot(.link)
+    #expect(link.primaryName == "iPad" && link.badge == "57%" && link.fillFraction == 0.57 && link.battery?.state == .charging && link.count == 2)
+    #expect(abs((charging.slot(.storage).fillFraction ?? 0) - 0.05) < 0.0001)
+    #expect(charging.text().contains("LINK: iPad (57% · charging"))
+    for id in [ImplantSlotID.dock, .optics, .audio, .uplink] { #expect(charging.slot(id).fillFraction == nil, "\(id)") }
+
+    let silent = report(.unknown)
+    #expect(silent.slot(.link).badge == "--%" && silent.slot(.link).battery == .unknown && silent.text().contains("battery unknown"))
+    // The count of attached devices is no level.
+    #expect(report(nil).slot(.link).badge == "USB")
+    for report in [silent, report(nil)] {
+        let slots = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(report)) as? [String: Any])["slots"] as? [[String: Any]]
+        #expect(slots?.count == 6 && slots?.allSatisfy { $0["fillFraction"] == nil } == true)
+    }
+}
+
+@Test func twoDevicesOfOneNameKeepTheirOwnBattery() {
+    let report = ExternalDeviceProbe.assemble(.init(usb: [
+        .init(name: "iPad", speedCode: 2, battery: .init(percent: 40, state: .charging)), .init(name: "iPad", speedCode: 2, battery: .init(percent: 90, state: .full)),
+        .init(name: "USB Keyboard", speedCode: 2), .init(name: "USB Keyboard", speedCode: 2),
+    ]))
+    #expect(report.slot(.link).devices.map(\.battery?.percent) == [40, 90, nil])
+}
+
+@Test func aBatteryLevelIsNeverOlderThanItsLimitOrItsCable() async {
+    let reader = DeviceBatteryReader(), port = DeviceBatteryReader.Port(location: 7, entry: 1)
+    func read(_ ports: [DeviceBatteryReader.Port], at now: Double, _ percent: Int?) async -> (Int?, asked: Bool) {
+        var asked = false
+        let levels = await reader.read(ports, at: now) { locations in
+            asked = locations == [7]
+            return percent.map { [7: .init(percent: $0, state: .charging)] } ?? [7: .unknown]
+        }
+        return (levels[ports.first ?? port]?.percent, asked)
+    }
+    #expect(await read([port], at: 0, 50) == (50, true))
+    #expect(await read([port], at: 29, 51) == (50, false))
+    #expect(await read([port], at: 30, 51) == (51, true))
+    // Attached again on the same port: the old level is gone, also when the device does not answer.
+    let again = DeviceBatteryReader.Port(location: 7, entry: 2)
+    #expect(await read([again], at: 31, nil) == (nil, true))
+    #expect(await read([again], at: 32, 52) == (52, true))
+    // Too old and no answer.
+    #expect(await read([again], at: 70, nil) == (nil, true))
+    #expect(await read([], at: 71, 53) == (nil, false))
 }

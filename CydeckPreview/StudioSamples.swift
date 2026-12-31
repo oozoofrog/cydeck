@@ -89,7 +89,7 @@ final class StudioSamples {
             guard !Task.isCancelled else { return }
             var source = StudioLiveSource()
             while !Task.isCancelled {
-                let frame = source.next()
+                let frame = await source.next()
                 await MainActor.run {
                     guard !Task.isCancelled else { return }
                     receive(frame.screen, frame.points)
@@ -238,6 +238,7 @@ private struct StudioLiveSource {
     private var activityToken: String?
     private var lastPresenceRead = Date.distantPast
     private let activity = ActivityStore()
+    private let batteries = DeviceBatteryReader()
 
     init() {
         let cutoff = Date().addingTimeInterval(-3600)
@@ -255,7 +256,7 @@ private struct StudioLiveSource {
         try await sleep(untilNs: next)
     }
 
-    mutating func next() -> StudioFrame {
+    mutating func next() async -> StudioFrame {
         let start = ProcessInfo.processInfo.systemUptime
         let due = policy.isDue(at: start, cpuPercent: frame.points.last?.cpuPercent)
         var entries: [Proc.Entry] = []
@@ -288,7 +289,7 @@ private struct StudioLiveSource {
         frame.points.removeAll { $0.t < cutoff || $0.t > now }
         frame.points.append(.init(snapshot: sample))
         if frame.screen.revision.isMultiple(of: 2) && !Task.isCancelled {
-            frame.screen.externalDevices = ExternalDeviceProbe.collect()
+            frame.screen.externalDevices = await ExternalDeviceProbe.collect(batteries: batteries)
         }
         frame.updateCharts()
         return frame

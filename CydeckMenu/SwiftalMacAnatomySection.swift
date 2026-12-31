@@ -153,7 +153,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
         if implantsActive {
             let name = implant.connected ? (implant.primaryName ?? implant.slot.localizedName) : L10n.text("implant.vacant")
             let status = implant.connected ? L10n.text("implant.statusLinked") : L10n.text("implant.statusVacant")
-            ax = [implant.slot.tag, implant.slot.localizedName, name, implant.badge ?? "", status,
+            ax = [implant.slot.tag, implant.slot.localizedName, name, implant.battery?.line ?? implant.badge ?? "", status,
                   active ? L10n.text("metric.selected") : ""]
                 .filter { !$0.isEmpty }.joined(separator: ", ")
             help = implant.detail ?? ""
@@ -564,7 +564,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
         let ink = (summary.connected ? slotID.ink : .muted).rgba
         let status = summary.connected ? L10n.text("implant.statusLinked") : L10n.text("implant.statusVacant")
         let title = summary.connected ? (summary.primaryName ?? slotID.localizedName) : L10n.text("implant.vacant")
-        var lines: [String] = []
+        var lines = [summary.battery?.line].compactMap(\.self)
         if let detailLine = summary.detail, !detailLine.isEmpty {
             lines.append(detailLine)
         }
@@ -579,7 +579,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
             lines.append(metaParts.joined(separator: " · "))
         }
         if slotDevices.count > 1 {
-            let names = slotDevices.prefix(3).map(\.name).joined(separator: " · ")
+            let names = slotDevices.prefix(3).map { $0.name + ($0.battery?.percent.map { " \($0)%" } ?? "") }.joined(separator: " · ")
             let more = slotDevices.count > 3 ? " +\(slotDevices.count - 3)" : ""
             lines.append(L10n.text("implant.devices") + ": " + names + more)
         }
@@ -601,9 +601,10 @@ struct SwiftalMacAnatomySection: SwiftalView {
                     .font(FontSpec(size: 12, monospacedDigits: true)).foregroundColor(detail)
                     .frame(width: inner, alignment: .leading)
             }
-            Swiftal.HeatBar(fraction: Float(MotionMath.clamp(summary.connected ? summary.fillFraction : 0)),
-                            segments: S.slotCount, fill: ink, track: Ink.track.rgba)
-                .frame(width: inner, height: Float(S.slotHeight))
+            if let fraction = summary.fillFraction {
+                Swiftal.HeatBar(fraction: Float(MotionMath.clamp(fraction)), segments: S.slotCount, fill: ink, track: Ink.track.rgba)
+                    .frame(width: inner, height: Float(S.slotHeight))
+            }
         }
         return InspectorParts(body: AnySwiftalView(body), ink: ink, label: ax)
     }

@@ -117,6 +117,7 @@
 "hud.help" = "Click to open the panel · drag to move";
 "hud.label" = "Cydeck Overlay HUD";
 "implant.audio" = "Audio";
+"implant.batteryUnknown" = "Battery unknown · unlock it and trust this Mac";
 "implant.bus" = "Bus";
 "implant.devices" = "Devices";
 "implant.dock" = "TB Dock";

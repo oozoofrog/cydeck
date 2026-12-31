@@ -99,6 +99,8 @@ struct HistoryRunUp: Equatable, Sendable {
 /// of 1/256 turn per second, so the teeth of two wheels slowly drift against each other.
 struct HistoryTrains: Equatable, Sendable {
     enum Train: Int, CaseIterable, Sendable { case p, e, rear }
+    /// Wheels that take up a new speed together.
+    enum Machine: Hashable, Sendable { case train(Train), fan(Int), reels }
 
     /// Teeth per second at the nominal drive pace, and while a core stands at `100 %`.
     static let calm = 1.2, runaway = 45.0
@@ -158,16 +160,22 @@ struct HistoryTrains: Equatable, Sendable {
     }
 
     /// Turns by which the layer around a wheel starts, and the time of that start, for each rotor that takes up its speed.
-    var leads: [GPURotor: (turns: Double, start: Double)] {
-        var leads: [GPURotor: (turns: Double, start: Double)] = [:]
-        for (train, run) in runUps.enumerated() where run.way != 0 {
-            for (i, teeth) in Self.teeth.enumerated() {
-                let rotor = wheels[train][i], turns = run.way / Double(teeth)
-                leads[rotor] = (turns, run.start)
-                leads[Self.back(rotor)] = (-turns, run.start)
+    typealias Leads = [GPURotor: (turns: Double, start: Double)]
+
+    /// Two fans can stop at the same angle, so a rotor alone does not say which wheel it is.
+    var leads: [Machine: Leads] {
+        var leads: [Machine: Leads] = [:]
+        for train in Train.allCases {
+            let run = runUps[train.rawValue]
+            guard run.way != 0 else { continue }
+            for (rotor, teeth) in zip(wheels[train.rawValue], Self.teeth) {
+                let turns = run.way / Double(teeth)
+                leads[.train(train), default: [:]][rotor] = (turns, run.start)
+                leads[.train(train), default: [:]][Self.back(rotor)] = (-turns, run.start)
             }
         }
-        for (rotor, run) in zip(blades + [reels], bladeRunUps + [reelRunUp]) where run.way != 0 { leads[rotor] = (run.way, run.start) }
+        for (i, run) in bladeRunUps.enumerated() where run.way != 0 { leads[.fan(i)] = [blades[i]: (run.way, run.start)] }
+        if reelRunUp.way != 0 { leads[.reels] = [reels: (reelRunUp.way, reelRunUp.start)] }
         return leads
     }
 

@@ -177,7 +177,7 @@ enum HistoryPhysicalLoad {
 
     /// Bearing ring around the RPM dial, with one bead that turns with the rotor and friction glints under stress.
     static func drawBearing(_ out: inout PrimitiveEmitter, frame: CGRect, fan: CutawayReadings.FanReading,
-                            rotor: GPURotor, rate: Double, options: DisplayOptions) {
+                            rotor: GPURotor, options: DisplayOptions) {
         guard fan.rpm > 0 else { return }
         let center = Point2D(x: Float(frame.midX), y: Float(frame.midY))
         let d = Float(min(frame.width, frame.height)) - 4
@@ -196,7 +196,7 @@ enum HistoryPhysicalLoad {
             }
         }
         out.spinningPoint(SIMD3(radius, 0, 0), about: center, axis: SIMD3(0, 0, 1),
-                          rate: options.still ? 0 : rate, phase: rotor.phase, focalDistance: 280,
+                          rate: options.still ? 0 : Double(rotor.rate), phase: rotor.phase, focalDistance: 280,
                           color: F.ivory.opacity(alpha), diameter: 1.2 + stress * 0.6, glow: 0.35)
     }
 

@@ -450,7 +450,8 @@ extension DeviceBattery {
         guard let percent else { return L10n.text("implant.batteryUnknown") }
         let words: String? = switch state {
         case .charging: L10n.text("battery.charging")
-        case .full, .notCharging: L10n.text("battery.connected")
+        case .full: L10n.text("implant.batteryFull")
+        case .notCharging: L10n.text("implant.batteryNotCharging")
         case .unknown: nil
         }
         return (["\(L10n.text("metric.battery")) \(percent)%"] + [words].compactMap(\.self)).joined(separator: " · ")

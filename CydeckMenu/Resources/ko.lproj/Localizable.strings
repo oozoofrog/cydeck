@@ -117,6 +117,8 @@
 "hud.help" = "클릭하면 패널이 열리고, 드래그하면 이동합니다";
 "hud.label" = "Cydeck 오버레이 HUD";
 "implant.audio" = "오디오";
+"implant.batteryFull" = "완전히 충전됨";
+"implant.batteryNotCharging" = "충전 중이 아님";
 "implant.batteryUnknown" = "배터리 알 수 없음 · 잠금을 풀고 이 Mac을 신뢰하세요";
 "implant.bus" = "버스";
 "implant.devices" = "연결 장치";

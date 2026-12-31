@@ -117,6 +117,8 @@
 "hud.help" = "クリックでパネルを開く · ドラッグで移動";
 "hud.label" = "Cydeck オーバーレイ HUD";
 "implant.audio" = "オーディオ";
+"implant.batteryFull" = "フル充電";
+"implant.batteryNotCharging" = "充電していません";
 "implant.batteryUnknown" = "バッテリー不明 · ロックを解除し、信頼を許可";
 "implant.bus" = "バス";
 "implant.devices" = "デバイス";

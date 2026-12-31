@@ -843,7 +843,8 @@ public final class MCPServer: @unchecked Sendable {
             case "get_external_devices":
                 guard args.isEmpty else { throw ToolError("get_external_devices takes no arguments") }
                 record(name)
-                return try externalDevicesResponse(await ExternalDeviceProbe.collect(), id: id)
+                // An iPhone or iPad gets up to 3 s to answer: a cancellation ends that.
+                return try externalDevicesResponse(await requests.start(ticket) { await ExternalDeviceProbe.collect() }.value, id: id)
             case "get_alerts":
                 guard args.isEmpty else { throw ToolError("get_alerts takes no arguments") }
                 record(name)

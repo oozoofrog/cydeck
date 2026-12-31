@@ -514,13 +514,17 @@ struct HistoryPlinthTests {
         }
     }
 
+    /// A path as `BackupStore` writes it.
+    private static let backup = NSHomeDirectory()
+        + "/Library/Application Support/Cydeck/backups/claude-desktop/20261231T123456Z-claude_desktop_config.json"
+
     /// Several results do not fit into the footer together. The newest one says what to do now, so it comes first and is whole,
     /// and a recording error does not take its place.
     @Test(arguments: L10n.Language.allCases)
     func theNewestAgentResultIsWhole(_ language: L10n.Language) async throws {
         let newest: [(AgentTarget, action: String, ok: Bool, backup: String?)] = [
             (.cursor, "registered", true, nil), (.claudeCode, "removed", true, nil), (.codex, "failed", false, nil),
-            (.claudeDesktop, "replaced", true, NSHomeDirectory() + "/Library/Application Support/Cydeck/backups/claude_desktop_config.json"),
+            (.claudeDesktop, "replaced", true, Self.backup), (.claudeDesktop, "failed", false, Self.backup),
         ]
         for (last, action, ok, backup) in newest {
             for error in [nil, "disk full"] {
@@ -552,6 +556,30 @@ struct HistoryPlinthTests {
                 #expect(footer.isWhole, "\(last) \(expected) at \(footer.font.size) in \(footer.frame.width) × \(footer.frame.height)")
                 #expect(footer.frame.maxY <= height)
             }
+        }
+    }
+
+    /// The bay is higher with two notices, and the menu still opens on the row that was pressed.
+    @Test func theMenuOfAnAgentOpensOnItsRow() async throws {
+        for hasNotices in [false, true] {
+            var snapshot = try PanelFixtures.processScreen()
+            if hasNotices {
+                snapshot.recordingError = "disk full"
+                snapshot.registrations[.cursor] = .init(state: .installed, resultID: 1, message: "Registered")
+            }
+            let state = try Self.state(.agents, snapshot: snapshot), opened = Signal<[Point2D]>([])
+            #expect((state.size.height > HistoryBoard.panelHeight) == hasNotices)
+            let actions = SwiftalPanelActions(onShowAgentContextMenu: { _, point in MainActor.assumeIsolated { opened.update { $0.append(point) } } })
+            let host = try SwiftalMainPanelView(state: state, actions: actions, streams: .init(snapshot), processes: SwiftalProcessController(.init()))
+                .makeHost(context: SwiftalMetalContext.shared())
+            await host.engine.waitUntilIdle()
+            let id = PanelFocus.row(.claudeCode).id
+            let row = try #require(host.engine.latestScene?.accessibilityNodes.first { $0.identifier == id }?.frame)
+            let element = try #require((host.metalView.accessibilityChildren() as? [NSAccessibilityElement])?.first { $0.accessibilityIdentifier() == id })
+            #expect(element.accessibilityPerformPress())
+            await host.engine.waitUntilIdle()
+            let point = try #require(opened.value.first)
+            #expect(row.contains(point) && abs(point.y - row.midY) < 1, "\(point) for a row at \(row)")
         }
     }
 
@@ -605,7 +633,7 @@ struct HistoryPlinthTests {
             let shown = runs.map(\.text).joined(separator: "\n")
             // The crowd has two pages, and the second result is on the next one.
             for notice in L10n.withLocale(language.rawValue, { Self.notices(view.screen, view.snapshot, view.process) })
-            where view.name != "left-crowd" {
+                .prefix(view.name == "left-crowd" ? 1 : .max) {
                 #expect(shown.contains(notice), "\(view.name): missing \(notice)")
             }
         }
@@ -701,7 +729,19 @@ struct HistoryPlinthTests {
         let ja = L10n.withLocale("ja") { L10n.text("alerts.allow") }
         var emitter = PrimitiveEmitter(bounds: Rect2D(width: 240, height: 24))
         emitter.plinthNotice(ja, Rect2D(x: 0, y: 0, width: 170, height: 18), HistoryFoundry.amber)
-        #expect(emitter.textRuns.map(\.text) == [ja] && emitter.textRuns.allSatisfy { $0.isWhole && $0.lineLimit == 2 })
+        #expect(emitter.textRuns.map(\.text) == [ja] && emitter.textRuns.allSatisfy(\.isWhole))
+        let font = emitter.textRuns[0].font
+        #expect(font.size >= 5 && font.width(of: ja) > 170, "\(font.size) pt puts it on one line")
+    }
+
+    /// The check of the other tests has to find a text that is cut.
+    @Test func aCutTextIsNotWhole() {
+        func isWhole(_ text: String, _ width: Float, _ height: Float, lines: Int?) -> Bool {
+            TextRun(text: text, frame: Rect2D(width: width, height: height), font: FontSpec(family: "Menlo", size: 20), lineLimit: lines).isWhole
+        }
+        #expect(isWhole("M", 40, 24, lines: 1) && isWhole("M M", 13, 60, lines: 2))
+        #expect(!isWhole("M", 9, 24, lines: 1) && !isWhole("M", 40, 1, lines: 1))
+        #expect(!isWhole("M", 9, 40, lines: 2) && !isWhole("M M M", 13, 80, lines: 2) && !isWhole("M M", 13, 30, lines: nil))
     }
 
     // MARK: - Hanging scales

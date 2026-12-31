@@ -109,8 +109,8 @@ enum HistoryPlinth {
     static let agentNoteHeight: Float = 14
     /// Height of the same footer when it holds sentences: a recording error or the result of an agent action.
     static let agentNoticeHeight: Float = 20
-    /// Height of the same footer when it holds both: two lines for each.
-    static let agentNoticesHeight: Float = 27
+    /// Height of the same footer when it holds both: two lines for each, also in Korean, Japanese and Chinese.
+    static let agentNoticesHeight: Float = 30
     /// Height of the optional alert permission / settings banner strip at the bottom of `ALERT`.
     static let alertBannerHeight: Float = 24
 
@@ -1505,10 +1505,12 @@ extension PrimitiveEmitter {
         func height(_ lines: Int?) -> Float {
             CoreTextMeasurer.shared.measure(text, font: font, maxWidth: box.width, lineLimit: lines).height
         }
-        while font.size > least, height(nil) > box.height { font.size = max(least, font.size - 0.25) }
+        // Lines have whole heights with some air, so half a point more than the box cuts nothing.
+        let room = box.height + 0.5
+        while font.size > least, height(nil) > room { font.size = max(least, font.size - 0.25) }
         // Korean, Japanese and Chinese lines are higher than Latin ones, so the text itself says how many fit.
-        var lines = max(1, Int(box.height / font.size))
-        while lines > 1, height(lines) > box.height { lines -= 1 }
+        var lines = max(1, Int(room / font.size))
+        while lines > 1, height(lines) > room { lines -= 1 }
         self.text(text, frame: box, font: font, color: ink, alignment: alignment, lineLimit: lines)
     }
 

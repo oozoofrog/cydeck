@@ -84,7 +84,10 @@ final class Gate: Sendable {
 extension TextRun {
     /// Nothing of the text is cut, and its lines have room in the frame.
     var isWhole: Bool {
-        if lineLimit == 1 { return font.width(of: text) <= frame.width + 0.8 }
+        // No line break helps a character that is wider than the frame.
+        if frame.width < 2 * font.size, text.contains(where: { font.width(of: String($0)) > frame.width + 0.8 }) { return false }
+        // A line has air above and below its characters.
+        if lineLimit == 1 { return font.width(of: text) <= frame.width + 0.8 && font.size <= frame.height + 0.8 }
         let whole = CoreTextMeasurer.shared.measure(text, font: font, maxWidth: frame.width)
         let shown = CoreTextMeasurer.shared.measure(text, font: font, maxWidth: frame.width, lineLimit: lineLimit)
         return whole.height <= shown.height && whole.height <= frame.height + 0.8

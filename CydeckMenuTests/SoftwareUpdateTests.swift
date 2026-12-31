@@ -360,6 +360,7 @@ struct SoftwareUpdateTests {
     }
 
     @MainActor @Test func inlineUpdatesFitAndHeaderKeepsBodyHeight() async throws {
+        let cut = Signal(Set<String>())
         for width: Float in [320, 380] {
             for lang in L10n.Language.allCases {
                 await L10n.withLocale(lang.rawValue) {
@@ -374,7 +375,7 @@ struct SoftwareUpdateTests {
                             let node = scene.accessibilityNodes.first
                             #expect((node?.help ?? node?.label)?.hasPrefix(phase.title) == true)
                             for run in scene.textRuns {
-                                // A long word ends in `…` in the narrowest slot. VoiceOver reads the whole status.
+                                if w == 56, !run.isWhole { cut.update { $0.insert("\(lang.rawValue) \(run.text)") } }
                                 #expect(run.isWhole || w == 56, "\(lang) \(w) \(run.text) at \(run.font.size) in \(run.frame.width) × \(run.frame.height)")
                                 #expect(run.frame.maxY <= size.height + 1)
                             }
@@ -382,6 +383,9 @@ struct SoftwareUpdateTests {
                     }
                 }
             }
+            // These words end in `…` in the narrowest slot. VoiceOver reads the whole status. No other text may be cut.
+            #expect(cut.value.sorted() == ["de neuesten Stand", "es Actualización", "es actualizaciones", "fr l’installation", "it Aggiornamento",
+                                           "it Installazione", "it aggiornamenti", "pl Sprawdzanie", "pt-BR atualizações"])
             var screen = try PanelFixtures.screen()
             screen.overlayOptions = OverlayHUDOptions(isEnabled: true, style: .xray)
             let streams = SwiftalPanelChartStreams(screen)

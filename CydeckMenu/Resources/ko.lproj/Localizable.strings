@@ -39,7 +39,7 @@
 "agent.registeredSession" = "등록됨 · 에이전트에서 새 세션을 시작하세요";
 "agent.replace" = "덮어쓰기…";
 "agent.replaceHelp" = "기존 설정을 백업한 뒤 등록된 cydeck 명령을 이 앱의 명령으로 바꿉니다.";
-"agent.replaced" = "덮어씀%@ · ";
+"agent.replaced" = "덮어씀 · ";
 "agent.replacing" = "덮어쓰는 중…";
 "agent.restart" = "Claude Desktop을 다시 시작하세요";
 "agent.retry" = "다시 확인";

@@ -39,7 +39,7 @@
 "agent.registeredSession" = "已注册 · 请开始新的智能体会话";
 "agent.replace" = "替换…";
 "agent.replaceHelp" = "先备份当前设置，再将已注册的 cydeck 命令替换为此应用中的版本。";
-"agent.replaced" = "已替换%@ · ";
+"agent.replaced" = "已替换 · ";
 "agent.replacing" = "正在替换…";
 "agent.restart" = "请重新启动 Claude Desktop";
 "agent.retry" = "重新检查";

@@ -80,9 +80,7 @@ struct DEMBayUnificationPreviewTests {
             for run in bayTextRuns {
                 #expect(run.frame.x >= -0.5, "\(mode) '\(run.text)' left overflow at \(width)")
                 #expect(run.frame.maxX <= HistoryProcessBayGeometry.bayWidth + 0.5, "\(mode) '\(run.text)' right overflow at \(width)")
-                let whole = CoreTextMeasurer.shared.measure(run.text, font: run.font, maxWidth: run.lineLimit == 1 ? nil : run.frame.width)
-                #expect(whole.width <= run.frame.width + 0.8 && (run.lineLimit == 1 || whole.height <= run.frame.height + 0.8),
-                        "\(mode) @ \(width): '\(run.text)' needs \(whole) in \(run.frame.width) × \(run.frame.height)")
+                #expect(run.isWhole, "\(mode) @ \(width): '\(run.text)' at \(run.font.size) in \(run.frame.width) × \(run.frame.height)")
             }
         }
     }
@@ -322,5 +320,19 @@ struct DEMBayUnificationPreviewTests {
         // 6. Repair Pass 1 visual proofs: stationary Low Power ALERT (wire on top of opaque wells!) & closed unarmed ALERT pod in IC
         try await renderPanel("21_alert_ringing_lowpower_380_ko.png", state: try makePanel(screen: .alerts, width: 380, language: .ko, options: .init(lowPower: true), process: alertRing), process: alertRing)
         try await renderPanel("22_closed_alert_unarmed_ic_380_ko.png", state: try makePanel(width: 380, language: .ko, options: .init(increaseContrast: true), process: alertUnarmed), process: alertUnarmed)
+    }
+}
+
+/// The same check as in `CydeckMenuTests`, which is another module.
+private extension TextRun {
+    /// Nothing of the text is cut, and its lines have room in the frame.
+    var isWhole: Bool {
+        // No line break helps a character that is wider than the frame.
+        if frame.width < 2 * font.size, text.contains(where: { font.width(of: String($0)) > frame.width + 0.8 }) { return false }
+        // A line has air above and below its characters.
+        if lineLimit == 1 { return font.width(of: text) <= frame.width + 0.8 && font.size <= frame.height + 0.8 }
+        let whole = CoreTextMeasurer.shared.measure(text, font: font, maxWidth: frame.width)
+        let shown = CoreTextMeasurer.shared.measure(text, font: font, maxWidth: frame.width, lineLimit: lineLimit)
+        return whole.height <= shown.height && whole.height <= frame.height + 0.8
     }
 }

@@ -39,7 +39,7 @@
 "agent.registeredSession" = "Registrato · Avvia una nuova sessione dell’agente";
 "agent.replace" = "Sostituisci…";
 "agent.replaceHelp" = "Esegui il backup delle impostazioni attuali e sostituisci il comando cydeck registrato con quello di questa app.";
-"agent.replaced" = "Sostituito%@ · ";
+"agent.replaced" = "Sostituito · ";
 "agent.replacing" = "Sostituzione…";
 "agent.restart" = "Riavvia Claude Desktop";
 "agent.retry" = "Verifica ancora";

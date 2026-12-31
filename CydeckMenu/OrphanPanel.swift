@@ -230,11 +230,11 @@ enum OrphanCoverage {
 extension OrphanReport.Row {
     var terminationFocusID: String { "orphan.\(pid).\(startToken)" }
 
-    func summary(at observedAt: Date) -> String {
+    func summary(at observedAt: Date, memory: Bool = true) -> String {
         let age = endedAt.map { L10n.text("orphan.ended", elapsedText(observedAt.timeIntervalSince($0))) }
             ?? L10n.text("orphan.unknown")
         let cpu = cpuSeconds < 60 ? String(format: L10n.text("orphan.cpu"), cpuSeconds) : "CPU " + elapsedText(cpuSeconds)
-        return "\(session) · \(age) · \(Format.bytes(memoryBytes)) · \(cpu)"
+        return ([session, age] + (memory ? [Format.bytes(memoryBytes)] : []) + [cpu]).joined(separator: " · ")
     }
 }
 

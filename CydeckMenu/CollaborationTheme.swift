@@ -379,17 +379,17 @@ struct CollaborationLinkSummary: Sendable, Equatable, Hashable {
     /// Primary localized summary line (verified active count + state/fault) without secondary badges so narrow headers never truncate.
     /// Never labels checking or unverified peers as active sessions when `activePeerCount == 0`.
     func primaryHeaderLine() -> String {
-        let base = activePeerCount == 0 ? L10n.text("agent.idle") : L10n.text("agent.active", activePeerCount)
-        if !registryAvailable {
-            return base + " · " + L10n.text("collab.registryUnavailable")
-        }
-        if let fault {
-            return base + " · " + fault.localizedLabel
-        }
-        if overallHealth != .idle {
-            return base + " · " + overallHealth.localizedLabel
-        }
-        return base
+        [sessionsLine(), stateLine()].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    func sessionsLine() -> String {
+        activePeerCount == 0 ? L10n.text("agent.idle") : L10n.text("agent.active", activePeerCount)
+    }
+
+    /// Nil while there is nothing to say about the link.
+    func stateLine() -> String? {
+        if !registryAvailable { return L10n.text("collab.registryUnavailable") }
+        return fault?.localizedLabel ?? (overallHealth == .idle ? nil : overallHealth.localizedLabel)
     }
 
     /// Secondary badges (partial scan, overflow, CLI drift) shown on a dedicated sub-line or bottom strip.

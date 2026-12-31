@@ -104,12 +104,12 @@ struct HistoryClutchView: SwiftalView {
         let anyEngaged = rows.contains { $0.clutch.turns }
         let headerGearRotor = still ? GPURotor() : trains.rotor(.rear, teeth: 9, forward: true)
         let chamberGaugeRect = Rect2D(x: hC.x + 56, y: hC.y + 4.5, width: 39.5, height: 10.5)
-        let headerNote = collab.summary.primaryHeaderLine()
+        let sessionsLine = collab.summary.sessionsLine(), headerState = collab.summary.stateLine()
         let showsTape = HistoryPlinth.agentShowsTape(data: panel.data)
         let showsNote = HistoryPlinth.agentShowsNote(data: panel.data)
         let tapeY = HistoryPlinth.firstRowY + Float(rows.count) * HistoryPlinth.rowPitch
         let tapeRect = Rect2D(x: 0, y: tapeY, width: HistoryPlinth.bayWidth, height: HistoryPlinth.agentTapeHeight)
-        let noteRect = Rect2D(x: 4, y: tapeRect.maxY + 2, width: HistoryPlinth.bayWidth - 8, height: HistoryPlinth.agentNoteHeight)
+        let noteRect = Rect2D(x: 4, y: showsTape ? tapeRect.maxY + 2 : tapeY, width: HistoryPlinth.bayWidth - 8, height: HistoryPlinth.noteHeight(panel.data))
 
         let calls = Array(panel.data.visibleCalls)
         let callLines = calls.map { call in
@@ -121,6 +121,7 @@ struct HistoryClutchView: SwiftalView {
         let tapeLayout = Self.teleprinterLayout(in: tapeRect, hasMore: callPages > 1)
         let stampBox = tapeLayout.stampBox
         let noteText = buildFooterNote(collab: collab)
+        let hasFailedAction = panel.data.agentRows.values.contains { $0.registration.message != nil && $0.registration.messageIsError }
 
         let tapeMotionOverlay: ((Float, Float) -> AnySwiftalView)? = if showsTape, let motion = collab.motion {
             { originY, footerHeight in
@@ -180,8 +181,12 @@ struct HistoryClutchView: SwiftalView {
                                 border: contrast ? F.ivory : F.brassDark, borderWidth: 0.7)
                 out.plinthText("MCP", Rect2D(x: plaque.x + 3.5, y: plaque.y + 1.5, width: plaque.width - 7, height: 10.5),
                                size: 7.0, F.ivory, bold: true)
-                out.plinthText(headerNote, Rect2D(x: plaque.x + 3.5, y: plaque.y + 12.5, width: plaque.width - 7, height: 9.5),
-                               size: 5.8, least: 5.0,
+                if headerState != nil, collab.summary.activePeerCount > 0 {
+                    out.plinthText(sessionsLine, Rect2D(x: plaque.x + 23, y: plaque.y + 1.5, width: plaque.width - 26.5, height: 10.5),
+                                   size: 5.8, least: 4.8, contrast ? F.ivory : F.parchment, alignment: .trailing)
+                }
+                out.plinthText(headerState ?? sessionsLine, Rect2D(x: plaque.x + 3.5, y: plaque.y + 12.5, width: plaque.width - 7, height: 9.5),
+                               size: 5.8, least: 4.8,
                                contrast ? F.ivory : (collab.summary.overallHealth == .degradedFault ? F.rustBright : (collab.summary.hasDrift ? F.amber : F.verdigrisBright)))
 
                 // Header Center (`100 pt`): Crown bevel gear + AGENT plaque + DEMCollaboration chamber gauge
@@ -258,14 +263,14 @@ struct HistoryClutchView: SwiftalView {
                 if showsNote && !noteText.isEmpty {
                     let noteInk: ColorRGBA = contrast ? F.ivory
                         : panel.data.screen.recordingError != nil || !collab.summary.registryAvailable ? F.amber
-                        : collab.summary.overallHealth == .degradedFault ? F.rustBright : F.parchment
+                        : hasFailedAction || collab.summary.overallHealth == .degradedFault ? F.rustBright : F.parchment
                     // Riveted brass inspection plate bolted cleanly under the teleprinter roller carriage
                     F.rivetedPlate(&out, noteRect, cut: 1.8, fill: F.rivetShadow,
                                    bevel: contrast ? F.rivetShadow : F.castIron,
                                    rim: contrast ? F.ivory : F.brassDark,
                                    doubleHairline: false, rivets: !contrast, rivetInset: 3.0, rivetRadius: 0.7)
-                    out.plinthText(noteText, Rect2D(x: noteRect.x + 6.5, y: noteRect.y + 1.5, width: noteRect.width - 13.0, height: noteRect.height - 3.0),
-                                   size: 5.6, least: 5.0, noteInk)
+                    out.plinthNotice(noteText, Rect2D(x: noteRect.x + 6.5, y: noteRect.y + 1.5, width: noteRect.width - 13.0, height: noteRect.height - 3.0),
+                                     size: 5.6, noteInk)
                 }
             }
 
@@ -314,9 +319,7 @@ struct HistoryClutchView: SwiftalView {
         if state.message != nil { ink = state.messageIsError ? F.rustBright : F.verdigrisBright }
         let sessions = state.collaboration?.activePeerCount ?? 0
         let compact: String
-        if let message = state.message {
-            compact = message
-        } else if let op = state.operation {
+        if let op = state.operation {
             compact = op
         } else {
             switch clutch.coupling {
@@ -788,7 +791,12 @@ struct HistoryClutchView: SwiftalView {
         if let err = panel.data.screen.recordingError {
             return L10n.text("calls.error", err)
         }
-        let detailNotes = collab.summary.detailBadges()
+        let messages = AgentTarget.allCases.compactMap { target -> (text: String, isError: Bool)? in
+            let row = panel.data.agentPresentation(target)
+            return row.message.map { (target.displayName + ": " + $0, row.messageIsError) }
+        }
+        let results = messages.filter(\.isError) + messages.filter { !$0.isError }
+        let detailNotes = results.map(\.text) + collab.summary.detailBadges()
         let staticLast = collab.isStatic ? collab.status.lastExchange?.shortLabel() : nil
         let unknowns = collab.summary.unknownClients
         let shownClients = unknowns.prefix(2).map(Self.boundedClientLabel)

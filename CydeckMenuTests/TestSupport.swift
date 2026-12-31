@@ -87,6 +87,11 @@ extension TextRun {
         CoreTextMeasurer.shared.measure(text, font: font, maxWidth: lineLimit == nil ? nil : frame.width, lineLimit: lineLimit).width
     }
 
-    /// Nothing of the text is cut.
-    var isWhole: Bool { font.width(of: text) <= frame.width + 0.8 }
+    /// Nothing of the text is cut, and its lines have room in the frame.
+    var isWhole: Bool {
+        if lineLimit == 1 { return font.width(of: text) <= frame.width + 0.8 }
+        let whole = CoreTextMeasurer.shared.measure(text, font: font, maxWidth: frame.width)
+        let shown = CoreTextMeasurer.shared.measure(text, font: font, maxWidth: frame.width, lineLimit: lineLimit)
+        return whole.height <= shown.height && whole.height <= frame.height + 0.8
+    }
 }

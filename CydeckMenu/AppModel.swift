@@ -85,6 +85,7 @@ class PanelModel {
     func setDebugZoneLabelsEnabled(_ enabled: Bool) { screen.debugZoneLabelsEnabled = enabled; publish() }
 
     @discardableResult func setExposed(_ id: String, exposed: Bool) -> Bool { true }
+    func watchActivity(_ on: Bool) {}
     func refresh() {}
     func setInspectedZone(_ zone: MetricID?) {}
     func setProcessScreen(_ open: Bool) {}
@@ -98,6 +99,7 @@ final class AppModel: PanelModel {
     nonisolated static let overlayRefreshInterval: TimeInterval = 1
     nonisolated static let slowMetricsInterval: TimeInterval = 30
     nonisolated static let agentRecheckInterval: TimeInterval = 30
+    nonisolated static let activityWatchInterval: Duration = .milliseconds(250)
     nonisolated static let sparklineLength = 60
     nonisolated static let visibleCallLimit = 6
 
@@ -333,6 +335,9 @@ final class AppModel: PanelModel {
     private var primeFollowUp: Task<Void, Never>?
     private(set) var scanPolicy = HighLoadPolicy()
     private var activityInFlight = false
+    /// Something changed while a pass ran, so one more pass follows it.
+    private var activityAgain = false
+    private(set) var activityWatch: Task<Void, Never>?
     private var devicesInFlight = false
     private var lastDevicesSample: TimeInterval = -.infinity
     private var historyBacklog: [HistoryPoint] = []
@@ -524,6 +529,7 @@ final class AppModel: PanelModel {
         menuInstanceShutDown = true
         timer?.invalidate()
         timer = nil
+        activityWatch?.cancel()
         primeFollowUp?.cancel()
         primeFollowUp = nil
         if let instance = menuInstance {
@@ -545,6 +551,7 @@ final class AppModel: PanelModel {
 
     deinit {
         timer?.invalidate()
+        activityWatch?.cancel()
         primeFollowUp?.cancel()
         if let activityToken { activityLease.release(activityToken) }
         menuInstance?.remove(home: homeDirectory)
@@ -696,10 +703,30 @@ final class AppModel: PanelModel {
         Set(list.map { SessionIdentity(key: $0.peerID ?? $0.name, pid: $0.pid, startToken: $0.startToken) })
     }
 
-    /// Agent presence, collaboration reduction, and recent calls on the existing single-flight 2 s refresh.
+    /// A panel that plays requests needs one while it runs, so the files are looked at more often than the 2 s refresh
+    /// does. One look is two `stat` calls. Nothing is read until one of them changes.
+    override func watchActivity(_ on: Bool) {
+        guard on != (activityWatch != nil) else { return }
+        activityWatch?.cancel()
+        activityWatch = nil
+        guard on, !menuInstanceShutDown else { return }
+        activityWatch = Task { @concurrent [weak self, activity] in
+            var token = activity.changeToken()
+            while (try? await Task.sleep(for: Self.activityWatchInterval, tolerance: .milliseconds(50))) != nil {
+                let next = activity.changeToken()
+                guard next != token else { continue }
+                token = next
+                guard let self else { return }
+                await self.refreshActivity()
+            }
+        }
+    }
+
+    /// Agent presence, collaboration reduction, and recent calls. One pass at a time.
     private func refreshActivity() {
-        guard !activityInFlight else { return }
+        guard !activityInFlight else { activityAgain = true; return }
         activityInFlight = true
+        activityAgain = false
         let hints = AgentTarget.allCases.map { target in
             RegistrationHint(target: target.rawValue, state: Self.registrationHintState(screen.registrations[target]?.state))
         }
@@ -732,6 +759,7 @@ final class AppModel: PanelModel {
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 activityInFlight = false
+                defer { if activityAgain { refreshActivity() } }
                 guard let update else { return }
                 var changed = false
                 if screen.agents != update.agents {

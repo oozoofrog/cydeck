@@ -148,6 +148,7 @@ final class CydeckNumericStreams: Sendable {
               a.theme.options.reduceTransparency == b.theme.options.reduceTransparency,
               a.theme.options.gutterEffects == b.theme.options.gutterEffects,
               a.sparkPhaseOverride == b.sparkPhaseOverride,
+              a.requests == b.requests,
               a.fanRotors == b.fanRotors else { return false }
 
         let pa = a.presentation, pb = b.presentation
@@ -222,6 +223,7 @@ final class CydeckNumericStreams: Sendable {
               old.softwareUpdate == next.softwareUpdate,
               old.selectedMetric == next.selectedMetric,
               old.canGoBack == next.canGoBack,
+              old.requests == next.requests,
               // DEM draws its readings in the layout, not through a stream.
               old.data.screen.panelAppearance == .cydeck, next.data.screen.panelAppearance == .cydeck,
               old.data.screen.hardware == next.data.screen.hardware,

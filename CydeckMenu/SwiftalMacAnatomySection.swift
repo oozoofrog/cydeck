@@ -53,6 +53,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
         let impFocus = state.focusedID == PanelFocus.anatomyMode(.implants).id
         let boundary = Float(state.theme.boundary)
         let contrast = options.increaseContrast
+        let marks = state.requestMarks
         return ZStack(alignment: .topLeading) {
             Canvas { f, out in
                 let left = Rect2D(x: f.x, y: f.y, width: half, height: 24)
@@ -83,6 +84,18 @@ struct SwiftalMacAnatomySection: SwiftalView {
                 for (rect, focused) in [(left, intFocus), (right, impFocus)] where focused {
                     out.chamferRect(rect, cut: 5, fill: .clear, border: Ink.focus.rgba, borderWidth: 1.5)
                 }
+                for (rect, mode) in [(left, AnatomyMode.internal), (right, .implants)] {
+                    for aim in marks.aims where aim.place == .mode(mode) { CydeckRequest.aim(&out, rect, aim) }
+                    if let time = marks.traces[.mode(mode)] { CydeckRequest.trace(&out, rect, litAt: time) }
+                }
+                let above = SIMD2(f.x + width / 2, f.y), below = SIMD2(f.x + width / 2, f.maxY)
+                for aim in marks.stageAims { CydeckRequest.signal(&out, [above, below], aim.toHands, 0.3...0.4) }
+                for aim in marks.aims where aim.carried {
+                    switch aim.place {
+                    case .tab, .badge: CydeckRequest.signal(&out, [below, above], aim.toPlace, 0.6...0.7)
+                    case .slot, .gauge, .stage, .mode: break
+                    }
+                }
             }.frame(width: width, height: 24)
             HStack(spacing: 6) {
                 modeHitTarget(id: PanelFocus.anatomyMode(.internal).id, title: intTitle, width: half, active: intActive) {
@@ -103,7 +116,10 @@ struct SwiftalMacAnatomySection: SwiftalView {
             .onTap(action)
             .focusable(id: id, action: action)
             .cursor(.pointingHand)
-            .accessibility(identifier: id, label: title, help: L10n.text("anatomy.modeHelp"),
+            .accessibility(identifier: id, label: title,
+                           help: [L10n.text("anatomy.modeHelp"),
+                                  id == PanelFocus.anatomyMode(.implants).id ? state.requestHelp(.implants) : nil]
+                               .compactMap(\.self).joined(separator: "\n"),
                            role: .radioButton, isSelected: active)
             .proximityFocus(id: id, ink: Ink.yellow.rgba, cut: 4, options: options)
     }
@@ -126,7 +142,8 @@ struct SwiftalMacAnatomySection: SwiftalView {
                                             level: state.transitions.smoothedStrain,
                                             tagScramble: state.transitions.tierScramble)
         }
-        .accessibility(identifier: "strain.gauge", label: strain.accessibilityLabel, help: strain.helpText, role: .staticText)
+        .accessibility(identifier: "strain.gauge", label: strain.accessibilityLabel,
+                       help: [strain.helpText, state.requestHelp(.overview)].compactMap(\.self).joined(separator: "\n"), role: .staticText)
     }
 
     private func column(_ ids: [MetricID], width: Float) -> some SwiftalView {
@@ -161,7 +178,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
             let status = metric.available ? ([fault.label] + causes).joined(separator: ", ") : L10n.text("metric.unavailable")
             ax = [label.tag, label.name, metric.reading, status, active ? L10n.text("metric.selected") : ""]
                 .filter { !$0.isEmpty }.joined(separator: ", ")
-            help = causes.joined(separator: "\n")
+            help = (causes + [state.requestHelp(.metric(id))].compactMap(\.self)).joined(separator: "\n")
         }
         let transitions = state.transitions
         let pulse = SwiftalSharedComponents.clamp01(transitions.selectionPulse)
@@ -215,7 +232,10 @@ struct SwiftalMacAnatomySection: SwiftalView {
         let camera = geo.stageCamera(distance: distance)
         let core = Canvas { frame, out in
             guard !state.hideSharedElements else { return }
-            out.translated(by: frame.origin) { drawCore(&$0, geo: geo, phases: phases, scene: scene) }
+            out.translated(by: frame.origin) {
+                drawCore(&$0, geo: geo, phases: phases, scene: scene)
+                requestTraces(&$0, geo: geo)
+            }
         }
         .frame(width: size.width, height: size.height)
         let coreContent = ZStack(alignment: .topLeading) {
@@ -239,6 +259,15 @@ struct SwiftalMacAnatomySection: SwiftalView {
                     .frame(width: size.width, height: size.height)
             } else {
                 Viewport3D(id: PanelSpatial.stageViewportID, camera: camera, depthBuffer: .off) {
+                    let marks = state.requestMarks
+                    if let hands = altHands(marks), let alt = UpdateRelief.openHands {
+                        if state.altCarrier == .hands {
+                            AltRequestView(alt: alt, geo: geo, distance: distance, opacity: AltRequestView.opacity(data.screen.iceShield))
+                        }
+                        Canvas(size: size) { frame, out in
+                            out.translated(by: frame.origin) { CydeckRequest.hands(&$0, hands, marks.stageAims.filter(\.carried)) }
+                        }
+                    }
                     Surface3D(id: PanelSpatial.coreLayer, transform: geo.coreTransform(phases, distance: distance)) { coreContent }
                 }
                 .frame(width: size.width, height: size.height)
@@ -252,7 +281,10 @@ struct SwiftalMacAnatomySection: SwiftalView {
             }
             Canvas { frame, out in
                 guard !state.hideSharedElements else { return }
-                out.translated(by: frame.origin) { drawFocal(&$0, geo: geo, phases: phases) }
+                out.translated(by: frame.origin) {
+                    drawFocal(&$0, geo: geo, phases: phases)
+                    requestMarks(&$0, geo: geo)
+                }
             }
             .frame(width: size.width, height: size.height)
             if !state.hideSharedElements && state.implantBlend >= 0.5 {
@@ -262,6 +294,90 @@ struct SwiftalMacAnatomySection: SwiftalView {
             }
         }
         .frame(width: size.width, height: size.height))
+    }
+
+    /// Core plane: without Alt the signal goes through the chassis to the die, then along the printed trace to the card.
+    private func requestTraces(_ out: inout PrimitiveEmitter, geo: AnatomyStageGeometry) {
+        guard state.implantBlend == 0 else { return }
+        let top = SIMD2(geo.pivot.x, geo.board.y)
+        for aim in state.requestMarks.aims where !aim.carried {
+            guard case .slot(let id) = aim.place else { continue }
+            let trace = layout.leader(id, in: geo.schematicSize).reversed().map { geo.toStage($0) }
+            CydeckRequest.signal(&out, [top, SIMD2(top.x, trace[0].y)] + trace, aim.toHands, 0.5...1)
+        }
+    }
+
+    /// Where Alt holds the signal, in stage coordinates. Nil without a signal that she carries. A signal is carried only
+    /// while `handsReady`, so the first use of `openHands`, which loads the model, is never here.
+    private func altHands(_ marks: AgentRequestMarks) -> AltHands? {
+        guard marks.aims.contains(where: \.carried), let alt = UpdateRelief.openHands else { return nil }
+        return switch state.altCarrier {
+        case .none: nil
+        case .hands: AltRequestView.hands(alt, on: AnatomyStageGeometry(layout: layout, width: width))
+        case .ghost: AltRequestView.ghostHands(alt, panel: Size2D(width: Float(state.size.width), height: Float(state.size.height)))
+        }
+    }
+
+    /// Focal plane: the way to the chassis or to Alt's hands, from there to the instruments, and the marks on the cards,
+    /// the gauge and the stage.
+    private func requestMarks(_ out: inout PrimitiveEmitter, geo: AnatomyStageGeometry) {
+        guard state.implantBlend == 0 || state.implantBlend == 1 else { return }
+        let marks = state.requestMarks, gauge = geo.stage.gaugeRect, x = width / 2, hands = altHands(marks)
+        for aim in marks.stageAims {
+            if let hands, aim.carried {
+                // The gauge takes room on one side, so the middle between the cards is not the middle of the panel.
+                let aside = hands.light.x - x, bend = [SIMD2(x, 8), SIMD2(hands.light.x, 8 + abs(aside))]
+                CydeckRequest.signal(&out, [SIMD2(x, 0)] + (aside == 0 ? [] : bend) + [hands.light], aim.toHands, 0.4...1)
+            } else {
+                CydeckRequest.signal(&out, [SIMD2(x, 0), SIMD2(geo.pivot.x, geo.board.y)], aim.toHands, 0.4...0.5)
+            }
+        }
+        if let hands {
+            let given = marks.aims.filter { $0.carried && $0.place != .stage }
+            for (index, aim) in given.enumerated() {
+                // The light in her hands divides into one for each instrument.
+                var from = hands.light
+                if given.count > 1 {
+                    from.x += 11 * (Float(index) - Float(given.count - 1) / 2)
+                    CydeckRequest.light(&out, from, CydeckRequest.ink, from: aim.toPlace.start - 0.1, for: 0.12, size: 0.6)
+                    if let returned = aim.returned { CydeckRequest.light(&out, from, CydeckRequest.answerInk, from: returned - 0.03, for: 0.1, size: 0.6) }
+                }
+                let (route, span) = Self.reach(aim.place, from: from, geo: geo)
+                CydeckRequest.signal(&out, route, aim.toPlace, span)
+            }
+        }
+        for aim in marks.aims {
+            switch aim.place {
+            case .slot(let id): CydeckRequest.aim(&out, geo.slot(id), aim)
+            case .stage:
+                CydeckRequest.aim(&out, Rect2D(x: 0, y: 0, width: geo.size.width, height: geo.size.height), aim, hands: hands?.light.x)
+            case .gauge:
+                if !aim.carried { CydeckRequest.signal(&out, [SIMD2(x, -2), SIMD2(gauge.midX, -2)], aim.toHands, 0.4...1) }
+                CydeckRequest.aim(&out, gauge, aim)
+            case .mode, .tab, .badge: break
+            }
+        }
+        for id in MetricID.allCases {
+            if let time = marks.traces[.slot(id)] { CydeckRequest.trace(&out, geo.slot(id), litAt: time) }
+        }
+        if let time = marks.traces[.gauge] { CydeckRequest.trace(&out, gauge, litAt: time) }
+    }
+
+    /// The way from Alt's hands to an instrument, and the part of it that lies on the stage. It follows the lane between
+    /// the chassis and the cards, below the cards to the gauge, or the way that the request came to everything above.
+    private static func reach(_ place: AgentRequestPlace, from: SIMD2<Float>, geo: AnatomyStageGeometry) -> ([SIMD2<Float>], ClosedRange<Double>) {
+        let middle = geo.size.width / 2, gauge = geo.stage.gaugeRect, under = geo.size.height + 3
+        let route: [SIMD2<Float>], span: ClosedRange<Double>
+        switch place {
+        case .slot(let id):
+            let card = geo.slot(id), left = card.midX < middle, edge = left ? card.maxX : card.x, lane = edge + (left ? 5 : -5)
+            (route, span) = ([from, SIMD2(lane, from.y), SIMD2(lane, card.midY), SIMD2(edge, card.midY)], 0...1)
+        case .gauge: (route, span) = ([from, SIMD2(from.x, under), SIMD2(gauge.midX, under), SIMD2(gauge.midX, gauge.maxY)], 0...1)
+        case .mode(let mode):
+            (route, span) = ([from, SIMD2(middle, from.y), SIMD2(middle, -3), SIMD2(geo.size.width * (mode == .internal ? 0.25 : 0.75), -3)], 0...1)
+        case .tab, .badge, .stage: (route, span) = ([from, SIMD2(middle, from.y), SIMD2(middle, 0)], 0...0.6)
+        }
+        return (AnatomyStageGeometry.chamfered(route, cut: 6), span)
     }
 
     private func schematicScene(_ phases: AnatomyChoreography) -> SwiftalMacSchematic {

@@ -221,7 +221,7 @@ struct AnatomyStageGeometry: Equatable, Sendable {
         Rect2D(x: schematic.x + Float(r.minX), y: schematic.y + Float(r.minY), width: Float(r.width), height: Float(r.height))
     }
 
-    private func toStage(_ p: CGPoint) -> SIMD2<Float> {
+    func toStage(_ p: CGPoint) -> SIMD2<Float> {
         SIMD2(schematic.x + Float(p.x), schematic.y + Float(p.y))
     }
 

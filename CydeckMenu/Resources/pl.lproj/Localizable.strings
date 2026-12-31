@@ -478,3 +478,4 @@
 "collab.exchange.detached" = "Odłączono";
 "collab.exchange.fault" = "Błąd";
 "collab.railSummary" = "Łącze MCP: %@";
+"collab.lastRequest" = "Ostatnie żądanie: %@";

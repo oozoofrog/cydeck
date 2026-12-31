@@ -229,6 +229,11 @@ struct SwiftalPanelState: Equatable, Sendable {
     var gitHubStarState: GitHubStarState = .idle
     var transitions = SwiftalPanelTransitions.settled
     var collaborationCues = CollaborationCueBatch.empty
+    /// What agents ask for. The host fills it for CYDECK only.
+    var requests = AgentRequests()
+    /// `UpdateRelief.openHands` is loaded, so that the first request does not wait for it. Not a part of `==`: it changes
+    /// nothing on screen before a request is carried, and that changes `requests`.
+    var handsReady = false
     /// Hybrid overload dynamics snapshot (6-device faults, single runaway stage, spike & cooldown afterglows).
     var overloadDynamics: OverloadDynamicsSnapshot? = nil
     /// Explicit clock override for deterministic unit tests inspecting time-bounded ghost states.
@@ -306,7 +311,7 @@ struct SwiftalPanelState: Equatable, Sendable {
             && a.screen.registrations == b.screen.registrations
             && a.screen.agentLayoutEntries == b.screen.agentLayoutEntries
             && a.screen.collaboration.layout == b.screen.collaboration.layout
-            && pinnedCuesMatch && lastExchangeMatch
+            && pinnedCuesMatch && lastExchangeMatch && lhs.requests == rhs.requests
             && callsMatch && a.screen.recordingError == b.screen.recordingError
             && a.screen.menuBarOptions == b.screen.menuBarOptions && a.screen.overlayOptions == b.screen.overlayOptions
             && a.screen.panelAppearance == b.screen.panelAppearance
@@ -724,6 +729,7 @@ struct SwiftalMainPanelView: SwiftalView {
         let height = Float(S.headerHeight)
         let badgeWidth = max(40, state.contentWidth - 156 - closeReserve)
         let notice = state.softwareUpdate.flatMap { $0.showsStatus(state.theme.options) ? $0 : nil }
+        let marks = state.requestMarks
         return ZStack(alignment: .topLeading) {
             Canvas { frame, out in
                 let x = frame.x, y = frame.y, w = frame.width
@@ -737,9 +743,12 @@ struct SwiftalMainPanelView: SwiftalView {
                 let fits = font.width(of: badge) <= box.width - 8
                 out.emit(TextRun(text: fits ? badge : model, frame: box, font: font, color: Ink.yellow.rgba,
                                  alignment: .center, lineLimit: 1, truncationMode: .middle))
+                for aim in marks.aims where aim.place == .badge { CydeckRequest.aim(&out, box, aim, outset: -2) }
+                if let time = marks.traces[.badge] { CydeckRequest.trace(&out, box, litAt: time, outset: -2) }
             }
             .frame(width: state.contentWidth, height: height)
-            .accessibility(identifier: "panel.header", label: "CYDECK, \(badge), \(state.stratum.depth) \(title)", role: .header)
+            .accessibility(identifier: "panel.header", label: "CYDECK, \(badge), \(state.stratum.depth) \(title)",
+                           help: state.requestHelp(.hardware), role: .header)
             if let notice {
                 UpdateStatus(notice: notice, width: badgeWidth, language: state.language, perform: { actions.onUpdate(notice) })
                     .padding(EdgeInsets(top: 9, leading: 144))
@@ -1005,6 +1014,10 @@ struct SwiftalMainPanelView: SwiftalView {
         let pulse = badges.load >= .overload && state.stratum != .system
             && state.overloadVFX.gain > 0 && !state.theme.options.reduceMotion
         let pulseFX = state.effect(.pulse, period: 1.1)
+        let marks = state.requestMarks
+        // The model badge box of the header, which stands above this rail.
+        let badgeX = 144 + max(40, width - 156 - (state.standalone && actions.onClose != nil
+            ? (state.data.screen.overlayOptions.isEnabled ? 58 : 30) : 0)) / 2
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             Canvas { f, out in
                 func local(_ r: Rect2D) -> Rect2D { Rect2D(x: f.x + r.x, y: f.y + r.y, width: r.width, height: r.height) }
@@ -1126,6 +1139,7 @@ struct SwiftalMainPanelView: SwiftalView {
                              to: Point2D(x: crtRect.maxX - inset, y: crtRect.maxY - inset - arm),
                              color: bracketInk, width: stroke, glow: 0)
                 }
+                out.translated(by: f.origin) { Self.requests(&$0, marks, layout: layout, badges: badges, badgeX: badgeX) }
                 let gear = local(layout.settings)
                 out.chamferRect(gear, cut: 4, fill: Ink.ground.rgba,
                                 border: focused == PanelFocus.menuBarToggle.id ? Ink.focus.rgba : Ink.yellow.rgba,
@@ -1143,7 +1157,8 @@ struct SwiftalMainPanelView: SwiftalView {
             }
             PanelStratum.allCases.map { stratum in
                 railTarget(id: stratum.focusID, rect: layout.segments[stratum.index], label: badges.label(stratum),
-                           help: L10n.text("rail.help"), role: .radioButton,
+                           help: [L10n.text("rail.help"), state.tabRequestHelp(stratum)].compactMap(\.self).joined(separator: "\n"),
+                           role: .radioButton,
                            selected: stratum == state.stratum) { actions.onSelectStratum(stratum) }
             }
             railTarget(id: Self.crtControlID, rect: layout.crt, label: L10n.text("settings.crt"),
@@ -1155,6 +1170,42 @@ struct SwiftalMainPanelView: SwiftalView {
                        help: "⌘,", role: .button, selected: false, action: actions.onOpenSettings)
         }
         .frame(width: width, height: Float(S.railHeight), alignment: .topLeading))
+    }
+
+    /// The rail part of a request: the signal between the link glyph and the instrument, and the marks on the tabs.
+    private static func requests(_ out: inout PrimitiveEmitter, _ marks: AgentRequestMarks, layout: RailLayout,
+                                 badges: RailBadges, badgeX: Float) {
+        let agents = layout.segments[PanelStratum.agents.index], width = layout.settings.maxX
+        let link = RailLayout.parts(for: .agents, in: agents, badges: badges, includeLink: layout.showsLinkGlyph).link
+            ?? Rect2D(x: agents.midX, y: agents.midY, width: 0, height: 0)
+        let below = agents.maxY + 3, start = SIMD2(link.midX, link.maxY), middle = SIMD2(width / 2, below)
+        // Everything on the stage leaves through the gap between the two mode buttons.
+        for aim in marks.stageAims {
+            CydeckRequest.signal(&out, [start, SIMD2(start.x, below), middle], aim.toHands, 0...0.3)
+        }
+        for aim in marks.aims {
+            let end: SIMD2<Float>
+            switch aim.place {
+            case .tab(let stratum) where stratum != .agents: end = SIMD2(layout.segments[stratum.index].midX, below)
+            case .mode(let mode) where !aim.carried: end = SIMD2(width * (mode == .internal ? 0.25 : 0.75), below)
+            case .badge: end = SIMD2(badgeX, -2)
+            case .slot, .gauge, .stage, .tab, .mode: continue
+            }
+            if aim.carried {
+                // From her hands the signal comes back up through the same gap. The badge is above the rail.
+                let gap = agents.x - 1
+                let route = aim.place == .badge ? [middle, SIMD2(gap, below), SIMD2(gap, end.y), end] : [middle, end]
+                CydeckRequest.signal(&out, route, aim.toPlace, 0.7...1)
+            } else {
+                let from = aim.place == .badge ? SIMD2(start.x, link.y) : start
+                CydeckRequest.signal(&out, [from, SIMD2(from.x, end.y), end], aim.toHands)
+            }
+        }
+        for stratum in PanelStratum.allCases {
+            let rect = layout.segments[stratum.index]
+            for aim in marks.aims where aim.place == .tab(stratum) { CydeckRequest.aim(&out, rect, aim) }
+            if let time = marks.traces[.tab(stratum)] { CydeckRequest.trace(&out, rect, litAt: time) }
+        }
     }
 
     private func railTarget(id: String, rect: Rect2D, label: String, value: String? = nil, help: String,

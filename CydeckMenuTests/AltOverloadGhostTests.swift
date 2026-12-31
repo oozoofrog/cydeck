@@ -141,7 +141,7 @@ struct AltOverloadGhostTests {
 
     /// Opt-in Metal offscreen visual inspection capture (`CYDECK_LOAD_VFX_CAPTURE=<dir>`).
     /// Renders Main Panel (Stage 0/3/4, ICE seal/standard/raw, update mutual-exclusion), 6 standalone device
-    /// signatures, and X-Ray / Minimal HUD Stage 4 through the real Swiftal 0.26.1 Metal pipeline.
+    /// signatures, and X-Ray / Minimal HUD Stage 4 through the real Swiftal 0.26.2 Metal pipeline.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CYDECK_LOAD_VFX_CAPTURE"] != nil))
     func captureLoadVFXVisualInspectionScenarios() async throws {
         let dir = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["CYDECK_LOAD_VFX_CAPTURE"]))

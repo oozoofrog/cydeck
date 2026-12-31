@@ -48,7 +48,7 @@ struct HistoryZoneDebugOverlay: SwiftalView {
                                   width: zone.rect.width, height: zone.rect.height)
                 out.roundedRect(rect, fill: zone.color.opacity(0.05), cornerRadius: 2,
                                 border: zone.color.opacity(0.82), borderWidth: 1.1, glow: 0)
-                let measured = CoreTextMeasurer.shared.measure(zone.title, font: font).width.rounded(.up)
+                let measured = font.width(of: zone.title).rounded(.up)
                 let badge = Rect2D(x: rect.x + 1, y: frame.y + zone.badgeY, width: measured + 8, height: 13)
                 out.roundedRect(badge, fill: RGB(hex: 0x120F0C).rgba.opacity(0.92), cornerRadius: 2,
                                 border: zone.color.opacity(0.95), borderWidth: 0.9, glow: 0)

@@ -491,14 +491,14 @@ struct HistoryPlinthTests {
                 let bayRuns = await SwiftalEngine(root: bayView, viewport: Size2D(width: HistoryPlinth.bayWidth, height: h),
                                             scale: 2, clearColor: .clear).buildScene().textRuns
                 #expect(!bayRuns.isEmpty, "\(language) \(width) \(view.name): bay must emit visible text runs")
-                #expect(bayRuns.contains { $0.text == stowText && !$0.text.contains("…") },
+                #expect(bayRuns.contains { $0.text == stowText && $0.isWhole },
                         "\(language) \(width) \(view.name): missing exact non-truncated stow text \(stowText)")
                 if view.name == "trace-gone" {
-                    #expect(bayRuns.contains { $0.text == expectedTopGone && !$0.text.contains("…") },
+                    #expect(bayRuns.contains { $0.text == expectedTopGone && $0.isWhole },
                             "\(language) \(width): expected exact visible gone status \(expectedTopGone)")
                 }
                 for run in bayRuns {
-                    let measured = CoreTextMeasurer.shared.measure(run.text, font: run.font).width
+                    let measured = run.drawnWidth
                     #expect(measured <= run.frame.width + 0.8, "\(width) \(view.name): \(run.text) \(measured) in \(run.frame.width)")
                     #expect(run.font.size >= 4.8, "\(view.name): \(run.text)")
                 }
@@ -581,7 +581,7 @@ struct HistoryPlinthTests {
         var emitter = PrimitiveEmitter(bounds: Rect2D(width: 240, height: 24))
         emitter.plinthLines(ja, Rect2D(x: 0, y: 0, width: 170, height: 18), HistoryFoundry.amber)
         #expect(emitter.textRuns.count == 2)
-        #expect(emitter.textRuns.allSatisfy { !$0.text.hasSuffix("…") }, "\(emitter.textRuns.map(\.text))")
+        #expect(emitter.textRuns.allSatisfy { $0.isWhole }, "\(emitter.textRuns.map(\.text))")
         #expect(emitter.textRuns.map(\.text).joined() == ja)
     }
 
@@ -1294,7 +1294,7 @@ struct HistoryPlinthTests {
         let scene = try await #require(live.panel.swiftalHostView).engine.buildScene(), words = L10n.text("plinth.gone")
         let expectedVisible = HistoryScalesView.visibleGoneText(forWidth: HistoryPlinth.centerWidth - 23)
         #expect(scene.accessibilityNodes.contains { $0.identifier == "process.gone" && $0.label?.contains(words) == true })
-        #expect(scene.textRuns.contains { $0.frame.y >= HistoryPlinth.top && $0.text == expectedVisible && !$0.text.contains("…") })
+        #expect(scene.textRuns.contains { $0.frame.y >= HistoryPlinth.top && $0.text == expectedVisible && $0.isWhole })
         // Re-opening fresh resets to top-level groups and clears goneTarget.
         live.panel.closePlinth()
         live.panel.togglePlinth(.trace)
@@ -1645,7 +1645,7 @@ struct HistoryPlinthTests {
                         "H4 (\(language) \(width)): gone AX (\(goneAX.frame.maxX)) must stay >= 2.5 pt left of Next (\(nextBtn.frame.x))")
                 let goneRun = try #require(pagedGoneScene.textRuns.first { $0.frame.y >= HistoryPlinth.top && $0.text == expectedPaged },
                                            "H4 (\(language) \(width)): missing exact visible gone text '\(expectedPaged)'")
-                #expect(!goneRun.text.isEmpty && !goneRun.text.contains("…"), "H4 (\(language) \(width)): visible gone text must not ellipsize")
+                #expect(!goneRun.text.isEmpty && goneRun.isWhole, "H4 (\(language) \(width)): visible gone text must not ellipsize")
                 #expect(nextBtn.frame.x - goneRun.frame.maxX >= 2.5 - 0.01,
                         "H4 (\(language) \(width)): visible gone run (\(goneRun.frame.maxX)) must stay >= 2.5 pt left of Next (\(nextBtn.frame.x))")
             }

@@ -199,7 +199,7 @@ extension SwiftalMainPanelView {
 
     /// Sized from the measured label, so the value is never truncated.
     static func agentTraceWidth(_ cpu: Double) -> Float {
-        let measured = CoreTextMeasurer.shared.measure(agentTraceTitle(cpu), font: agentTraceFont).width
+        let measured = agentTraceFont.width(of: agentTraceTitle(cpu))
         return (measured + 16).rounded(.up)
     }
 

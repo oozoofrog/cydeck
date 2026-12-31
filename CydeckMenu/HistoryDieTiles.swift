@@ -295,7 +295,7 @@ struct HistoryDieTiles {
         local.roundedRect(well, fill: F.rivetShadow, cornerRadius: 3)
         for w in wheels { F.wheel(&local, w, rotor: trains.rotor(.rear, teeth: w.teeth, forward: w.forward), blurred: gait == .runaway, gloss: 0) }
         for (color, width) in [(HistoryCaliber.deepEdge, Float(3.4)), (HistoryCaliber.deepStrut, 2.4)] {
-            local.path(wheels.map(\.center), color: color, width: width)
+            local.polyline(wheels.map(\.center), color: color, width: width, glow: 0)
         }
         for w in wheels {
             local.circle(.disk(w.center, 2.3), fill: HistoryCaliber.deepEdge)

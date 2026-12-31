@@ -160,7 +160,7 @@ struct HistoryRegister: Sendable {
         init(spec: Spec, text: String, box: Rect2D, requestedSize: Float, alignment: TextAlignment) {
             self.spec = spec
             func measure(_ s: String, _ font: FontSpec) -> Float {
-                s.isEmpty ? 0 : CoreTextMeasurer.shared.measure(s, font: font).width
+                s.isEmpty ? 0 : font.width(of: s)
             }
             if spec.digits == 0 {
                 var size = requestedSize

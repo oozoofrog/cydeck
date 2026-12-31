@@ -51,7 +51,7 @@ extension SwiftalMainPanelView {
         }
         let text = L10n.text("metric.loading")
         return AnySwiftalView(HistoryReadout(140, 28) { f, out in
-            out.sheetText(text, f, HistoryFoundry.labelFont(12), HistorySheet.ink, alignment: .center)
+            out.fitted(text, f, HistoryFoundry.labelFont(12), HistorySheet.ink, alignment: .center)
         }
         .accessibility(identifier: "history.b1", label: text, role: .staticText)
         .frame(width: size.width, height: size.height, alignment: .center))
@@ -70,7 +70,7 @@ struct HistoryReadout: SwiftalView {
         draw(bounds, &ink)
         var face = PrimitiveEmitter(bounds: bounds)
         let lines = ink.textRuns.map { original in
-            let measured = CoreTextMeasurer.shared.measure(original.text, font: original.font).width
+            let measured = original.font.width(of: original.text)
             var run = original
             let spare = original.frame.width - measured
             // Keep the plate of a flush line inside the readout.
@@ -104,23 +104,7 @@ struct HistoryReadout: SwiftalView {
     }
 
     var body: some SwiftalView {
-        Canvas(size: size) { f, out in out.emitTranslated(plate, dx: f.x, dy: f.y) }
+        Canvas(size: size) { f, out in out.emit(plate, at: f.origin) }
             .frame(width: size.width, height: size.height)
-    }
-}
-
-extension PrimitiveEmitter {
-    /// Shrink in half points so glyph advances rounded by Core Text still fit the printed column.
-    mutating func sheetText(_ text: String, _ box: Rect2D, _ font: FontSpec, _ ink: ColorRGBA,
-                            alignment: TextAlignment = .leading) {
-        var face = font
-        let measured = CoreTextMeasurer.shared.measure(text, font: face).width
-        if measured > box.width - 2 {
-            face.size = max(8, floor(face.size * (box.width - 2) / measured * 2) / 2)
-            while face.size > 8 && CoreTextMeasurer.shared.measure(text, font: face).width > box.width - 2 {
-                face.size -= 0.5
-            }
-        }
-        emit(TextRun(text: text, frame: box, font: face, color: ink, alignment: alignment, lineLimit: 1))
     }
 }

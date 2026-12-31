@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Swiftal
 import Testing
 
 /// Checks `condition` until it holds, for at least `seconds` and ten times: other suites can hold the main actor for
@@ -78,4 +79,14 @@ final class Gate: Sendable {
 
     func pass() { _ = try? door.fileHandleForReading.read(upToCount: 1) }
     func open() { try? door.fileHandleForWriting.write(contentsOf: Data([1])) }
+}
+
+extension TextRun {
+    /// The width on the screen. Swiftal cuts a run with a line limit at the edge of its frame and ends it with `…`.
+    var drawnWidth: Float {
+        CoreTextMeasurer.shared.measure(text, font: font, maxWidth: lineLimit == nil ? nil : frame.width, lineLimit: lineLimit).width
+    }
+
+    /// Nothing of the text is cut.
+    var isWhole: Bool { font.width(of: text) <= frame.width + 0.8 }
 }

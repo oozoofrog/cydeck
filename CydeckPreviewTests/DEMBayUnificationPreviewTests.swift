@@ -80,7 +80,7 @@ struct DEMBayUnificationPreviewTests {
             for run in bayTextRuns {
                 #expect(run.frame.x >= -0.5, "\(mode) '\(run.text)' left overflow at \(width)")
                 #expect(run.frame.maxX <= HistoryProcessBayGeometry.bayWidth + 0.5, "\(mode) '\(run.text)' right overflow at \(width)")
-                let measured = CoreTextMeasurer.shared.measure(run.text, font: run.font).width
+                let measured = CoreTextMeasurer.shared.measure(run.text, font: run.font, maxWidth: run.frame.width, lineLimit: run.lineLimit).width
                 #expect(measured <= run.frame.width + 0.8, "\(mode) @ \(width): '\(run.text)' \(measured) > \(run.frame.width)")
             }
         }

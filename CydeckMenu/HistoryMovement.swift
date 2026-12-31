@@ -139,7 +139,7 @@ struct HistoryMovement: Equatable, Sendable {
                         color: ColorRGBA, width: Float) {
         let n = Int(turns * 16)
         let points = (0...n).map { Point2D.polar(c, inner + (outer - inner) * Float($0) / Float(n), phase + Float($0) * .pi / 8) }
-        out.path(points, color: color, width: width)
+        out.polyline(points, color: color, width: width, glow: 0)
     }
 
     /// Coplanar (`z = 0`) opposing-spin gear-to-gear meshing nips of this core's work train (ADR 0017).
@@ -348,7 +348,7 @@ struct HistoryMovement: Equatable, Sendable {
                 if dot && digit == 0 {
                     out.line(from: at(.zero), to: at(.zero), color: ink, width: 2, glow: 0)
                 } else {
-                    for path in D.paths(digit) { out.path(path.map(at), color: ink, width: D.stroke) }
+                    for path in D.paths(digit) { out.polyline(path.map(at), color: ink, width: D.stroke, glow: 0) }
                 }
             }
         }
@@ -427,7 +427,7 @@ struct HistoryMovement: Equatable, Sendable {
             out.circle(.disk(c, D.ringRadius), fill: frostedCover(Self.ringCoverTint), ringWidth: D.ringRadius - D.holeRadius - 0.3)
             out.circle(.disk(c, D.ringRadius), fill: F.brass.opacity(0.85), ringWidth: 0.7)
             let arc = (0...8).map { Point2D.polar(c, D.ringRadius - 1.4, -.pi * 0.88 + Float($0) * .pi * 0.06) }
-            out.path(arc, color: F.ivory.opacity(0.24), width: 0.75)
+            out.polyline(arc, color: F.ivory.opacity(0.24), width: 0.75, glow: 0)
         }
 
         // Left and right structural bridge feet bolted to stationary outer bezel lugs outside `toothRadius`.
@@ -468,12 +468,12 @@ struct HistoryMovement: Equatable, Sendable {
             out.line(from: Point2D(x: cell.x + 0.4, y: cell.y + 0.3), to: Point2D(x: cell.maxX - 0.4, y: cell.y + 0.3), color: F.rivetShadow.opacity(0.5), width: 0.6, glow: 0)
         }
         let boss = D.bridgeHalf - 0.9
-        out.sheetText("%", Rect2D(x: cells[1].maxX - 1.2, y: c.y - 6, width: collar.x - boss - cells[1].maxX + 2.6, height: 12),
+        out.fitted("%", Rect2D(x: cells[1].maxX - 1.2, y: c.y - 6, width: collar.x - boss - cells[1].maxX + 2.6, height: 12),
                       F.instrumentFont(9), F.parchment, alignment: .center)
         // The metal under the letter only turns away from its ink: bright brass under dark P, dark verdigris under ivory E.
         out.circle(.disk(collar, boss), fill: alloy, gradient: isP ? F.lit(alloy, 0.3, 0.1) : F.lit(alloy, 0, 0.5))
         out.circle(.disk(collar, boss), fill: F.rivetShadow.opacity(0.6), ringWidth: 0.5)
-        out.sheetText(name, Rect2D(x: collar.x - 7, y: collar.y - 7, width: 14, height: 14), F.displayFont(10),
+        out.fitted(name, Rect2D(x: collar.x - 7, y: collar.y - 7, width: 14, height: 14), F.displayFont(10),
                       isP ? F.sootCharcoal : F.ivory, alignment: .center)
         for y in [c.y - half - bar / 2, c.y + half + bar / 2] {
             let ruby = Point2D(x: cells[0].maxX + 0.3, y: y)
@@ -490,8 +490,8 @@ struct HistoryMovement: Equatable, Sendable {
         out.circle(.disk(foot, 1.8), fill: F.castIron)
         let spring = [foot] + (0...4).map { Point2D.polar(c, D.toothRadius + 1.4 + lift * Float($0) / 4, .pi * (0.14 - 0.065 * Float($0))) }
             + [.polar(c, D.toothRadius - 1.2 + lift, -.pi * 0.15)]
-        out.path(spring, color: F.rivetShadow, width: 2)
-        out.path(spring, color: temper, width: 1.15)
+        out.polyline(spring, color: F.rivetShadow, width: 2, glow: 0)
+        out.polyline(spring, color: temper, width: 1.15, glow: 0)
         F.rivet(&out, at: foot, radius: 1.3, cap: temper)
     }
 
@@ -508,7 +508,7 @@ struct HistoryMovement: Equatable, Sendable {
         }
         for (digit, x, width) in [(1, Float(-4.3), Float(2.4)), (0, -0.5, 3.8), (0, 3.9, 3.8)] {
             for path in D.paths(digit, size: SIMD2(width, D.glyph.y - 0.6)) {
-                out.path(path.map { Point2D(x: face.midX + x + $0.x, y: face.midY + $0.y) }, color: F.sootCharcoal, width: D.stroke)
+                out.polyline(path.map { Point2D(x: face.midX + x + $0.x, y: face.midY + $0.y) }, color: F.sootCharcoal, width: D.stroke, glow: 0)
             }
         }
     }
@@ -520,10 +520,4 @@ extension Point2D {
 
 extension Rect2D {
     static func disk(_ c: Point2D, _ r: Float) -> Rect2D { Rect2D(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r) }
-}
-
-extension PrimitiveEmitter {
-    mutating func path(_ points: [Point2D], color: ColorRGBA, width: Float) {
-        for (a, b) in zip(points, points.dropFirst()) { line(from: a, to: b, color: color, width: width, glow: 0) }
-    }
 }

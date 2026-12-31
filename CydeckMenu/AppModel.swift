@@ -70,20 +70,19 @@ class PanelModel {
     final func show(_ next: ScreenSnapshot) {
         let revision = screen.revision
         screen = next
-        screen.revision = revision &+ 1
+        screen.revision = revision
+        publish()
+    }
+
+    private func publish() {
+        screen.revision &+= 1
         screenUpdates.send(screen)
     }
 
-    private func change<Value>(_ field: WritableKeyPath<ScreenSnapshot, Value>, _ value: Value) {
-        var next = screen
-        next[keyPath: field] = value
-        show(next)
-    }
-
-    func setPanelAppearance(_ appearance: PanelAppearance) { change(\.panelAppearance, appearance) }
-    func setOverlayOptions(_ next: OverlayHUDOptions) { change(\.overlayOptions, next) }
-    func setCRTEffectEnabled(_ enabled: Bool) { change(\.crtEffectEnabled, enabled) }
-    func setDebugZoneLabelsEnabled(_ enabled: Bool) { change(\.debugZoneLabelsEnabled, enabled) }
+    func setPanelAppearance(_ appearance: PanelAppearance) { screen.panelAppearance = appearance; publish() }
+    func setOverlayOptions(_ next: OverlayHUDOptions) { screen.overlayOptions = next; publish() }
+    func setCRTEffectEnabled(_ enabled: Bool) { screen.crtEffectEnabled = enabled; publish() }
+    func setDebugZoneLabelsEnabled(_ enabled: Bool) { screen.debugZoneLabelsEnabled = enabled; publish() }
 
     @discardableResult func setExposed(_ id: String, exposed: Bool) -> Bool { true }
     func refresh() {}

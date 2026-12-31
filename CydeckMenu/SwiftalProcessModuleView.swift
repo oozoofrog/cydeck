@@ -762,7 +762,7 @@ struct SwiftalProcessModuleView: SwiftalView {
                             borderWidth: focused ? 2 : boundary)
             let hint = PanelStratum.agents.tag + " " + PanelStratum.agents.shortcut
             let hintFont = FontSpec(family: "Orbitron-Bold", size: 7.5, tracking: 0.3)
-            let hintWidth = CoreTextMeasurer.shared.measure(hint, font: hintFont).width + 2
+            let hintWidth = hintFont.width(of: hint) + 2
             out.emit(TextRun(text: title, frame: Rect2D(x: f.x + 7, y: f.y + 4, width: f.width - hintWidth - 22, height: 14),
                              font: FontSpec(size: 11, weight: .bold), color: ink,
                              alignment: .leading, lineLimit: 1, truncationMode: .tail))

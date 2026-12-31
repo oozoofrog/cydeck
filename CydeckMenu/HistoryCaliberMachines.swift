@@ -927,8 +927,8 @@ enum HistoryCaliberMachines {
                             fill: F.rivetShadow, cornerRadius: 0.4)
 
             let armPts = [Point2D(x: rightColX + 1.8, y: disc.midY), fulcrumPt, pointerPt]
-            out.path(armPts, color: F.rivetShadow, width: 2.5)
-            out.path(armPts, color: contrast ? F.ivory.opacity(row == nil ? 0.35 : 0.95) : (row == nil ? F.brassDark : F.brassBright), width: 1.2)
+            out.polyline(armPts, color: F.rivetShadow, width: 2.5, glow: 0)
+            out.polyline(armPts, color: contrast ? F.ivory.opacity(row == nil ? 0.35 : 0.95) : (row == nil ? F.brassDark : F.brassBright), width: 1.2, glow: 0)
             out.circle(.disk(fulcrumPt, 2.5), fill: F.rivetShadow)
             F.jewel(&out, at: fulcrumPt, radius: 1.35)
             out.circle(.disk(pointerPt, 1.5), fill: contrast ? F.ivory : (idx == 0 && row != nil ? springCol : F.brassBright))
@@ -1057,9 +1057,9 @@ enum HistoryCaliberMachines {
                 Point2D(x: roller.x + 4.8, y: roller.y - 1),
                 Point2D(x: outerX, y: reel.y + 2)
             ]
-            out.path(ribbon, color: F.rivetShadow, width: 5.4)
-            out.path(ribbon, color: contrast ? F.sootCharcoal : F.walnut, width: 3.4)
-            out.path(ribbon, color: filmCol, width: 0.95)
+            out.polyline(ribbon, color: F.rivetShadow, width: 5.4, glow: 0)
+            out.polyline(ribbon, color: contrast ? F.sootCharcoal : F.walnut, width: 3.4, glow: 0)
+            out.polyline(ribbon, color: filmCol, width: 0.95, glow: 0)
 
             // 3) Spoked machined bronze cinema film reel with coiled film pack hub (`F.lit` metallic rim)
             out.circle(.disk(reel, reelR + 1.6), fill: F.rivetShadow)
@@ -1124,7 +1124,7 @@ enum HistoryCaliberMachines {
                     Point2D(x: strip.maxX - 14, y: strip.y + 1),
                     Point2D(x: center.x + 15, y: center.y + irisR - 4)
                 ]
-                out.path(cone, color: heat.opacity(0.16), width: 1.4)
+                out.polyline(cone, color: heat.opacity(0.16), width: 1.4, glow: 0)
             }
             let snout = Rect2D(x: center.x - 16, y: center.y + irisR - 3, width: 32, height: max(5, strip.y - (center.y + irisR - 3) + 1))
             castBarrel(&out, snout, F.castIron, cornerRadius: 1.0, contrast: contrast)
@@ -1696,8 +1696,8 @@ enum HistoryCaliberMachines {
             }
             // Upper & lower horizontal copper bulkhead unions coupling supply header (`pipeX`) cleanly into Top/Bottom Trunks!
             let topElbow = [Point2D(x: pipeX, y: dialC.y), Point2D(x: pipeX, y: n.topTrunkY), Point2D(x: n.trunkX0 - 1.0, y: n.topTrunkY)]
-            out.path(topElbow, color: F.rivetShadow, width: 3.6)
-            out.path(topElbow, color: contrast ? F.ivory : F.copper, width: 2.3)
+            out.polyline(topElbow, color: F.rivetShadow, width: 3.6, glow: 0)
+            out.polyline(topElbow, color: contrast ? F.ivory : F.copper, width: 2.3, glow: 0)
             F.rivet(&out, at: Point2D(x: pipeX, y: n.topTrunkY), radius: 1.4, cap: F.brassBright)
             out.line(from: Point2D(x: pipeX, y: n.botTrunkY), to: Point2D(x: n.trunkX0 - 1.0, y: n.botTrunkY),
                      color: contrast ? F.ivory : F.copper, width: 2.4, glow: 0)
@@ -1753,8 +1753,8 @@ enum HistoryCaliberMachines {
                 Point2D(x: compX, y: cylBox.y - 7.0),
                 Point2D(x: pipeX, y: cylBox.y - 7.0)
             ]
-            out.path(dischargePts, color: F.rivetShadow, width: 3.6)
-            out.path(dischargePts, color: contrast ? F.ivory : F.copper, width: 2.1)
+            out.polyline(dischargePts, color: F.rivetShadow, width: 3.6, glow: 0)
+            out.polyline(dischargePts, color: contrast ? F.ivory : F.copper, width: 2.1, glow: 0)
             castBarrel(&out, Rect2D(x: compX - 3.6, y: cylBox.y - 3.2, width: 7.2, height: 3.2),
                        F.brassBright, cornerRadius: 0.6, contrast: contrast)
             out.circle(.disk(Point2D(x: pipeX, y: cylBox.y - 7.0), 2.2), fill: contrast ? F.ivory : F.brassBright)
@@ -2133,10 +2133,10 @@ enum HistoryCaliberMachines {
                     Point2D(x: valveX, y: cyl.midY + 4.0),
                     Point2D(x: valveX, y: headerY - 5.0)
                 ]
-                out.path(steamPipe, color: F.rivetShadow, width: 4.4)
-                out.path(steamPipe, color: contrast ? F.ivory : F.copper, width: 2.8)
+                out.polyline(steamPipe, color: F.rivetShadow, width: 4.4, glow: 0)
+                out.polyline(steamPipe, color: contrast ? F.ivory : F.copper, width: 2.8, glow: 0)
                 if !contrast {
-                    out.path(steamPipe, color: F.mix(F.copper, F.ivory, 0.4), width: 0.8)
+                    out.polyline(steamPipe, color: F.mix(F.copper, F.ivory, 0.4), width: 0.8, glow: 0)
                 }
 
                 // 3) Spoked `F.lit` machined brass flywheel with crank web (`HistoryEngine`).
@@ -2281,8 +2281,8 @@ enum HistoryCaliberMachines {
                     Point2D(x: pedX, y: pedY),
                     Point2D(x: valveX + 2.4, y: valveTopY)
                 ]
-                out.path(rockerPts, color: F.rivetShadow, width: 3.0)
-                out.path(rockerPts, color: contrast ? F.ivory : F.brassBright, width: 1.5)
+                out.polyline(rockerPts, color: F.rivetShadow, width: 3.0, glow: 0)
+                out.polyline(rockerPts, color: contrast ? F.ivory : F.brassBright, width: 1.5, glow: 0)
                 F.jewel(&out, at: Point2D(x: pedX, y: pedY), radius: 1.5)
                 // Brass clevis collar & vertical throttle valve stem descending cleanly into inline main valve
                 castBarrel(&out, Rect2D(x: valveX - 2.6, y: valveTopY - 2.0, width: 5.2, height: 4.0),

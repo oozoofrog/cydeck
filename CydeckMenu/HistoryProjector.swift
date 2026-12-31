@@ -121,9 +121,9 @@ struct HistoryProjector: Sendable {
                 return .polar(c, rad, ang)
             }
             let metal = contrast ? F.sootCharcoal : F.mix(HistoryMovement.steel, F.castIron, k.isMultiple(of: 2) ? 0.30 : 0.48)
-            out.path(pts, color: F.rivetShadow, width: bladeW + 0.8)
-            out.path(pts, color: hot ? F.mix(metal, F.rustRed, 0.35) : metal, width: bladeW)
-            out.path(pts, color: contrast ? F.ivory.opacity(0.8) : F.mix(HistoryMovement.steel, F.ivory, 0.42), width: 0.55)
+            out.polyline(pts, color: F.rivetShadow, width: bladeW + 0.8, glow: 0)
+            out.polyline(pts, color: hot ? F.mix(metal, F.rustRed, 0.35) : metal, width: bladeW, glow: 0)
+            out.polyline(pts, color: contrast ? F.ivory.opacity(0.8) : F.mix(HistoryMovement.steel, F.ivory, 0.42), width: 0.55, glow: 0)
         }
         // Graduated brass aperture bezel + 20 tick marks + bottom blued screw + aperture pointer
         out.circle(.disk(c, r + 0.6), fill: F.rivetShadow, ringWidth: r * 0.2 + 1.2)
@@ -213,9 +213,9 @@ struct HistoryProjector: Sendable {
         // The caps of the stroke add half a width at each end.
         let cap = Self.cap, metal = F.mix(HistoryMovement.steel, F.castIron, k.isMultiple(of: 2) ? 0.35 : 0.5)
         let blade = Self.blade.map { Point2D.polar(c, r * Self.pinRadius, angle(k) + $0) }
-        out.path(blade, color: F.rivetShadow, width: width)
-        out.path(blade, color: hot ? F.mix(metal, F.rustRed, 0.35) : metal, width: width - 0.8)
-        out.path(arc(r * (Self.opening + 0.05), 0.1, Self.bladeSpan - cap), color: F.mix(HistoryMovement.steel, F.ivory, 0.35), width: 0.5)
+        out.polyline(blade, color: F.rivetShadow, width: width, glow: 0)
+        out.polyline(blade, color: hot ? F.mix(metal, F.rustRed, 0.35) : metal, width: width - 0.8, glow: 0)
+        out.polyline(arc(r * (Self.opening + 0.05), 0.1, Self.bladeSpan - cap), color: F.mix(HistoryMovement.steel, F.ivory, 0.35), width: 0.5, glow: 0)
     }
 
     private func drawHousing(_ out: inout PrimitiveEmitter) {

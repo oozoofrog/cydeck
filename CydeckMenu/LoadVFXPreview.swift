@@ -75,7 +75,7 @@ struct LoadVFXPreviewState: Equatable, Sendable {
     init() {}
 }
 
-/// Live Swiftal 0.26.2 Metal host rendering real `SwiftalMainPanelView` / `SwiftalOverlayHUDView`
+/// Live Swiftal 0.27.0 Metal host rendering real `SwiftalMainPanelView` / `SwiftalOverlayHUDView`
 /// with live 6-device overload signatures, Alt Cunningham `z = -18` ghost + `0.65×` hover parallax,
 /// real CRT post-processing, GPU spike shockwaves, and cooldown dissolve transitions.
 @MainActor

@@ -590,9 +590,7 @@ struct HistoryCasePodsView: SwiftalView {
             return Surface3D(id: HistoryPlinthLayer.link.id,
                              transform: HistoryPlinthLayer.link.transform(screen: screen, open: true)) {
                 Canvas(size: Size2D(width: width, height: linkHeight)) { f, out in
-                    var local = PrimitiveEmitter(bounds: Rect2D(width: width, height: railHeight))
-                    Self.drawBayLinkage(&local, layout: layout, screen: screen, contrast: contrast, lowPower: lowPower)
-                    out.emitTranslated(local, dx: f.x, dy: f.y - socketY)
+                    out.translated(by: Point2D(x: f.x, y: f.y - socketY)) { Self.drawBayLinkage(&$0, layout: layout, screen: screen, contrast: contrast, lowPower: lowPower) }
                 }.frame(width: width, height: linkHeight)
             }
             .frame(width: width, height: linkHeight)
@@ -615,9 +613,7 @@ struct HistoryCasePodsView: SwiftalView {
             let id = still ? ("history.height.part.pod." + screen.rawValue) : HistoryPartingLayer.pod(screen).id
             return Surface3D(id: id, transform: pose) {
                 Canvas(size: size) { f, out in
-                    var local = PrimitiveEmitter(bounds: Rect2D(width: width, height: railHeight))
-                    draw(&local)
-                    out.emitTranslated(local, dx: f.x, dy: f.y)
+                    out.translated(by: f.origin) { draw(&$0) }
                 }.frame(width: width, height: railHeight)
             }.frame(width: width, height: railHeight)
         }
@@ -639,12 +635,12 @@ struct HistoryCasePodsView: SwiftalView {
                             linkageSurface(linkedScreen)
                         }
                         Canvas(size: size) { f, out in
-                            var local = PrimitiveEmitter(bounds: Rect2D(width: width, height: railHeight))
-                            Self.drawGimbalCradle(&local, layout: layout, contrast: contrast, lowPower: lowPower)
-                            if still, let open {
-                                Self.drawBayLinkage(&local, layout: layout, screen: open, contrast: contrast, lowPower: lowPower)
+                            out.translated(by: f.origin) { local in
+                                Self.drawGimbalCradle(&local, layout: layout, contrast: contrast, lowPower: lowPower)
+                                if still, let open {
+                                    Self.drawBayLinkage(&local, layout: layout, screen: open, contrast: contrast, lowPower: lowPower)
+                                }
                             }
-                            out.emitTranslated(local, dx: f.x, dy: f.y)
                         }.frame(width: width, height: railHeight)
 
                         podSurface(.trace) { local in
@@ -721,21 +717,21 @@ struct HistoryCasePodsView: SwiftalView {
         // lower cradle cross-member at `soleY`, plus the upper-right Gimbal Cradle stanchion rising to bolt the ALERT turret.
         for x in [leftX, rightX] {
             let rail = [Point2D(x: x, y: trunY), Point2D(x: x, y: soleY)]
-            out.path(rail, color: F.rivetShadow, width: 3.6)
-            out.path(rail, color: contrast ? F.sootCharcoal : F.castIron, width: 2.2)
-            out.path(rail, color: rim.opacity(0.8), width: 0.7)
+            out.polyline(rail, color: F.rivetShadow, width: 3.6, glow: 0)
+            out.polyline(rail, color: contrast ? F.sootCharcoal : F.castIron, width: 2.2, glow: 0)
+            out.polyline(rail, color: rim.opacity(0.8), width: 0.7, glow: 0)
         }
         // Upper-right Gimbal Cradle stanchion (`rightCaseSeamX`) rising from 3 o'clock trunnion to the ALERT turret mount.
         let alertTopY = layout.alertPod.y + 19.5
         let upperRightRail = [Point2D(x: rightX, y: alertTopY), Point2D(x: rightX, y: trunY)]
-        out.path(upperRightRail, color: F.rivetShadow, width: 3.6)
-        out.path(upperRightRail, color: contrast ? F.sootCharcoal : F.castIron, width: 2.2)
-        out.path(upperRightRail, color: rim.opacity(0.8), width: 0.7)
+        out.polyline(upperRightRail, color: F.rivetShadow, width: 3.6, glow: 0)
+        out.polyline(upperRightRail, color: contrast ? F.sootCharcoal : F.castIron, width: 2.2, glow: 0)
+        out.polyline(upperRightRail, color: rim.opacity(0.8), width: 0.7, glow: 0)
         // Lower stationary Gimbal Cradle cross-member feeding the 6 o'Clock PTO Docking Manifold.
         let lowerBar = [Point2D(x: leftX, y: soleY), Point2D(x: rightX, y: soleY)]
-        out.path(lowerBar, color: F.rivetShadow, width: 3.8)
-        out.path(lowerBar, color: contrast ? F.sootCharcoal : F.castIron, width: 2.4)
-        out.path(lowerBar, color: rim.opacity(0.85), width: 0.75)
+        out.polyline(lowerBar, color: F.rivetShadow, width: 3.8, glow: 0)
+        out.polyline(lowerBar, color: contrast ? F.sootCharcoal : F.castIron, width: 2.4, glow: 0)
+        out.polyline(lowerBar, color: rim.opacity(0.85), width: 0.75, glow: 0)
 
         // 9 o'clock & 3 o'clock machined brass trunnion bearing sockets suspending the tilting movement caliber.
         for tx in [leftX, rightX] {
@@ -890,9 +886,9 @@ struct HistoryCasePodsView: SwiftalView {
 
         let tag = Rect2D(x: rect.x + 2.8, y: rect.maxY - 11.8, width: rect.width - 5.6, height: 9.0)
         F.ironPlate(&out, [tag], contrast: contrast, shadows: !lowPower && !contrast)
-        F.foundryNameplate(&out, "PROC", tag, alignment: .center,
+        F.nameplate(&out, "PROC", tag, alignment: .center,
                            metal: contrast ? F.ivory : (selected ? F.amberWarm : (orphanDanger ? F.rustBright : F.brassBright)),
-                           contrast: contrast, lowPower: lowPower)
+                           contrast: contrast, shadows: !lowPower)
 
         if selected {
             drawActivePodRetractDetent(&out, rect: rect, accent: F.amberWarm, contrast: contrast)
@@ -975,9 +971,9 @@ struct HistoryCasePodsView: SwiftalView {
 
         let tag = Rect2D(x: body.x + 2.2, y: body.maxY - 11.8, width: body.width - 4.4, height: 9.0)
         F.ironPlate(&out, [tag], contrast: contrast, shadows: !lowPower && !contrast)
-        F.foundryNameplate(&out, "AGENT", tag, alignment: .center,
+        F.nameplate(&out, "AGENT", tag, alignment: .center,
                            metal: contrast ? F.ivory : (selected ? F.verdigrisBright : (isWarn ? F.amberWarm : F.brassBright)),
-                           contrast: contrast, lowPower: lowPower)
+                           contrast: contrast, shadows: !lowPower)
 
         if selected {
             drawActivePodRetractDetent(&out, rect: body, accent: F.verdigrisBright, contrast: contrast)
@@ -1047,7 +1043,7 @@ struct HistoryCasePodsView: SwiftalView {
                 let r = 1.0 + (escR - 1.5) * t
                 coil.append(Point2D(x: escCenter.x + cos(a) * r, y: escCenter.y + sin(a) * r))
             }
-            out.path(coil, color: contrast ? F.ivory : (hot ? F.amberWarm : F.brass), width: 0.65)
+            out.polyline(coil, color: contrast ? F.ivory : (hot ? F.amberWarm : F.brass), width: 0.65, glow: 0)
             out.circle(.disk(escCenter, 1.1), fill: contrast ? F.ivory : F.brassBright)
             out.line(from: Point2D(x: skirt.x + 6.5, y: skirt.y + 6.5),
                      to: Point2D(x: escCenter.x - escR + 0.5, y: escCenter.y),
@@ -1123,7 +1119,7 @@ struct HistoryCasePodsView: SwiftalView {
                     pts.append(Point2D(x: bellCenter.x + cos(rad) * (bellR + rOff),
                                        y: bellCenter.y + sin(rad) * (bellR + rOff)))
                 }
-                out.path(pts, color: contrast ? F.ivory : F.amberWarm.opacity(rOff < 5.0 ? 0.92 : 0.58), width: 0.95)
+                out.polyline(pts, color: contrast ? F.ivory : F.amberWarm.opacity(rOff < 5.0 ? 0.92 : 0.58), width: 0.95, glow: 0)
             }
             let flag = Rect2D(x: rect.maxX - 8.4, y: rect.y + 4.0, width: 6.2, height: 4.4)
             out.chamferRect(flag, cut: 0.75, fill: contrast ? F.ivory : F.rustBright,
@@ -1133,9 +1129,9 @@ struct HistoryCasePodsView: SwiftalView {
         let tagInset: Float = compact ? 1.2 : 2.4
         let tag = Rect2D(x: skirt.x + tagInset, y: skirt.maxY - 10.4, width: skirt.width - tagInset * 2, height: 8.6)
         F.ironPlate(&out, [tag], contrast: contrast, shadows: !lowPower && !contrast)
-        F.foundryNameplate(&out, "ALERT", tag, alignment: .center,
+        F.nameplate(&out, "ALERT", tag, alignment: .center,
                            metal: contrast ? F.ivory : (ringing ? F.rustBright : (isWarn ? F.amber : (selected ? F.amberWarm : F.brassBright))),
-                           contrast: contrast, lowPower: lowPower)
+                           contrast: contrast, shadows: !lowPower)
 
         if selected {
             drawActivePodRetractDetent(&out, rect: skirt, accent: F.amberWarm, contrast: contrast)
@@ -1246,9 +1242,9 @@ struct HistoryBay {
     func canvas(_ draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) -> AnySwiftalView {
         let size = size, language = panel.language
         return AnySwiftalView(Canvas(size: size) { f, out in
-            var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
-            L10n.withLocale(language.rawValue) { draw(&local) }
-            out.emitTranslated(local, dx: f.x, dy: f.y)
+            out.translated(by: f.origin) { local in
+                L10n.withLocale(language.rawValue) { draw(&local) }
+            }
         }.frame(width: size.width, height: size.height))
     }
 
@@ -1352,7 +1348,7 @@ struct HistoryBay {
                     ZStack(alignment: .topLeading) {
                         if !footerSnapshot.primitives.isEmpty || !footerSnapshot.textRuns.isEmpty {
                             Canvas(size: Size2D(width: size.width, height: footerHeight)) { f, out in
-                                out.emitTranslated(footerSnapshot, dx: f.x, dy: f.y - footerOriginY)
+                                out.emit(footerSnapshot, at: Point2D(x: f.x, y: f.y - footerOriginY))
                             }
                             .frame(width: size.width, height: footerHeight)
                         }
@@ -1366,18 +1362,18 @@ struct HistoryBay {
                       transform: HistoryPlinthLayer.body.transform(screen: screen, open: true)) {
                 ZStack(alignment: .topLeading) {
                     if hasBackplate {
-                        Canvas(size: size) { f, out in out.emitTranslated(backplateSnapshot, dx: f.x, dy: f.y) }
+                        Canvas(size: size) { f, out in out.emit(backplateSnapshot, at: f.origin) }
                             .frame(width: size.width, height: size.height)
                     }
                     // Left and Right hinged wings emitted BEFORE the opaque 100 pt Center Core so when folded (±176°)
                     // the Center Core completely occludes them — zero backface bleed, zero opacity fade!
                     activeWings.map { (layer, emitter) in
                         Surface3D(id: layer.id, transform: layer.transform(screen: screen, open: true)) {
-                            Canvas(size: size) { f, out in out.emitTranslated(emitter, dx: f.x, dy: f.y) }
+                            Canvas(size: size) { f, out in out.emit(emitter, at: f.origin) }
                                 .frame(width: size.width, height: size.height)
                         }.frame(width: size.width, height: size.height)
                     }
-                    Canvas(size: size) { f, out in out.emitTranslated(centerSnapshot, dx: f.x, dy: f.y) }
+                    Canvas(size: size) { f, out in out.emit(centerSnapshot, at: f.origin) }
                         .frame(width: size.width, height: size.height)
                     if let bodyOverlay { bodyOverlay() }
                 }.frame(width: size.width, height: size.height, alignment: .topLeading)
@@ -1476,23 +1472,19 @@ extension PrimitiveEmitter {
     /// One line. Shrinks cleanly before ellipsizing so no glyph overflows its recessed plaque.
     mutating func plinthText(_ text: String, _ box: Rect2D, size: Float = 7.5, least: Float = 5.6,
                              _ ink: ColorRGBA, alignment: TextAlignment = .leading, bold: Bool = false) {
-        var font = HistoryFoundry.labelFont(size, weight: bold ? .bold : .semibold)
-        while font.size > least, CoreTextMeasurer.shared.measure(text, font: font).width > box.width { font.size -= 0.25 }
-        emit(TextRun(text: HistoryProcessBayMechanisms.fitText(text, font: font, maxWidth: box.width), frame: box, font: font, color: ink,
-                     alignment: alignment, lineLimit: 1))
+        self.text(text, frame: box, font: HistoryFoundry.labelFont(size, weight: bold ? .bold : .semibold), color: ink,
+                  alignment: alignment, lineLimit: 1, minimumScaleFactor: least / size)
     }
 
     static func plinthFit(_ texts: [String], _ width: Float, least: Float = 5.6) -> String {
-        texts.first { CoreTextMeasurer.shared.measure($0, font: HistoryFoundry.labelFont(least)).width <= width } ?? texts.last ?? ""
+        texts.first { HistoryFoundry.labelFont(least).width(of: $0) <= width } ?? texts.last ?? ""
     }
 
     /// Riveted dark-metal DEM foundry nameplate plaque (zero shadows in `lowPower || contrast`, >= 5.9:1 WCAG contrast).
     mutating func plinthPlate(_ text: String, _ box: Rect2D, alignment: TextAlignment = .leading,
                               metal: ColorRGBA, contrast: Bool, lowPower: Bool = false) {
-        var font = HistoryFoundry.displayFont(8)
-        let fitted = HistoryProcessBayMechanisms.fitText(text, font: HistoryFoundry.displayFont(6), maxWidth: box.width - 4.2)
-        while font.size > 6, CoreTextMeasurer.shared.measure(fitted, font: font).width > box.width - 4.2 { font.size -= 0.5 }
-        let measured = CoreTextMeasurer.shared.measure(fitted, font: font).width
+        let font = HistoryFoundry.displayFont(8).scaled(toFit: text, width: box.width - 4.2, minimumScaleFactor: 0.75)
+        let measured = min(box.width - 4.2, font.width(of: text))
         let hasRivetRoom = box.width >= measured + 9.2
         let width = min(box.width, measured + (hasRivetRoom ? 9.2 : 5.6))
         let x: Float = switch alignment {
@@ -1503,7 +1495,7 @@ extension PrimitiveEmitter {
         let plate = Rect2D(x: x, y: box.y, width: width, height: box.height)
         if contrast {
             chamferRect(plate, cut: 1.5, fill: HistoryFoundry.rivetShadow, border: HistoryFoundry.ivory, borderWidth: 0.8)
-            emit(TextRun(text: fitted, frame: plate, font: font, color: HistoryFoundry.ivory, alignment: .center, lineLimit: 1))
+            emit(TextRun(text: text, frame: plate, font: font, color: HistoryFoundry.ivory, alignment: .center, lineLimit: 1))
             return
         }
         let tone = HistoryFoundry.machinedTone(for: metal, down: false, enabled: true)
@@ -1522,17 +1514,15 @@ extension PrimitiveEmitter {
             }
         }
         let shadowFrame = Rect2D(x: plate.x + 0.25, y: plate.y + 0.45, width: plate.width, height: plate.height)
-        emit(TextRun(text: fitted, frame: shadowFrame, font: font, color: HistoryFoundry.rivetShadow.opacity(0.9), alignment: .center, lineLimit: 1))
-        emit(TextRun(text: fitted, frame: plate, font: font, color: tone.ink, alignment: .center, lineLimit: 1))
+        emit(TextRun(text: text, frame: shadowFrame, font: font, color: HistoryFoundry.rivetShadow.opacity(0.9), alignment: .center, lineLimit: 1))
+        emit(TextRun(text: text, frame: plate, font: font, color: tone.ink, alignment: .center, lineLimit: 1))
     }
 
     /// Recessed dark mechanical odometer drum window matching upper board registers.
     mutating func plinthCounter(_ text: String, _ box: Rect2D, _ ink: ColorRGBA = HistoryFoundry.ivory,
                                 alignment: TextAlignment = .leading, fills: Bool = false, contrast: Bool) {
-        var font = HistoryFoundry.instrumentFont(7)
-        while font.size > 5.5, CoreTextMeasurer.shared.measure(text, font: font).width > box.width - 3 { font.size -= 0.25 }
-        let shown = HistoryProcessBayMechanisms.fitText(text, font: font, maxWidth: box.width - 3)
-        let measured = CoreTextMeasurer.shared.measure(shown, font: font).width, width = fills ? box.width : min(box.width, measured + 4)
+        let font = HistoryFoundry.instrumentFont(7).scaled(toFit: text, width: box.width - 3, minimumScaleFactor: 5.5 / 7)
+        let measured = min(box.width - 3, font.width(of: text)), width = fills ? box.width : min(box.width, measured + 4)
         let window = Rect2D(x: alignment == .leading ? box.x : alignment == .center ? box.midX - width / 2 : box.maxX - width, y: box.y, width: width, height: box.height)
         roundedRect(window.expanded(1.0), fill: HistoryFoundry.rivetShadow, cornerRadius: 1.8)
         roundedRect(window.expanded(0.55), fill: contrast ? HistoryFoundry.ivory : HistoryFoundry.brass, cornerRadius: 1.4,
@@ -1544,12 +1534,12 @@ extension PrimitiveEmitter {
             roundedRect(Rect2D(x: window.x + 0.3, y: window.maxY - 1.5, width: window.width - 0.6, height: 1.3),
                         fill: ColorRGBA.black.opacity(0.55), cornerRadius: 0.5)
         }
-        let left = window.midX - measured / 2, cell = measured / Float(max(1, shown.count))
-        for (index, figure) in shown.enumerated().dropFirst() where figure.isNumber {
+        let left = window.midX - measured / 2, cell = measured / Float(max(1, text.count))
+        for (index, figure) in text.enumerated().dropFirst() where figure.isNumber {
             let x = left + cell * Float(index)
             line(from: Point2D(x: x, y: window.y + 0.8), to: Point2D(x: x, y: window.maxY - 0.8),
                  color: HistoryFoundry.brassDark.opacity(0.48), width: 0.45, glow: 0)
         }
-        emit(TextRun(text: shown, frame: Rect2D(x: left, y: window.y, width: measured + 0.2, height: window.height), font: font, color: ink, lineLimit: 1))
+        emit(TextRun(text: text, frame: Rect2D(x: left, y: window.y, width: measured + 0.2, height: window.height), font: font, color: ink, lineLimit: 1))
     }
 }

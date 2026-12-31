@@ -734,7 +734,7 @@ struct SwiftalMainPanelView: SwiftalView {
                 let box = Rect2D(x: x + 144, y: y + 9, width: badgeWidth, height: 24)
                 out.chamferRect(box, cut: 4, fill: Ink.ground.rgba)
                 let font = FontSpec(size: 10, weight: .medium, monospaced: true)
-                let fits = CoreTextMeasurer.shared.measure(badge, font: font).width <= box.width - 8
+                let fits = font.width(of: badge) <= box.width - 8
                 out.emit(TextRun(text: fits ? badge : model, frame: box, font: font, color: Ink.yellow.rgba,
                                  alignment: .center, lineLimit: 1, truncationMode: .middle))
             }
@@ -817,8 +817,7 @@ struct SwiftalMainPanelView: SwiftalView {
 
         /// Exact minimum width a segment needs to display its full-size tag, culprit dot, optional link symbol and badge without shrinking or overlap.
         static func minimumWidth(for stratum: PanelStratum, badges: RailBadges, includeLink: Bool = true) -> Float {
-            let tagW = CoreTextMeasurer.shared.measure(SwiftalMainPanelView.railTag(stratum, badges),
-                                                       font: SwiftalMainPanelView.railTagFont).width.rounded(.up)
+            let tagW = SwiftalMainPanelView.railTagFont.width(of: SwiftalMainPanelView.railTag(stratum, badges)).rounded(.up)
             let badgeW = SwiftalMainPanelView.railBadge(stratum, badges).map {
                 SwiftalMainPanelView.railBadgeWidth($0.text, readout: stratum == .system)
             } ?? 0
@@ -1207,7 +1206,7 @@ struct SwiftalMainPanelView: SwiftalView {
     static func railBadgeWidth(_ text: String, readout: Bool = false) -> Float {
         if text.isEmpty { return 8 }
         let font = readout ? railBadgeFont : .caption
-        let measured = (CoreTextMeasurer.shared.measure(text, font: font).width + (readout ? 5 : 6)).rounded(.up)
+        let measured = (font.width(of: text) + (readout ? 5 : 6)).rounded(.up)
         return readout ? measured : max(8 + 6 * Float(text.count), measured)
     }
 

@@ -141,9 +141,9 @@ struct HistoryProcessBayView: SwiftalView {
     private func stageCanvas(_ draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) -> some SwiftalView {
         let size = stageSize, language = language
         return Canvas(size: size) { f, out in
-            var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
-            L10n.withLocale(language.rawValue) { draw(&local) }
-            out.emitTranslated(local, dx: f.x, dy: f.y)
+            out.translated(by: f.origin) { local in
+                L10n.withLocale(language.rawValue) { draw(&local) }
+            }
         }.frame(width: size.width, height: size.height)
     }
 

@@ -81,7 +81,7 @@ enum HistoryFoundry {
     /// Shadow of a bar. Two strokes make its soft edge.
     static func cast(_ out: inout PrimitiveEmitter, _ points: [Point2D], width: Float, height h: Float) {
         let moved = points.map { Point2D(x: $0.x + h * 0.45, y: $0.y + h * 0.75) }
-        for (grow, alpha) in [(h * 0.8, Float(0.28)), (0, 0.42)] { out.path(moved, color: ColorRGBA.black.opacity(alpha), width: width + grow) }
+        for (grow, alpha) in [(h * 0.8, Float(0.28)), (0, 0.42)] { out.polyline(moved, color: ColorRGBA.black.opacity(alpha), width: width + grow, glow: 0) }
     }
 
     // MARK: - Material & Structural Primitives
@@ -155,20 +155,16 @@ enum HistoryFoundry {
 
     /// A name that is cut into a metal plate. The plate is as wide as its name and stands where `alignment` puts it in
     /// `box`. The lamp stands above, so it lights the lower wall of each cut.
-    static func nameplate(_ out: inout PrimitiveEmitter, _ text: String, _ box: Rect2D, alignment: TextAlignment, metal: ColorRGBA, contrast: Bool) {
-        var size: Float = 8
-        var font = displayFont(size)
-        while size > 6, CoreTextMeasurer.shared.measure(text, font: font).width > box.width - 1.2 {
-            size -= 0.5
-            font = displayFont(size)
-        }
-        let width = min(box.width, CoreTextMeasurer.shared.measure(text, font: font).width + 4)
+    static func nameplate(_ out: inout PrimitiveEmitter, _ text: String, _ box: Rect2D, alignment: TextAlignment, metal: ColorRGBA, contrast: Bool,
+                          shadows: Bool = true) {
+        let font = displayFont(8).scaled(toFit: text, width: box.width - 1.2, minimumScaleFactor: 0.75)
+        let width = min(box.width, font.width(of: text) + 4)
         let plate = Rect2D(x: alignment == .center ? box.midX - width / 2 : box.x, y: box.y, width: width, height: box.height)
         if contrast {
             out.chamferRect(plate, cut: 1.4, fill: rivetShadow, border: ivory, borderWidth: 0.6)
             return out.emit(TextRun(text: text, frame: plate, font: font, color: ivory, alignment: .center, lineLimit: 1))
         }
-        cast(&out, plate, cornerRadius: 1.4, height: 1.6)
+        if shadows { cast(&out, plate, cornerRadius: 1.4, height: 1.6) }
         out.chamferRect(plate.expanded(0.5), cut: 1.7, fill: rivetShadow)
         out.chamferRect(plate, cut: 1.4, fill: metal, gradient: lit(metal, 0.35, 0.04))
         out.line(from: Point2D(x: plate.x + 1.6, y: plate.y + 0.35), to: Point2D(x: plate.maxX - 1.6, y: plate.y + 0.35), color: mix(metal, ivory, 0.7), width: 0.5, glow: 0)
@@ -208,9 +204,9 @@ enum HistoryFoundry {
     /// Cast-iron watch bridge with a brass edge.
     static func bridge(_ out: inout PrimitiveEmitter, _ points: [Point2D], width: Float) {
         cast(&out, points, width: width, height: 4.5)
-        for (color, w) in [(rivetShadow, width + 1.8), (brass, width + 0.7), (castIron, width - 0.6)] { out.path(points, color: color, width: w) }
+        for (color, w) in [(rivetShadow, width + 1.8), (brass, width + 0.7), (castIron, width - 0.6)] { out.polyline(points, color: color, width: w, glow: 0) }
         // The lamp catches the upper bevel.
-        out.path(points.map { Point2D(x: $0.x - width * 0.12, y: $0.y - width * 0.24) }, color: mix(castIron, brass, 0.55), width: width * 0.22)
+        out.polyline(points.map { Point2D(x: $0.x - width * 0.12, y: $0.y - width * 0.24) }, color: mix(castIron, brass, 0.55), width: width * 0.22, glow: 0)
     }
 
     /// Train wheel with a dished web. At runaway speed its teeth blur into one band.
@@ -300,42 +296,6 @@ enum HistoryFoundry {
 
     // MARK: - Shared 240 pt Unified Bay Foundry Primitives
 
-    /// Visually identical to `nameplate`, while omitting the drop shadow when `lowPower || contrast`.
-    static func foundryNameplate(
-        _ out: inout PrimitiveEmitter,
-        _ text: String,
-        _ box: Rect2D,
-        alignment: TextAlignment,
-        metal: ColorRGBA,
-        contrast: Bool,
-        lowPower: Bool
-    ) {
-        var size: Float = 8
-        var font = displayFont(size)
-        while size > 6, CoreTextMeasurer.shared.measure(text, font: font).width > box.width - 1.2 {
-            size -= 0.5
-            font = displayFont(size)
-        }
-        let width = min(box.width, CoreTextMeasurer.shared.measure(text, font: font).width + 4)
-        let plate = Rect2D(x: alignment == .center ? box.midX - width / 2 : box.x, y: box.y, width: width, height: box.height)
-        if contrast {
-            out.chamferRect(plate, cut: 1.4, fill: rivetShadow, border: ivory, borderWidth: 0.6)
-            out.emit(TextRun(text: text, frame: plate, font: font, color: ivory, alignment: .center, lineLimit: 1))
-            return
-        }
-        if !lowPower {
-            cast(&out, plate, cornerRadius: 1.4, height: 1.6)
-        }
-        out.chamferRect(plate.expanded(0.5), cut: 1.7, fill: rivetShadow)
-        out.chamferRect(plate, cut: 1.4, fill: metal, gradient: lit(metal, 0.35, 0.04))
-        out.line(from: Point2D(x: plate.x + 1.6, y: plate.y + 0.35), to: Point2D(x: plate.maxX - 1.6, y: plate.y + 0.35),
-                 color: mix(metal, ivory, 0.7), width: 0.5, glow: 0)
-        for (offset, ink) in [(Float(0.45), engravedEdge), (0, rivetShadow)] {
-            let frame = Rect2D(x: plate.x + offset * 0.8, y: plate.y + offset, width: plate.width, height: plate.height)
-            out.emit(TextRun(text: text, frame: frame, font: font, color: ink, alignment: .center, lineLimit: 1))
-        }
-    }
-
     /// Beveled cast-iron cartridge chassis plate shared across all 7 B2 process bays and PROC / AGENT / ALERT bays.
     static func bayChassisPlate(_ out: inout PrimitiveEmitter, _ rect: Rect2D, rim: ColorRGBA, contrast: Bool) {
         let base = contrast ? rivetShadow : castIron
@@ -385,26 +345,20 @@ enum HistoryFoundry {
         }
         let label = L10n.text("bay.stow")
         // Adaptive font down to 5.4 pt so longer locales (`RECOLHER`, `VERSTAUEN`) fit cleanly without ellipsis.
-        var font = labelFont(7.4, weight: .bold)
         let pinClearX: Float = button.x + 6.8
         let fullRoom = max(8, button.width - 4.0)
         let pinnedRoom = max(8, button.maxX - pinClearX - 2.0)
-        while font.size > 5.4, CoreTextMeasurer.shared.measure(label, font: font).width > pinnedRoom {
-            font.size -= 0.25
-        }
-        let showPin = !contrast && CoreTextMeasurer.shared.measure(label, font: font).width <= pinnedRoom
+        var font = labelFont(7.4, weight: .bold).scaled(toFit: label, width: pinnedRoom, minimumScaleFactor: 5.4 / 7.4)
+        let showPin = !contrast && font.width(of: label) <= pinnedRoom
         if showPin {
             rivet(&out, at: Point2D(x: button.x + 3.8, y: button.midY), radius: 1.05, cap: brassBright)
         } else {
-            while font.size > 5.2, CoreTextMeasurer.shared.measure(label, font: font).width > fullRoom {
-                font.size -= 0.25
-            }
+            font = font.scaled(toFit: label, width: fullRoom, minimumScaleFactor: 5.2 / font.size)
         }
         let textBox = showPin
             ? Rect2D(x: pinClearX, y: button.y, width: pinnedRoom, height: button.height)
             : Rect2D(x: button.x + 2.0, y: button.y, width: fullRoom, height: button.height)
-        out.emit(TextRun(text: HistoryProcessBayMechanisms.fitText(label, font: font, maxWidth: textBox.width),
-                         frame: textBox, font: font,
+        out.emit(TextRun(text: label, frame: textBox, font: font,
                          color: contrast ? (focused ? verdigrisBright : ivory) : tone.ink, alignment: .center, lineLimit: 1))
     }
 
@@ -434,19 +388,15 @@ enum HistoryFoundry {
                 rivet(&out, at: Point2D(x: rx, y: rect.maxY - 3.4), radius: 0.7, cap: brassDark)
             }
         }
-        var font = instrumentFont(7.0, weight: .bold)
-        while font.size > 5.6, CoreTextMeasurer.shared.measure(text, font: font).width > win.width - 3.5 {
-            font.size -= 0.25
-        }
-        let fitted = HistoryProcessBayMechanisms.fitText(text, font: font, maxWidth: win.width - 3.5)
-        let measured = CoreTextMeasurer.shared.measure(fitted, font: font).width
-        let left = win.midX - measured / 2, cell = measured / Float(max(1, fitted.count))
-        for (idx, ch) in fitted.enumerated().dropFirst() where ch.isNumber {
+        let font = instrumentFont(7.0, weight: .bold).scaled(toFit: text, width: win.width - 3.5, minimumScaleFactor: 0.8)
+        let measured = min(win.width - 3.0, font.width(of: text))
+        let left = win.midX - measured / 2, cell = measured / Float(max(1, text.count))
+        for (idx, ch) in text.enumerated().dropFirst() where ch.isNumber {
             let dx = left + cell * Float(idx)
             out.line(from: Point2D(x: dx, y: win.y + 1.2), to: Point2D(x: dx, y: win.maxY - 1.2),
                      color: brassDark.opacity(0.45), width: 0.45, glow: 0)
         }
-        out.emit(TextRun(text: fitted, frame: Rect2D(x: win.x + 1.5, y: win.y, width: win.width - 3.0, height: win.height),
+        out.emit(TextRun(text: text, frame: Rect2D(x: win.x + 1.5, y: win.y, width: win.width - 3.0, height: win.height),
                          font: font, color: contrast ? ivory : ink, alignment: .center, lineLimit: 1))
         if focused && contrast {
             out.roundedRect(win.expanded(1.4), fill: .clear, cornerRadius: 2.0, border: amber, borderWidth: 0.9)
@@ -551,12 +501,9 @@ enum HistoryFoundry {
         }
         // Measure text first; draw decorative side micro-rivets ONLY when >= 2.5 pt clearance beyond rivet outline (3.55 pt) holds.
         let rivetReserve: Float = 2 * (3.55 + 2.5) // 12.1 pt total reserved for both side rivets + clearance
-        var font = labelFont(fontSize, weight: .bold)
         let baseRoom = max(4, rect.width - 3.6)
-        while font.size > 5.0, CoreTextMeasurer.shared.measure(title, font: font).width > baseRoom {
-            font.size -= 0.25
-        }
-        let advance = CoreTextMeasurer.shared.measure(title, font: font).width
+        let font = labelFont(fontSize, weight: .bold).scaled(toFit: title, width: baseRoom, minimumScaleFactor: 5 / fontSize)
+        let advance = font.width(of: title)
         let showRivets = !contrast && rect.width >= 40 && rect.height >= 16 && advance <= rect.width - rivetReserve
         if showRivets {
             let midY = down ? (rect.y + 0.5 + (rect.height - 0.5) * 0.5) : (rect.y + (rect.height - 0.8) * 0.5)
@@ -564,9 +511,8 @@ enum HistoryFoundry {
             rivet(&out, at: Point2D(x: rect.maxX - 2.4, y: midY), radius: 0.65, cap: tone.rim)
         }
         let room = showRivets ? max(4, rect.width - rivetReserve) : baseRoom
-        let fitted = HistoryProcessBayMechanisms.fitText(title, font: font, maxWidth: room)
         let ink = contrast ? (down ? rivetShadow : ivory) : tone.ink
-        out.emit(TextRun(text: fitted, frame: Rect2D(x: rect.x + (rect.width - room) * 0.5, y: rect.y, width: room, height: rect.height),
+        out.emit(TextRun(text: title, frame: Rect2D(x: rect.x + (rect.width - room) * 0.5, y: rect.y, width: room, height: rect.height),
                          font: font, color: ink, alignment: .center, lineLimit: 1))
     }
 

@@ -41,7 +41,7 @@ struct HistoryEngine: Sendable {
         F.plate(&out, from: frame.x + 4, to: frame.x + Self.width - 1, y: base)
         // Steam pipe from the governor valve to the cylinder.
         let pipe = [Point2D(x: spindle.x, y: base - 2), Point2D(x: spindle.x, y: cylinder.midY + 2.5), Point2D(x: cylinder.maxX, y: cylinder.midY + 2.5)]
-        for (color, width) in [(F.rivetShadow, Float(3.4)), (F.copper, 2.4), (F.mix(F.copper, F.ivory, 0.4), 0.7)] { out.path(pipe, color: color, width: width) }
+        for (color, width) in [(F.rivetShadow, Float(3.4)), (F.copper, 2.4), (F.mix(F.copper, F.ivory, 0.4), 0.7)] { out.polyline(pipe, color: color, width: width, glow: 0) }
     }
 
     var parts: [HistoryPart] {

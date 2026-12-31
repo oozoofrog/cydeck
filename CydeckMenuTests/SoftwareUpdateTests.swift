@@ -374,7 +374,7 @@ struct SoftwareUpdateTests {
                             let node = scene.accessibilityNodes.first
                             #expect((node?.help ?? node?.label)?.hasPrefix(phase.title) == true)
                             for run in scene.textRuns {
-                                let measured = CoreTextMeasurer.shared.measure(run.text, font: run.font).width
+                                let measured = run.drawnWidth
                                 #expect(measured <= run.frame.width + 1, "\(lang) \(width) \(run.text) needs \(measured)")
                                 #expect(run.frame.maxY <= size.height + 1)
                             }

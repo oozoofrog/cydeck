@@ -591,9 +591,7 @@ struct HistoryBoardView: SwiftalView {
     private func layer(_ draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) -> some SwiftalView {
         let size = HistoryBoard.size
         return Canvas(size: size) { f, out in
-            var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
-            draw(&local)
-            out.emitTranslated(local, dx: f.x, dy: f.y)
+            out.translated(by: f.origin) { draw(&$0) }
         }
     }
 

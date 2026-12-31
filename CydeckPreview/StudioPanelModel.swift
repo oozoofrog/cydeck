@@ -5,8 +5,6 @@ import Foundation
 
 /// Studio has no AppModel, persistent defaults, process gate, notification service or registrar.
 @MainActor final class StudioPanelModel: PanelModel {
-    let screenUpdates = PassthroughSubject<ScreenSnapshot, Never>()
-    private(set) var screen = ScreenSnapshot()
     private var points: [HistoryPoint] = []
     var unavailable: () -> Void = {}
     private let samples = StudioSamples()
@@ -15,11 +13,14 @@ import Foundation
     var lowLoadHold: StudioLowLoad.Hold { samples.lowLoadHold }
     func holdLowLoad(_ hold: StudioLowLoad.Hold) { samples.holdLowLoad(hold) }
 
-    init() {
-        screen.panelAppearance = .dem
-        screen.overlayOptions.isEnabled = true
-        screen.soundEnabled = false
-        screen.crtEffectEnabled = false
+    override init() {
+        super.init()
+        var first = ScreenSnapshot()
+        first.panelAppearance = .dem
+        first.overlayOptions.isEnabled = true
+        first.soundEnabled = false
+        first.crtEffectEnabled = false
+        show(first)
     }
 
     func start(_ mode: StudioSamples.Mode) {
@@ -34,9 +35,8 @@ import Foundation
             next.crtEffectEnabled = screen.crtEffectEnabled
             next.iceShield = screen.iceShield
             next.launchAtLogin = screen.launchAtLogin
-            next.revision = screen.revision
-            screen = next
-            publish()
+            next.debugZoneLabelsEnabled = screen.debugZoneLabelsEnabled
+            show(next)
         }
         if mode == .live { ingest(ScreenSnapshot(), []) }
         samples.start(mode, receive: ingest)
@@ -47,7 +47,8 @@ import Foundation
     /// Injects synthetic CPU/GPU readings into the current in-memory sample so
     /// the panel animates a numeric change without touching disk.
     func applySyntheticMetrics(cpu: Double, gpu: Double) {
-        guard var sample = screen.sample else { return }
+        var next = screen
+        guard var sample = next.sample else { return }
         let clampedCPU = min(100, max(0, cpu))
         let clampedGPU = min(100, max(0, gpu))
         sample.timestamp = sample.timestamp.addingTimeInterval(5)
@@ -62,40 +63,21 @@ import Foundation
         } else {
             sample.gpu = Snapshot.GPU(usagePercent: clampedGPU)
         }
-        screen.sample = sample
+        next.sample = sample
         points.append(HistoryPoint(snapshot: sample))
         if points.count > 720 {
             points.removeFirst(points.count - 720)
         }
         let tail = points.suffix(AppModel.sparklineLength)
-        screen.cpuHistory = tail.enumerated().compactMap { index, point in
+        next.cpuHistory = tail.enumerated().compactMap { index, point in
             point.cpuPercent.map { CPUPoint(id: UInt64(index), value: $0) }
         }
-        screen.gpuHistory = tail.enumerated().compactMap { index, point in
+        next.gpuHistory = tail.enumerated().compactMap { index, point in
             point.gpuPercent.map { CPUPoint(id: UInt64(index), value: $0) }
         }
-        publish()
+        show(next)
     }
 
-    private func publish() {
-        screen.revision &+= 1
-        screenUpdates.send(screen)
-    }
-
-    func setPanelAppearance(_ appearance: PanelAppearance) { screen.panelAppearance = appearance; publish() }
-    func setOverlayOptions(_ next: OverlayHUDOptions) { screen.overlayOptions = next; publish() }
-    func setMenuBarOptions(_ next: MenuBarOptions) { screen.menuBarOptions = next.normalized(); publish() }
-    func setCRTEffectEnabled(_ enabled: Bool) { screen.crtEffectEnabled = enabled; publish() }
-    func setICEShield(_ level: ICEShieldLevel) { screen.iceShield = level; publish() }
-    func setSoundEnabled(_ enabled: Bool) { screen.soundEnabled = enabled; publish() }
-    func setLaunchAtLogin(_ enabled: Bool) {
-        screen.launchAtLogin.status = enabled ? .enabled : .notRegistered
-        publish()
-    }
-
-    func refresh() {}
-    func setExposed(_ id: String, exposed: Bool) -> Bool { true }
-    func perform(_ action: AppModel.Action, _ target: AgentTarget) { unavailable() }
-    func refreshRegistrations() { unavailable() }
-    func openLoginItemsSettings() { unavailable() }
+    override func perform(_ action: AppModel.Action, _ target: AgentTarget) { unavailable() }
+    override func refreshRegistrations() { unavailable() }
 }

@@ -1216,7 +1216,7 @@ struct HistoryPlinthView: SwiftalView {
     }
 }
 
-// MARK: - Shared 240 pt Bay Drawing Protocol & Text Helpers
+// MARK: - Shared 240 pt Bay Drawing
 
 private enum HistoryPlinthBayBucket {
     case backplate
@@ -1225,12 +1225,16 @@ private enum HistoryPlinthBayBucket {
     case wing(HistoryPlinthLayer)
 }
 
-protocol HistoryPlinthDrawing {
-    var panel: SwiftalPanelState { get }
-    var size: Size2D { get }
-}
+/// What the bays behind the plinth draw and place in the same way.
+struct HistoryBay {
+    let panel: SwiftalPanelState
+    let size: Size2D
 
-extension HistoryPlinthDrawing {
+    init(_ panel: SwiftalPanelState, height: Float) {
+        self.panel = panel
+        size = Size2D(width: HistoryPlinth.bayWidth, height: height)
+    }
+
     var still: Bool { panel.theme.options.still }
     var contrast: Bool { panel.theme.options.increaseContrast }
     var lowPower: Bool { panel.theme.options.lowPower }
@@ -1239,7 +1243,7 @@ extension HistoryPlinthDrawing {
         AnySwiftalView(view.padding(EdgeInsets(top: y, leading: x)))
     }
 
-    func picture(_ draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) -> AnySwiftalView {
+    func canvas(_ draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) -> AnySwiftalView {
         let size = size, language = panel.language
         return AnySwiftalView(Canvas(size: size) { f, out in
             var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
@@ -1251,17 +1255,16 @@ extension HistoryPlinthDrawing {
     /// Emits a `240 pt` (`88 + 100 + 52 pt`) bay picture partitioned into rigid hinged 3D mechanical wings
     /// (`headLeft`/`headRight` + `rowLeft(i)`/`rowRight(i)`) behind the opaque `100 pt` Center Core, plus an
     /// optional sliding footer carriage (`history.plinth.footer`). Under `still`, emits one flat static `Canvas`.
-    func bayPicture(rackRows: Int = HistoryProcessBayGeometry.rowCount,
-                    inlineRange: ClosedRange<Float>? = nil,
-                    bodyOverlay: (() -> AnySwiftalView)? = nil,
-                    footerOverlay: ((Float, Float) -> AnySwiftalView)? = nil,
-                    _ draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) -> AnySwiftalView {
+    func picture(rackRows: Int, inlineRange: ClosedRange<Float>? = nil,
+                 bodyOverlay: (() -> AnySwiftalView)? = nil,
+                 footerOverlay: ((Float, Float) -> AnySwiftalView)? = nil,
+                 _ draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) -> AnySwiftalView {
         let extraInline = inlineRange.map { $0.upperBound - $0.lowerBound } ?? 0
         let footerTopY = HistoryPlinth.firstRowY + Float(rackRows) * HistoryPlinth.rowPitch + extraInline - 1.5
         let footerOriginY = max(0, min(size.height, footerTopY))
         let footerHeight = max(1, size.height - footerOriginY)
         if still {
-            let base = picture(draw)
+            let base = canvas(draw)
             guard bodyOverlay != nil || footerOverlay != nil else { return base }
             return AnySwiftalView(ZStack(alignment: .topLeading) {
                 base

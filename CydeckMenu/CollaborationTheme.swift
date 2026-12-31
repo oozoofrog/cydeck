@@ -809,7 +809,7 @@ struct CollaborationDrawContext: Sendable, Equatable {
     var still: Bool = false
 }
 
-/// Concrete persistent or static drawing descriptor produced by `CollaborationTheme`.
+/// Concrete persistent or static drawing descriptor of one theme.
 struct CollaborationStatusDrawing: Sendable {
     let appearance: PanelAppearance
     let isStatic: Bool
@@ -821,7 +821,7 @@ struct CollaborationStatusDrawing: Sendable {
     let drawChamberBadge: @Sendable (inout PrimitiveEmitter, Rect2D, CollaborationDrawContext) -> Void
 }
 
-/// Concrete animated exchange drawing descriptor produced by `CollaborationTheme.exchange(_:)`.
+/// Concrete animated exchange drawing descriptor of one theme.
 struct CollaborationMotionDrawing: Sendable {
     let appearance: PanelAppearance
     let batch: CollaborationCueBatch
@@ -861,19 +861,25 @@ struct CollaborationMotionDrawing: Sendable {
     }
 }
 
-/// Exhaustive per-theme collaboration contract. No default implementations, no empty fallback, no optional slot.
-protocol CollaborationTheme: Sendable {
-    func persistent(_ value: CollaborationLinkSummary) -> CollaborationStatusDrawing
-    func exchange(_ value: CollaborationCueBatch) -> CollaborationMotionDrawing
-    func still(_ value: CollaborationLinkSummary, last: CollaborationExchangeSummary?) -> CollaborationStatusDrawing
-}
-
 extension PanelAppearance {
-    /// Exhaustive theme resolution with no `default:` clause. Adding a new appearance requires a concrete renderer.
-    var collaboration: any CollaborationTheme {
+    func persistentCollaboration(_ value: CollaborationLinkSummary) -> CollaborationStatusDrawing {
         switch self {
-        case .cydeck: CydeckCollaboration()
-        case .dem: DEMCollaboration()
+        case .cydeck: CydeckCollaboration.persistent(value)
+        case .dem: DEMCollaboration.persistent(value)
+        }
+    }
+
+    func collaborationExchange(_ value: CollaborationCueBatch) -> CollaborationMotionDrawing {
+        switch self {
+        case .cydeck: CydeckCollaboration.exchange(value)
+        case .dem: DEMCollaboration.exchange(value)
+        }
+    }
+
+    func stillCollaboration(_ value: CollaborationLinkSummary, last: CollaborationExchangeSummary?) -> CollaborationStatusDrawing {
+        switch self {
+        case .cydeck: CydeckCollaboration.still(value, last: last)
+        case .dem: DEMCollaboration.still(value, last: last)
         }
     }
 }
@@ -886,7 +892,7 @@ struct CollaborationPresentation: Sendable {
     let motion: CollaborationMotionDrawing?
     let isStatic: Bool
 
-    /// Static routing rule: Low Power, Reduce Motion, Increase Contrast, or `.stasis` load ALWAYS routes to `still(_:last:)`
+    /// Static routing rule: Low Power, Reduce Motion, Increase Contrast, or `.stasis` load ALWAYS routes to `stillCollaboration(_:last:)`
     /// with zero motion stream, zero shadows, and zero glowRadius > 0 (including during DEM's runaway exception).
     static func usesStatic(_ options: DisplayOptions) -> Bool {
         options.lowPower || options.reduceMotion || options.increaseContrast || options.load == .stasis
@@ -894,18 +900,17 @@ struct CollaborationPresentation: Sendable {
 
     init(appearance: PanelAppearance, summary: CollaborationLinkSummary, cues: CollaborationCueBatch,
          options: DisplayOptions, pinnedPhase: Double? = nil) {
-        let theme = appearance.collaboration
         let hasPinnedCue = cues.railCue?.pinnedWeight != nil || cues.rowCues.values.contains { $0.pinnedWeight != nil }
         let staticMode = Self.usesStatic(options) || (pinnedPhase != nil && !hasPinnedCue)
         self.appearance = appearance
         self.summary = summary
         self.isStatic = staticMode
         if staticMode {
-            self.status = theme.still(summary, last: cues.lastExchange)
+            self.status = appearance.stillCollaboration(summary, last: cues.lastExchange)
             self.motion = nil
         } else {
-            self.status = theme.persistent(summary)
-            self.motion = theme.exchange(cues)
+            self.status = appearance.persistentCollaboration(summary)
+            self.motion = appearance.collaborationExchange(cues)
         }
     }
 }
@@ -913,8 +918,8 @@ struct CollaborationPresentation: Sendable {
 // MARK: - CYDECK Collaboration Expression
 
 /// Cyberpunk schematic & local phosphor trace collaboration renderer. Never triggers global CRT, strain, or warnings.
-struct CydeckCollaboration: CollaborationTheme {
-    func persistent(_ value: CollaborationLinkSummary) -> CollaborationStatusDrawing {
+enum CydeckCollaboration {
+    static func persistent(_ value: CollaborationLinkSummary) -> CollaborationStatusDrawing {
         let railA11y = value.railAccessibilitySummary()
         return CollaborationStatusDrawing(
             appearance: .cydeck, isStatic: false, summary: value, lastExchange: nil,
@@ -935,7 +940,7 @@ struct CydeckCollaboration: CollaborationTheme {
         )
     }
 
-    func exchange(_ value: CollaborationCueBatch) -> CollaborationMotionDrawing {
+    static func exchange(_ value: CollaborationCueBatch) -> CollaborationMotionDrawing {
         CollaborationMotionDrawing(
             appearance: .cydeck, batch: value,
             drawRailImpulse: { out, frame, ctx in
@@ -956,7 +961,7 @@ struct CydeckCollaboration: CollaborationTheme {
         )
     }
 
-    func still(_ value: CollaborationLinkSummary, last: CollaborationExchangeSummary?) -> CollaborationStatusDrawing {
+    static func still(_ value: CollaborationLinkSummary, last: CollaborationExchangeSummary?) -> CollaborationStatusDrawing {
         let railA11y = value.railAccessibilitySummary()
         return CollaborationStatusDrawing(
             appearance: .cydeck, isStatic: true, summary: value, lastExchange: last,
@@ -1167,8 +1172,8 @@ struct CydeckCollaboration: CollaborationTheme {
 /// Mounted in the Right Flank `AGENT` Winding Crown & Clutch Pod (`slot: .rail`) plus the unified `240 pt`
 /// `AGENT` bay header (`slot: .chamber`), per-client rows (`slot: .row`), and conditional teleprinter tape (`slot: .tape`).
 /// Zero generic LEDs, zero neon, zero sound, zero false CPU load, zero shadows/glow in static/Low Power/IC.
-struct DEMCollaboration: CollaborationTheme {
-    func persistent(_ value: CollaborationLinkSummary) -> CollaborationStatusDrawing {
+enum DEMCollaboration {
+    static func persistent(_ value: CollaborationLinkSummary) -> CollaborationStatusDrawing {
         let railA11y = value.railAccessibilitySummary()
         return CollaborationStatusDrawing(
             appearance: .dem, isStatic: false, summary: value, lastExchange: nil,
@@ -1188,7 +1193,7 @@ struct DEMCollaboration: CollaborationTheme {
         )
     }
 
-    func exchange(_ value: CollaborationCueBatch) -> CollaborationMotionDrawing {
+    static func exchange(_ value: CollaborationCueBatch) -> CollaborationMotionDrawing {
         CollaborationMotionDrawing(
             appearance: .dem, batch: value,
             drawRailImpulse: { out, frame, ctx in
@@ -1210,7 +1215,7 @@ struct DEMCollaboration: CollaborationTheme {
         )
     }
 
-    func still(_ value: CollaborationLinkSummary, last: CollaborationExchangeSummary?) -> CollaborationStatusDrawing {
+    static func still(_ value: CollaborationLinkSummary, last: CollaborationExchangeSummary?) -> CollaborationStatusDrawing {
         let railA11y = value.railAccessibilitySummary()
         return CollaborationStatusDrawing(
             appearance: .dem, isStatic: true, summary: value, lastExchange: last,

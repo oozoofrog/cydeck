@@ -55,7 +55,7 @@ struct HistoryClutch: Equatable, Sendable {
 /// - Right (`52 pt`): ONE single control or readout per row — connected rows show clickable load odometer
 ///   (right-click context menu holds `Disconnect`); disconnected/drift/conflict/error rows show ONE primary lever.
 /// - Bottom: conditional slim aged-paper teleprinter tape cartridge (`240 × 22 pt`) when calls or unknown clients exist.
-struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
+struct HistoryClutchView: SwiftalView {
     let panel: SwiftalPanelState
     let actions: SwiftalPanelActions
     let collaboration: CollaborationPresentation
@@ -65,8 +65,6 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
 
     static let agedTapeTop = F.mix(F.parchment, F.brass, 0.22)
     static let agedTapeBottom = F.mix(agedTapeTop, F.walnut, 0.14)
-
-    var size: Size2D { Size2D(width: HistoryPlinth.bayWidth, height: bayHeight) }
 
     private struct RowModel: Sendable {
         let target: AgentTarget
@@ -89,7 +87,8 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
     }
 
     private var machine: AnySwiftalView {
-        let contrast = contrast, lowPower = lowPower, trains = panel.trains
+        let bay = HistoryBay(panel, height: bayHeight), size = bay.size
+        let contrast = bay.contrast, lowPower = bay.lowPower, trains = panel.trains
         let hL = HistoryPlinth.headerLeftRect
         let hC = HistoryPlinth.headerCenterRect
         let hR = HistoryPlinth.headerRightRect
@@ -154,7 +153,7 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
                         }
                         return AnySwiftalView(Surface3D(id: HistoryGlideDrive.prefix + "dog" + row.target.rawValue,
                                                         transform: Transform3D(translation: SIMD3(gap, yOffset, 0))) {
-                            picture { out in
+                            bay.canvas { out in
                                 Self.drawCastellatedRightDog(&out, x: fixedMaxX + 1.0, midY: midY,
                                                              color: contrast ? F.ivory : looseColor, contrast: contrast)
                             }
@@ -173,7 +172,7 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
         }
 
         return AnySwiftalView(ZStack(alignment: .topLeading) {
-            bayPicture(rackRows: AgentTarget.allCases.count, bodyOverlay: clutchBodyOverlay, footerOverlay: tapeMotionOverlay) { out in
+            bay.picture(rackRows: AgentTarget.allCases.count, bodyOverlay: clutchBodyOverlay, footerOverlay: tapeMotionOverlay) { out in
                 // Header Left (`88 pt`): MCP Link / Session Count dark recessed plaque
                 F.bayChassisPlate(&out, hL, rim: contrast ? F.ivory : F.brass, contrast: contrast)
                 let plaque = Rect2D(x: hL.x + 3.5, y: hL.y + 3.2, width: hL.width - 7, height: hL.height - 6.4)
@@ -271,27 +270,27 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
             }
 
             // GPU-only sliding dog-clutch sleeves driven by `HistoryGlideDrive` (0 layout cost on state changes)
-            stowHitZone(onClose: actions.onClosePlinth)
+            bay.stowHitZone(onClose: actions.onClosePlinth)
 
             // Interactive row hit zones + single right control + right-click context menu
             rows.map { row in
-                rowInteractiveLayer(row)
+                rowInteractiveLayer(row, bay)
             }
 
             // Teleprinter tape accessibility & paging
             if showsTape {
                 if let shownCall {
-                    spoken("call.\(page % callPages)", shownCall, tapeRect)
+                    bay.spoken("call.\(page % callPages)", shownCall, tapeRect)
                 } else {
-                    spoken("call.none", L10n.text("plinth.noCalls"), tapeRect)
+                    bay.spoken("call.none", L10n.text("plinth.noCalls"), tapeRect)
                 }
                 if callPages > 1 {
-                    hitZone(id: "history.page", label: L10n.text("section.calls") + ", " + L10n.text("plinth.next"),
+                    bay.hitZone(id: "history.page", label: L10n.text("section.calls") + ", " + L10n.text("plinth.next"),
                             rect: tapeRect, action: turnPage)
                 }
             }
             if showsNote && !noteText.isEmpty {
-                spoken(panel.data.screen.recordingError == nil ? "clients" : "calls.error", noteText, noteRect)
+                bay.spoken(panel.data.screen.recordingError == nil ? "clients" : "calls.error", noteText, noteRect)
             }
         }.frame(width: size.width, height: size.height, alignment: .topLeading))
     }
@@ -353,7 +352,7 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
         )
     }
 
-    private func rowInteractiveLayer(_ row: RowModel) -> AnySwiftalView {
+    private func rowInteractiveLayer(_ row: RowModel, _ bay: HistoryBay) -> AnySwiftalView {
         let rL = HistoryPlinth.rowLeftRect(y: row.y)
         let rC = HistoryPlinth.rowCenterRect(y: row.y)
         let rR = HistoryPlinth.rowRightRect(y: row.y)
@@ -427,7 +426,7 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
                     L10n.text("plinth.traceAgent", target.displayName, value, $0.sessions)
                 } ?? (row.name + ", " + L10n.text("agent.disconnect"))
                 let helpText = row.state.share != nil ? L10n.text("scan.hint") : L10n.text("agent.disconnect")
-                rightControl = hitZone(
+                rightControl = bay.hitZone(
                     id: id,
                     label: label,
                     rect: rR.expanded(-2.5),
@@ -443,13 +442,13 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
                 }
             case .notInstalled?:
                 let title = L10n.text("agent.connect")
-                rightControl = hitZone(id: PanelFocus.action(target, title).id,
+                rightControl = bay.hitZone(id: PanelFocus.action(target, title).id,
                                        label: row.name + ", " + title, rect: rR.expanded(-3.0)) {
                     actions.perform(.connect, target)
                 }
             case .pathUpdateNeeded?:
                 let title = L10n.text("agent.reconnect")
-                rightControl = hitZone(id: PanelFocus.action(target, title).id,
+                rightControl = bay.hitZone(id: PanelFocus.action(target, title).id,
                                        label: row.name + ", " + title, rect: rR.expanded(-3.0),
                                        help: L10n.text("agent.pathHelp"),
                                        onRightClick: rightRightClick) {
@@ -457,14 +456,14 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
                 }
             case .nameConflict?:
                 let title = L10n.text("agent.replace")
-                rightControl = hitZone(id: PanelFocus.action(target, title).id,
+                rightControl = bay.hitZone(id: PanelFocus.action(target, title).id,
                                        label: row.name + ", " + title, rect: rR.expanded(-3.0),
                                        help: L10n.text("agent.replaceHelp")) {
                     actions.confirm(target)
                 }
             case .checkFailed?:
                 let title = L10n.text("agent.retry")
-                rightControl = hitZone(id: PanelFocus.action(target, title).id,
+                rightControl = bay.hitZone(id: PanelFocus.action(target, title).id,
                                        label: row.name + ", " + title, rect: rR.expanded(-3.0)) {
                     actions.refreshRegistrations()
                 }
@@ -477,7 +476,7 @@ struct HistoryClutchView: SwiftalView, HistoryPlinthDrawing {
             rowGroup
             rightControl
             if let result = row.state.message {
-                spoken(row.id + ".result", result, rL, help: row.state.messageDetail)
+                bay.spoken(row.id + ".result", result, rL, help: row.state.messageDetail)
             }
         })
     }

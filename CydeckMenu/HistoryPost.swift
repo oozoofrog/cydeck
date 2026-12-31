@@ -5,7 +5,7 @@ private typealias F = HistoryFoundry
 
 /// The network: a pneumatic post with one tube for each direction. Capsules enter the board through the upper tube and
 /// leave it through the lower one. More traffic sends more capsules, and sends them faster.
-struct HistoryPost: HistoryWork {
+struct HistoryPost: Sendable {
     let frame: Rect2D
     /// Rates on a logarithmic scale of `0...1`. `nil` when the sample does not carry them.
     let inlet: Float?

@@ -12,15 +12,8 @@ struct DialogContent: Equatable, Sendable {
     let destructiveLabel: String
 }
 
-/// A consent value captured at presentation: the dialog text and the action that runs after an explicit confirmation.
-protocol Consent {
-    var dialog: DialogContent { get }
-    /// The row or action that gets focus back when the dialog closes and the Host remains open (ADR 0007).
-    var focus: FocusTarget { get }
-    @MainActor func confirm(_ model: AppModel)
-}
-
-struct ReplacementConsent: Consent {
+/// What the person agrees to when they replace an entry, captured at presentation.
+struct ReplacementConsent {
     let target: AgentTarget
     let summary: String
     let fingerprint: String

@@ -59,8 +59,42 @@ struct ScreenSnapshot {
     }
 }
 
+/// What a panel shows, and what a person can ask for there. The choices live in memory only, which is all that Studio
+/// needs. `AppModel` also stores them and runs the actions.
 @MainActor
-final class AppModel {
+class PanelModel {
+    fileprivate(set) final var screen = ScreenSnapshot()
+    final let screenUpdates = PassthroughSubject<ScreenSnapshot, Never>()
+
+    /// Shows `next` as the following revision.
+    final func show(_ next: ScreenSnapshot) {
+        let revision = screen.revision
+        screen = next
+        screen.revision = revision &+ 1
+        screenUpdates.send(screen)
+    }
+
+    private func change<Value>(_ field: WritableKeyPath<ScreenSnapshot, Value>, _ value: Value) {
+        var next = screen
+        next[keyPath: field] = value
+        show(next)
+    }
+
+    func setPanelAppearance(_ appearance: PanelAppearance) { change(\.panelAppearance, appearance) }
+    func setOverlayOptions(_ next: OverlayHUDOptions) { change(\.overlayOptions, next) }
+    func setCRTEffectEnabled(_ enabled: Bool) { change(\.crtEffectEnabled, enabled) }
+    func setDebugZoneLabelsEnabled(_ enabled: Bool) { change(\.debugZoneLabelsEnabled, enabled) }
+
+    @discardableResult func setExposed(_ id: String, exposed: Bool) -> Bool { true }
+    func refresh() {}
+    func setInspectedZone(_ zone: MetricID?) {}
+    func setProcessScreen(_ open: Bool) {}
+    func perform(_ action: AppModel.Action, _ target: AgentTarget) {}
+    func refreshRegistrations() {}
+}
+
+@MainActor
+final class AppModel: PanelModel {
     nonisolated static let refreshInterval: TimeInterval = 2
     nonisolated static let overlayRefreshInterval: TimeInterval = 1
     nonisolated static let slowMetricsInterval: TimeInterval = 30
@@ -68,14 +102,13 @@ final class AppModel {
     nonisolated static let sparklineLength = 60
     nonisolated static let visibleCallLimit = 6
 
-    private(set) var screen = ScreenSnapshot()
     let defaults: UserDefaults
     var menuBarOptions: MenuBarOptions { screen.menuBarOptions }
     var overlayOptions: OverlayHUDOptions { screen.overlayOptions }
     var crtEffectEnabled: Bool { screen.crtEffectEnabled }
     var debugZoneLabelsEnabled: Bool { screen.debugZoneLabelsEnabled }
 
-    func setPanelAppearance(_ appearance: PanelAppearance) {
+    override func setPanelAppearance(_ appearance: PanelAppearance) {
         guard screen.panelAppearance != appearance else { return }
         defaults.set(appearance.rawValue, forKey: "panelAppearance")
         let scanned = needsProcesses
@@ -90,7 +123,7 @@ final class AppModel {
         statusUpdates.send()
     }
 
-    func setCRTEffectEnabled(_ enabled: Bool) {
+    override func setCRTEffectEnabled(_ enabled: Bool) {
         guard enabled != crtEffectEnabled else { return }
         defaults.set(enabled, forKey: "crtEffectEnabled")
         screen.crtEffectEnabled = enabled
@@ -98,7 +131,7 @@ final class AppModel {
         statusUpdates.send()
     }
 
-    func setDebugZoneLabelsEnabled(_ enabled: Bool) {
+    override func setDebugZoneLabelsEnabled(_ enabled: Bool) {
         guard enabled != debugZoneLabelsEnabled else { return }
         defaults.set(enabled, forKey: "debugZoneLabelsEnabled")
         screen.debugZoneLabelsEnabled = enabled
@@ -129,7 +162,7 @@ final class AppModel {
         statusUpdates.send()
     }
 
-    func setOverlayOptions(_ next: OverlayHUDOptions) {
+    override func setOverlayOptions(_ next: OverlayHUDOptions) {
         guard next != overlayOptions else { return }
         next.save(to: defaults)
         screen.overlayOptions = next
@@ -147,7 +180,6 @@ final class AppModel {
 
     private var activeWarnings: [PanelWarning] = []
     var hasWarning: Bool { !activeWarnings.isEmpty }
-    let screenUpdates = PassthroughSubject<ScreenSnapshot, Never>()
     let statusUpdates = PassthroughSubject<Void, Never>()
 
     struct AgentRow: Equatable {
@@ -321,7 +353,7 @@ final class AppModel {
     private var confirmedReplacements: [AgentTarget: String] = [:]
 
     @discardableResult
-    func setExposed(_ id: String, exposed: Bool) -> Bool {
+    override func setExposed(_ id: String, exposed: Bool) -> Bool {
         switch processGate.setExposed(id, exposed) {
         case .first:
             if activityToken == nil { activityToken = activityLease.acquire() }
@@ -358,7 +390,7 @@ final class AppModel {
             || processScreenOpen
     }
 
-    func setProcessScreen(_ open: Bool) {
+    override func setProcessScreen(_ open: Bool) {
         guard processScreenOpen != open else { return }
         let scanned = needsProcesses
         processScreenOpen = open
@@ -377,7 +409,7 @@ final class AppModel {
         }
     }
 
-    func setInspectedZone(_ zone: MetricID?) {
+    override func setInspectedZone(_ zone: MetricID?) {
         let next = zone.map(\.zoneProcessMetric)
         guard inspectedZone != next else { return }
         inspectedZone = next
@@ -440,6 +472,12 @@ final class AppModel {
         self.homeDirectory = directory
         self.peerProbe = peerProbe
         self.siblingCLIBuildID = siblingCLIBuildID
+        history = HistoryStore(directory: directory)
+        self.termination = termination ?? .live(home: directory)
+        self.launchAtLogin = launchAtLogin
+        activity = ActivityStore(directory: directory)
+        self.processGate = processGate
+        super.init()
         screen.menuBarOptions = .load(from: defaults)
         screen.overlayOptions = .load(from: defaults)
         screen.panelAppearance = .stored(in: defaults)
@@ -448,11 +486,6 @@ final class AppModel {
             || (defaults.object(forKey: "debugZoneLabelsEnabled") as? Bool ?? false)
         screen.iceShield = .load(from: defaults)
         screen.soundEnabled = CyberSoundPlayer.loadEnabled(from: defaults)
-        history = HistoryStore(directory: directory)
-        self.termination = termination ?? .live(home: directory)
-        self.launchAtLogin = launchAtLogin
-        activity = ActivityStore(directory: directory)
-        self.processGate = processGate
         if let registration { self.registration = registration }
         let initialRole = "history"
         menuInstanceRole = initialRole
@@ -523,7 +556,7 @@ final class AppModel {
 
     /// One timer tick. Each background lane is single-flight, so when a pass slows down under 100 % CPU the
     /// 2 s ticks coalesce instead of piling up.
-    func refresh() {
+    override func refresh() {
         refreshTelemetry()
         refreshProcesses()
         refreshActivity()
@@ -919,7 +952,7 @@ final class AppModel {
 
     // MARK: Agent registration
 
-    func refreshRegistrations() {
+    override func refreshRegistrations() {
         let targets = AgentTarget.allCases.filter { screen.registrations[$0]?.busy != true }
         for t in targets {
             var row = screen.registrations[t] ?? AgentRow()
@@ -976,7 +1009,7 @@ final class AppModel {
         }
     }
 
-    func perform(_ action: Action, _ target: AgentTarget) {
+    override func perform(_ action: Action, _ target: AgentTarget) {
         if case .replace(let fingerprint) = action, checking.contains(target) {
             if confirmedReplacements[target] == nil { confirmedReplacements[target] = fingerprint }
             return

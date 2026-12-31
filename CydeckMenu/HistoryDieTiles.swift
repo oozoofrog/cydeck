@@ -118,23 +118,23 @@ struct HistoryDieTiles {
 
     // MARK: - Mechanisms
 
-    private func work(_ id: MetricID) -> (any HistoryWork)? {
+    private func work(_ id: MetricID) -> HistoryWork? {
         guard let frame = board.packages[id].map(Rect2D.init), let metric = readings.components[id] else { return nil }
         let level = level(id), hot = isHot(id), known = metric.available ? metric.fraction.map { Float($0) } : nil
         func rear(_ teeth: Int) -> GPURotor { trains.rotor(.rear, teeth: teeth) }
         let blurred = gait == .runaway
         switch id {
-        case .cpu: return HistoryCalculator(frame: frame, level: level, hot: hot, rotor: trains.drum, blurred: blurred, still: options.still || !metric.available)
-        case .gpu: return HistoryProjector(frame: frame, level: level, hot: hot, contrast: options.increaseContrast, film: trains.film, reels: trains.reels)
-        case .memory: return HistoryCamStack(frame: frame, level: level, hot: hot, pressure: pressure, rotor: rear(24))
+        case .cpu: return .calculator(HistoryCalculator(frame: frame, level: level, hot: hot, rotor: trains.drum, blurred: blurred, still: options.still || !metric.available))
+        case .gpu: return .projector(HistoryProjector(frame: frame, level: level, hot: hot, contrast: options.increaseContrast, film: trains.film, reels: trains.reels))
+        case .memory: return .camStack(HistoryCamStack(frame: frame, level: level, hot: hot, pressure: pressure, rotor: rear(24)))
         case .disk:
-            return HistoryCrossbar(frame: frame, level: known, hot: hot, read: readings.diskRead, write: readings.diskWrite,
-                                     still: options.still, bars: trains.bars, signals: trains.signals)
-        case .network: return HistoryPost(frame: frame, inlet: inlet, outlet: outlet, still: options.still, belts: trains.mail)
+            return .crossbar(HistoryCrossbar(frame: frame, level: known, hot: hot, read: readings.diskRead, write: readings.diskWrite,
+                                             still: options.still, bars: trains.bars, signals: trains.signals))
+        case .network: return .post(HistoryPost(frame: frame, inlet: inlet, outlet: outlet, still: options.still, belts: trains.mail))
         case .battery:
             return readings.hasBattery
-                ? HistoryFusee(frame: frame, level: level, hot: hot, rotor: rear(HistoryFusee.wheelTeeth), blurred: blurred)
-                : HistoryEngine(frame: frame, level: known, hot: hot, rotor: trains.engine)
+                ? .fusee(HistoryFusee(frame: frame, level: level, hot: hot, rotor: rear(HistoryFusee.wheelTeeth), blurred: blurred))
+                : .engine(HistoryEngine(frame: frame, level: known, hot: hot, rotor: trains.engine))
         }
     }
 
@@ -220,35 +220,35 @@ struct HistoryDieTiles {
 
     func label(_ id: MetricID) -> Label? { work(id).map(label) }
 
-    private func label(_ work: any HistoryWork) -> Label {
+    private func label(_ work: HistoryWork) -> Label {
         let r = work.frame
         /// Column to the right of a machine.
         func side(_ x: Float, y: Float) -> Label { .column(Rect2D(x: r.x + x, y: y, width: r.width - x - 2.4, height: Label.columnHeight)) }
         switch work {
-        case let work as HistoryCalculator:
+        case let .calculator(work):
             var label = Label.row(work.label, name: 27)
             label.heat = Rect2D(x: r.midX - 14.5, y: work.label.midY - 2.2, width: 29, height: 4.4)
             return label
-        case is HistoryProjector:
+        case .projector:
             // The thermometer hangs below the plate.
             var label = side(HistoryProjector.width, y: r.midY - Label.columnHeight / 2 - 2.8)
             let plate = label.plates[0]
             label.heat = Rect2D(x: plate.x, y: plate.maxY + 1.8, width: plate.width - 1, height: 4.4)
             return label
-        case let work as HistoryPost:
+        case let .post(work):
             // One casting: a column with the name, and an arm for each direction.
             let column = Rect2D(x: r.x + 2, y: work.row(0).register.y - 1.2, width: HistoryPost.width, height: work.row(1).register.maxY - work.row(0).register.y + 2.4)
             let arms = [0, 1].map { row in Rect2D(x: column.x, y: work.row(row).register.y - 1.2, width: work.row(row).register.maxX + 1.2 - column.x, height: work.row(row).register.height + 2.4) }
             return Label(plates: [column] + arms, name: Rect2D(x: column.x + 1, y: column.midY - 4.6, width: column.width - 2, height: 9.2), alignment: .center,
                          wheels: arms.indices.map { work.row($0).register })
-        case let work as HistoryCrossbar:
+        case let .crossbar(work):
             var label = Label.column(work.plate, size: 7)
             label.heat = Rect2D(x: r.x + 6, y: r.maxY - 8.3, width: r.width - 12, height: 4.4)
             return label
-        case let work as HistoryCamStack:
+        case let .camStack(work):
             return .row(work.plate, name: 23.4)
-        default:
-            return side(readings.hasBattery ? HistoryFusee.width + 2 : HistoryEngine.width - 2.8, y: r.midY - Label.columnHeight / 2)
+        case .fusee: return side(HistoryFusee.width + 2, y: r.midY - Label.columnHeight / 2)
+        case .engine: return side(HistoryEngine.width - 2.8, y: r.midY - Label.columnHeight / 2)
         }
     }
 

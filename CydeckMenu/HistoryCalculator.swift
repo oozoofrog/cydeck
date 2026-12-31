@@ -7,7 +7,7 @@ private typealias F = HistoryFoundry
 ///
 /// The drum has nine teeth, each a ninth longer than the one before. A pinion slides along its shaft, and its place
 /// decides how many teeth it meets in one turn. The place of the pinion is the load, so more load engages more teeth.
-struct HistoryCalculator: HistoryWork {
+struct HistoryCalculator: Sendable {
     static let teeth = 9
     /// The drum has room for ten teeth. The gap marks one full turn.
     static let pitches = 10

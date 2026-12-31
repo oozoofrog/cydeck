@@ -95,10 +95,9 @@ struct CollaborationThemeTests {
                                           lastExchange: last)
 
         for appearance in PanelAppearance.allCases {
-            let theme = appearance.collaboration
-            let persistent = theme.persistent(summary)
-            let motion = theme.exchange(batch)
-            let still = theme.still(summary, last: last)
+            let persistent = appearance.persistentCollaboration(summary)
+            let motion = appearance.collaborationExchange(batch)
+            let still = appearance.stillCollaboration(summary, last: last)
             #expect(persistent.appearance == appearance && !persistent.isStatic)
             #expect(motion.appearance == appearance)
             #expect(still.appearance == appearance && still.isStatic && still.lastExchange == last)
@@ -108,7 +107,7 @@ struct CollaborationThemeTests {
                                                    options: DisplayOptions())
             #expect(!active.isStatic && active.motion != nil)
 
-            // Every static condition MUST route strictly to `still(_:last:)` with nil motion, zero glow, zero shadow.
+            // Every static condition MUST route strictly to `stillCollaboration(_:last:)` with nil motion, zero glow, zero shadow.
             let staticOptions: [DisplayOptions] = [
                 .init(lowPower: true),
                 .init(reduceMotion: true),

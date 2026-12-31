@@ -457,7 +457,7 @@ struct SwiftalMainPanelView: SwiftalView {
     }
 
     private var panel: AnySwiftalView {
-        // Resolve the exhaustive CollaborationTheme once on the shared panel composition path for all branches.
+        // Resolve the collaboration drawings of the theme once on the shared panel composition path for all branches.
         let collaboration = CollaborationPresentation(
             appearance: state.data.screen.panelAppearance,
             summary: state.data.collaboration,

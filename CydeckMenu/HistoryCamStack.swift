@@ -14,7 +14,7 @@ private typealias F = HistoryFoundry
 ///   bolted headroom clamp down onto the occupied stack.
 /// - **Address selector**: a live rotating 12-tooth brass address-index wheel (`r = 8.4 pt`) and slotted-bushing
 ///   lead-screw shuttle ride at the active allocation watermark, forming the exact Hero Organ of the opened `MEM` bay.
-struct HistoryCamStack: HistoryWork {
+struct HistoryCamStack: Sendable {
     static let cams = 8
     /// Rigid outer radius of the brass address-selector wheel (shared 1:1 by Main Panel & Split Caliber Hero Organ).
     static let pressWheelRadius: Float = 6.2

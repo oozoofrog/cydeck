@@ -376,7 +376,7 @@ struct SoftwareUpdateTests {
                             #expect((node?.help ?? node?.label)?.hasPrefix(phase.title) == true)
                             for run in scene.textRuns {
                                 if w == 56, !run.isWhole { cut.update { $0.insert("\(lang.rawValue) \(run.text)") } }
-                                #expect(run.isWhole || w == 56, "\(lang) \(w) \(run.text) at \(run.font.size) in \(run.frame.width) × \(run.frame.height)")
+                                #expect(run.isWhole || w == 56 && run.frame.width >= 5 * run.font.size, "\(lang) \(w) \(run.text) at \(run.font.size) in \(run.frame.width) × \(run.frame.height)")
                                 #expect(run.frame.maxY <= size.height + 1)
                             }
                         }

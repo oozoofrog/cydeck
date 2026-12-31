@@ -189,6 +189,7 @@ final class AppModel: PanelModel {
         var fingerprint: String?
         var operation: String?
         var busy: Bool { operation != nil }
+        /// Counts the results of all agents, so the newest one has the highest number.
         var resultID: UInt64 = 0
         var busyGeneration: UInt64 = 0
         var message: String?
@@ -1032,7 +1033,7 @@ final class AppModel: PanelModel {
                 guard let self else { return }
                 var row = screen.registrations[target] ?? AgentRow()
                 row.operation = nil
-                row.resultID += 1
+                row.resultID = (screen.registrations.values.map(\.resultID).max() ?? 0) + 1
                 row.state = outcome.status.state
                 row.cliPath = outcome.status.cliPath
                 row.fingerprint = outcome.status.entryFingerprint

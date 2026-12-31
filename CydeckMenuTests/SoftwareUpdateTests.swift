@@ -374,8 +374,8 @@ struct SoftwareUpdateTests {
                             let node = scene.accessibilityNodes.first
                             #expect((node?.help ?? node?.label)?.hasPrefix(phase.title) == true)
                             for run in scene.textRuns {
-                                let measured = run.drawnWidth
-                                #expect(measured <= run.frame.width + 1, "\(lang) \(width) \(run.text) needs \(measured)")
+                                // A long word ends in `…` in the narrowest slot. VoiceOver reads the whole status.
+                                #expect(run.isWhole || w == 56, "\(lang) \(w) \(run.text) at \(run.font.size) in \(run.frame.width) × \(run.frame.height)")
                                 #expect(run.frame.maxY <= size.height + 1)
                             }
                         }

@@ -466,7 +466,7 @@
 "collab.registryUnavailable" = "Register unlesbar";
 "collab.fault.outputFailed" = "Ausgabe fehlgeschlagen";
 "collab.fault.registryUnavailable" = "Register unlesbar";
-"collab.fault.clientCheckFailed" = "Clientprüfung fehlgeschlagen";
+"collab.fault.clientCheckFailed" = "Clientprüfung gescheitert";
 "collab.fault.protocolMismatch" = "Protokollabweichung";
 "collab.exchange.in" = "Ein ×%@";
 "collab.exchange.out" = "Aus ×%@";

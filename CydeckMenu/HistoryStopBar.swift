@@ -117,7 +117,9 @@ struct HistoryStopBarView: SwiftalView {
         let toggleLabel = L10n.text("alerts.toggle")
         let focusedMetric: OriginMetric? = OriginMetric.allCases.first { panel.focusedID == "process.sort." + $0.rawValue }
         let statusSub: String = if !armed {
-            L10n.text("alerts.off", metric.tag)
+            // The gate on the left shows the metric too, so a long text can do without it.
+            PrimitiveEmitter.plinthFit([L10n.text("alerts.off", metric.tag),
+                                        L10n.text("alerts.off", metric.tag).components(separatedBy: " · ")[0]], hC.width - 34, least: 5)
         } else if ringing {
             L10n.text("alerts.count", metric.tag, stop.over)
         } else {
@@ -327,7 +329,9 @@ struct HistoryStopBarView: SwiftalView {
                     if let rod {
                         let origin = tree.map { ProcessOrigin(tree: $0, node: rod.node) }
                         let owned = origin?.agentTarget != nil
-                        let source = origin?.agentTarget?.displayName ?? origin?.origin ?? "launchd"
+                        let launchd = L10n.text("origin.launchd")
+                        let known = origin?.agentTarget?.displayName ?? origin?.origin ?? launchd
+                        let source = known == launchd ? PrimitiveEmitter.plinthFit([launchd, "launchd"], rL.width - 28.8, least: 5) : known
                         let heat = HistoryPlinthLoad.heat(rod.node.own.value(metric), metric)
 
                         F.bayRankMedallion(&out, center: Point2D(x: rL.x + 10.5, y: rL.midY),
@@ -427,8 +431,8 @@ struct HistoryStopBarView: SwiftalView {
                                             highlightBorder: isOver ? F.rustBright : nil)
                     } else if i == 0 {
                         let emptyText = tree == nil ? L10n.text("origin.loading") : L10n.text("plinth.noneOver")
-                        out.plinthText(emptyText, chamber.expanded(-2), size: 6.0,
-                                       contrast ? F.ivory : F.parchment, alignment: .center)
+                        out.plinthNotice(emptyText, chamber.expanded(-2), size: 6.0,
+                                         contrast ? F.ivory : F.parchment, alignment: .center)
                         F.bayOdometerWindow(&out, rect: rR, text: "—", ink: F.parchment, contrast: contrast)
                     } else {
                         F.bayBlankingSlot(&out, chamber: chamber, contrast: contrast)
@@ -440,9 +444,9 @@ struct HistoryStopBarView: SwiftalView {
                 if hasBanner {
                     F.bayChassisPlate(&out, bannerRect, rim: contrast ? F.ivory : F.amberWarm, contrast: contrast)
                     let textW = bannerRect.width - (process.offerSettings ? 70 : 12)
-                    out.plinthText(messageText ?? L10n.text("alerts.permission"),
-                                   Rect2D(x: bannerRect.x + 6, y: bannerRect.y + 4, width: textW, height: bannerRect.height - 8),
-                                   size: 5.8, least: 5.0, contrast ? F.ivory : F.amber)
+                    out.plinthNotice(messageText ?? L10n.text("alerts.permission"),
+                                     Rect2D(x: bannerRect.x + 6, y: bannerRect.y + 3, width: textW, height: bannerRect.height - 6),
+                                     contrast ? F.ivory : F.amber)
                     if process.offerSettings {
                         let sBtn = Rect2D(x: bannerRect.maxX - 62, y: bannerRect.y + 4, width: 56, height: bannerRect.height - 8)
                         F.bayMachinedLever(&out, title: L10n.text("settings.title"), rect: sBtn, metal: F.amberWarm,

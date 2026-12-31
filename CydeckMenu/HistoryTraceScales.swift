@@ -681,14 +681,22 @@ struct HistoryScalesView: SwiftalView {
                                         border: contrast ? F.ivory.opacity(0.8) : (isSelected ? F.amberWarm : F.brassDark), borderWidth: 0.7)
                         let showChevron = entry.isGroup || entry.canDrill
                         let titleRoom = plate.width - (showChevron ? 12.5 : 5.5)
-                        out.plinthText(entry.title, Rect2D(x: plate.x + 3.0, y: plate.y + 1.5, width: titleRoom, height: 11.0),
-                                       size: 7.1, least: 5.6, F.ivory, bold: true)
+                        // The names of the groups are ours, so they take two lines before they are cut.
+                        let twoLines = entry.isGroup && F.labelFont(5.6, weight: .bold).width(of: entry.title) > titleRoom
+                        if twoLines {
+                            out.plinthNotice(entry.title, Rect2D(x: plate.x + 3.0, y: plate.y + 0.8, width: titleRoom, height: 13.6),
+                                             size: 5.6, F.ivory, bold: true)
+                        } else {
+                            out.plinthText(entry.title, Rect2D(x: plate.x + 3.0, y: plate.y + 1.5, width: titleRoom, height: 11.0),
+                                           size: 7.1, least: 5.6, F.ivory, bold: true)
+                        }
                         if !entry.subtitle.isEmpty {
                             let subInk: ColorRGBA = contrast ? F.ivory
                                 : entry.isFault ? F.rustBright
                                 : entry.isAgent ? F.verdigrisBright : F.parchment
-                            out.plinthText(entry.subtitle, Rect2D(x: plate.x + 3.0, y: plate.y + 13.0, width: plate.width - (showChevron && !entry.isGroup ? 13.0 : 6.0), height: 8.8),
-                                           size: 5.8, least: 5.2, subInk)
+                            let room = plate.width - (showChevron && !entry.isGroup ? 13.0 : 6.0)
+                            out.plinthText(entry.subtitle, Rect2D(x: plate.x + 3.0, y: plate.y + (twoLines ? 14.8 : 13.0), width: room, height: 8.8),
+                                           size: 5.8, least: 4.8, subInk)
                         }
                         if showChevron {
                             let chevronFrame = Rect2D(x: plate.maxX - 10.5, y: plate.y + 2.0, width: 9.0, height: plate.height - 4.0)
@@ -727,7 +735,7 @@ struct HistoryScalesView: SwiftalView {
                         let chamber = Rect2D(x: rC.x + 3.5, y: rC.y + 3.0, width: rC.width - 7.0, height: baseH - 6.0)
                         out.roundedRect(chamber, fill: F.rivetShadow, cornerRadius: 1.8,
                                         border: contrast ? F.ivory : F.brassDark, borderWidth: 0.7)
-                        out.plinthText(msg, chamber.expanded(-2), size: 6.4, contrast ? F.ivory : F.parchment, alignment: .center)
+                        out.plinthNotice(msg, chamber.expanded(-2), size: 6.4, contrast ? F.ivory : F.parchment, alignment: .center)
                         F.bayOdometerWindow(&out, rect: rR, text: "—", ink: F.parchment, contrast: contrast)
                     } else {
                         // Clean resting empty cartridge slot: physical ribbed cast-iron blanking plate
@@ -1178,7 +1186,8 @@ struct HistoryLeftoverView: SwiftalView {
         let leftoverRect = Rect2D(x: hC.x + 52, y: hC.y + 3.0, width: 44.5, height: 14.0)
         let pageRect = Rect2D(x: hC.maxX - 24, y: hC.y + 17.5, width: 21, height: 10)
         let footerY = HistoryPlinth.firstRowY + Float(perPage) * HistoryPlinth.rowPitch
-        let footerRect = Rect2D(x: 0, y: footerY, width: HistoryPlinth.bayWidth, height: HistoryPlinth.orphanFooterHeight)
+        let footerRect = Rect2D(x: 0, y: footerY, width: HistoryPlinth.bayWidth, height: HistoryPlinth.footerHeight(report))
+        let coverageBox = Rect2D(x: 6, y: footerY + 13, width: footerRect.width - 46, height: footerRect.height - 15.5)
         let focusedMetric: OriginMetric? = OriginMetric.allCases.first { panel.focusedID == "process.sort." + $0.rawValue }
         let titleText = report == nil ? L10n.text("orphan.loading") : L10n.text(danger ? "orphan.title" : "orphan.none")
 
@@ -1209,7 +1218,11 @@ struct HistoryLeftoverView: SwiftalView {
                                    metal: danger ? F.rustBright : F.verdigrisBright,
                                    down: true, focused: panel.focusedID == "history.leftovers",
                                    contrast: contrast, fontSize: 5.8)
-                out.plinthText(titleText, Rect2D(x: hC.x + 23, y: hC.y + 17.5, width: hC.width - (pages > 1 ? 49 : 26), height: 9.0),
+                let titleBox = Rect2D(x: hC.x + 23, y: hC.y + 17.5, width: hC.width - (pages > 1 ? 49 : 26), height: 9.0)
+                // The lever above gives the number too, so a title that is too long for the slot can stay away.
+                let shortTitle = report == nil ? L10n.text("bay.sampling") : L10n.text("plinth.leftovers", count)
+                let header = [titleText, shortTitle].first { F.labelFont(5.6).width(of: $0) <= titleBox.width && $0 != fittedLeft }
+                out.plinthText(header ?? "", titleBox,
                                size: 5.8, contrast ? F.ivory : (danger ? F.rustBright : F.verdigrisBright))
                 if pages > 1 {
                     F.bayMachinedLever(&out, title: "\(page + 1)/\(pages)", rect: pageRect, metal: F.brass,
@@ -1265,9 +1278,12 @@ struct HistoryLeftoverView: SwiftalView {
                                        Rect2D(x: plate.x + 3, y: plate.y + 13, width: plate.width - 6, height: 8.8),
                                        size: 5.6, least: 5.0, contrast ? F.ivory : F.parchment)
 
-                        // Center 100 pt: Severed chain-link cut-hook mechanism + fallen counterweight (or termination result)
-                        Self.drawCutHookChamber(&out, in: chamber, item: item, result: res,
-                                                date: report?.observedAt ?? .now, contrast: contrast)
+                        // Center 100 pt: Severed chain-link cut-hook mechanism + fallen counterweight, or the termination result
+                        if let res {
+                            Self.drawResultPlaque(&out, in: chamber, result: res, contrast: contrast)
+                        } else {
+                            Self.drawCutHookChamber(&out, in: chamber, item: item, date: report?.observedAt ?? .now, contrast: contrast)
+                        }
 
                         // Right 52 pt: Single copper/rust `종료…` release lever
                         let btn = rR.expanded(-4.0)
@@ -1287,18 +1303,13 @@ struct HistoryLeftoverView: SwiftalView {
                         out.plinthText("PID \(res.pid)",
                                        Rect2D(x: plate.x + 3, y: plate.y + 13, width: plate.width - 6, height: 8.8),
                                        size: 5.6, least: 5.0, contrast ? F.ivory : ink)
-                        // Center 100 pt: riveted brass result plaque carrying full termination message
-                        let plaque = chamber.expanded(-2.0)
-                        out.roundedRect(plaque, fill: F.sootCharcoal, cornerRadius: 1.2,
-                                        border: contrast ? F.ivory.opacity(0.6) : ink.opacity(0.75), borderWidth: 0.55)
-                        out.plinthText(res.message, plaque.expanded(-2.0), size: 5.8, least: 5.0,
-                                       contrast ? F.ivory : ink, alignment: .leading)
+                        Self.drawResultPlaque(&out, in: chamber, result: res, contrast: contrast)
                         F.bayOdometerWindow(&out, rect: rR, text: "PID \(res.pid)",
                                             ink: contrast ? F.ivory : ink, contrast: contrast)
                     case nil:
                         if i == 0 && unified.isEmpty {
-                            out.plinthText(titleText, chamber.expanded(-2), size: 6.2,
-                                           contrast ? F.ivory : F.verdigrisBright, alignment: .center)
+                            out.plinthNotice(titleText, chamber.expanded(-2), size: 6.2,
+                                             contrast ? F.ivory : F.verdigrisBright, alignment: .center)
                             F.bayOdometerWindow(&out, rect: rR, text: "—", ink: F.parchment, contrast: contrast)
                         } else {
                             F.bayBlankingSlot(&out, chamber: chamber, contrast: contrast)
@@ -1312,8 +1323,7 @@ struct HistoryLeftoverView: SwiftalView {
                 let labelBox = Rect2D(x: footerRect.x + 6, y: footerRect.y + 2.5, width: footerRect.width - 46, height: 10.5)
                 out.plinthText(recordLabel, labelBox, size: 6.4, least: 5.4, F.ivory)
                 if let coverage {
-                    out.plinthText(coverage, Rect2D(x: footerRect.x + 6, y: footerRect.y + 13.0, width: footerRect.width - 46, height: 8.5),
-                                   size: 5.4, least: 5.0, contrast ? F.ivory : (warns ? F.amber : F.parchment))
+                    out.plinthNotice(coverage, coverageBox, size: 5.4, contrast ? F.ivory : (warns ? F.amber : F.parchment))
                 }
             }
 
@@ -1348,7 +1358,7 @@ struct HistoryLeftoverView: SwiftalView {
             bay.stowHitZone(onClose: onClose)
             bay.spoken("orphan.title", titleText, Rect2D(x: hC.x + 22, y: hC.y + 17, width: hC.width - 26, height: 10))
             if let coverage {
-                bay.spoken("orphan.coverage", coverage, Rect2D(x: 6, y: footerY + 13, width: HistoryPlinth.bayWidth - 46, height: 9))
+                bay.spoken("orphan.coverage", coverage, coverageBox)
             }
 
             // Unified page slots: live termination levers + individual `orphan.result.*` AX nodes (disambiguated on same-PID name collision)
@@ -1394,10 +1404,9 @@ struct HistoryLeftoverView: SwiftalView {
     /// Shows bolted cast-iron anchor shackles, recoiled helical spring, severed brass chain-link, suspended copper counterweight,
     /// and stamped brass status plaque cleanly readable on the right.
     private static func drawCutHookChamber(_ out: inout PrimitiveEmitter, in chamber: Rect2D,
-                                           item: OrphanReport.Row, result: AppModel.TerminationResult?,
-                                           date: Date, contrast: Bool) {
+                                           item: OrphanReport.Row, date: Date, contrast: Bool) {
         let steel = F.mix(F.parchment, F.castIron, 0.35)
-        let mechRight = chamber.x + 30.0
+        let mechRight = chamber.x + 27.0
 
         // Top bolted cast-iron ceiling shackle bracket + snapped brass chain ring
         let anchor = Rect2D(x: chamber.x + 8.0, y: chamber.y + 1.5, width: 13.0, height: 3.4)
@@ -1429,16 +1438,21 @@ struct HistoryLeftoverView: SwiftalView {
         out.line(from: Point2D(x: mechRight, y: chamber.y + 2.5), to: Point2D(x: mechRight, y: chamber.maxY - 2.5),
                  color: contrast ? F.ivory.opacity(0.5) : F.brassDark.opacity(0.75), width: 0.75, glow: 0)
 
-        // Right side: stamped recessed inspection plaque carrying orphan age or termination status
-        let plaque = Rect2D(x: mechRight + 2.5, y: chamber.y + 2.5, width: chamber.maxX - mechRight - 5.0, height: chamber.height - 5.0)
+        // Right side: stamped recessed inspection plaque carrying orphan age. The nameplate on the left has the memory.
+        let plaque = Rect2D(x: mechRight + 2.0, y: chamber.y + 1.5, width: chamber.maxX - mechRight - 3.5, height: chamber.height - 3.0)
         out.roundedRect(plaque, fill: F.sootCharcoal, cornerRadius: 1.2,
                         border: contrast ? F.ivory.opacity(0.6) : F.brassDark.opacity(0.7), borderWidth: 0.55)
-        if let result {
-            out.plinthText(result.message, plaque.expanded(-2.0), size: 5.8, least: 5.1, Self.ink(result), alignment: .leading)
-        } else {
-            let summary = item.summary(at: date)
-            out.plinthText(summary, plaque.expanded(-2.0), size: 5.7, least: 5.1, contrast ? F.ivory : F.parchment, alignment: .leading)
-        }
+        out.plinthNotice(item.summary(at: date, memory: false),
+                         Rect2D(x: plaque.x + 2, y: plaque.y + 1, width: plaque.width - 3, height: plaque.height - 2), size: 5.7, least: 4.8, contrast ? F.ivory : F.parchment)
+    }
+
+    /// The outcome of a termination. It says whether a signal was sent, so it takes the whole chamber.
+    private static func drawResultPlaque(_ out: inout PrimitiveEmitter, in chamber: Rect2D,
+                                         result: AppModel.TerminationResult, contrast: Bool) {
+        let ink = contrast ? F.ivory : Self.ink(result), plaque = chamber.expanded(-1.2)
+        out.roundedRect(plaque, fill: F.sootCharcoal, cornerRadius: 1.2,
+                        border: ink.opacity(contrast ? 0.6 : 0.75), borderWidth: 0.55)
+        out.plinthNotice(result.message, Rect2D(x: plaque.x + 3, y: plaque.y + 1, width: plaque.width - 5, height: plaque.height - 2), ink)
     }
 }
 
@@ -1452,34 +1466,5 @@ extension PrimitiveEmitter {
             text = "… ▸ " + shown.joined(separator: " ▸ ")
         }
         plinthText(text, box, size: 6.2, least: 5.2, ink)
-    }
-
-    /// Up to two wrapped lines without stranding short prefixes before long CJK words.
-    mutating func plinthLines(_ text: String, _ box: Rect2D, _ ink: ColorRGBA) {
-        func width(_ text: String, _ size: Float) -> Float { HistoryFoundry.labelFont(size).width(of: text) }
-        guard width(text, 6.5) > box.width else { return plinthText(text, box, size: 7, ink) }
-        func split(_ size: Float) -> (first: String, rest: String) {
-            var end = text.startIndex, space: String.Index?
-            for index in text.indices {
-                if text[index] == " " { space = index }
-                if width(String(text[...index]), size) > box.width { break }
-                end = text.index(after: index)
-            }
-            var breakAt = end
-            if let s = space {
-                let firstBySpace = String(text[..<s])
-                let restBySpace = text.dropFirst(firstBySpace.count).trimmingCharacters(in: .whitespaces)
-                if width(restBySpace, size) <= box.width || width(firstBySpace, size) >= box.width * 0.55 {
-                    breakAt = s
-                }
-            }
-            let first = String(text[..<breakAt])
-            return (first, text.dropFirst(first.count).trimmingCharacters(in: .whitespaces))
-        }
-        var lines = split(6.5)
-        if width(lines.rest, 6.5) > box.width { lines = split(6) }
-        let half = box.height / 2, size: Float = width(lines.first, 6.5) <= box.width && width(lines.rest, 6.5) <= box.width ? 6.5 : 6
-        plinthText(lines.first, Rect2D(x: box.x, y: box.y, width: box.width, height: half), size: size, ink)
-        plinthText(lines.rest, Rect2D(x: box.x, y: box.y + half, width: box.width, height: half), size: size, ink)
     }
 }

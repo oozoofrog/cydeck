@@ -101,10 +101,14 @@ enum HistoryPlinth {
     static let inlineTraceStripHeight: Float = 30
     /// Height of the compact `orphan.record` toggle / coverage strip when shown in `PROC` leftovers.
     static let orphanFooterHeight: Float = 24
+    /// Height of the same strip when it says why there is no record. That takes two lines.
+    static let orphanFooterNoticeHeight: Float = 31
     /// Height of the conditional slim aged-paper teleprinter tape cartridge on `AGENT`.
     static let agentTapeHeight: Float = 22
     /// Height of the optional diagnostic/unknown-client footer line tucked under the `AGENT` tape cartridge.
     static let agentNoteHeight: Float = 14
+    /// Height of the same footer when it holds sentences: a recording error or the result of an agent action.
+    static let agentNoticeHeight: Float = 20
     /// Height of the optional alert permission / settings banner strip at the bottom of `ALERT`.
     static let alertBannerHeight: Float = 24
 
@@ -117,7 +121,7 @@ enum HistoryPlinth {
         switch screen {
         case .trace:
             if process.tab == .orphan {
-                return baseBayHeight + rowGap + orphanFooterHeight
+                return baseBayHeight + rowGap + footerHeight(data?.screen.orphans)
             }
             let hasInline = data?.screen.tree.flatMap {
                 HistoryProcDrilldown(tree: $0, state: process).selectedEntryIndex
@@ -128,11 +132,23 @@ enum HistoryPlinth {
             let hasNote = agentShowsNote(data: data)
             return baseBayHeight
                 + (hasTape ? rowGap + agentTapeHeight : 0)
-                + (hasNote ? 2 + agentNoteHeight : 0)
+                + (hasNote ? (hasTape ? 2 : rowGap) + noteHeight(data) : 0)
         case .alerts:
             let hasBanner = process.alertMessage != nil || process.offerSettings
             return baseBayHeight + rowPitch + (hasBanner ? rowGap + alertBannerHeight : 0)
         }
+    }
+
+    static func footerHeight(_ report: OrphanReport?) -> Float {
+        report.map { $0.coverageSince == nil } == true ? orphanFooterNoticeHeight : orphanFooterHeight
+    }
+
+    static func noteHeight(_ data: PanelData?) -> Float {
+        data.map(agentHasNotice) == true ? agentNoticeHeight : agentNoteHeight
+    }
+
+    private static func agentHasNotice(_ data: PanelData) -> Bool {
+        data.screen.recordingError != nil || data.agentRows.values.contains { $0.registration.message != nil }
     }
 
     static func agentShowsTape(data: PanelData?) -> Bool {
@@ -145,7 +161,7 @@ enum HistoryPlinth {
 
     static func agentShowsNote(data: PanelData?) -> Bool {
         guard let data else { return false }
-        return data.screen.recordingError != nil
+        return agentHasNotice(data)
             || !data.collaboration.unknownClients.isEmpty
             || !data.collaboration.detailBadges().isEmpty
     }
@@ -1470,10 +1486,20 @@ struct HistorySwitch: SwiftalView {
 
 extension PrimitiveEmitter {
     /// One line. Shrinks cleanly before ellipsizing so no glyph overflows its recessed plaque.
+    /// One line. A long name ends in `…`. Use `plinthNotice` for a sentence.
     mutating func plinthText(_ text: String, _ box: Rect2D, size: Float = 7.5, least: Float = 5.6,
                              _ ink: ColorRGBA, alignment: TextAlignment = .leading, bold: Bool = false) {
         self.text(text, frame: box, font: HistoryFoundry.labelFont(size, weight: bold ? .bold : .semibold), color: ink,
                   alignment: alignment, lineLimit: 1, minimumScaleFactor: least / size)
+    }
+
+    /// A text that must be read to its end. It takes as many lines as the box has room for and gets smaller until it fits.
+    mutating func plinthNotice(_ text: String, _ box: Rect2D, size: Float = 5.8, least: Float = 5,
+                               _ ink: ColorRGBA, alignment: TextAlignment = .leading, bold: Bool = false) {
+        var font = HistoryFoundry.labelFont(size, weight: bold ? .bold : .semibold)
+        func height(_ text: String) -> Float { CoreTextMeasurer.shared.measure(text, font: font, maxWidth: box.width).height }
+        while font.size > least, height(text) > box.height { font.size = max(least, font.size - 0.25) }
+        self.text(text, frame: box, font: font, color: ink, alignment: alignment, lineLimit: max(1, Int(box.height / height("x"))))
     }
 
     static func plinthFit(_ texts: [String], _ width: Float, least: Float = 5.6) -> String {

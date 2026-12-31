@@ -108,6 +108,7 @@ Run `UpdateSignalTests` with `CYDECK_SIGNAL_SHOTS` set to an existing directory 
   - `#FFB000` (`amber`) & `#FF858A` (`danger`): Warning states, destructive actions (`Quit`, orphan SIGTERM).
 - **Geometry**: Chamfered cards (`12pt` main, `7pt` compact, `16pt` dialog) with crisp `9pt × 2pt` corner HUD brackets and orthogonal 90°/45° PCB circuit traces linking the central Mac cutaway to peripheral slots.
 - **Localization Fit**: Every UI control MUST fit cleanly in both **English** and **Korean** at **`320pt`** and **`380pt`** panel widths (enforced by `LocalizationTests.expandedControlsFitInPanel` and `englishPanelAndHUD`).
+- **Notices in the Deus Ex bays**: A sentence that says what happened or what to do MUST NOT end in `…` in any of the 11 languages. Draw it with `plinthNotice` and give the box room for its lines (enforced by `HistoryPlinthTests.noNoticeIsCut`). `plinthText` is for one line, such as a name.
 
 ---
 

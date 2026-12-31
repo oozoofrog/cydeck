@@ -506,6 +506,71 @@ struct HistoryPlinthTests {
         }
     }
 
+    /// A notice says what happened or what to do next, so all of it must be readable. The names in the fixtures are short enough too.
+    @Test(arguments: L10n.Language.allCases)
+    func noNoticeIsCut(_ language: L10n.Language) async throws {
+        var views = try Self.views(language)
+        try L10n.withLocale(language.rawValue) {
+            let full = try PanelFixtures.processScreen(), report = try #require(full.orphans)
+            var left = Self.heaviest(full.tree)
+            left.tab = .orphan
+            func add(_ name: String, _ change: (inout ScreenSnapshot) -> Void) {
+                var snapshot = full
+                change(&snapshot)
+                views.append((name, .trace, snapshot, left))
+            }
+            let refusals = ["process_replaced", "agent_running", "agent_ancestor", "not_current_user", "other"]
+            let outcomes: [OrphanTermination.Outcome] = [.exited, .stillRunning, .failed(EPERM)] + refusals.map { .refused($0) }
+            for (row, pid) in [("live", report.processes[0].pid), ("gone", 7002)] {
+                for (index, outcome) in outcomes.enumerated() {
+                    add("left-\(row)-\(index)") {
+                        $0.terminations = [.init(pid: pid, name: report.processes[0].name, message: outcome.message, isError: outcome.isError)]
+                    }
+                }
+            }
+            add("left-loading") { ($0.orphans, $0.terminations) = (nil, []) }
+            add("left-unsupported") {
+                $0.orphans = OrphanReport(observedAt: report.observedAt, coverageSince: nil, reason: "schema")
+            }
+            for message in ["alerts.permission", "alerts.openApp"] {
+                var denied = Self.heaviest(full.tree)
+                (denied.alertMessage, denied.offerSettings) = (message, message == "alerts.permission")
+                views.append((message, .alerts, full, denied))
+            }
+        }
+        func check(_ view: (name: String, screen: HistoryPlinthScreen, snapshot: ScreenSnapshot, process: SwiftalProcessPanelState),
+                   _ change: (CollaborationLinkSummary) -> CollaborationLinkSummary = { $0 }) async throws {
+            let state = try Self.state(view.screen, snapshot: view.snapshot, process: view.process, language: language)
+            let bay = HistoryPlinthView(panel: state, state: HistoryPlinthState(screen: view.screen), actions: .init(),
+                                        processes: SwiftalProcessController(view.process),
+                                        collaboration: CollaborationPresentation(
+                                            appearance: .dem, summary: change(state.data.collaboration), cues: state.collaborationCues,
+                                            options: .init(), pinnedPhase: state.pinnedPhase))
+            let height = HistoryPlinth.bayHeight(screen: view.screen, process: view.process, data: state.data)
+            let runs = await SwiftalEngine(root: bay, viewport: Size2D(width: HistoryPlinth.bayWidth, height: height),
+                                           scale: 2, clearColor: .clear).buildScene().textRuns
+            for run in runs {
+                #expect(run.isWhole, "\(view.name): \(run.text) at \(run.font.size) in \(run.frame.width) × \(run.frame.height)")
+            }
+        }
+        for view in views { try await check(view) }
+
+        // The header of AGENT names the sessions and the state of the link.
+        let agents = try #require(views.first { $0.name == "agents" })
+        for sessions in [0, 12] {
+            let healths: [CollaborationLinkHealth] = [.idle, .checking, .connected, .healthy, .unverified, .stale, .degradedFault]
+            let faults: [CollaborationFault] = [.outputFailed, .registryUnavailable, .clientCheckFailed, .protocolMismatch]
+            for (health, fault) in healths.map({ ($0, nil) }) + faults.map({ (.degradedFault, Optional($0)) }) {
+                try await check(agents) {
+                    CollaborationLinkSummary(
+                        activePeerCount: sessions, totalPeerCount: sessions, omittedPeers: 0, registryAvailable: true, scanComplete: true,
+                        overallHealth: health, hasBuildMismatch: false, hasPathMismatch: false, unprovenCount: 0, fault: fault,
+                        peers: $0.peers, targetSummaries: $0.targetSummaries, unknownClients: [])
+                }
+            }
+        }
+    }
+
     /// Words stand out from cast-iron plaques and dark recessed odometers.
     @Test func inksStandOutFromThePlateAndItsWheels() {
         func light(_ color: ColorRGBA) -> Double {
@@ -576,13 +641,11 @@ struct HistoryPlinthTests {
         #expect(Set(Self.identifiers(msgAlertScene)).isSuperset(of: ["process.settings", "process.alerts.message"]))
     }
 
-    @Test func plinthLinesWrapsCJKWithEmbeddedLatinWithoutTruncating() {
+    @Test func aNoticeWrapsCJKWithEmbeddedLatin() {
         let ja = L10n.withLocale("ja") { L10n.text("alerts.allow") }
         var emitter = PrimitiveEmitter(bounds: Rect2D(width: 240, height: 24))
-        emitter.plinthLines(ja, Rect2D(x: 0, y: 0, width: 170, height: 18), HistoryFoundry.amber)
-        #expect(emitter.textRuns.count == 2)
-        #expect(emitter.textRuns.allSatisfy { $0.isWhole }, "\(emitter.textRuns.map(\.text))")
-        #expect(emitter.textRuns.map(\.text).joined() == ja)
+        emitter.plinthNotice(ja, Rect2D(x: 0, y: 0, width: 170, height: 18), HistoryFoundry.amber)
+        #expect(emitter.textRuns.map(\.text) == [ja] && emitter.textRuns.allSatisfy { $0.isWhole && $0.lineLimit == 2 })
     }
 
     // MARK: - Hanging scales

@@ -498,10 +498,59 @@ struct HistoryPlinthTests {
                             "\(language) \(width): expected exact visible gone status \(expectedTopGone)")
                 }
                 for run in bayRuns {
-                    let measured = run.drawnWidth
-                    #expect(measured <= run.frame.width + 0.8, "\(width) \(view.name): \(run.text) \(measured) in \(run.frame.width)")
+                    #expect(run.isWhole, "\(width) \(view.name): \(run.text) at \(run.font.size) in \(run.frame.width) × \(run.frame.height)")
                     #expect(run.font.size >= 4.8, "\(view.name): \(run.text)")
                 }
+            }
+        }
+    }
+
+    /// The sentences that a screen has to show in a state.
+    private static func notices(_ screen: HistoryPlinthScreen, _ snapshot: ScreenSnapshot, _ process: SwiftalProcessPanelState) -> [String] {
+        switch screen {
+        case .trace: process.tab == .orphan && snapshot.orphans != nil ? snapshot.terminations.map(\.message) : []
+        case .agents: snapshot.registrations.values.compactMap(\.message) + (snapshot.recordingError.map { [L10n.text("calls.error", $0)] } ?? [])
+        case .alerts: process.alertMessage.map { [L10n.text($0)] } ?? []
+        }
+    }
+
+    /// Several results do not fit into the footer together. The newest one says what to do now, so it comes first and is whole,
+    /// and a recording error does not take its place.
+    @Test(arguments: L10n.Language.allCases)
+    func theNewestAgentResultIsWhole(_ language: L10n.Language) async throws {
+        let newest: [(AgentTarget, action: String, ok: Bool, backup: String?)] = [
+            (.cursor, "registered", true, nil), (.claudeCode, "removed", true, nil), (.codex, "failed", false, nil),
+            (.claudeDesktop, "replaced", true, NSHomeDirectory() + "/Library/Application Support/Cydeck/backups/claude_desktop_config.json"),
+        ]
+        for (last, action, ok, backup) in newest {
+            for error in [nil, "disk full"] {
+                var snapshot = try PanelFixtures.processScreen()
+                snapshot.recordingError = error
+                let (message, notice) = L10n.withLocale(language.rawValue) {
+                    let outcome = RegistrationOutcome(target: last, ok: ok, action: action, message: "",
+                                                      status: .init(target: last, state: ok ? .installed : .notInstalled), backup: backup)
+                    return (AppModel.message(for: outcome), error.map { L10n.text("calls.error", $0) })
+                }
+                for (index, target) in AgentTarget.allCases.enumerated() {
+                    snapshot.registrations[target] = .init(state: .installed, resultID: target == last ? 9 : UInt64(index + 1),
+                                                           message: target == last ? message : L10n.withLocale(language.rawValue) { L10n.text("agent.registeredSession") })
+                }
+                let state = try Self.state(.agents, snapshot: snapshot, language: language), height = HistoryPlinth.bayHeight(
+                    screen: .agents, process: .init(), data: state.data)
+                let bay = HistoryPlinthView(panel: state, state: HistoryPlinthState(screen: .agents), actions: .init(),
+                                            processes: SwiftalProcessController(.init()),
+                                            collaboration: CollaborationPresentation(appearance: .dem, summary: state.data.collaboration,
+                                                                                     cues: state.collaborationCues, options: .init(),
+                                                                                     pinnedPhase: state.pinnedPhase))
+                let runs = await SwiftalEngine(root: bay, viewport: Size2D(width: HistoryPlinth.bayWidth, height: height),
+                                               scale: 2, clearColor: .clear).buildScene().textRuns
+                let expected = [last.displayName + ": " + message, notice].compactMap { $0 }.joined(separator: "\n")
+                var footer = try #require(runs.first { $0.text.hasPrefix(expected) }, "\(runs.map(\.text))")
+                let drawn = CoreTextMeasurer.shared.measure(footer.text, font: footer.font, maxWidth: footer.frame.width, lineLimit: footer.lineLimit)
+                #expect(drawn.height <= footer.frame.height, "\(footer.text) at \(footer.font.size) needs \(drawn.height) in \(footer.frame.height)")
+                footer.text = expected
+                #expect(footer.isWhole, "\(last) \(expected) at \(footer.font.size) in \(footer.frame.width) × \(footer.frame.height)")
+                #expect(footer.frame.maxY <= height)
             }
         }
     }
@@ -551,6 +600,13 @@ struct HistoryPlinthTests {
                                            scale: 2, clearColor: .clear).buildScene().textRuns
             for run in runs {
                 #expect(run.isWhole, "\(view.name): \(run.text) at \(run.font.size) in \(run.frame.width) × \(run.frame.height)")
+            }
+            // A notice that is not drawn is not cut either, so name the ones that this state needs.
+            let shown = runs.map(\.text).joined(separator: "\n")
+            // The crowd has two pages, and the second result is on the next one.
+            for notice in L10n.withLocale(language.rawValue, { Self.notices(view.screen, view.snapshot, view.process) })
+            where view.name != "left-crowd" {
+                #expect(shown.contains(notice), "\(view.name): missing \(notice)")
             }
         }
         for view in views { try await check(view) }

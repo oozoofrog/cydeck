@@ -109,6 +109,8 @@ enum HistoryPlinth {
     static let agentNoteHeight: Float = 14
     /// Height of the same footer when it holds sentences: a recording error or the result of an agent action.
     static let agentNoticeHeight: Float = 20
+    /// Height of the same footer when it holds both: two lines for each.
+    static let agentNoticesHeight: Float = 27
     /// Height of the optional alert permission / settings banner strip at the bottom of `ALERT`.
     static let alertBannerHeight: Float = 24
 
@@ -144,11 +146,14 @@ enum HistoryPlinth {
     }
 
     static func noteHeight(_ data: PanelData?) -> Float {
-        data.map(agentHasNotice) == true ? agentNoticeHeight : agentNoteHeight
+        guard let data, agentHasNotice(data) else { return agentNoteHeight }
+        return data.screen.recordingError != nil && agentHasResult(data) ? agentNoticesHeight : agentNoticeHeight
     }
 
-    private static func agentHasNotice(_ data: PanelData) -> Bool {
-        data.screen.recordingError != nil || data.agentRows.values.contains { $0.registration.message != nil }
+    private static func agentHasNotice(_ data: PanelData) -> Bool { data.screen.recordingError != nil || agentHasResult(data) }
+
+    private static func agentHasResult(_ data: PanelData) -> Bool {
+        data.agentRows.values.contains { $0.registration.message != nil }
     }
 
     static func agentShowsTape(data: PanelData?) -> Bool {
@@ -168,7 +173,7 @@ enum HistoryPlinth {
 
     /// Exact panel height for an in-place transformed `PROC`, `AGENT`, or `ALERT` bay.
     /// Stays locked at `280 pt` (`HistoryBoard.panelHeight`) across all standard states (only expanding slightly
-    /// when `ALERT`'s optional permission banner exceeds `248 pt`).
+    /// when `ALERT`'s optional permission banner, or a recording error and an agent result together, exceed `248 pt`).
     static func panelHeight(screen: HistoryPlinthScreen, process: SwiftalProcessPanelState, data: PanelData?) -> CGFloat {
         let h = bayHeight(screen: screen, process: process, data: data)
         return max(HistoryBoard.panelHeight, CGFloat(boardTop + h + boardTop))
@@ -1497,9 +1502,14 @@ extension PrimitiveEmitter {
     mutating func plinthNotice(_ text: String, _ box: Rect2D, size: Float = 5.8, least: Float = 5,
                                _ ink: ColorRGBA, alignment: TextAlignment = .leading, bold: Bool = false) {
         var font = HistoryFoundry.labelFont(size, weight: bold ? .bold : .semibold)
-        func height(_ text: String) -> Float { CoreTextMeasurer.shared.measure(text, font: font, maxWidth: box.width).height }
-        while font.size > least, height(text) > box.height { font.size = max(least, font.size - 0.25) }
-        self.text(text, frame: box, font: font, color: ink, alignment: alignment, lineLimit: max(1, Int(box.height / height("x"))))
+        func height(_ lines: Int?) -> Float {
+            CoreTextMeasurer.shared.measure(text, font: font, maxWidth: box.width, lineLimit: lines).height
+        }
+        while font.size > least, height(nil) > box.height { font.size = max(least, font.size - 0.25) }
+        // Korean, Japanese and Chinese lines are higher than Latin ones, so the text itself says how many fit.
+        var lines = max(1, Int(box.height / font.size))
+        while lines > 1, height(lines) > box.height { lines -= 1 }
+        self.text(text, frame: box, font: font, color: ink, alignment: alignment, lineLimit: lines)
     }
 
     static func plinthFit(_ texts: [String], _ width: Float, least: Float = 5.6) -> String {

@@ -262,8 +262,9 @@ struct HistoryClutchView: SwiftalView {
                 }
                 if showsNote && !noteText.isEmpty {
                     let noteInk: ColorRGBA = contrast ? F.ivory
+                        : hasFailedAction ? F.rustBright
                         : panel.data.screen.recordingError != nil || !collab.summary.registryAvailable ? F.amber
-                        : hasFailedAction || collab.summary.overallHealth == .degradedFault ? F.rustBright : F.parchment
+                        : collab.summary.overallHealth == .degradedFault ? F.rustBright : F.parchment
                     // Riveted brass inspection plate bolted cleanly under the teleprinter roller carriage
                     F.rivetedPlate(&out, noteRect, cut: 1.8, fill: F.rivetShadow,
                                    bevel: contrast ? F.rivetShadow : F.castIron,
@@ -362,6 +363,7 @@ struct HistoryClutchView: SwiftalView {
         let target = row.target
         let actions = self.actions
         let bayOriginX = (Float(panel.size.width) - HistoryPlinth.width) / 2
+        let bayTop = HistoryPlinth.inPlaceTop(bayHeight: bayHeight)
         let supportsContextMenu: Bool = {
             guard !row.state.busy else { return false }
             switch row.state.state {
@@ -371,7 +373,7 @@ struct HistoryClutchView: SwiftalView {
         }()
         let infoRect = Rect2D(x: rL.x, y: rL.y, width: rL.width + rC.width, height: rL.height)
         let openContextMenuFromInfo: @Sendable () -> Void = {
-            let panelPoint = Point2D(x: bayOriginX + rL.midX, y: HistoryPlinth.top + rL.midY)
+            let panelPoint = Point2D(x: bayOriginX + rL.midX, y: bayTop + rL.midY)
             actions.onShowAgentContextMenu(target, panelPoint)
         }
         let infoRightClick: (@Sendable (Point2D, KeyModifiers) -> Void)?
@@ -439,7 +441,7 @@ struct HistoryClutchView: SwiftalView {
                     if row.state.share != nil {
                         actions.onTraceAgent(target)
                     } else {
-                        let panelPoint = Point2D(x: bayOriginX + rR.midX, y: HistoryPlinth.top + rR.midY)
+                        let panelPoint = Point2D(x: bayOriginX + rR.midX, y: bayTop + rR.midY)
                         actions.onShowAgentContextMenu(target, panelPoint)
                     }
                 }
@@ -787,16 +789,16 @@ struct HistoryClutchView: SwiftalView {
         return "◆ " + name + " · " + client.detailLabel()
     }
 
+    /// The newest result stands first, because a full footer ends in `…`. A recording error keeps its own lines.
     private func buildFooterNote(collab: CollaborationPresentation) -> String {
+        let results = AgentTarget.allCases.compactMap { target -> (id: UInt64, text: String)? in
+            guard let row = panel.data.agentRows[target]?.registration, let message = row.message else { return nil }
+            return (row.resultID, target.displayName + ": " + message)
+        }.sorted { $0.id > $1.id }.map(\.text)
         if let err = panel.data.screen.recordingError {
-            return L10n.text("calls.error", err)
+            return (results.prefix(1) + [L10n.text("calls.error", err)] + results.dropFirst()).joined(separator: "\n")
         }
-        let messages = AgentTarget.allCases.compactMap { target -> (text: String, isError: Bool)? in
-            let row = panel.data.agentPresentation(target)
-            return row.message.map { (target.displayName + ": " + $0, row.messageIsError) }
-        }
-        let results = messages.filter(\.isError) + messages.filter { !$0.isError }
-        let detailNotes = results.map(\.text) + collab.summary.detailBadges()
+        let detailNotes = results + collab.summary.detailBadges()
         let staticLast = collab.isStatic ? collab.status.lastExchange?.shortLabel() : nil
         let unknowns = collab.summary.unknownClients
         let shownClients = unknowns.prefix(2).map(Self.boundedClientLabel)

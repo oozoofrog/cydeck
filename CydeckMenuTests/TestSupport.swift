@@ -82,11 +82,6 @@ final class Gate: Sendable {
 }
 
 extension TextRun {
-    /// The width on the screen. Swiftal cuts a run with a line limit at the edge of its frame and ends it with `…`.
-    var drawnWidth: Float {
-        CoreTextMeasurer.shared.measure(text, font: font, maxWidth: lineLimit == nil ? nil : frame.width, lineLimit: lineLimit).width
-    }
-
     /// Nothing of the text is cut, and its lines have room in the frame.
     var isWhole: Bool {
         if lineLimit == 1 { return font.width(of: text) <= frame.width + 0.8 }

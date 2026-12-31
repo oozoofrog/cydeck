@@ -252,7 +252,7 @@ CYDECK_SIGN_IDENTITY=<SHA-1> scripts/bundle.sh
 scripts/smoke-mcp.sh /Applications/Cydeck.app/Contents/MacOS/cydeck
 ```
 
-Open `Cydeck.xcworkspace` in Xcode 27.3 and select **Cydeck App** → **My Mac**. Press ⌘R to build and run the menu bar app. The external build target runs Make and stages the signed app in Xcode’s build products directory, leaving /Applications untouched. Make compiles CydeckCore with `swiftc` and links it statically into the CLI, menu and preview. Only external Swiftal products use SwiftPM, via `Dependencies/Package.swift`. Use `make cli` to build just the CLI without fetching Swiftal.
+Open `Cydeck.xcworkspace` in Xcode 27.3 and select **Cydeck App** → **My Mac**. Press ⌘R to build and run the menu bar app. The external build target runs Make and stages the signed app in Xcode’s build products directory, leaving /Applications untouched. Make compiles CydeckCore with `swiftc` and links it statically into the CLI and the menu app. Only external Swiftal products use SwiftPM, via `Dependencies/Package.swift`. Use `make cli` to build just the CLI without fetching Swiftal.
 
 The Swift smoke driver uses a private temporary directory to exercise the CLI and MCP server. With Accessibility access and a running app, `scripts/check-popover.swift com.oozoofrog.cydeck` checks the menu bar button and panel transition.
 

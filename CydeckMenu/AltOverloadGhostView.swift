@@ -91,16 +91,19 @@ struct AltOverloadGhostView: SwiftalView {
         return AnySwiftalView(panelBody)
     }
 
+    /// Frames Alt behind the hardware cutaway so her crimson glyph crown looms above/beside the chassis
+    /// and her face/neck read crisply through the translucent glass corridor between cutaway and inspector.
+    static func placement(_ size: Size2D) -> (focus: SIMD2<Float>, spread: Float, scale: Float) {
+        let spread = min(size.width * 1.48, size.height * 0.78)
+        return (SIMD2(size.width * 0.5, size.height * 0.40), spread, max(0.5, spread / 150))
+    }
+
     private var panelBody: some SwiftalView {
         let geometry = UpdateRelief.overloadStudyGeometry
-        // Frame Alt behind the hardware cutaway so her crimson glyph crown looms above/beside the chassis
-        // and her face/neck read crisply through the translucent glass corridor between cutaway and inspector.
-        let spread = min(size.width * 1.48, size.height * 0.78)
-        let scale = max(0.5, spread / 150)
+        let (focus, spread, scale) = Self.placement(size)
         // Compress Z relief depth so the entire bust stays strictly inside `z ∈ [-22, -15]` behind `anatomy.core`
         // (`z = -12`) and `panel.focal` (`z = 0`), preserving hair/shoulder depth ordering while never occluding cards.
         let zScale: Float = 0.10
-        let focus = SIMD2<Float>(size.width * 0.5, size.height * 0.40)
         let placement = Transform3D(
             translation: SIMD3<Float>(focus.x + geometry.pivot.x * (scale - 1),
                                       focus.y + geometry.pivot.y * (scale - 1),

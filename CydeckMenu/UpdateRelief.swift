@@ -221,6 +221,135 @@ struct UpdateRelief: SwiftalView {
         OverloadGeometry(mesh: handsUnlit.mesh, pivot: handsUnlit.pivot, depth: handsUnlit.depth)
     }
 
+    /// A place on Alt's hands and forearms, in relief units, and how much of the light between her palms reaches it.
+    struct LitPlace: Sendable { let point: SIMD2<Float>, light: Float }
+
+    /// Alt's open hands for an agent request (`AltRequestView`).
+    struct OpenHands: Sendable {
+        /// The hands of the offering pose up to the wrists, in one crimson. Only the surface that faces the viewer is
+        /// kept, so they need no depth buffer.
+        let mesh: Mesh3D
+        let pivot: SIMD3<Float>
+        let lit: [LitPlace]
+        /// The hands and forearms of `study`, which the overload shows.
+        let ghostLit: [LitPlace]
+
+        /// Between the palms, before the projection flattens the relief.
+        static let palms = SIMD3<Float>(0, 13, 66), ghostPalms = SIMD3<Float>(0, 9, 46)
+        /// From the middle to where a hand begins to fade, and to its wrist, where nothing is left of it.
+        static let wrist: ClosedRange<Float> = 16...23.5
+    }
+
+    /// Read it first away from the main thread. It loads the model once and keeps only the result.
+    static let openHands: OpenHands? = {
+        guard let model = UpdateModel.load() else { return nil }
+        let (hands, handIndices) = part(of: model) { $0.part == .hand && $0.wristWeight > 0.3 }
+        var offering = hands.map { v in
+            let (world, normal) = UpdateOffering.pose(v.p, normal: v.normal, part: v.part)
+            return Vertex3D(position: UpdateOffering.project(world), normal: normal, color: crimson)
+        }
+        // The offering pose holds one hand higher. Here both are level, so that the chassis covers no thumb.
+        func top(_ side: Float) -> Float { offering.reduce(.infinity) { $1.position.x * side > 0 ? min($0, $1.position.y) : $0 } }
+        let step = top(1) - top(-1)
+        for i in offering.indices {
+            if offering[i].position.x < 0 { offering[i].position.y += step }
+            // The same soft light from above on both hands. It is darker between the fingers.
+            let light = 0.3 + 0.7 * max(0, simd_dot(offering[i].normal, SIMD3(0, -0.6, 0.8)))
+            let fade = 1 - SwiftalSharedComponents.smoothstep(OpenHands.wrist.lowerBound, OpenHands.wrist.upperBound, abs(offering[i].position.x))
+            offering[i].isUnlit = true
+            offering[i].emissive = light * fade
+            offering[i].color.w = light * fade
+        }
+        let front = Front(offering, handIndices)
+        let seen = offering.map { $0.color.w > 0.004 && front.shows($0.position) }
+        var mesh = Mesh3D(), place = [UInt32](repeating: .max, count: offering.count)
+        for i in stride(from: 0, to: handIndices.count, by: 3) {
+            let t = handIndices[i..<(i + 3)].map(Int.init)
+            guard t.contains(where: { seen[$0] }) else { continue }
+            for v in t {
+                if place[v] == .max {
+                    place[v] = UInt32(mesh.vertices.count)
+                    mesh.vertices.append(offering[v])
+                }
+                mesh.indices.append(place[v])
+            }
+        }
+        let (arms, armIndices) = part(of: model) { included($0, compact: false) && ($0.part == .hand || $0.part == .upperArm) }
+        let study = arms.map(studyVertex), bounds = mesh.bounds
+        return OpenHands(mesh: mesh, pivot: (bounds.min + bounds.max) * 0.5,
+                         lit: litPlaces(offering.filter { $0.color.w > 0.03 }, front, from: OpenHands.palms, depth: 0.3, cell: 0.7),
+                         ghostLit: litPlaces(study, Front(study, armIndices), from: OpenHands.ghostPalms, depth: 0.59, cell: 0.56))
+    }()
+
+    /// The vertices that `keep` picks, and the triangles between them.
+    private static func part(of model: UpdateModel, _ keep: (UpdateModel.Vertex) -> Bool) -> ([UpdateModel.Vertex], [UInt32]) {
+        var place = [UInt32](repeating: .max, count: model.vertices.count), vertices: [UpdateModel.Vertex] = [], indices: [UInt32] = []
+        for (index, v) in model.vertices.enumerated() where keep(v) {
+            place[index] = UInt32(vertices.count)
+            vertices.append(v)
+        }
+        for i in stride(from: 0, to: model.indices.count, by: 3) {
+            let (a, b, c) = (place[Int(model.indices[i])], place[Int(model.indices[i + 1])], place[Int(model.indices[i + 2])])
+            if max(a, b, c) != .max { indices += [a, b, c] }
+        }
+        return (vertices, indices)
+    }
+
+    /// The brightest visible place of each cell. `depth` undoes the flattening of the relief.
+    private static func litPlaces(_ vertices: [Vertex3D], _ front: Front, from source: SIMD3<Float>, depth: Float,
+                                  cell: Float) -> [LitPlace] {
+        var best: [SIMD2<Int32>: LitPlace] = [:]
+        for v in vertices where front.shows(v.position) {
+            let p = v.position, way = source - SIMD3(p.x, p.y, p.z / depth), distance = simd_length(way)
+            let reach = max(0, 1 - distance / 40)
+            let light = min(1, 1.5 * reach * (0.1 + max(0, simd_dot(v.normal, way / max(distance, 0.001)))))
+            let key = SIMD2(Int32((p.x / cell).rounded()), Int32((p.y / cell).rounded()))
+            if light > best[key]?.light ?? 0.08 { best[key] = LitPlace(point: SIMD2(p.x, p.y), light: light) }
+        }
+        return best.values.sorted { ($0.point.y, $0.point.x) < ($1.point.y, $1.point.x) }
+    }
+
+    /// The depth of the nearest surface for each cell of a flat grid.
+    private struct Front {
+        private let cell: Float = 0.4, low: SIMD2<Float>, columns: Int, rows: Int
+        private var depth: [Float]
+
+        init(_ vertices: [Vertex3D], _ indices: [UInt32]) {
+            var low = SIMD2<Float>(repeating: .infinity), high = -low
+            for v in vertices {
+                let p = SIMD2(v.position.x, v.position.y)
+                low = simd_min(low, p)
+                high = simd_max(high, p)
+            }
+            self.low = low
+            (columns, rows) = (Int((high.x - low.x) / cell) + 2, Int((high.y - low.y) / cell) + 2)
+            depth = [Float](repeating: -.infinity, count: columns * rows)
+            func at(_ index: UInt32) -> SIMD3<Float> {
+                let p = vertices[Int(index)].position
+                return SIMD3((p.x - low.x) / cell, (p.y - low.y) / cell, p.z)
+            }
+            for i in stride(from: 0, to: indices.count, by: 3) {
+                let a = at(indices[i]), b = at(indices[i + 1]), c = at(indices[i + 2])
+                let area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)
+                let from = simd_min(simd_min(a, b), c), to = simd_max(simd_max(a, b), c)
+                guard abs(area) > 1e-6 else { continue }
+                for y in stride(from: from.y.rounded(.up), through: to.y, by: 1) {
+                    for x in stride(from: from.x.rounded(.up), through: to.x, by: 1) {
+                        let u = ((b.x - x) * (c.y - y) - (c.x - x) * (b.y - y)) / area
+                        let v = ((c.x - x) * (a.y - y) - (a.x - x) * (c.y - y)) / area
+                        guard u >= 0, v >= 0, u + v <= 1 else { continue }
+                        let cell = Int(y) * columns + Int(x)
+                        depth[cell] = max(depth[cell], u * a.z + v * b.z + (1 - u - v) * c.z)
+                    }
+                }
+            }
+        }
+
+        func shows(_ p: SIMD3<Float>) -> Bool {
+            p.z > depth[Int(((p.y - low.y) / cell).rounded()) * columns + Int(((p.x - low.x) / cell).rounded())] - 0.5
+        }
+    }
+
     static func glints(_ out: inout PrimitiveEmitter, pose: UpdatePose, moving: Bool, magnified: Bool) {
         guard pose.expansion == 0 || pose.expansion == 1 else { return }
         let scale = pose.spread / 150 * (magnified ? assemblyScale : 1)

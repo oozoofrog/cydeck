@@ -575,24 +575,24 @@ public final class MCPServer: @unchecked Sendable {
     }
 
 
+    /// Codex shows its model only the first line, up to 194 characters (SDD 0011).
     static let instructions = """
-    Current user's processes only.
-    Slow Mac: diagnose_system
-    Live readings: get_system_stats
-    Rank CPU/mem: get_top_processes
-    Find by PID, port: find_processes
-    Monitor over time: track_processes
+    Before a build, tests or heavy job, or on a slow Mac: diagnose_system (purpose heavy_work says how many parallel jobs fit now). Current user only.
+    Now: get_system_stats
+    CPU/mem: get_top_processes
+    PID, port: find_processes
+    Watch: track_processes
     Wait: wait_for
-    Toolchain: get_environment
-    History: get_stats_history
-    Sessions: get_agent_sessions
-    Process tree: get_process_tree
-    Simulators: get_simulator_usage
-    Disk use: get_developer_storage
+    Xcode: get_environment
+    Past: get_stats_history
+    Agents: get_agent_sessions
+    Tree: get_process_tree
+    Sims: get_simulator_usage
+    Disk: get_developer_storage
     Orphans: get_orphan_processes
     Devices: get_external_devices
     Leftovers: get_alerts
-    Health on demand: get_health
+    Health: get_health
     History needs the menu app. A wait lasts at most 55 seconds. Keep a startToken to guard against PID reuse. Structured content fits 4096 bytes. Omission counts mark trimmed lists.
     """
 
@@ -658,7 +658,7 @@ public final class MCPServer: @unchecked Sendable {
         [
             "name": "diagnose_system",
             "title": "Diagnose system",
-            "description": "Explain a slowdown or assess readiness for heavy work using a one-second sample, three CPU leaders and up to four findings, severe first. Check CPU >=85%, load >=2x cores, memory pressure, thermal state, free disk <10 GiB and battery <20%.",
+            "description": "Explain a slowdown. Or, before a build, test suite or other heavy job (heavy_work), say how many parallel jobs fit now and who uses the cores and memory: apps, builds, simulators or agents' jobs. One-second sample, three CPU leaders and up to four findings, severe first: CPU >=85%, load >=2x cores, memory pressure, thermal state, free disk <10 GiB, battery <20%, and for heavy_work a one-minute average of CPU or memory >=90%.",
             "inputSchema": [
                 "type": "object",
                 "properties": ["purpose": ["type": "string", "enum": ["slowdown", "heavy_work"], "default": "slowdown"]],
@@ -913,7 +913,7 @@ public final class MCPServer: @unchecked Sendable {
                 let purpose = Args.string(args, "purpose") ?? "slowdown"
                 guard ["slowdown", "heavy_work"].contains(purpose) else { throw ToolError("purpose must be slowdown or heavy_work") }
                 record(name, purpose)
-                let d = await Diagnosis.run(purpose: purpose, sampler: sampler)
+                let d = await Diagnosis.run(purpose: purpose, sampler: sampler, history: history, activity: activity)
                 return result(id: id, try leanResult(d.summaryLine, d))
 
             case "find_processes":

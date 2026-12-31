@@ -238,7 +238,7 @@ private func sessionReport(_ count: Int, caller: Int, title: (Int) -> String, pa
     }
 }
 
-private func checkBudget(_ rpc: [String: Any], strict: Bool = false) throws -> [String: Any] {
+private func checkBudget(_ rpc: [String: Any], strict: Bool = false, summary: String? = nil) throws -> [String: Any] {
     typealias Object = [String: Any]
     let line = MCPServer.line(rpc, toolCall: true)
     #expect(line.count <= (strict ? 4096 : 9216))
@@ -249,6 +249,7 @@ private func checkBudget(_ rpc: [String: Any], strict: Bool = false) throws -> [
     let text = try #require((result["content"] as? [Object])?.first?["text"] as? String)
     let parts = try #require(text.range(of: "\n\n", options: .backwards))
     #expect(text[..<parts.lowerBound].utf8.count <= 512)
+    if let summary { #expect(text[..<parts.lowerBound] == summary) }
     let data = Data(text[parts.upperBound...].utf8)
     #expect(data.count <= 4096)
     #expect(try (JSONSerialization.jsonObject(with: data) as? NSDictionary) == body as NSDictionary)
@@ -297,10 +298,19 @@ private func checkBudget(_ rpc: [String: Any], strict: Bool = false) throws -> [
             if n == 10 { #expect(shown.count == 10) }
         }
     }
-    let diagnosis = Diagnosis.make(purpose: "heavy_work", snapshot: sample, top: rows)
-    let facts = try simple(diagnosis.summaryLine, diagnosis)
+    let share = LoadMakers.Share(cores: 123.4, memoryBytes: 123_456_789_012)
+    let diagnosis = Diagnosis.make(purpose: "heavy_work", snapshot: sample, top: rows,
+                                   load: .init(state: .overloaded, cpuPercent: 99.9, memoryUsedPercent: 99.9),
+                                   makers: .init(apps: share, builds: share, simulators: share, agentJobs: share))
+    // The summary does not fit, so the text is the advice alone.
+    let facts = try checkBudget(["jsonrpc": "2.0", "id": 1, "result": server.leanResult(diagnosis.summaryLine, diagnosis)], strict: true, summary: diagnosis.advice)
     #expect(facts["readiness"] as? String == "caution" && (facts["evidence"] as? [Object])?.count == 4)
-    #expect((facts["topProcesses"] as? [Object])?.count == 3)
+    // Three names of 255 bytes do not fit next to the makers. The number and the makers stay.
+    let omitted = try #require(facts["topProcessesOmitted"] as? Int)
+    #expect(omitted > 0 && ((facts["topProcesses"] as? [Object])?.count ?? 0) + omitted == 3)
+    #expect(facts["parallelJobs"] as? Int == 1 && (facts["makers"] as? Object)?.count == 4 && facts["advice"] as? String == diagnosis.advice)
+    let slowdown = Diagnosis.make(purpose: "slowdown", snapshot: sample, top: rows)
+    #expect((try simple(slowdown.summaryLine, slowdown)["topProcesses"] as? [Object])?.count == 3)
     let wait = WaitResult(state: "timed_out", condition: "cpu_idle", elapsedSeconds: 20, timeoutSeconds: 20,
                           culprits: rows.prefix(3).map { .init(startToken: $0.startToken, ppid: 1, pid: $0.pid, name: $0.name, cpuPercent: $0.cpuPercent) })
     let outcome = try simple(wait.summaryLine, wait)

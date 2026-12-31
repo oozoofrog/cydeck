@@ -319,24 +319,30 @@ public final class HistoryStore: @unchecked Sendable {
     }
 
     func recentCPU(now: Date) -> Double? {
+        for line in tail(bytes: 8192).reversed() {
+            guard let point = try? JSONLinesFile.decoder.decode(HistoryPoint.self, from: line) else { continue }
+            let age = now.timeIntervalSince(point.t)
+            return age >= 0 && age < Self.staleAfter ? point.cpuPercent : nil
+        }
+        return nil
+    }
+
+    /// The newest points, oldest first. Reads without the lock of the writer, so a line that is cut is left out.
+    func recentPoints(bytes: UInt64) -> [HistoryPoint] {
+        tail(bytes: bytes).compactMap { try? JSONLinesFile.decoder.decode(HistoryPoint.self, from: $0) }
+    }
+
+    private func tail(bytes: UInt64) -> [Data] {
         let fd = open(file.url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
-        guard fd >= 0 else { return nil }
+        guard fd >= 0 else { return [] }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? handle.close() }
         var info = stat()
-        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
-        guard let end = try? handle.seekToEnd(), end > 0 else { return nil }
-        let start = end > 8192 ? end - 8192 : 0
-        do {
-            try handle.seek(toOffset: start)
-            let data = try handle.read(upToCount: 8192) ?? Data()
-            for line in data.split(separator: 10).reversed() {
-                guard let point = try? JSONLinesFile.decoder.decode(HistoryPoint.self, from: line) else { continue }
-                let age = now.timeIntervalSince(point.t)
-                return age >= 0 && age < Self.staleAfter ? point.cpuPercent : nil
-            }
-        } catch {}
-        return nil
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              let end = try? handle.seekToEnd(), end > 0,
+              (try? handle.seek(toOffset: end > bytes ? end - bytes : 0)) != nil,
+              let data = try? handle.read(upToCount: Int(bytes)) else { return [] }
+        return data.split(separator: 10)
     }
 
     public func latest() -> HistoryPoint? {

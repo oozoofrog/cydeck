@@ -17,8 +17,8 @@ import Testing
     healthy.disk = .init(mountPath: "/", totalBytes: 100 << 30, availableBytes: Diagnosis.lowDiskBytes)
     healthy.battery = .init(percent: 20, isCharging: false, powerSource: "Battery Power")
     healthy.unavailable = nil
-    func assess(_ snapshot: Snapshot, _ cpu: Double? = 84.9) -> Preflight {
-        Preflight.assess(snapshot, cpu: cpu, at: Date(), start: Proc.nowNs())
+    func assess(_ snapshot: Snapshot, _ cpu: Double? = 84.9, _ load: LoadLevel = .unknown) -> Preflight {
+        Preflight.assess(snapshot, cpu: cpu, load: load, at: Date(), start: Proc.nowNs())
     }
     #expect(assess(healthy).readiness == "ready")
     let cases: [(String, (inout Snapshot) -> Void)] = [
@@ -49,4 +49,8 @@ import Testing
     for (_, mutate) in cases { mutate(&all) }
     let full = assess(all, 85)
     #expect(full.signals.count == 6 && full.context.utf8.count <= 512)
+    all.cpu.loadAverage1m = 1234.56
+    all.memory.pressure = "critical"
+    let fullest = assess(all, 100, .init(state: .overloaded, cpuPercent: 100, memoryUsedPercent: 99.9))
+    #expect(fullest.signals.count == 8 && fullest.context.utf8.count <= 512, "\(fullest.context.utf8.count) bytes")
 }

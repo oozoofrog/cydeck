@@ -203,7 +203,7 @@ Restart your client if needed and ask which process is using the most CPU. See t
 
 | Tool | Parameters | Goal → output |
 |---|---|---|
-| `diagnose_system` | `purpose` (`slowdown`, `heavy_work`) | The Mac feels slow, or before a build/test/heavy job → likely cause (CPU, load average, memory pressure, thermal throttling, low disk, battery) and the busiest processes |
+| `diagnose_system` | `purpose` (`slowdown`, `heavy_work`) | The Mac feels slow → likely cause (CPU, load average, memory pressure, thermal throttling, low disk, battery) and the busiest processes. Before a build/test/heavy job, `heavy_work` adds how many parallel jobs fit now, from the last recorded minute, and who makes the load: apps, builds, simulators or agents' jobs. It only advises: Cydeck never holds or slows a job |
 | `get_system_stats` | `since` | Current readings → CPU, GPU (utilization, renderer, tiler, GPU memory), memory with pressure and swap, disk, network, battery, thermal state; with `since`, delta changes |
 | `get_top_processes` | `sort` (`cpu`, `memory`), `limit` | Rank processes → top processes by CPU or memory footprint, with PID, start token and readable parent PID |
 | `find_processes` | `port`, `pid`, `name`, `path`, `match` (`exact`, `glob`), `argsContain`, `includeBaseline`, `probeFree`, `limit` | Look up by TCP listening port, pid, executable name or path → matches with a `startToken` that guards against pid reuse; `includeBaseline: true` adds the duration baseline of each row's job (up to 3) |
@@ -229,7 +229,7 @@ cydeck stats                     # one-shot CPU, GPU, memory, disk, network, bat
 cydeck devices --json            # connected external hardware across 6 implant slots (0 TCC)
 cydeck top --sort memory --limit 10
 cydeck find --name Xcode --json
-cydeck diagnose --purpose heavy_work
+cydeck diagnose --purpose heavy_work   # how many parallel jobs fit now, and who makes the load
 cydeck env --no-toolchain
 cydeck wait disk_free_above --above-gib 10
 cydeck preflight --json          # fast readiness check before heavy work

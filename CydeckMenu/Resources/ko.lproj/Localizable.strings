@@ -478,3 +478,4 @@
 "collab.exchange.detached" = "해제됨";
 "collab.exchange.fault" = "오류";
 "collab.railSummary" = "MCP 연결: %@";
+"collab.lastRequest" = "마지막 요청: %@";

@@ -436,6 +436,12 @@ struct SwiftalLowPowerPanelView: SwiftalView {
     private var innerWidth: Float { max(120, width - inset * 2) }
     private var screen: ScreenSnapshot { state.data.screen }
 
+    /// Nothing moves here, so a request shows only as its trace.
+    private func trace(_ out: inout PrimitiveEmitter, _ rect: Rect2D, _ place: AgentRequestPlace) {
+        guard state.requestMarks.traces[place] != nil else { return }
+        CydeckRequest.trace(&out, rect, litAt: 0, outset: 0)
+    }
+
     var body: some SwiftalView {
         L10n.withLocale(state.language.rawValue) {
             let hasUpdate = state.softwareUpdate != nil
@@ -507,10 +513,11 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                                 borderWidth: palette.badgeBorderWidth, glow: 0)
                 out.fitted(badge, Rect2D(x: pill.x + 3, y: pill.y + 1, width: pill.width - 6, height: 16),
                            badgeFont, palette.accent, alignment: .center)
+                trace(&out, f, .badge)
             }
             .frame(width: titleW, height: 44)
-            .accessibility(identifier: "panel.header",
-                           label: titleText + ", " + L10n.text("lowPower.mode"), role: .header)
+            .accessibility(identifier: "panel.header", label: titleText + ", " + L10n.text("lowPower.mode"),
+                           help: state.requestHelp(.hardware), role: .header)
 
             flatIconButton(PanelFocus.menuBarToggle.id, "⚙", label: L10n.text("settings.title"),
                            selected: false, action: actions.onOpenSettings)
@@ -610,6 +617,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                         out.roundedRect(Rect2D(x: f.x + 6, y: f.maxY - 2.5, width: max(8, f.width - 12), height: 2),
                                         fill: palette.accent, cornerRadius: 0.5, glow: 0)
                     }
+                    trace(&out, f, .tab(spec.stratum))
                     if state.focusedID == spec.stratum.focusID {
                         palette.focusFrame(&out, f, compact: true)
                     }
@@ -618,7 +626,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                 .onTap { actions.onSelectStratum(spec.stratum) }
                 .focusable(id: spec.stratum.focusID, action: { actions.onSelectStratum(spec.stratum) })
                 .cursor(.pointingHand)
-                .accessibility(identifier: spec.stratum.focusID, label: spec.label,
+                .accessibility(identifier: spec.stratum.focusID, label: spec.label, help: state.tabRequestHelp(spec.stratum),
                                role: .radioButton, isSelected: spec.selected)
             }
         }
@@ -743,9 +751,11 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                 }
                 palette.bar(&out, Rect2D(x: f.x + 8, y: f.y + 27, width: max(20, f.width - 16), height: 5),
                             fraction: Double(strain.score) / 100, color: faultColor)
+                trace(&out, f, .gauge)
             }
             .frame(width: innerWidth, height: 39)
-            .accessibility(identifier: "lowPower.summary", label: strain.accessibilityLabel, role: .staticText)
+            .accessibility(identifier: "lowPower.summary", label: strain.accessibilityLabel,
+                           help: state.requestHelp(.overview), role: .staticText)
 
             // 2×3 Metric Grid
             ForEach(metricRows.indices, id: \.self) { rowIdx in
@@ -820,6 +830,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                 palette.bar(&out, Rect2D(x: f.x + 8, y: f.maxY - 6, width: max(12, f.width - 16), height: 3),
                             fraction: info.fraction, color: barColor)
             }
+            trace(&out, f, .slot(id))
             if state.focusedID == cardID {
                 palette.focusFrame(&out, f)
             }
@@ -829,7 +840,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
         .focusable(id: cardID, action: { actions.onSelectMetric(id) })
         .cursor(.pointingHand)
         .accessibility(identifier: cardID, label: label.name + ", " + readingSingleLine,
-                       value: detail, role: .button, isSelected: selected)
+                       value: detail, help: state.requestHelp(.metric(id)), role: .button, isSelected: selected)
     }
 
     // MARK: - Processes Stratum

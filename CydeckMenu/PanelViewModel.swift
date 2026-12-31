@@ -34,6 +34,8 @@ import Foundation
         model.setExposed(id, exposed: exposed)
     }
 
+    func watchActivity(_ on: Bool) { model.watchActivity(on) }
+
     func restoreSelection(_ saved: PanelMotion) {
         selection.stratum = saved.stratum
         selection.metric = saved.metric

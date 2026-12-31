@@ -21,6 +21,8 @@ struct SwiftalOverlayState: Equatable, Sendable {
     var sparkPhaseOverride: Double? = nil
     var update: UpdateNotice?
     var overloadDynamics: OverloadDynamicsSnapshot? = nil
+    /// What agents ask for. The host fills it for the X-Ray HUD only.
+    var requests = AgentRequests()
     var language = L10n.language
 
     var overloadVFX: OverloadVFX {
@@ -181,6 +183,11 @@ struct SwiftalOverlayHUDView: SwiftalView {
                         hudCellLayer(cell, left: Float(left), top: cellTop, width: Float(cellWidth),
                                      height: cellHeight, centerY: Float(y))
                     }
+                    if xray && !state.requests.active.isEmpty {
+                        requestLayer(cells: p.cells.indices.map {
+                            Rect2D(x: Float(start + CGFloat($0) * cellWidth), y: cellTop, width: Float(cellWidth), height: cellHeight)
+                        })
+                    }
                 }
                 if status == nil && (pillWidth > 0 || p.showsAgentBadge) {
                     footerLayer(telemetry: telemetry, width: pillWidth, end: footerRight)
@@ -270,6 +277,30 @@ struct SwiftalOverlayHUDView: SwiftalView {
         .frame(width: w, height: h)
         .proximityFocus(id: "hud.cell." + cell.metric.rawValue, ink: ink, cut: 4, options: options)
         .padding(EdgeInsets(top: top, leading: left)))
+    }
+
+    /// A request aims at its own cell. The HUD has no room for the way there and shows no trace.
+    private func requestLayer(cells: [Rect2D]) -> AnySwiftalView {
+        let marks = AgentRequestMarks(state.requests, stage: true) { target in
+            if case .metric(let id) = target { .slot(id) } else { .badge }
+        }
+        // The brackets close below the load bars and beside the corner marks of the HUD.
+        func box(_ first: Rect2D, _ last: Rect2D) -> Rect2D {
+            Rect2D(x: first.x + 4, y: first.y + 1, width: last.maxX - first.x - 8, height: first.height + 2)
+        }
+        return AnySwiftalView(Canvas(size: state.viewport) { _, out in
+            for aim in marks.aims {
+                switch aim.place {
+                case .slot(let id):
+                    guard let index = p.cells.firstIndex(where: { $0.metric.rawValue == id.rawValue }) else { continue }
+                    CydeckRequest.aim(&out, box(cells[index], cells[index]), aim, outset: 0)
+                case .stage:
+                    guard let first = cells.first, let last = cells.last else { continue }
+                    CydeckRequest.aim(&out, box(first, last), aim, outset: 0)
+                case .gauge, .mode, .tab, .badge: break
+                }
+            }
+        })
     }
 
     private func footerLayer(telemetry: String, width w: CGFloat, end footerRight: CGFloat) -> AnySwiftalView {

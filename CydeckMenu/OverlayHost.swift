@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CydeckCore
 import Darwin
 import Swiftal
 
@@ -712,6 +713,8 @@ final class DeckHost: NSObject, NSWindowDelegate {
         return loaded
     }
 
+    private var requestTracker = AgentRequestTracker()
+
     private func resolvedCompactOverload(_ next: OverlayPresentation) -> OverloadDynamicsSnapshot? {
         if let live = panel.overloadDynamicsSnapshot { return live }
         let screen = model.screen
@@ -741,7 +744,13 @@ final class DeckHost: NSObject, NSWindowDelegate {
     }
 
     private func compactLayer(_ next: OverlayPresentation, width: CGFloat) -> SwiftalDeckLayer {
-        SwiftalDeckLayer(expansion: 0, hud: makeState(next, width: width), corner: model.overlayOptions.corner)
+        var state = makeState(next, width: width)
+        if next.style == .xray, model.screen.panelAppearance == .cydeck {
+            requestTracker.ingest(model.screen, now: Date(), uptimeNS: Proc.nowNs(), gpuNow: GPUMotionClock.now(),
+                                  animated: !CollaborationPresentation.usesStatic(loadedTheme.options))
+            state.requests.active = requestTracker.requests.active
+        }
+        return SwiftalDeckLayer(expansion: 0, hud: state, corner: model.overlayOptions.corner)
     }
 
     /// The persisted compact HUD frame for `size` (corner + inward offset on the saved display).
@@ -784,6 +793,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         generation &+= 1
         origin = .hud
         mode = .compact
+        requestTracker = AgentRequestTracker()
         setExpansion(0)
         panel.onSurfaceBecameVisible?()
         host.engine.withBatchedUpdates {
@@ -1339,6 +1349,8 @@ final class DeckHost: NSObject, NSWindowDelegate {
         let next = changed ? makePresentation() : departure
         let frame = changed ? compactFrame(for: next.estimatedSize()) ?? target : target
         let compactViewport = Size2D(width: Float(frame.width), height: Float(frame.height))
+        // The panel has shown the requests until now.
+        requestTracker = AgentRequestTracker()
         let layer = compactLayer(next, width: frame.width)
 
         func finishCompact() {

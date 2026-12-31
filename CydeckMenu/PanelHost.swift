@@ -335,6 +335,7 @@ final class PanelHost {
                 bootEpoch = nil
                 collaborationTracker?.dropActiveCues()
                 collaborationCues.dropActiveCues()
+                requestTracker?.dropActive()
                 clearCollaborationMotionLayers()
                 if appearance == .dem { clearPointerEffects() }
                 if crt.isClosing { crt.snapClosed() }
@@ -351,6 +352,12 @@ final class PanelHost {
     /// Exposed-only collaboration cue tracker. Nil at zero exposure (zero streams/allocations while closed).
     private var collaborationTracker: CollaborationCueTracker?
     private var collaborationCues = CollaborationCueBatch.empty
+    /// What agents ask for, on the CYDECK instruments. Nil at zero exposure, like the cue tracker.
+    private(set) var requestTracker: AgentRequestTracker?
+    /// When Alt was put on the panel for a request, and when she comes and goes there. All on the GPU clock.
+    private(set) var altPresence: (first: Double, since: Double, until: Double)?
+    private(set) var handsReady = false
+    private var handsLoad: Task<Void, Never>?
     /// Union of every `collab.*` GPU layer ID played since the last clear so priority upgrades (e.g. inbound -> fault)
     /// are all cancelled together on boot change, theme change, or static transition.
     private(set) var activeCollaborationLayerIDs: Set<String> = []
@@ -812,6 +819,7 @@ final class PanelHost {
         if CollaborationPresentation.usesStatic(effectiveDisplayOptions) {
             collaborationTracker?.dropActiveCues()
             collaborationCues.dropActiveCues()
+            requestTracker?.dropActive()
             clearCollaborationMotionLayers()
         }
         render()
@@ -934,6 +942,7 @@ final class PanelHost {
         exposure = token
         collaborationTracker = CollaborationCueTracker()
         collaborationCues = .empty
+        requestTracker = AgentRequestTracker()
         if allowsCRT, case .turningOn = crt.phase, !theme.options.reduceMotion { bootEpoch = GPUMotionClock.now() }
         followTheme()
         if lostBay {
@@ -983,7 +992,13 @@ final class PanelHost {
         let afterRender = changed ? stratumCompletion : nil
         if changed { resetForAppearanceChange() }
         let staticCollab = CollaborationPresentation.usesStatic(effectiveDisplayOptions)
+        loadHands(for: snapshot)
         var pendingCollaborationTransitions: [SpatialTransition] = []
+        let gpuNow = GPUMotionClock.now(), carried = makeState(next).altCarrier != .none
+        let showsRequests = !staticCollab && next.screen.panelAppearance == .cydeck
+        viewModel.watchActivity(showsRequests)
+        requestTracker?.ingest(snapshot, now: Date(), uptimeNS: Proc.nowNs(), gpuNow: gpuNow, animated: showsRequests, carried: carried)
+        let requests = requestTracker?.requests.active ?? []
         if var tracker = collaborationTracker {
             let result = tracker.ingest(snapshot.collaboration, nowUptimeNS: Proc.nowNs(),
                                         gpuNow: GPUMotionClock.now(), animated: !staticCollab)
@@ -999,7 +1014,9 @@ final class PanelHost {
             } else {
                 // Live animated impulses drive mounted GPU spatial opacity layers directly without replacing root state.
                 collaborationCues.lastExchange = result.batch.lastExchange
-                if result.acceptedNewCue {
+                // On CYDECK the signal of a request leaves and returns on its own. The rail trace would show it twice.
+                let shown = !requests.isEmpty && (result.batch.railCue?.exchange.priority ?? 0) <= 1
+                if result.acceptedNewCue && !shown {
                     pendingCollaborationTransitions = CollaborationMotionSlot.transitions(
                         for: result.batch,
                         appearance: next.screen.panelAppearance,
@@ -1025,6 +1042,10 @@ final class PanelHost {
             applyHistoryBaySize()
         }
         render()
+        for request in requests {
+            let until = request.answer == nil ? request.start + request.arrival + AgentRequest.scan : request.end
+            if until > gpuNow { quicken(until: until) }
+        }
         if !pendingCollaborationTransitions.isEmpty, let host = swiftalHostView {
             for transition in pendingCollaborationTransitions {
                 host.playSpatialTransition(transition)
@@ -1068,10 +1089,12 @@ final class PanelHost {
         resultEpochs.removeAll()
         collaborationTracker?.dropActiveCues()
         collaborationCues.dropActiveCues()
+        requestTracker?.dropActive()
         clearCollaborationMotionLayers()
         overloadDynamics.reset()
         overloadDynamicsPrimed = false
         lastAltGhostTransitionKey = nil
+        altPresence = nil
         impactLimiter = CRTImpactLimiter()
 
         layoutFocusTask?.cancel()
@@ -1101,6 +1124,8 @@ final class PanelHost {
         state.assembly = assembly
         state.transitions = transitions
         state.collaborationCues = collaborationCues
+        if appearance == .cydeck { state.requests = requestTracker?.requests ?? .init() }
+        state.handsReady = handsReady
         state.overloadDynamics = overloadDynamicsSnapshot
         return state
     }
@@ -1181,7 +1206,31 @@ final class PanelHost {
             }
         }
         syncAltGhostTransition(for: state)
+        syncAltRequest(for: state)
         updateEffect()
+    }
+
+    /// Brings Alt in for a request and takes her out after the last answer, on the GPU clock.
+    private func syncAltRequest(for state: SwiftalPanelState) {
+        guard let host = swiftalHostView, state.altCarrier == .hands, let presence = state.requestMarks.presence else {
+            altPresence = nil
+            return
+        }
+        // She can carry a wait that began before she was there.
+        let first = altPresence?.first ?? clock()
+        let next = (first: first, since: max(first, presence.since), until: presence.until)
+        guard altPresence?.since != next.since || altPresence?.until != next.until else { return }
+        altPresence = next
+        for move in state.altTransitions(since: next.since, until: next.until) { host.playSpatialTransition(move) }
+    }
+
+    /// Loads Alt for the requests as soon as an agent is there. The panel never waits for her.
+    private func loadHands(for screen: ScreenSnapshot) {
+        guard handsLoad == nil, !handsReady, screen.panelAppearance == .cydeck, !screen.agents.isEmpty else { return }
+        handsLoad = Task { [weak self] in
+            let loaded = await Task.detached(priority: .utility) { UpdateRelief.openHands != nil }.value
+            self?.handsReady = loaded
+        }
     }
 
     /// Drives the mounted `overload.altGhost` layer purely on the GPU via `SpatialTransition` (zero layout passes).
@@ -2982,6 +3031,7 @@ final class PanelHost {
         lastStrain = nil
         orphanCardShown = false
         updates = nil
+        viewModel.watchActivity(false)
         exposure?.invalidate()
         exposure = nil
         if retireSurface {
@@ -3026,11 +3076,13 @@ final class PanelHost {
         overloadDynamics.reset()
         overloadDynamicsPrimed = false
         lastAltGhostTransitionKey = nil
+        altPresence = nil
         viewModel.releaseData()
         appliedFocusRequest = nil
         resultEpochs.removeAll()
         collaborationTracker = nil
         collaborationCues = .empty
+        requestTracker = nil
         activeCollaborationLayerIDs.removeAll()
         lastClearedCollaborationLayerIDs.removeAll()
         lastPlayedCollaborationTransitions = []

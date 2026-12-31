@@ -95,9 +95,9 @@ final class HistoryGlideDrive: @unchecked Sendable {
             guard id.hasSuffix(Self.leaves), !rolled.contains(id) else { return [] }
             let other = String(id.dropLast(Self.leaves.count) + Self.comes)
             guard let restLayer = layers[other] else { return [] }
-            let gone = goneLayer.declared, rest = restLayer.declared
+            var gone = goneLayer.declared, rest = restLayer.declared
             var front = gone, behind = rest
-            (front.rotationEuler.x, front.opacity) = (0, 1)
+            front.rotationEuler.x = 0
             // A change during a turn: digits that were arriving leave from where they are, without pulling stationary digits.
             let key = String(id.dropFirst(Self.roll.count).dropLast(Self.leaves.count + 2))
             if let prior = arrivals[key], wasArriving(slots(of: goneLayer.groupId), in: prior.slots) {
@@ -107,7 +107,10 @@ final class HistoryGlideDrive: @unchecked Sendable {
             // Rigid drum spacing: incoming face stays exactly `stepAngle` behind the outgoing face (zero overlap on
             // consecutive forward ticks, exact reverse rebound on direction reversal).
             behind.rotationEuler.x = front.rotationEuler.x - gone.rotationEuler.x
-            behind.opacity = 1
+            // No face shows outside its window. One that has not come into it yet does not come any more.
+            let light = HistoryRegister.light(at:), way: Float = gone.rotationEuler.x < 0 ? -1 : 1, shown = light(abs(front.rotationEuler.x))
+            (front.opacity, gone.opacity) = (shown <= 0 ? shown : light(way * front.rotationEuler.x), light(way * gone.rotationEuler.x))
+            (behind.opacity, rest.opacity) = (light(abs(behind.rotationEuler.x)), light(0))
             let step = max(0.001, abs(gone.rotationEuler.x))
             let travel = abs(gone.rotationEuler.x - front.rotationEuler.x)
             let duration = min(0.45, max(0.08, Self.rollDuration * travel / step))

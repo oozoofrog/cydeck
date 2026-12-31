@@ -409,8 +409,8 @@ struct HistoryDieTilesTests {
         #expect(layerText(up, out) == "3" && layerText(up, into) == "8")
         let turn = drive.advance(up, at: 1).filter { $0.id.hasPrefix(HistoryGlideDrive.roll) }
         let leaves = try #require(turn.first { $0.id == out }), comes = try #require(turn.first { $0.id == into })
-        #expect(leaves.from.rotationEuler.x == 0 && abs(leaves.to.rotationEuler.x - HistoryRegister.stepAngle) < 1e-5 && leaves.to.opacity == 1)
-        #expect(abs(comes.from.rotationEuler.x + HistoryRegister.stepAngle) < 1e-5 && comes.to.rotationEuler.x == 0 && comes.to.opacity == 1)
+        #expect(leaves.from.rotationEuler.x == 0 && abs(leaves.to.rotationEuler.x - HistoryRegister.stepAngle) < 1e-5)
+        #expect(abs(comes.from.rotationEuler.x + HistoryRegister.stepAngle) < 1e-5 && comes.to.rotationEuler.x == 0)
         #expect(comes.to.translation.z == stillZ, "arriving digits rest on the exact same plane as stationary digits")
         #expect(leaves.to.anchor.z < -7, "10-digit decagonal drum axle lies ~1.54*H behind the window")
         // The same reading does not turn them again.
@@ -482,7 +482,7 @@ struct HistoryDieTilesTests {
         _ = widenDrive.advance(widened[1], at: 1)
         let widenedTurn = widenDrive.advance(widened[2], at: 1.09)
         let widenedOut = try #require(widenedTurn.first { $0.id == "history.roll.cpu.0.out" })
-        #expect(widenedOut.from.rotationEuler.x == 0 && widenedOut.from.opacity == 1)
+        #expect(widenedOut.from.rotationEuler.x == 0 && widenedOut.from.opacity >= 1)
 
         // Clearing a roll across an unavailable reading drops stale arrival state even when the same digit slot turns next.
         var figures = HistoryFigures()
@@ -504,7 +504,57 @@ struct HistoryDieTilesTests {
         _ = resetDrive.advance(try await cpuBoard(29), at: 1.10)
         let afterGap = resetDrive.advance(try await cpuBoard(28), at: 1.15)
         let afterOut = try #require(afterGap.first { $0.id.hasPrefix(HistoryGlideDrive.roll + "cpu.") && $0.id.hasSuffix(HistoryGlideDrive.leaves) })
-        #expect(afterOut.from.rotationEuler.x == 0 && afterOut.from.opacity == 1)
+        #expect(afterOut.from.rotationEuler.x == 0 && afterOut.from.opacity >= 1)
+    }
+
+    /// A face is solid while its digit stands in the window, and clear before it would come out under the bezel. So it is
+    /// when the next change comes on the way: a digit that has not come yet stays clear, and one that shows leaves solid.
+    @Test(arguments: [(1.04, false), (1.2, true), (1.25, true)]) func aFaceIsClearOutsideItsWindow(_ next: Double, _ shows: Bool) async throws {
+        let boards = try await cpuBoards([23, 28, 29]), drive = HistoryGlideDrive()
+        _ = drive.advance(boards[0], at: 0)
+        var turns = 0
+        for (board, now) in [(boards[1], 1.0), (boards[2], next)] {
+            for flight in drive.advance(board, at: now) where flight.id.hasPrefix(HistoryGlideDrive.roll) {
+                turns += 1
+                let hidden = !shows && now == next && flight.id.hasSuffix(HistoryGlideDrive.leaves)
+                for step in 0...100 {
+                    let pose = flight.transform(at: now + Double(step) * 0.005), angle = abs(pose.rotationEuler.x) * 180 / .pi
+                    if angle > 30.1 || hidden { #expect(pose.opacity <= 0, "\(flight.id) at \(angle)°") }
+                    if angle < 23.9, !hidden { #expect(pose.opacity >= 1, "\(flight.id) at \(angle)°") }
+                }
+            }
+        }
+        #expect(turns == 4)
+    }
+
+    /// The digits of every number wheel show in their window only, from the start of a roll to its end and after it. No metal
+    /// lies in front of a digit that has left under the CPU or the NET tile.
+    @Test(arguments: [(62.0, 6.0), (6, 62)], [1, 5]) func noDigitShowsOutsideItsWindow(_ loads: (Double, Double), _ fans: Int) async throws {
+        func panel(_ load: Double) throws -> SwiftalPanelState {
+            try self.panel(load) {
+                $0.sample?.sensors?.fans = Array(repeating: .init(rpm: 1200 + load * 45, minRPM: 1200, maxRPM: 5777), count: fans)
+                $0.sample?.network.sentBytesPerSecond = load * 1_048_576
+            }
+        }
+        let board = ShownBoard(), last = try panel(loads.1)
+        await board.show(try panel(loads.0), at: 10)
+        await board.show(last, at: 12)
+        let tiles = tiles(last.data.screen), layers = board.scene.spatialLayers.map(\.id).filter { $0.hasPrefix(HistoryGlideDrive.roll) }
+        let keys = MetricID.allCases.map { HistoryFigures.key($0) } + [HistoryFigures.key(.network, 1)] + (0..<fans).map { HistoryFigures.key(fan: $0) }
+        #expect(Set(layers) == Set(keys.flatMap { ["history.roll.\($0).1.out", "history.roll.\($0).1.in"] }))
+        let origin = try #require(board.scene.spatialLayers.first { $0.id == "history.height.registers.still" }).frame.origin
+        let dials = (0..<fans).map { HistoryTachometer(index: $0, fan: tiles.readings.fans[$0], slot: tiles.board.rotors[$0], turn: nil, contrast: false).register }
+        let frames = (MetricID.allCases.flatMap(tiles.registers) + dials).map(\.frame)
+        func isOutside(_ x: Int, _ y: Int) -> Bool {
+            let p = Point2D(x: (Float(x) + 0.5) / 2 - origin.x, y: (Float(y) + 0.5) / 2 - origin.y)
+            return !frames.contains { $0.expanded(1).contains(p) }
+        }
+        for age in [0, 0.1, 0.3, 0.42, 1] {
+            let seen = try await board.picture(at: 12 + age), bare = try await board.picture(at: 12 + age) { $0.hasPrefix(HistoryGlideDrive.roll) }
+            #expect(seen.largestDifference(to: bare).value > 100, "the wheels show at \(age) s")
+            let most = seen.largestDifference(to: bare, where: isOutside)
+            #expect(most.value <= 2, "\(most) at \(age) s")
+        }
     }
 
     /// Fixed-slot counters keep identical window, sign, unit, and decimal-shutter geometry across every reading,
@@ -540,7 +590,7 @@ struct HistoryDieTilesTests {
         _ = drive.advance(boards[1], at: 1)
         _ = drive.advance(await scene(try screen { $0.sample?.cpu.usagePercent = 28 }, options: .init(reduceMotion: true)), at: 1.1)
         let back = drive.advance(boards[1], at: 1.2).filter { $0.id.hasPrefix(HistoryGlideDrive.roll) }
-        #expect(back.count == 2 && back.allSatisfy { $0.timeline.duration == 0 })
+        #expect(back.count == 2 && back.allSatisfy { $0.timeline.duration == 0 && $0.to.opacity == ($0.id.hasSuffix(HistoryGlideDrive.leaves) ? 0 : 1) })
     }
 
     /// A rotating unit drum (SSD/NET) turns together with all occupied digits; a permanently engraved `%` never turns.
@@ -1108,7 +1158,8 @@ struct HistoryDieTilesTests {
 final class ShownBoard {
     private(set) var state: SwiftalPanelState?
     private(set) var scene = RenderScene()
-    private var trains = HistoryTrains(), flights: [String: SpatialTransition] = [:]
+    private var trains = HistoryTrains(), figures = HistoryFigures()
+    private(set) var flights: [String: SpatialTransition] = [:]
     private let glides = HistoryGlideDrive(), movements = HistoryMovementDrive()
 
     func show(_ next: SwiftalPanelState, at now: Double, eases: Bool = true) async {
@@ -1119,6 +1170,8 @@ final class ShownBoard {
                       fans: next.fanRotors, eases: eases && state != nil, at: now)
         trains.settle(at: now)
         next.trains = trains
+        figures.update(HistoryFigures.current(next.readings, next.data.screen.sample))
+        next.figures = figures
         if eases, let state { next.looks = HistoryLook.next(after: state, for: next, at: now) }
         state = next
         scene = await SwiftalEngine(root: SwiftalMainPanelView(state: next, streams: .init(next.data.screen)),
@@ -1126,15 +1179,22 @@ final class ShownBoard {
         for flight in glides.advance(scene, at: now) + HistoryChange.flights(scene, at: now) + movements.advance(scene, at: now) { flights[flight.id] = flight }
     }
 
-    func image(at now: Double) async throws -> CGImage {
+    /// `hidden` layers are fully clear.
+    func image(at now: Double, hiding hidden: (String) -> Bool = { _ in false }) async throws -> CGImage {
         let state = try #require(state), streams = SwiftalPanelChartStreams(state.data.screen)
         return try await SwiftalSnapshot.render(root: SwiftalMainPanelView(state: state, streams: streams),
                                                 viewport: .init(width: Float(state.size.width), height: Float(state.size.height)),
                                                 clearColor: Ink.ground.rgba, streams: [streams.cpu, streams.gpu], animationClock: now,
-                                                spatialTransforms: flights.mapValues { $0.transform(at: now) }).image
+                                                spatialTransforms: Dictionary(uniqueKeysWithValues: flights.map { id, flight in
+                                                    var pose = flight.transform(at: now)
+                                                    if hidden(id) { pose.opacity = 0 }
+                                                    return (id, pose)
+                                                })).image
     }
 
-    func picture(at now: Double) async throws -> Picture { try Picture(await image(at: now)) }
+    func picture(at now: Double, hiding hidden: (String) -> Bool = { _ in false }) async throws -> Picture {
+        try Picture(await image(at: now, hiding: hidden))
+    }
 
     /// The pixels of an image, as `0...255` for red, green and blue.
     struct Picture {

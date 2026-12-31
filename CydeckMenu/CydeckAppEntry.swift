@@ -467,8 +467,9 @@ public enum CydeckAppEntry {
         exit(1)
     }
     let app = NSApplication.shared
-    // Xcode hosts menu tests in the app. Don't start a second sampler or status item.
-    if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+    // Xcode hosts menu tests and canvas previews in the app. Don't start a second sampler or status item.
+    let environment = ProcessInfo.processInfo.environment
+    if environment["XCTestConfigurationFilePath"] != nil || environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" {
         app.run()
         return
     }

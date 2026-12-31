@@ -50,17 +50,6 @@
                ReferencedContainer = "container:Cydeck.xcodeproj">
             </BuildableReference>
          </TestableReference>
-         <TestableReference
-            skipped = "NO"
-            parallelizable = "NO">
-            <BuildableReference
-               BuildableIdentifier = "primary"
-               BlueprintIdentifier = "747601FE30D8A79500D2AD49"
-               BuildableName = "CydeckPreviewTests.xctest"
-               BlueprintName = "CydeckPreviewTests"
-               ReferencedContainer = "container:Cydeck.xcodeproj">
-            </BuildableReference>
-         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction

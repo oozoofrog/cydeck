@@ -3,9 +3,8 @@ import AppKit
 import CydeckCore
 import Foundation
 import Swiftal
-import SwiftUI
 
-/// Deterministic Xcode Canvas hosts for the Deus Ex Machina board (B1 + B2).
+/// Deterministic hosts for the Deus Ex Machina board (B1 + B2) in `Cydeck/Previews.swift`.
 @MainActor
 enum DeusExPreviewFixtures {
     static func panelState(stressed: Bool = false, lowPower: Bool = false,
@@ -26,31 +25,10 @@ enum DeusExPreviewFixtures {
         do {
             let state = try panelState(stressed: stressed, lowPower: lowPower)
             let root = SwiftalMainPanelView(state: state, streams: .init(state.data.screen))
-            let host = try SwiftalHostView(root: root, clearColor: .clear, context: SwiftalMetalContext.shared())
-            let viewport = Size2D(width: Float(state.size.width), height: Float(state.size.height))
-            host.wantsLayer = true
-            host.layer?.contentsGravity = .resizeAspect
-            Task { @MainActor [weak host] in
-                guard let host else { return }
-                let scene = await host.engine.buildScene(viewport: viewport, scale: 2)
-                host.layer?.contents = try? await host.metalView.renderer.renderOffscreen(scene: scene)
-            }
-            return host
+            return CanvasView(try SwiftalHostView(root: root, clearColor: .clear, context: SwiftalMetalContext.shared()))
         } catch {
             return NSTextField(wrappingLabelWithString: error.localizedDescription)
         }
     }
-}
-
-#Preview("Deus Ex · B1 + B2 보드", traits: .fixedLayout(width: 360, height: 280)) {
-    DeusExPreviewFixtures.hostPanel()
-}
-
-#Preview("Deus Ex · 보드 과부하", traits: .fixedLayout(width: 360, height: 280)) {
-    DeusExPreviewFixtures.hostPanel(stressed: true)
-}
-
-#Preview("Deus Ex · 보드 저전력", traits: .fixedLayout(width: 360, height: 280)) {
-    DeusExPreviewFixtures.hostPanel(lowPower: true)
 }
 #endif

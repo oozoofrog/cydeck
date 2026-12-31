@@ -1,8 +1,8 @@
+#if DEBUG
 import AppKit
 import CydeckCore
 import Foundation
 import Swiftal
-import SwiftUI
 
 private typealias F = HistoryFoundry
 
@@ -10,7 +10,7 @@ private typealias F = HistoryFoundry
 
 /// Live interactive studio state driving the real production Option 2 DEM board
 /// (`HistoryCasePodsView` outer watch-case pods + unified `240 pt` `PROC` / `AGENT` / `ALERT`
-/// and `HistoryProcessBay` B2 tile bays) inside `CydeckPreview` and Xcode `#Preview`.
+/// and `HistoryProcessBay` B2 tile bays) inside `Cydeck/Previews.swift`.
 struct DEMBayUnificationState: Equatable, Sendable {
     enum Mode: String, CaseIterable, Sendable {
         case closed
@@ -40,8 +40,6 @@ struct DEMBayUnificationState: Equatable, Sendable {
     var width: CGFloat = S.panelWidth
     var options: DisplayOptions = .init()
     var showModeBar: Bool = true
-    var includeUnknownClient: Bool = false
-    var includeCalls: Bool = true
 
     init() {
         process.metric = .cpu
@@ -88,7 +86,6 @@ struct DEMBayUnificationState: Equatable, Sendable {
 @MainActor
 final class DEMBayUnificationStore {
     let signal: Signal<DEMBayUnificationState>
-    var onSizeChange: (@MainActor () -> Void)?
     /// Diagnostic witness capturing `AGENT` context-menu triggers inside the live preview.
     private(set) var lastContextMenuTarget: AgentTarget?
 
@@ -107,9 +104,7 @@ final class DEMBayUnificationStore {
         var next = old
         edit(&next)
         guard next != old else { return }
-        let sizeChanged = next.totalHeight != old.totalHeight || next.width != old.width
         signal.value = next
-        if sizeChanged { onSizeChange?() }
     }
 }
 
@@ -119,7 +114,6 @@ enum DEMBayUnificationFixtures {
     private static let now = Date(timeIntervalSince1970: 1_766_000_000)
     private static let claudePeerID = UUID(uuidString: "11111111-2222-3333-4444-555555555551")!
     private static let codexPeerID = UUID(uuidString: "11111111-2222-3333-4444-555555555552")!
-    private static let unknownPeerID = UUID(uuidString: "11111111-2222-3333-4444-555555555553")!
 
     static func sampleZoneProcesses() -> ZoneProcessSnapshot {
         let cpu = [
@@ -161,7 +155,7 @@ enum DEMBayUnificationFixtures {
         )
     }
 
-    static func collaborationSnapshot(includeUnknown: Bool = false) -> CollaborationSnapshot {
+    static func collaborationSnapshot() -> CollaborationSnapshot {
         let claude = PeerLink(
             peerID: claudePeerID,
             server: ProcessKey(pid: 4100, startToken: "1001"),
@@ -200,28 +194,7 @@ enum DEMBayUnificationFixtures {
             target: AgentTarget.codex.rawValue,
             lastReplyAt: nil
         )
-        var peers = [claude, codex]
-        if includeUnknown {
-            peers.append(PeerLink(
-                peerID: unknownPeerID,
-                server: ProcessKey(pid: 4300, startToken: "1003"),
-                parent: ProcessKey(pid: 4020, startToken: "902"),
-                clientName: "zed-mcp",
-                clientVersion: "0.18",
-                protocolVersion: "2025-06-18",
-                managed: false,
-                phase: .connected,
-                evidence: .healthy,
-                pathMatch: .same,
-                buildMatch: .same,
-                connectedAt: now.addingTimeInterval(-600),
-                lastSeenAt: now,
-                lastToolCallAt: now,
-                reverseReplyAt: now,
-                target: nil,
-                lastReplyAt: now
-            ))
-        }
+        let peers = [claude, codex]
         let impulse = CollaborationImpulse(
             peerID: claudePeerID,
             sequence: 42,
@@ -271,8 +244,7 @@ enum DEMBayUnificationFixtures {
                 var screen = try PanelFixtures.processScreen()
                 screen.panelAppearance = .dem
                 screen.zoneProcesses = sampleZoneProcesses()
-                screen.collaboration = collaborationSnapshot(includeUnknown: preview.includeUnknownClient)
-                if !preview.includeCalls { screen.recentCalls = [] }
+                screen.collaboration = collaborationSnapshot()
                 return screen
             } catch {
                 var fallback = ScreenSnapshot()
@@ -512,44 +484,7 @@ struct DEMBayUnificationView: SwiftalView {
     }
 }
 
-// MARK: - Live Studio Host & Xcode Canvas #Previews
-
-/// Owns the `SwiftalHostView` inside `CydeckMenu` so `CydeckPreview` never
-/// instantiates or drives `Swiftal` runtime objects across image boundaries.
-@MainActor
-final class DEMBayUnificationHost {
-    private let host: SwiftalHostView
-    let store: DEMBayUnificationStore
-
-    init(store: DEMBayUnificationStore) throws {
-        self.store = store
-        self.host = try DEMBayUnificationHostFactory.makeLiveHost(store: store)
-    }
-
-    var view: NSView { host }
-    var focusView: NSView { host.metalView }
-
-    func retireSurface() {
-        host.removeFromSuperview()
-        host.retire()
-    }
-
-    @discardableResult
-    func buildScene(viewport: Size2D? = nil, scale: Float = 2) async -> RenderScene {
-        let state = store.currentState
-        let vp = viewport ?? Size2D(width: Float(state.width), height: Float(state.totalHeight))
-        return await host.engine.buildScene(viewport: vp, scale: scale)
-    }
-
-    @discardableResult
-    func tapAccessibilityControl(id: String) async -> Bool {
-        let scene = await buildScene()
-        guard let node = scene.accessibilityNodes.first(where: { $0.identifier == id }) else {
-            return false
-        }
-        return host.engine.handleTap(at: Point2D(x: node.frame.midX, y: node.frame.midY))
-    }
-}
+// MARK: - Live Host
 
 @MainActor
 enum DEMBayUnificationHostFactory {
@@ -564,55 +499,21 @@ enum DEMBayUnificationHostFactory {
         return host
     }
 
-    static func renderMetal(_ state: DEMBayUnificationState) async throws -> CGImage {
-        let root = DEMBayUnificationView(state: state)
-        let vp = Size2D(width: Float(state.width), height: Float(state.totalHeight))
-        return try await SwiftalSnapshot.render(
-            root: root,
-            viewport: vp,
-            scale: 2,
-            clearColor: Ink.ground.rgba,
-            animationClock: 0.4
-        ).image
-    }
-
     static func buildScene(_ state: DEMBayUnificationState) async -> RenderScene {
         let root = DEMBayUnificationView(state: state)
         let vp = Size2D(width: Float(state.width), height: Float(state.totalHeight))
         return await SwiftalEngine(root: root, viewport: vp, scale: 2, clearColor: .clear).buildScene()
     }
 
-    static func makePreviewNSView(configure: (inout DEMBayUnificationState) -> Void = { _ in }) -> NSView {
+    static func makePreviewNSView(_ mode: DEMBayUnificationState.Mode, modeBar: Bool = false) -> NSView {
         var initial = DEMBayUnificationState()
-        configure(&initial)
-        let store = DEMBayUnificationStore(initial)
+        initial.mode = mode
+        initial.showModeBar = modeBar
         do {
-            return try makeLiveHost(store: store)
+            return CanvasView(try makeLiveHost(store: DEMBayUnificationStore(initial)))
         } catch {
             return NSTextField(wrappingLabelWithString: error.localizedDescription)
         }
-    }
-}
-
-#if DEBUG
-#Preview("DEM Option 2 · Interactive Studio", traits: .fixedLayout(width: 360, height: 582)) {
-    DEMBayUnificationHostFactory.makePreviewNSView { s in
-        s.mode = .proc
-        s.showModeBar = true
-    }
-}
-
-#Preview("DEM Option 2 · Closed (280 pt)", traits: .fixedLayout(width: 360, height: 280)) {
-    DEMBayUnificationHostFactory.makePreviewNSView { s in
-        s.mode = .closed
-        s.showModeBar = false
-    }
-}
-
-#Preview("DEM Option 2 · ALERT (240 pt)", traits: .fixedLayout(width: 360, height: 524)) {
-    DEMBayUnificationHostFactory.makePreviewNSView { s in
-        s.mode = .alert
-        s.showModeBar = false
     }
 }
 #endif

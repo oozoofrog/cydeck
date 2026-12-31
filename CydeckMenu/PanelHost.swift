@@ -254,7 +254,7 @@ final class PanelHost {
             } else if case .arriving = demUpdate?.transit {
                 // Arrival rise is driven by beginDEMUpdateArrival() / finishDEMUpdateArrival().
             } else if assembly != nil {
-                // Leaving .departing/.arriving (e.g. failed commit recovery, dismiss, or Studio preview) restores the board.
+                // Leaving .departing/.arriving (e.g. failed commit recovery or dismiss) restores the board.
                 assembly = nil
             }
         }
@@ -360,19 +360,12 @@ final class PanelHost {
     private(set) var collaborationLayerClearCount = 0
     private(set) var rootReplacementCount = 0
     private let viewModel: PanelViewModel
+    /// Only tests set this: it stands in for the window and the app, and nothing plays or is stored.
     struct EmbeddedActions {
         let collapse: @MainActor () -> Void
         let unavailable: @MainActor () -> Void
     }
     private let embedded: EmbeddedActions?
-    private let barSignal = Signal<EmbeddedBar?>(nil)
-    /// Embedded hosts only: selection rows drawn inside the surface, under the deck. The host adds `height` to the
-    /// view it gives the deck. The app leaves this `nil`.
-    var embeddedBar: EmbeddedBar? {
-        get { barSignal.peek() }
-        set { if barSignal.peek() != newValue { barSignal.value = newValue } }
-    }
-    var onEmbeddedChoice: (@MainActor (_ row: Int, _ index: Int) -> Void)?
     private func playSound(_ cue: CyberSoundCue) {
         if embedded == nil { CyberSoundPlayer.shared.play(cue) }
     }
@@ -1225,22 +1218,13 @@ final class PanelHost {
                 self.onUpdate?(notice)
             }
         }
-        let bar = barSignal
-        let choose: @Sendable (Int, Int) -> Void = { [weak self] row, index in
-            Task { @MainActor [weak self] in self?.onEmbeddedChoice?(row, index) }
-        }
         let numeric = numericStreams
         let host: SwiftalHostView
         do {
             host = try SwiftalHostView(clearColor: .clear,
                                        context: context ?? SwiftalMetalContext.shared()) {
-                let view = SwiftalDeckView(layer: deck.value, panel: panel.value, numericStreams: numeric,
-                                           onOpenPanel: open, onUpdate: activateUpdate)
-                if let strip = bar.value {
-                    SwiftalEmbeddedDeck(deck: view, bar: strip, onChoose: choose)
-                } else {
-                    view
-                }
+                SwiftalDeckView(layer: deck.value, panel: panel.value, numericStreams: numeric,
+                                onOpenPanel: open, onUpdate: activateUpdate)
             }
         } catch {
             NSLog("Cannot initialize Swiftal deck: %@", error.localizedDescription)

@@ -52,14 +52,14 @@ struct HistoryPart: Sendable {
     let glides: Bool
     /// The part turns a number wheel once (`HistoryRegister`).
     let rolls: Bool
-    /// The part holds wheels that take up a new speed (`HistoryTrains.leads`).
-    let turns: Bool
+    /// The machine in the part whose wheels take up a new speed (`HistoryTrains.leads`).
+    let turns: HistoryTrains.Machine?
     let transform: Transform3D
     let draw: @Sendable (inout PrimitiveEmitter) -> Void
 
     init(_ id: String, height: Float, shift: SIMD2<Float> = .zero, tilt: Float = 0, turn: Float = 0, stretch: Float = 1, widen: Float = 1,
          about pivot: Point2D = Point2D(x: 0, y: 0), depth: Float = 0, opacity: Float = 1,
-         glides: Bool = false, rolls: Bool = false, turns: Bool = false, draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) {
+         glides: Bool = false, rolls: Bool = false, turns: HistoryTrains.Machine? = nil, draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) {
         let size = HistoryBoard.size
         self.id = id
         self.glides = glides
@@ -70,7 +70,7 @@ struct HistoryPart: Sendable {
                                 scale: SIMD3(widen, stretch, 1), anchor: SIMD3(pivot.x / size.width, pivot.y / size.height, -depth), opacity: opacity)
     }
 
-    private init(id: String, glides: Bool, rolls: Bool, turns: Bool, transform: Transform3D, draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) {
+    private init(id: String, glides: Bool, rolls: Bool, turns: HistoryTrains.Machine?, transform: Transform3D, draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) {
         (self.id, self.glides, self.rolls, self.turns, self.transform, self.draw) = (id, glides, rolls, turns, transform, draw)
     }
 
@@ -105,8 +105,8 @@ struct HistoryPicture: Sendable {
     var z: Int32 = 0
     /// The readings behind the colours and the light in the drawing. With the same readings it cannot change.
     var look: [Double] = []
-    /// The drawing holds wheels that take up a new speed (`HistoryTrains.leads`).
-    var turns = false
+    /// The machine in the drawing whose wheels take up a new speed (`HistoryTrains.leads`).
+    var turns: HistoryTrains.Machine?
     let draw: @Sendable (inout PrimitiveEmitter) -> Void
 }
 
@@ -114,7 +114,7 @@ struct HistoryPicture: Sendable {
 struct HistoryEase: Sendable {
     /// Times at which the looks changed, the last one first.
     var starts: [Double] = []
-    var leads: [GPURotor: (turns: Double, start: Double)] = [:]
+    var leads: [HistoryTrains.Machine: HistoryTrains.Leads] = [:]
     var isOver: Bool { starts.isEmpty && leads.isEmpty }
 }
 
@@ -131,14 +131,14 @@ struct HistoryPictures: SwiftalView {
     private var stands: [RenderPrimitive] = []
     private var shapes: [Place: [RenderPrimitive]] = [:]
     private var text: [TextRun] = []
-    private var wheels: [(pivot: Point2D, rotor: GPURotor)] = []
+    private var wheels: [(pivot: Point2D, rotor: GPURotor, lead: (turns: Double, start: Double))] = []
 
     /// `looks` holds the same pictures in each look of the board, the new look first.
     init(name: String, looks: [[HistoryPicture]], ease: HistoryEase) {
         (self.name, self.ease) = (name, ease)
         for (n, picture) in looks[0].enumerated() {
-            let changes = looks.contains { $0[n].look != picture.look }
-            guard changes || picture.turns && !ease.leads.isEmpty else {
+            let changes = looks.contains { $0[n].look != picture.look }, leads = picture.turns.flatMap { ease.leads[$0] } ?? [:]
+            guard changes || !leads.isEmpty else {
                 still.append(picture)
                 continue
             }
@@ -153,12 +153,12 @@ struct HistoryPictures: SwiftalView {
                 run.zIndex = z + 0xFFFF
                 text.append(run)
             }
-            weave(drawn.map(\.primitives), z)
+            weave(drawn.map(\.primitives), z, leads)
         }
     }
 
     /// Keeps the shapes that all looks share. A solid shape with a new colour stands at once under its old self. A shape that is new or lets light through comes.
-    private mutating func weave(_ looks: [[RenderPrimitive]], _ z: Int32) {
+    private mutating func weave(_ looks: [[RenderPrimitive]], _ z: Int32, _ leads: HistoryTrains.Leads) {
         let last = looks.count - 1, pairs = (0..<last).map { Self.pairs(looks[$0], looks[$0 + 1]) }
         // The change with which each shape came. `0` has always been there.
         var came = looks.map { Array(repeating: 0, count: $0.count) }, stays = looks.map { Array(repeating: false, count: $0.count) }
@@ -177,7 +177,7 @@ struct HistoryPictures: SwiftalView {
         }
         for i in looks[0].indices {
             let k = came[0][i]
-            add(looks[0][i], k == 0 ? nil : Self.arrival(looks[0][i]), k, z + Int32(i + 1) * 4)
+            add(looks[0][i], k == 0 ? nil : Self.arrival(looks[0][i]), k, z + Int32(i + 1) * 4, leads)
         }
         // Each old shape lies right above its new self, or above the shape before it.
         var slots = Array(looks[0].indices)
@@ -190,20 +190,20 @@ struct HistoryPictures: SwiftalView {
                 var shape = looks[k][i]
                 // A change during a change: the shape goes from the light that it had reached.
                 if came[k][i] > 0 { shape.opacity *= Self.arrival(shape).progress(ease.starts[k - 1] - ease.starts[came[k][i] - 1]) }
-                add(shape, .fade, k, z + Int32(next[i] + 1) * 4 + Int32(k))
+                add(shape, .fade, k, z + Int32(next[i] + 1) * 4 + Int32(k), leads)
             }
             slots = next
         }
     }
 
-    private mutating func add(_ shape: RenderPrimitive, _ change: HistoryChange?, _ look: Int, _ z: Int32) {
+    private mutating func add(_ shape: RenderPrimitive, _ change: HistoryChange?, _ look: Int, _ z: Int32, _ leads: HistoryTrains.Leads) {
         var shape = shape, wheel: Int?
         shape.zIndex = z
-        if !ease.leads.isEmpty, shape.motion != .none {
+        if !leads.isEmpty, shape.motion != .none {
             let motion = shape.motion, rotor = GPURotor(rate: motion.rate, phase: motion.phase)
-            if ease.leads[rotor] != nil {
+            if let lead = leads[rotor] {
                 wheel = wheels.firstIndex { $0.pivot == motion.pivot && $0.rotor == rotor } ?? wheels.count
-                if wheel == wheels.count { wheels.append((motion.pivot, rotor)) }
+                if wheel == wheels.count { wheels.append((motion.pivot, rotor, lead)) }
             }
         }
         if wheel == nil, change == nil {
@@ -257,8 +257,7 @@ struct HistoryPictures: SwiftalView {
             if !stands.isEmpty || !text.isEmpty { canvas(stands, text) }
             layers(nil)
             ForEach(Array(wheels.enumerated()), id: \.offset) { i, wheel in
-                let lead = ease.leads[wheel.rotor] ?? (0, 0)
-                Surface3D(id: HistoryChange.spin.layer("\(name).\(i)"), transform: HistoryChange.spin.declared(at: lead.start, about: wheel.pivot, turns: lead.turns)) {
+                Surface3D(id: HistoryChange.spin.layer("\(name).\(i)"), transform: HistoryChange.spin.declared(at: wheel.lead.start, about: wheel.pivot, turns: wheel.lead.turns)) {
                     ZStack(alignment: .topLeading) {
                         canvas(shapes[Place(wheel: i)] ?? [], [])
                         layers(i)

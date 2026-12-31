@@ -42,11 +42,11 @@ struct HistoryDieTilesTests {
                                trains: state.trains, gait: .still)
     }
 
-    private func scene(_ screen: ScreenSnapshot, options: DisplayOptions = .init()) async -> RenderScene {
+    private func scene(_ screen: ScreenSnapshot, options: DisplayOptions = .init(), scale: Float = 2) async -> RenderScene {
         let size = CGSize(width: 360, height: HistoryBoard.panelHeight)
         let state = SwiftalPanelState(data: PanelData(screen), theme: Theme(options: options), size: size, pinnedPhase: 0)
         return await SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
-                             viewport: .init(width: 360, height: Float(size.height)), scale: 2, clearColor: .clear).buildScene()
+                             viewport: .init(width: 360, height: Float(size.height)), scale: scale, clearColor: .clear).buildScene()
     }
 
     private func labels(_ tiles: HistoryDieTiles, _ id: MetricID) throws -> [TextRun] {
@@ -317,9 +317,11 @@ struct HistoryDieTilesTests {
 
     /// The hot part of the shaft is squeezed to a low reading. It must stay a thin bar and must not run out over the board.
     @Test(arguments: [0.0, 1, 5, 15, 50], [false, true]) func aSqueezedGaugeChangesNoPixelOutsideItself(_ load: Double, _ contrast: Bool) async throws {
-        let reaches = try await scene(try screen(load: load), options: .init(increaseContrast: contrast)).reachOfSqueezedLayers()
-        #expect(reaches[HistoryGlideDrive.prefix + "cpu.heat"] != nil)
-        for (id, reach) in reaches.sorted(by: { $0.key < $1.key }) { #expect(reach <= 0.75, "\(id) runs \(reach) pt out at \(load) %") }
+        for scale in [Float(1), 2] {
+            let reaches = try await scene(try screen(load: load), options: .init(increaseContrast: contrast), scale: scale).reachOfSqueezedLayers()
+            #expect(reaches[HistoryGlideDrive.prefix + "cpu.heat"] != nil)
+            for (id, reach) in reaches.sorted(by: { $0.key < $1.key }) { #expect(reach <= 0.75, "\(id) runs \(reach) pt out at \(load) %, \(scale)x") }
+        }
     }
 
     /// The parts of one mechanism must not part when their tile gets a new height.
@@ -1157,15 +1159,15 @@ struct HistoryDieTilesTests {
 @MainActor
 final class ShownBoard {
     private(set) var state: SwiftalPanelState?
-    private(set) var scene = RenderScene()
-    private var trains = HistoryTrains(), figures = HistoryFigures()
-    private(set) var flights: [String: SpatialTransition] = [:]
+    private(set) var scene = RenderScene(), shownAt = 0.0
+    private var fans = FanRotorBank(), trains = HistoryTrains(), figures = HistoryFigures(), flights: [String: SpatialTransition] = [:]
     private let glides = HistoryGlideDrive(), movements = HistoryMovementDrive()
 
     func show(_ next: SwiftalPanelState, at now: Double, eases: Bool = true) async {
         var next = next
         func load(_ id: MetricID) -> Double? { next.readings.components[id].flatMap { $0.available ? $0.fraction : nil } }
-        next.fanRotors = next.readings.fans.map { GPURotor(rate: Float($0.fraction)) }
+        fans.update(fanCount: next.readings.fans.count, readings: next.readings, allowMotion: true, blades: HistoryBoard.bladeCount, at: now)
+        next.fanRotors = fans.rotors
         trains.update(HistoryPace(next), level: next.theme.options.pace, power: load(.battery), cpu: load(.cpu), gpu: load(.gpu),
                       fans: next.fanRotors, eases: eases && state != nil, at: now)
         trains.settle(at: now)
@@ -1173,7 +1175,7 @@ final class ShownBoard {
         figures.update(HistoryFigures.current(next.readings, next.data.screen.sample))
         next.figures = figures
         if eases, let state { next.looks = HistoryLook.next(after: state, for: next, at: now) }
-        state = next
+        (state, shownAt) = (next, now)
         scene = await SwiftalEngine(root: SwiftalMainPanelView(state: next, streams: .init(next.data.screen)),
                                     viewport: .init(width: Float(next.size.width), height: Float(next.size.height)), scale: 2, clearColor: .clear).buildScene()
         for flight in glides.advance(scene, at: now) + HistoryChange.flights(scene, at: now) + movements.advance(scene, at: now) { flights[flight.id] = flight }

@@ -512,7 +512,7 @@ struct HistoryMovementTests {
     /// Angle in turns and speed in turns per second of a wheel with its layer.
     private func shown(_ rotor: GPURotor, _ trains: HistoryTrains, at now: Double) -> (angle: Double, speed: Double) {
         func angle(_ time: Double) -> Double {
-            guard let lead = trains.leads[rotor] else { return rotor.cycles(at: time) }
+            guard let lead = trains.leads.values.lazy.compactMap({ $0[rotor] }).first else { return rotor.cycles(at: time) }
             let layer = SpatialTransition(id: "", from: HistoryChange.spin.declared(at: lead.start, turns: lead.turns), to: .identity,
                                           timeline: GPUTimeline(startTime: lead.start, duration: HistoryChange.duration, curve: .easeOut))
             return rotor.cycles(at: time) + Double(layer.transform(at: time).rotationEuler.z) / (2 * .pi)
@@ -562,10 +562,56 @@ struct HistoryMovementTests {
         for (old, new) in zip(before, angles()) { #expect(abs((old - new).remainder(dividingBy: 1)) < 1e-3) }
     }
 
+    /// A fan stops on one of nine angles, where another fan can stand already or can stop with it. Each fan takes its own way
+    /// there, from the angle that it shows, and the bead on its bearing goes with it.
+    @Test(arguments: [[0.0, 4000], [2000, 5000], [5000]]) func aFanThatStopsTurnsNoOtherFan(_ speeds: [Double]) async throws {
+        func fans(_ rpm: [Double]) throws -> SwiftalPanelState {
+            var state = try state(), screen = state.data.screen
+            screen.sample?.sensors?.fans = rpm.map { .init(rpm: $0, minRPM: 0, maxRPM: 5777) }
+            state.data = PanelData(screen)
+            return state
+        }
+        /// Angles in turns of the blades of one fan, or of its bead.
+        func angles(_ board: ShownBoard, _ fan: Int, bead: Bool, at now: Double) throws -> [Double] {
+            let slot = Rect2D(HistoryBoard(board.state?.data.screen.sample).rotors[fan]).center, layers = board.scene.spatialLayers
+            let origin = try #require(layers.first { $0.id == "history.height.registers.still" }).frame.origin, axle = Point2D(x: origin.x + slot.x, y: origin.y + slot.y)
+            let spins = Dictionary(uniqueKeysWithValues: HistoryChange.flights(board.scene, at: board.shownAt).filter { $0.id.hasPrefix(HistoryChange.spin.layer("")) }
+                .map { ($0.id, Double($0.transform(at: now).rotationEuler.z) / (2 * .pi)) })
+            return board.scene.primitives.filter { $0.motion != .none && $0.isSpinningPoint == bead && hypot($0.motion.pivot.x - axle.x, $0.motion.pivot.y - axle.y) < 0.05 }.compactMap { shape in
+                var turns = GPURotor(rate: shape.motion.rate, phase: shape.motion.phase).cycles(at: now), layer = layers.first { UInt32($0.groupId) == shape.scrollGroup }
+                while let at = layer {
+                    // A wheel of the rear train can stand on the same axle.
+                    if at.id.contains(".rear.") { return nil }
+                    (turns, layer) = (turns + (spins[at.id] ?? 0), layers.first { $0.groupId == at.parentGroup })
+                }
+                return turns
+            }
+        }
+        func way(_ a: Double, _ b: Double) -> Double { (b - a).remainder(dividingBy: 1) }
+        for step in 0..<100 {
+            let board = ShownBoard(), stop = 6 + Double(step) * 0.05
+            for (rpm, now) in [(speeds.map { _ in 3000 }, 1.0), (speeds, 3), (speeds, 5)] { await board.show(try fans(rpm), at: now) }
+            let old = try speeds.indices.map { i in try [false, true].map { try angles(board, i, bead: $0, at: stop) } }
+            await board.show(try fans(speeds.map { _ in 0 }), at: stop)
+            let ends = try speeds.indices.map { try #require(angles(board, $0, bead: false, at: stop + 1).first) }
+            guard abs(way(ends[0], ends[speeds.count - 1])) < 1e-4 else { continue }
+            for (i, speed) in speeds.enumerated() {
+                for (bead, was) in zip([false, true], old[i]) where !bead || speed > 0 {
+                    let start = try #require(was.first), shown = try angles(board, i, bead: bead, at: stop), next = try angles(board, i, bead: bead, at: stop + 0.05)
+                    #expect(!shown.isEmpty && shown.allSatisfy { abs(way(start, $0)) < 1e-3 }, "fan \(i) bead \(bead): \(start) -> \(shown)")
+                    // A fan that turns goes on the same way. One that stands does not move.
+                    #expect(next.allSatisfy { speed > 0 ? way(start, $0) < -0.001 : abs(way(start, $0)) < 1e-6 }, "fan \(i) bead \(bead): \(start) -> \(next)")
+                }
+            }
+            return
+        }
+        Issue.record("no two fans stopped at the same angle")
+    }
+
     /// While a machine takes up its speed, each of its wheels has one layer about its axle with turning shapes in it.
     @Test func everyWheelThatGathersSpeedTurnsInALayerOfItsOwn() async throws {
         func loaded(_ load: Double) throws -> SwiftalPanelState {
-            var state = try state(p: load, e: load), screen = state.data.screen
+            var state = try state(p: load, e: load * 0.9), screen = state.data.screen
             screen.sample?.gpu?.usagePercent = load
             screen.sample?.sensors?.fans = Array(repeating: .init(rpm: 1500 + load * 30, minRPM: 1200, maxRPM: 5777), count: 2)
             state.data = PanelData(screen)
@@ -598,6 +644,11 @@ struct HistoryMovementTests {
         // The next sample at the same load takes the layers away.
         await board.show(try loaded(80), at: 14)
         #expect(!board.scene.spatialLayers.contains { $0.id.hasPrefix(HistoryChange.prefix) })
+        // A runaway takes the rear train with it.
+        await board.show(try loaded(100), at: 16)
+        for plane in ["rear.small", "rear.large"] {
+            #expect(board.scene.spatialLayers.contains { $0.id.hasPrefix(HistoryChange.spin.layer(plane)) }, "\(plane)")
+        }
     }
 
     /// A lost RPM reading moves the dials, and Swiftal drops the flights of moved layers.

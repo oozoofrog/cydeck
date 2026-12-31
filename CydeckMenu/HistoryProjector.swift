@@ -150,7 +150,7 @@ struct HistoryProjector: Sendable {
             let pin = pin(k)
             return HistoryPart("gpu.blade.\(k)", height: 1 + Float(k) * 0.1, turn: Self.turn(level), about: pin, glides: true) { drawBlade(&$0, k) }
         } + [HistoryPart("gpu.housing", height: 3.5) { drawHousing(&$0) },
-             HistoryPart("gpu.reels", height: 2, turns: true) { drawReels(&$0) },
+             HistoryPart("gpu.reels", height: 2, turns: .reels) { drawReels(&$0) },
              HistoryPart("gpu.pointer", height: 4.2, turn: Self.sweep(level), about: center, glides: true) { drawPointer(&$0) }]
     }
 

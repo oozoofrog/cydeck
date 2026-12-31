@@ -406,14 +406,14 @@ struct HistoryBoardView: SwiftalView {
         for i in pictures.indices { pictures[i].z = Int32(i) }
         var faces = [HistoryPicture { if s.dials { traces(&$0) } }]
         faces += board.rotors.indices.map { i in
-            HistoryPicture(look: fanLook(i), turns: true) {
+            HistoryPicture(look: fanLook(i), turns: .fan(i)) {
                 if s.rotors.contains(i) { rotor(&$0, board.rotors[i], index: i) }
                 if s.dials { speedometer(&$0, board.rotors[i], index: i) }
             }
         }
         faces += s.tiles.map { id in HistoryPicture(look: tiles.look(id)) { tiles.face(&$0, id) } }
         for i in faces.indices { faces[i].z = Self.faces + Int32(i) }
-        let trains = s.dials ? cores.enumerated().map { i, core in HistoryPicture(z: Self.core(i), look: core.look, turns: true) { core.drawTrain(&$0) } } : []
+        let trains = s.dials ? cores.enumerated().map { i, core in HistoryPicture(z: Self.core(i), look: core.look, turns: .train(core.isP ? .p : .e)) { core.drawTrain(&$0) } } : []
         return pictures + faces + trains + [HistoryPicture(z: Self.contacts, look: contacts) {
             HistoryPhysicalLoad.drawTileContacts(&$0, board: board, tiles: s.tiles, readings: readings, options: options)
         }]
@@ -438,10 +438,10 @@ struct HistoryBoardView: SwiftalView {
         let fans = board.rotors.indices.filter { i in olds.contains { $0.fanLook(i) != fanLook(i) } }
         return ZStack(alignment: .topLeading) {
             // The rear train lies in two planes behind the faces of the tiles, so they stand over it when the board tilts.
-            if s.train { raised("rear.large" + tail, -34, order: -3, brightness: 0.82, turns: true) { $0.rearPlate(&$1) } }
+            if s.train { raised("rear.large" + tail, -34, order: -3, brightness: 0.82, turns: .train(.rear)) { $0.rearPlate(&$1) } }
             if s.train || morphTarget == nil {
                 raised("rear.small" + tail, -18, order: -2) { view in
-                    [HistoryPicture(turns: true) { view.rearTrain(&$0, s) }] + (s.train ? [view.rearSparks] : [])
+                    [HistoryPicture(turns: .train(.rear)) { view.rearTrain(&$0, s) }] + (s.train ? [view.rearSparks] : [])
                 }
             }
             if !ease.isOver { HistoryPictures(name: "board", looks: [flat] + olds.map { $0.flat(s, over: tiles) }, ease: ease) }
@@ -684,7 +684,7 @@ struct HistoryBoardView: SwiftalView {
     }
 
     /// The same for a drawing that shows no load.
-    private func raised(_ id: String, _ z: Float, order: Int32, brightness: Float = 1, turns: Bool = false,
+    private func raised(_ id: String, _ z: Float, order: Int32, brightness: Float = 1, turns: HistoryTrains.Machine? = nil,
                         _ draw: @escaping @Sendable (HistoryBoardView, inout PrimitiveEmitter) -> Void) -> some SwiftalView {
         raised(id, z, order: order, brightness: brightness) { view in [HistoryPicture(turns: turns) { draw(view, &$0) }] }
     }
@@ -761,9 +761,7 @@ struct HistoryBoardView: SwiftalView {
     private func speedometer(_ out: inout PrimitiveEmitter, _ rect: CGRect, index: Int) {
         tachometer(index).drawScale(&out)
         tachometer(index).drawHousing(&out)
-        HistoryPhysicalLoad.drawBearing(&out, frame: rect, fan: readings.fans[index],
-                                        rotor: rotors.indices.contains(index) ? rotors[index] : GPURotor(),
-                                        rate: readings.rotorRate(at: index), options: options)
+        HistoryPhysicalLoad.drawBearing(&out, frame: rect, fan: readings.fans[index], rotor: blades(index), options: options)
     }
 
     // MARK: - Drive rods

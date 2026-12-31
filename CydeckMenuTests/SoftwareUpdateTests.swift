@@ -658,6 +658,31 @@ struct SoftwareUpdateTests {
         #expect(requests.value == [failure])
     }
 
+    @MainActor @Test func installPressInTheOpenPanelReachesTheApp() async throws {
+        let fixture = try ThemeHostFixture(.cydeck)
+        defer { fixture.tearDown() }
+        try await waitUntil { fixture.model.screen.sample != nil }
+        let panel = PanelHost(id: "install-press", model: fixture.model, theme: Theme(options: .init(reduceMotion: true)),
+                              confirm: { _, _ in })
+        var requests: [UpdateNotice] = []
+        panel.onUpdate = { requests.append($0) }
+        panel.open(on: nil)
+        defer { panel.softwareUpdate = nil; panel.close() }
+        panel.attachExposedContent()
+        let ready = UpdateNotice(phase: .ready, release: offer, attemptID: UUID())
+        panel.softwareUpdate = ready
+        let host = try #require(panel.swiftalHostView)
+        func install() -> Rect2D? {
+            host.engine.latestScene?.accessibilityNodes.first { $0.identifier == "update.install" }?.frame
+        }
+        try await waitUntil { install() != nil }
+        let button = try #require(install())
+        let press = try #require(host.metalView.onPointerTap)
+        #expect(press(Point2D(x: button.midX, y: button.midY)))
+        try await waitUntil { !requests.isEmpty }
+        #expect(requests == [ready])
+    }
+
     @Test func handoffKeepsTheCubeAtItsScreenPositionAcrossDisplayOrigins() throws {
         let source = CGRect(x: -1040, y: 675, width: 380, height: 210)
         let request = UpdateHandoff(frame: source, focus: Point2D(x: 190, y: 105))

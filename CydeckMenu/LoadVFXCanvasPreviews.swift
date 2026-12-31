@@ -1,17 +1,12 @@
+#if DEBUG
 import AppKit
-@testable import CydeckMenu
 import Swiftal
 import SwiftUI
 
-/// Live Xcode Canvas `#Preview` studio for CYDECK Load VFX Phase 1 (6-device signatures,
-/// hybrid runaway promotion, Alt Cunningham `z = -18` ghost + `0.65×` hover parallax,
-/// GPU spike shockwaves, cooldown dissolve, ICE Shield 4 tiers, and HUD tiers).
-///
-/// Hosted in `CydeckPreview` so Xcode Previews uses `CydeckPreview.app` rather than colliding
-/// with a running menu-bar `/Applications/Cydeck.app` instance. All previews pump live GPU
-/// Metal frames inside Xcode Canvas (including continuous load simulation & hover parallax).
+/// The Load VFX previews (`Cydeck/Previews.swift`): device signatures, runaway promotion, Alt's ghost and hover
+/// parallax, spikes, cooldown, ICE Shield tiers and HUD tiers. They pump live GPU frames in the canvas.
 @MainActor
-private struct LoadVFXMetalCanvasView: NSViewRepresentable {
+struct LoadVFXMetalCanvasView: NSViewRepresentable {
     var scenario: LoadVFXPreviewScenario
     var ice: ICEShieldLevel
     var crtEnabled: Bool
@@ -113,7 +108,7 @@ private struct LoadVFXMetalCanvasView: NSViewRepresentable {
 }
 
 @MainActor
-private struct LoadVFXStudioCanvas: SwiftUI.View {
+struct LoadVFXStudioCanvas: SwiftUI.View {
     @State private var scenario: LoadVFXPreviewScenario
     @State private var ice: ICEShieldLevel
     @State private var crtEnabled = true
@@ -251,46 +246,14 @@ private struct LoadVFXStudioCanvas: SwiftUI.View {
     }
 }
 
-#Preview("Load VFX · 인터랙티브 스튜디오", traits: .fixedLayout(width: 396, height: 804)) {
-    LoadVFXStudioCanvas(scenario: .stage4Meltdown, ice: .standard, autoCycle: false)
-}
+/// One scenario without the controls.
+struct LoadVFXScenarioCanvas: SwiftUI.View {
+    let scenario: LoadVFXPreviewScenario
 
-#Preview("실시간 부하 사이클 (0→4→냉각)", traits: .fixedLayout(width: 396, height: 804)) {
-    LoadVFXStudioCanvas(scenario: .stage4Meltdown, ice: .standard, autoCycle: true)
+    var body: some SwiftUI.View {
+        LoadVFXMetalCanvasView(scenario: scenario, ice: .standard, crtEnabled: true)
+            .background(SwiftUI.Color(red: 0.06, green: 0.065, blue: 0.08))
+            .preferredColorScheme(.dark)
+    }
 }
-
-#Preview("Stage 4 · 블랙월 붕괴 + 알트", traits: .fixedLayout(width: 360, height: 690)) {
-    LoadVFXMetalCanvasView(scenario: .stage4Meltdown, ice: .standard, crtEnabled: true)
-        .background(SwiftUI.Color(red: 0.06, green: 0.065, blue: 0.08))
-        .preferredColorScheme(.dark)
-}
-
-#Preview("Stage 3 · CPU 단독 폭주", traits: .fixedLayout(width: 360, height: 690)) {
-    LoadVFXMetalCanvasView(scenario: .stage3CPURunaway, ice: .standard, crtEnabled: true)
-        .background(SwiftUI.Color(red: 0.06, green: 0.065, blue: 0.08))
-        .preferredColorScheme(.dark)
-}
-
-#Preview("Stage 4 · Z1 PROC 알트 잔상", traits: .fixedLayout(width: 360, height: 690)) {
-    LoadVFXMetalCanvasView(scenario: .stage4ProcAlt, ice: .standard, crtEnabled: true)
-        .background(SwiftUI.Color(red: 0.06, green: 0.065, blue: 0.08))
-        .preferredColorScheme(.dark)
-}
-
-#Preview("Stage 2 · 스파이크 + 알트 스침", traits: .fixedLayout(width: 360, height: 690)) {
-    LoadVFXMetalCanvasView(scenario: .stage2Spike, ice: .standard, crtEnabled: true)
-        .background(SwiftUI.Color(red: 0.06, green: 0.065, blue: 0.08))
-        .preferredColorScheme(.dark)
-}
-
-#Preview("업데이트 배타 (Alt + Cube)", traits: .fixedLayout(width: 360, height: 690)) {
-    LoadVFXMetalCanvasView(scenario: .updateExclusion, ice: .standard, crtEnabled: true)
-        .background(SwiftUI.Color(red: 0.06, green: 0.065, blue: 0.08))
-        .preferredColorScheme(.dark)
-}
-
-#Preview("X-Ray HUD · Stage 4", traits: .fixedLayout(width: 248, height: 140)) {
-    LoadVFXMetalCanvasView(scenario: .hudXRayStage4, ice: .standard, crtEnabled: true)
-        .background(SwiftUI.Color(red: 0.06, green: 0.065, blue: 0.08))
-        .preferredColorScheme(.dark)
-}
+#endif

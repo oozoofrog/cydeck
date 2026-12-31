@@ -1,9 +1,10 @@
+#if DEBUG
 import AppKit
 import CydeckCore
 import Foundation
 import Swiftal
 
-/// Interactive scenarios for the live Metal CYDECK Load VFX preview (`CydeckPreview --target load-vfx`).
+/// Interactive scenarios for the Load VFX previews.
 enum LoadVFXPreviewScenario: Int, CaseIterable, Sendable {
     case stage4Meltdown
     case stage3CPURunaway
@@ -91,9 +92,6 @@ final class LoadVFXPreviewHost {
     private var liveDynamicsSnapshot: OverloadDynamicsSnapshot = .calm
     private var currentCPUUsage: Float = 92
     private var currentGPUUsage: Float = 88
-    private var isXcodePreview: Bool {
-        ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
-    }
     private var cachedScene: RenderScene?
     private var cachedEffect: CRTScreenEffect = .off
     private var cachedIsHUD = false
@@ -104,11 +102,9 @@ final class LoadVFXPreviewHost {
     private var sceneBuildGeneration: UInt64 = 0
     private var previewPumpTask: Task<Void, Never>?
     private var autoCycleTask: Task<Void, Never>?
-    var onSizeChange: (() -> Void)?
     var onLiveStatusChange: ((Int, Double) -> Void)?
 
     var view: NSView { container }
-    var focusView: NSView? { host?.metalView }
     private(set) var preferredSize: CGSize
 
     init(initial: LoadVFXPreviewState = LoadVFXPreviewState()) throws {
@@ -127,12 +123,10 @@ final class LoadVFXPreviewHost {
         host.layer?.cornerRadius = CydeckDeckPanel.cornerRadius
         host.layer?.masksToBounds = true
         host.layer?.contentsGravity = .resizeAspect
-        if isXcodePreview {
-            // Xcode Previews renders inside an offscreen host window whose `occlusionState` does not
-            // include `.visible`, pausing `SwiftalMetalView`'s display link. Drive live GPU frames via
-            // `renderOffscreen` onto `host.layer` while keeping `host` interactive for hover parallax.
-            host.metalView.isHidden = true
-        }
+        // Xcode Previews renders inside an offscreen host window whose `occlusionState` does not
+        // include `.visible`, pausing `SwiftalMetalView`'s display link. Drive live GPU frames via
+        // `renderOffscreen` onto `host.layer` while keeping `host` interactive for hover parallax.
+        host.metalView.isHidden = true
         container.frame = CGRect(origin: .zero, size: built.size)
         container.addSubview(host)
         NSLayoutConstraint.activate([
@@ -144,7 +138,7 @@ final class LoadVFXPreviewHost {
         self.host = host
         installParallax(on: host)
         applyEffects(for: built, on: host)
-        rebuildPreviewSceneIfNeeded(for: built)
+        rebuildPreviewScene(for: built)
         startPreviewPumpIfNeeded()
     }
 
@@ -161,10 +155,9 @@ final class LoadVFXPreviewHost {
         if let host {
             if resized {
                 container.frame.size = built.size
-                onSizeChange?()
             }
             applyEffects(for: built, on: host)
-            rebuildPreviewSceneIfNeeded(for: built)
+            rebuildPreviewScene(for: built)
             startPreviewPumpIfNeeded()
         }
     }
@@ -205,7 +198,7 @@ final class LoadVFXPreviewHost {
         rootSignal?.value = built.view
         if let host {
             applyEffects(for: built, on: host)
-            rebuildPreviewSceneIfNeeded(for: built)
+            rebuildPreviewScene(for: built)
             startPreviewPumpIfNeeded()
         }
     }
@@ -239,8 +232,8 @@ final class LoadVFXPreviewHost {
         }
     }
 
-    private func rebuildPreviewSceneIfNeeded(for built: Built) {
-        guard isXcodePreview, let host else { return }
+    private func rebuildPreviewScene(for built: Built) {
+        guard let host else { return }
         let viewport = Size2D(width: Float(built.size.width), height: Float(built.size.height))
         cachedEffect = built.effect
         cachedIsHUD = built.isHUD
@@ -257,7 +250,6 @@ final class LoadVFXPreviewHost {
     }
 
     private func startPreviewPumpIfNeeded() {
-        guard isXcodePreview else { return }
         if state.options.reduceMotion || state.options.lowPower {
             previewPumpTask?.cancel()
             previewPumpTask = nil
@@ -357,10 +349,6 @@ final class LoadVFXPreviewHost {
             s.dieCooldowns = Dictionary(uniqueKeysWithValues: cooledMetrics.map { ($0, now) })
             s.altDissolveEpoch = now
         }
-    }
-
-    func buildScene() async -> RenderScene? {
-        await host?.engine.buildScene()
     }
 
     func retireSurface() {
@@ -670,3 +658,4 @@ final class LoadVFXPreviewHost {
         }
     }
 }
+#endif

@@ -59,7 +59,7 @@ struct ScreenSnapshot {
     }
 }
 
-/// What a panel shows, and what a person can ask for there. The choices live in memory only, which is all that Studio
+/// What a panel shows, and what a person can ask for there. The choices live in memory only, which is all that a test
 /// needs. `AppModel` also stores them and runs the actions.
 @MainActor
 class PanelModel {

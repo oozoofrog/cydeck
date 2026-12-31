@@ -37,6 +37,7 @@
 - [ADR 0012 · Account for visible simulator process trees without an owner registry](../adr/0012-simulator-accounting.md)
 - [ADR 0015 · Resource alerts from one writer, on time, without actions](../adr/0015-resource-alerts.md)
 - [ADR 0016 · One standard macOS settings window for both themes](../adr/0016-settings-window.md)
+- [ADR 0018 · Advice before a heavy job, without a queue](../adr/0018-load-advice.md)
 
 ## Document conventions
 

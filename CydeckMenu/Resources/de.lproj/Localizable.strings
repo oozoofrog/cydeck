@@ -117,6 +117,7 @@
 "hud.help" = "Klicken öffnet das Panel · Ziehen verschiebt";
 "hud.label" = "Cydeck-Overlay-HUD";
 "implant.audio" = "Audio";
+"implant.batteryUnknown" = "Akku unbekannt · entsperren, Mac vertrauen";
 "implant.bus" = "Bus";
 "implant.devices" = "Geräte";
 "implant.dock" = "TB-Dock";

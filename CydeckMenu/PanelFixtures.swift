@@ -116,7 +116,7 @@ enum PanelFixtures {
                 .init(name: "UGREEN TBT5 Docking Station 10-in-1", vendor: "UGREEN", speedCode: 5),
                 .init(name: "USB3.1 Hub", vendor: "VIA Labs", speedCode: 5),
                 .init(name: "RTL9210B-CG", vendor: "Realtek", speedCode: 3),
-                .init(name: "Apple iPad", vendor: "Apple Inc.", speedCode: 3),
+                .init(name: "Apple iPad", vendor: "Apple Inc.", speedCode: 3, battery: .init(percent: 88, state: .charging)),
                 .init(name: "AX88179A", vendor: "ASIX", speedCode: 3),
                 .init(name: "USB PnP Audio Device", vendor: nil, speedCode: 1),
             ],

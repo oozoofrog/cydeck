@@ -444,6 +444,19 @@ extension ImplantSlotID {
     }
 }
 
+extension DeviceBattery {
+    /// The battery line of the inspector and of VoiceOver.
+    var line: String {
+        guard let percent else { return L10n.text("implant.batteryUnknown") }
+        let words: String? = switch state {
+        case .charging: L10n.text("battery.charging")
+        case .full, .notCharging: L10n.text("battery.connected")
+        case .unknown: nil
+        }
+        return (["\(L10n.text("metric.battery")) \(percent)%"] + [words].compactMap(\.self)).joined(separator: " · ")
+    }
+}
+
 /// Shared Ripperdoc Bay implant slot renderer occupying the exact 60pt chamfered slot container as `SwiftalMetricCell`.
 enum SwiftalImplantCell {
     static func drawExpanded(_ out: inout PrimitiveEmitter, frame f: Rect2D, summary: ImplantSlotSummary,
@@ -467,8 +480,9 @@ enum SwiftalImplantCell {
         let badge = summary.badge ?? L10n.text("implant.vacantBadge")
         let badgeFont = FontSpec(size: f.width < 90 ? 7.5 : 8.5, monospaced: true)
         let badgeW = min(w * 0.40, badgeFont.width(of: badge) + 1)
+        let bolt: Float = summary.battery?.state == .charging ? 7 : 0
         let tag = (active ? "▸" : "") + slot.tag
-        let tagAvail = max(12, w - badgeW - 2)
+        let tagAvail = max(12, w - badgeW - bolt - 2)
         var tagFont = FontSpec(family: "Orbitron-Bold", size: f.width < 90 ? 7.5 : 8.5)
         let tagMeasured = tagFont.width(of: tag)
         if tagMeasured > tagAvail {
@@ -478,17 +492,23 @@ enum SwiftalImplantCell {
                          font: tagFont, color: ink, alignment: .leading, lineLimit: 1))
         out.fitted(badge, Rect2D(x: x + w - badgeW, y: f.y + 6, width: badgeW, height: 14),
                    badgeFont, detail.opacity(alpha), alignment: .trailing)
+        if bolt > 0 {
+            let left = x + w - badgeW - bolt, top = f.y + 9
+            out.polyline([Point2D(x: left + 3.6, y: top), Point2D(x: left + 1, y: top + 4.4), Point2D(x: left + 4.4, y: top + 4), Point2D(x: left + 1.8, y: top + 8)],
+                         color: ink, width: 1.1, glow: 0)
+        }
 
         let title = summary.connected ? (summary.primaryName ?? slot.localizedName) : L10n.text("implant.vacant")
         let titleColor = (summary.connected ? Ink.text.rgba : detail).opacity(alpha)
         out.fitted(title, Rect2D(x: x, y: f.y + 23, width: w, height: 20),
                    FontSpec(family: "JetBrainsMono-Bold", size: f.width < 90 ? 10 : 11, monospaced: true), titleColor)
 
-        let bar = Rect2D(x: x, y: f.maxY - 10, width: w, height: 3)
-        out.roundedRect(bar, fill: Ink.track.rgba.opacity(alpha))
-        if summary.connected {
+        // Only a measured value has a bar.
+        if let fraction = summary.fillFraction {
+            let bar = Rect2D(x: x, y: f.maxY - 10, width: w, height: 3)
+            out.roundedRect(bar, fill: Ink.track.rgba.opacity(alpha))
             var filled = bar
-            filled.width *= Float(MotionMath.clamp(summary.fillFraction))
+            filled.width *= Float(MotionMath.clamp(fraction))
             if filled.width > 0 { out.roundedRect(filled, fill: ink) }
         }
     }

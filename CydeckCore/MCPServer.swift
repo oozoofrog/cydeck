@@ -773,7 +773,7 @@ public final class MCPServer: @unchecked Sendable {
         ],
         [
             "name": "get_external_devices", "title": "External devices",
-            "description": "List connected external devices grouped into six hardware slots (dock, optics, audio, storage, link, uplink) via non-root IOKit, display, volume, and CoreAudio probes.",
+            "description": "List connected external devices grouped into six hardware slots (dock, optics, audio, storage, link, uplink) via non-root IOKit, display, volume, and CoreAudio probes. An iPhone or iPad on a cable has its battery percent and state; unknown means that it gave no answer (locked or not trusted). fillFraction is used space or battery level, and is absent where nothing is measured.",
             "inputSchema": ["type": "object", "properties": [String: Any]()],
             "annotations": ["readOnlyHint": true, "openWorldHint": false]
         ],
@@ -843,7 +843,7 @@ public final class MCPServer: @unchecked Sendable {
             case "get_external_devices":
                 guard args.isEmpty else { throw ToolError("get_external_devices takes no arguments") }
                 record(name)
-                return try externalDevicesResponse(ExternalDeviceProbe.collect(), id: id)
+                return try externalDevicesResponse(await ExternalDeviceProbe.collect(), id: id)
             case "get_alerts":
                 guard args.isEmpty else { throw ToolError("get_alerts takes no arguments") }
                 record(name)

@@ -16,19 +16,70 @@ public enum ImplantSlotID: String, Codable, Sendable, CaseIterable, Hashable {
     public static let right: [Self] = [.storage, .link, .uplink]
 }
 
+/// What a connected iPhone or iPad says about its battery.
+public struct DeviceBattery: Codable, Sendable, Equatable {
+    public enum State: String, Codable, Sendable {
+        case charging, full
+        /// On the cable, but the battery does not charge.
+        case notCharging
+        /// The device gave no answer: it was not unlocked since its start, it does not trust this Mac, or it is gone.
+        case unknown
+    }
+
+    public var percent: Int?
+    public var state: State
+
+    public init(percent: Int?, state: State) {
+        self.percent = percent
+        self.state = state
+    }
+
+    public static let unknown = DeviceBattery(percent: nil, state: .unknown)
+
+    /// The values of the lockdown domain `com.apple.mobile.battery`. `ExternalChargeCapable` of the same domain was
+    /// false on an iPad that was charging, so it is not used.
+    init(capacity: Any?, charging: Any?, full: Any?) {
+        guard let percent = (capacity as? NSNumber)?.intValue, (0...100).contains(percent) else {
+            self = .unknown
+            return
+        }
+        self.percent = percent
+        state = switch ((charging as? NSNumber)?.boolValue, (full as? NSNumber)?.boolValue) {
+        case (true?, _): .charging
+        case (_, true?): .full
+        case (false?, _): .notCharging
+        case (nil, _): .unknown
+        }
+    }
+
+    var text: String {
+        guard percent != nil else { return "battery unknown" }
+        return switch state {
+        case .charging: "charging"
+        case .full: "full"
+        case .notCharging: "not charging"
+        case .unknown: "charging state unknown"
+        }
+    }
+}
+
 public struct ExternalDevice: Codable, Sendable, Equatable {
     public var slot: ImplantSlotID
     public var name: String
     public var vendor: String?
     public var bus: String
     public var detail: String?
+    /// Nil for a device that is not an iPhone or iPad.
+    public var battery: DeviceBattery?
 
-    public init(slot: ImplantSlotID, name: String, vendor: String? = nil, bus: String, detail: String? = nil) {
+    public init(slot: ImplantSlotID, name: String, vendor: String? = nil, bus: String, detail: String? = nil,
+                battery: DeviceBattery? = nil) {
         self.slot = slot
         self.name = name
         self.vendor = vendor
         self.bus = bus
         self.detail = detail
+        self.battery = battery
     }
 }
 
@@ -41,12 +92,15 @@ public struct ImplantSlotSummary: Codable, Sendable, Equatable {
     public var detail: String?
     public var vendor: String?
     public var bus: String?
-    public var fillFraction: Double
+    /// Used space of the external volumes or the battery level of the first device. Nil where nothing is measured.
+    public var fillFraction: Double?
+    /// Battery of the device that `primaryName` names.
+    public var battery: DeviceBattery?
     public var devices: [ExternalDevice]
 
     public init(slot: ImplantSlotID, connected: Bool = false, primaryName: String? = nil, badge: String? = nil,
                 count: Int = 0, detail: String? = nil, vendor: String? = nil, bus: String? = nil,
-                fillFraction: Double = 0, devices: [ExternalDevice] = []) {
+                fillFraction: Double? = nil, battery: DeviceBattery? = nil, devices: [ExternalDevice] = []) {
         self.slot = slot
         self.connected = connected
         self.primaryName = primaryName
@@ -55,7 +109,8 @@ public struct ImplantSlotSummary: Codable, Sendable, Equatable {
         self.detail = detail
         self.vendor = vendor
         self.bus = bus
-        self.fillFraction = max(0, min(1, fillFraction))
+        self.fillFraction = fillFraction.map { max(0, min(1, $0)) }
+        self.battery = battery
         self.devices = devices
     }
 
@@ -98,7 +153,7 @@ public struct ExternalDeviceReport: Codable, Sendable, Equatable {
         for s in slots where s.connected {
             let tag = s.slot.rawValue.uppercased()
             let name = s.primaryName ?? tag
-            let meta = [s.badge, s.detail].compactMap { $0 }.joined(separator: " · ")
+            let meta = [s.badge, s.battery?.text, s.detail].compactMap { $0 }.joined(separator: " · ")
             lines.append("  \(tag): \(name)" + (meta.isEmpty ? "" : " (\(meta))"))
         }
         if linkedCount == 0 {
@@ -117,10 +172,15 @@ public enum ExternalDeviceProbe {
         public var name: String
         public var vendor: String?
         public var speedCode: Int?
-        public init(name: String, vendor: String? = nil, speedCode: Int? = nil) {
+        /// Nil for a device that is not an iPhone or iPad.
+        public var battery: DeviceBattery?
+        /// Where an iPhone or iPad is attached.
+        var port: DeviceBatteryReader.Port?
+        public init(name: String, vendor: String? = nil, speedCode: Int? = nil, battery: DeviceBattery? = nil) {
             self.name = name
             self.vendor = vendor
             self.speedCode = speedCode
+            self.battery = battery
         }
     }
 
@@ -187,8 +247,14 @@ public enum ExternalDeviceProbe {
         }
     }
 
-    public static func collect(now: Date = Date()) -> ExternalDeviceReport {
-        assemble(probeRaw(), now: now)
+    /// A caller that collects again and again keeps one reader, so a device is not asked each time.
+    public static func collect(now: Date = Date(), batteries: DeviceBatteryReader = DeviceBatteryReader()) async -> ExternalDeviceReport {
+        var raw = probeRaw()
+        let levels = await batteries.read(raw.usb.compactMap(\.port))
+        for index in raw.usb.indices {
+            if let port = raw.usb[index].port { raw.usb[index].battery = levels[port] ?? .unknown }
+        }
+        return assemble(raw, now: now)
     }
 
     static func usbSpeedLabel(_ code: Int?) -> String {
@@ -259,7 +325,7 @@ public enum ExternalDeviceProbe {
         for u in raw.usb {
             guard let slot = classifyUSB(u) else { continue }
             let speed = usbSpeedLabel(u.speedCode)
-            let dev = ExternalDevice(slot: slot, name: u.name, vendor: u.vendor, bus: speed)
+            let dev = ExternalDevice(slot: slot, name: u.name, vendor: u.vendor, bus: speed, battery: u.battery)
             switch slot {
             case .dock:
                 if isHubOrBillboard(u.name).isHub { usbHubCount += 1 }
@@ -310,6 +376,8 @@ public enum ExternalDeviceProbe {
         audioDevices = dedupe(audioDevices)
         storageDevices = dedupe(storageDevices)
         linkDevices = dedupe(linkDevices)
+        // The slot shows a battery when it has one.
+        if let index = linkDevices.firstIndex(where: { $0.battery != nil }) { linkDevices.insert(linkDevices.remove(at: index), at: 0) }
         uplinkDevices = dedupe(uplinkDevices)
 
         // Build canonical 6 slot summaries
@@ -327,7 +395,6 @@ public enum ExternalDeviceProbe {
                 slot: .dock, connected: true, primaryName: primary.name, badge: badge,
                 count: dockDevices.count, detail: detail, vendor: primary.vendor,
                 bus: isTB5 ? "TB5 / USB4" : (hasThunderbolt ? "Thunderbolt" : primary.bus),
-                fillFraction: min(1.0, 0.35 + Double(min(dockDevices.count, 8)) * 0.08),
                 devices: Array(dockDevices.prefix(6))
             )
         }()
@@ -338,7 +405,7 @@ public enum ExternalDeviceProbe {
             return ImplantSlotSummary(
                 slot: .optics, connected: true, primaryName: first.name, badge: hz,
                 count: opticsDevices.count, detail: first.detail ?? "External Display",
-                vendor: first.vendor, bus: "DP/TB", fillFraction: 0.88,
+                vendor: first.vendor, bus: "DP/TB",
                 devices: Array(opticsDevices.prefix(4))
             )
         }()
@@ -349,7 +416,7 @@ public enum ExternalDeviceProbe {
             return ImplantSlotSummary(
                 slot: .audio, connected: true, primaryName: preferred.name, badge: preferred.bus.prefix(5).uppercased(),
                 count: audioDevices.count, detail: preferred.detail ?? "External Audio",
-                vendor: preferred.vendor, bus: preferred.bus, fillFraction: 0.52,
+                vendor: preferred.vendor, bus: preferred.bus,
                 devices: Array(audioDevices.prefix(4))
             )
         }()
@@ -360,37 +427,36 @@ public enum ExternalDeviceProbe {
             let primary: String
             let badge: String
             let detail: String
-            let fill: Double
+            var fill: Double?
             if volCount > 0 {
                 primary = volCount == 1 ? raw.volumes[0].name : "\(volCount) EXT VOLS"
                 badge = compactBytesShort(totalFree)
                 detail = "\(compactBytes(totalFree)) free / \(compactBytes(totalCap))"
-                fill = totalCap > 0 ? Double(totalCap - min(totalCap, totalFree)) / Double(totalCap) : 0.4
+                if totalCap > 0 { fill = Double(totalCap - min(totalCap, totalFree)) / Double(totalCap) }
             } else {
                 primary = storageDevices[0].name
                 badge = storageDevices[0].bus.replacingOccurrences(of: " ", with: "")
                 detail = storageDevices[0].vendor ?? "External Storage"
-                fill = 0.45
             }
             return ImplantSlotSummary(
                 slot: .storage, connected: true, primaryName: primary, badge: badge,
                 count: max(volCount, storageDevices.count), detail: detail,
                 vendor: storageDevices.first(where: { $0.vendor != nil })?.vendor,
                 bus: hasThunderbolt ? "TB / USB" : storageDevices[0].bus,
-                fillFraction: max(0.18, fill),
+                fillFraction: fill,
                 devices: Array(storageDevices.prefix(6))
             )
         }()
 
         let linkSummary: ImplantSlotSummary = {
             guard let first = linkDevices.first else { return .vacant(.link) }
-            let badge = first.bus.contains("3") ? "USB-C" : "USB"
+            let badge = first.battery.map { $0.percent.map { "\($0)%" } ?? "--%" } ?? (first.bus.contains("3") ? "USB-C" : "USB")
             return ImplantSlotSummary(
                 slot: .link, connected: true, primaryName: first.name, badge: badge,
                 count: linkDevices.count,
                 detail: linkDevices.count > 1 ? "\(linkDevices.count) devices · \(first.bus)" : "\(first.bus) · Attached",
                 vendor: first.vendor, bus: first.bus,
-                fillFraction: min(1.0, 0.45 + Double(min(linkDevices.count, 4)) * 0.12),
+                fillFraction: first.battery?.percent.map { Double($0) / 100 }, battery: first.battery,
                 devices: Array(linkDevices.prefix(6))
             )
         }()
@@ -400,7 +466,7 @@ public enum ExternalDeviceProbe {
             return ImplantSlotSummary(
                 slot: .uplink, connected: true, primaryName: first.name, badge: "GbE",
                 count: uplinkDevices.count, detail: "\(first.bus) Ethernet Bridge",
-                vendor: first.vendor, bus: "\(first.bus) · GbE", fillFraction: 0.58,
+                vendor: first.vendor, bus: "\(first.bus) · GbE",
                 devices: Array(uplinkDevices.prefix(4))
             )
         }()
@@ -416,7 +482,8 @@ public enum ExternalDeviceProbe {
         var out: [ExternalDevice] = []
         for item in list {
             let key = "\(item.slot.rawValue)|\(item.name.lowercased())|\(item.detail ?? "")"
-            if seen.insert(key).inserted { out.append(item) }
+            // Two iPads have the same USB name.
+            if seen.insert(key).inserted || item.battery != nil { out.append(item) }
         }
         return out
     }
@@ -458,11 +525,13 @@ public enum ExternalDeviceProbe {
             guard !builtIn, registryString(s, key: "non-removable") != "yes" else { return }
             guard let name = registryString(s, key: "USB Product Name") ?? registryString(s, key: "kUSBProductString"),
                   !name.isEmpty else { return }
-            usb.append(RawUSBDevice(
-                name: name,
-                vendor: registryString(s, key: "USB Vendor Name"),
-                speedCode: ioInt(s, "USBSpeed")
-            ))
+            var device = RawUSBDevice(name: name, vendor: registryString(s, key: "USB Vendor Name"), speedCode: ioInt(s, "USBSpeed"))
+            var entry: UInt64 = 0
+            if ioInt(s, "idVendor") == 0x05AC, ["iPhone", "iPad", "iPod"].contains(where: name.hasPrefix),
+               let location = ioInt(s, "locationID"), IORegistryEntryGetRegistryEntryID(s, &entry) == KERN_SUCCESS {
+                device.port = .init(location: UInt32(truncatingIfNeeded: location), entry: entry)
+            }
+            usb.append(device)
         }
 
         var volumes: [RawExternalVolume] = []
@@ -575,5 +644,68 @@ public enum ExternalDeviceProbe {
 
     private static func ioInt(_ service: io_service_t, _ key: String) -> Int? {
         (IORegistryEntryCreateCFProperty(service, key as CFString, nil, 0)?.takeRetainedValue() as? NSNumber)?.intValue
+    }
+}
+
+/// Reads the battery of an iPhone or iPad on a cable, with the framework that Finder uses for them. It only reads: it
+/// never asks a device to trust this Mac, and it does not look for devices on the network.
+public actor DeviceBatteryReader {
+    /// A device that is attached again has a new registry entry, so its old level is never shown.
+    public struct Port: Sendable, Hashable {
+        var location: UInt32
+        var entry: UInt64
+    }
+
+    /// Charging adds about one percent each minute.
+    static let maxAge = 30.0
+
+    private typealias Device = UnsafeRawPointer
+    private typealias Call = @convention(c) (Device) -> Int32
+    private typealias Locate = @convention(c) (Device) -> UInt32
+    private typealias List = @convention(c) () -> Unmanaged<CFArray>?
+    private typealias Copy = @convention(c) (Device, CFString?, CFString?) -> Unmanaged<CFTypeRef>?
+
+    private var levels: [Port: (battery: DeviceBattery, at: Double)] = [:]
+
+    public init() {}
+
+    func read(_ ports: [Port]) -> [Port: DeviceBattery] {
+        read(ports, at: ProcessInfo.processInfo.systemUptime, ask: Self.ask)
+    }
+
+    /// Asks only for the devices whose level is missing or old. A device that gave no answer is asked again each time.
+    func read(_ ports: [Port], at now: Double, ask: (Set<UInt32>) -> [UInt32: DeviceBattery]) -> [Port: DeviceBattery] {
+        levels = levels.filter { ports.contains($0.key) && now - $0.value.at < Self.maxAge }
+        let missing = ports.filter { levels[$0] == nil }
+        guard !missing.isEmpty else { return levels.mapValues(\.battery) }
+        let answers = ask(Set(missing.map(\.location)))
+        for port in missing {
+            if let battery = answers[port.location], battery.percent != nil { levels[port] = (battery, now) }
+        }
+        return levels.mapValues(\.battery)
+    }
+
+    private static func ask(_ locations: Set<UInt32>) -> [UInt32: DeviceBattery] {
+        // The framework stays loaded: it has threads of its own.
+        guard let handle = dlopen("/System/Library/PrivateFrameworks/MobileDevice.framework/MobileDevice", RTLD_NOW) else { return [:] }
+        func symbol<T>(_ name: String, _: T.Type) -> T? { dlsym(handle, name).map { unsafeBitCast($0, to: T.self) } }
+        guard let list = symbol("AMDCreateDeviceList", List.self), let locate = symbol("AMDeviceUSBLocationID", Locate.self),
+              let connect = symbol("AMDeviceConnect", Call.self), let disconnect = symbol("AMDeviceDisconnect", Call.self),
+              let isPaired = symbol("AMDeviceIsPaired", Call.self), let validate = symbol("AMDeviceValidatePairing", Call.self),
+              let start = symbol("AMDeviceStartSession", Call.self), let stop = symbol("AMDeviceStopSession", Call.self),
+              let copy = symbol("AMDeviceCopyValue", Copy.self),
+              let devices = list()?.takeRetainedValue() else { return [:] }
+        var out: [UInt32: DeviceBattery] = [:]
+        for index in 0..<CFArrayGetCount(devices) {
+            // The location of a device on the network is 0.
+            guard let device = CFArrayGetValueAtIndex(devices, index), case let location = locate(device), locations.contains(location),
+                  connect(device) == 0 else { continue }
+            defer { _ = disconnect(device) }
+            guard isPaired(device) != 0, validate(device) == 0, start(device) == 0 else { continue }
+            defer { _ = stop(device) }
+            func value(_ key: String) -> Any? { copy(device, "com.apple.mobile.battery" as CFString, key as CFString)?.takeRetainedValue() }
+            out[location] = DeviceBattery(capacity: value("BatteryCurrentCapacity"), charging: value("BatteryIsCharging"), full: value("FullyCharged"))
+        }
+        return out
     }
 }

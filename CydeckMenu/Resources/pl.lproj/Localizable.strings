@@ -117,6 +117,7 @@
 "hud.help" = "Kliknij, aby otworzyć panel · przeciągnij, aby przesunąć";
 "hud.label" = "Nakładka HUD Cydeck";
 "implant.audio" = "Dźwięk";
+"implant.batteryUnknown" = "Bateria nieznana · odblokuj i zaufaj temu Macowi";
 "implant.bus" = "Magistrala";
 "implant.devices" = "Urządzenia";
 "implant.dock" = "Stacja TB";

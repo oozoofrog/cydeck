@@ -217,7 +217,7 @@ Restart your client if needed and ask which process is using the most CPU. See t
 | `get_orphan_processes` | none | Leftovers → live processes an ended agent session left behind, such as a dev server started by a tool call. Never signals; terminate from the app UI after explicit confirmation |
 | `get_alerts` | none | Open resource reviews of the menu bar app → simulators with low CPU for two hours, processes left by ended sessions and high memory pressure, or `unavailable` with the reason. Needs **Resource Alerts** in the status item menu. Never signals |
 | `get_stats_history` | `minutes`, `maxPoints` | Recent trend → last hour, recording state and recovery hints (recorded by the menu bar app) |
-| `get_external_devices` | none | Connected hardware → 6 canonical implant slots (`dock`, `optics`, `audio`, `storage`, `link`, `uplink`) via zero-TCC IOKit, CoreGraphics, CoreAudio, and FileManager APIs |
+| `get_external_devices` | none | Connected hardware → 6 canonical implant slots (`dock`, `optics`, `audio`, `storage`, `link`, `uplink`) via zero-TCC IOKit, CoreGraphics, CoreAudio, and FileManager APIs. An iPhone or iPad on a cable has its battery `percent` and `state`; `unknown` means that it gave no answer. `fillFraction` is absent where nothing is measured |
 | `get_health` | none | Recorded MCP link health → state of this MCP link, running and installed Cydeck versions, menu app presence, history freshness and resource review counts (no live sample taken) |
 
 On macOS 26, Cydeck reports volume capacity and free space. It skips cached Xcode, SwiftPM and simulator folder sizes on the boot volume (`volume_unqualified`) until directory accounting is qualified for that system.

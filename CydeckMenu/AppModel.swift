@@ -232,10 +232,11 @@ final class AppModel: PanelModel {
 
         init(fast: @escaping @Sendable () async -> Snapshot,
              processes: @escaping @Sendable (ProcessScanRequest) async -> ProcessScanResult,
-             externalDevices: @escaping @Sendable () async -> ExternalDeviceReport = { ExternalDeviceProbe.collect() }) {
+             externalDevices: (@Sendable () async -> ExternalDeviceReport)? = nil) {
             self.fast = fast
             self.processes = processes
-            self.externalDevices = externalDevices
+            let batteries = DeviceBatteryReader()
+            self.externalDevices = externalDevices ?? { await ExternalDeviceProbe.collect(batteries: batteries) }
         }
 
         fileprivate static func live(gate: ProcessGeneration) -> SamplingLanes {

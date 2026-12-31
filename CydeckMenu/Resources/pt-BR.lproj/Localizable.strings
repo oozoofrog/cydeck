@@ -117,6 +117,7 @@
 "hud.help" = "Clique para abrir o painel · arraste para mover";
 "hud.label" = "HUD sobreposto do Cydeck";
 "implant.audio" = "Áudio";
+"implant.batteryUnknown" = "Bateria sem dados · desbloqueie e confie";
 "implant.bus" = "Barramento";
 "implant.devices" = "Aparelhos";
 "implant.dock" = "Base TB";

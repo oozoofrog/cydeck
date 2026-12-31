@@ -280,8 +280,12 @@ struct HistoryRegister: Sendable {
     /// Opaque cut-out faceplate bezel painted after all rolling layers.
     static let bezelHeight: Float = 0.50
     /// Rotation angle of one face leaving or entering the aperture on a 10-digit decagonal drum.
-    /// At 48° on `drumRadius`, every pixel of the departing face sinks below the Pass 1 tile/rotor mesh (`z <= -0.45`).
     static let stepAngle: Float = 48 * .pi / 180
+
+    /// Opacity of a face `angle` away from the window. From 24° on only the edge of its digit is left in the window. From
+    /// 30° on the digit would come out under the bezel and show in a gap beside the tile, so it is clear.
+    /// It runs past `0...1`, so one flight crosses both limits. Swiftal clamps it.
+    static func light(at angle: Float) -> Float { (30 - angle * 180 / .pi) / 6 }
 
     /// Radius from the drum axle to the flat face of a 10-digit decagonal wheel (`R = (H/2) / tan(18°)`).
     static func drumRadius(forWindowHeight height: Float) -> Float {
@@ -476,7 +480,7 @@ struct HistoryRegister: Sendable {
         let axle = Point2D(x: geometry.frame.midX, y: win.midY)
         let angle: Float = turn.forward ? Self.stepAngle : -Self.stepAngle
         return [
-            HistoryPart(name + HistoryGlideDrive.leaves, height: Self.height, tilt: angle, about: axle, depth: radius, opacity: 1, rolls: true) { out in
+            HistoryPart(name + HistoryGlideDrive.leaves, height: Self.height, tilt: angle, about: axle, depth: radius, opacity: 0, rolls: true) { out in
                 emitDigits(&out, old) { turning.digits.contains($0) }
                 if turning.unit { emitUnitDrum(&out, old) }
             },

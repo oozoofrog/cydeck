@@ -142,9 +142,7 @@ struct HistoryFusee: Sendable {
         }
         if includeBarrel {
             drawDrums(&out)
-            var shifted = PrimitiveEmitter(bounds: out.bounds)
-            drawChain(&shifted)
-            out.emitTranslated(shifted, dx: 0, dy: chainShift)
+            out.translated(by: Point2D(x: 0, y: chainShift)) { drawChain(&$0) }
         } else {
             // Keep the right fusee cone & stop-work seated on the `pwr` leaf while the left mainspring barrel
             // and bottom great wheel lift cleanly into the foreground!

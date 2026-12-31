@@ -44,14 +44,14 @@ struct UpdateStatus: SwiftalView {
             let partial = short + "  \(percent)%"
             let font = FontSpec(size: 11, weight: .bold)
             let space = width - 6
-            text = [full, partial].first { CoreTextMeasurer.shared.measure($0, font: font).width <= space } ?? "\(percent)%"
+            text = [full, partial].first { font.width(of: $0) <= space } ?? "\(percent)%"
             out.roundedRect(.init(x: f.x + 4, y: f.maxY - 3, width: (width - 8) * ratio, height: 2), fill: ink)
         } else if let elapsed = notice.waitedSeconds {
             text = phase.title + " · \(elapsed)s+"
         } else if let retry = notice.retryAction {
             let small = FontSpec(size: 9, weight: .medium)
             let title = phase.title
-            if CoreTextMeasurer.shared.measure(title, font: small).width <= width - 6 {
+            if small.width(of: title) <= width - 6 {
                 out.label(title, .init(x: f.x + 3, y: f.y, width: width - 6, height: 11), small,
                           Ink.text.rgba)
                 fitBadge(&out, retry, .init(x: f.x + 3, y: f.y + 11, width: width - 6, height: 13),
@@ -63,7 +63,7 @@ struct UpdateStatus: SwiftalView {
             text = phase.title
         } else {
             let full = short + " · " + phase.title
-            text = phase != .checking && CoreTextMeasurer.shared.measure(full, font: FontSpec(size: 11, weight: .bold)).width <= width - 8
+            text = phase != .checking && FontSpec(size: 11, weight: .bold).width(of: full) <= width - 8
                 ? full : phase.title
         }
         fitBadge(&out, text, .init(x: f.x + 3, y: f.y, width: width - 6, height: f.height),
@@ -73,14 +73,13 @@ struct UpdateStatus: SwiftalView {
     /// Use the second line for long translations in the 74 pt model slot.
     private func fitBadge(_ out: inout PrimitiveEmitter, _ label: String, _ box: Rect2D,
                           _ font: FontSpec, _ ink: ColorRGBA) {
-        let measurer = CoreTextMeasurer.shared
-        if measurer.measure(label, font: font).width <= box.width {
+        if font.width(of: label) <= box.width {
             out.label(label, box, font, ink)
             return
         }
         var small = font
         small.size = 9
-        if box.height >= 20, measurer.measure(label, font: small).width > box.width {
+        if box.height >= 20, small.width(of: label) > box.width {
             let chars = Array(label)
             let gaps = chars.indices.filter { chars[$0].isWhitespace }
             let candidates = gaps.isEmpty ? Array(chars.indices.dropFirst()) : gaps
@@ -95,7 +94,7 @@ struct UpdateStatus: SwiftalView {
                 let face = FontSpec(size: 8, weight: .bold)
                 while minimum.hasSuffix(".0") { minimum.removeLast(2) }
                 lines = candidates.sorted(by: nearerMiddle).lazy.map(split).first { pair in
-                    pair.allSatisfy { measurer.measure($0, font: face).width <= box.width }
+                    pair.allSatisfy { face.width(of: $0) <= box.width }
                 } ?? ["v" + version, "macOS " + minimum + "+"]
             } else {
                 lines = candidates.min(by: nearerMiddle).map(split) ?? [label]
@@ -113,15 +112,7 @@ struct UpdateStatus: SwiftalView {
 
     private func drawFitted(_ out: inout PrimitiveEmitter, _ label: String, _ box: Rect2D,
                             _ font: FontSpec, _ ink: ColorRGBA) {
-        let measurer = CoreTextMeasurer.shared
-        var face = font
-        while face.size > 8 && measurer.measure(label, font: face).width > box.width { face.size -= 0.5 }
-        var line = label
-        if measurer.measure(line, font: face).width > box.width {
-            while !line.isEmpty && measurer.measure(line + "…", font: face).width > box.width { line.removeLast() }
-            line += "…"
-        }
-        out.label(line, box, face, ink)
+        out.fitted(label, box, font, ink, alignment: .center)
     }
 }
 

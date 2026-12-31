@@ -85,9 +85,7 @@ struct HistoryPartLayers: SwiftalView {
             ForEach(parts, id: \.id) { part in
                 Surface3D(id: (part.rolls ? HistoryGlideDrive.roll : part.glides && !still ? HistoryGlideDrive.prefix : "history.part.") + part.id, transform: part.transform) {
                     Canvas(size: size) { f, out in
-                        var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
-                        part.draw(&local)
-                        out.emitTranslated(local, dx: f.x, dy: f.y)
+                        out.translated(by: f.origin) { part.draw(&$0) }
                     }
                 }.frame(width: size.width, height: size.height)
             }
@@ -113,17 +111,17 @@ extension HistoryFoundry {
                 return Point2D(x: x - r * cos(a), y: y + r * sag * sin(a))
             }
         }
-        out.path(arc(0, 1, 7), color: rivetShadow, width: width + 0.7)
-        out.path(arc(0.02, 0.98, 7), color: mix(color, rivetShadow, 0.45), width: width - 0.2)
-        out.path(arc(0.08, 0.7, 5), color: color, width: width - 0.3)
+        out.polyline(arc(0, 1, 7), color: rivetShadow, width: width + 0.7, glow: 0)
+        out.polyline(arc(0.02, 0.98, 7), color: mix(color, rivetShadow, 0.45), width: width - 0.2, glow: 0)
+        out.polyline(arc(0.08, 0.7, 5), color: color, width: width - 0.3, glow: 0)
         if links {
             // Link plates: a bright edge cut by the gaps between the links.
             for i in 0..<6 {
                 let a = 0.1 + Float(i) * 0.13
-                out.path(arc(a, a + 0.075, 1), color: i < 4 ? light : mix(light, color, 0.5), width: width * 0.3)
+                out.polyline(arc(a, a + 0.075, 1), color: i < 4 ? light : mix(light, color, 0.5), width: width * 0.3, glow: 0)
             }
         } else {
-            out.path(arc(0.2, 0.42, 2), color: light, width: width * 0.4)
+            out.polyline(arc(0.2, 0.42, 2), color: light, width: width * 0.4, glow: 0)
         }
     }
 

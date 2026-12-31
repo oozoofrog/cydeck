@@ -199,8 +199,8 @@ struct HistoryStopBarView: SwiftalView {
                     Point2D(x: bellStud.x, y: hC.maxY - 2.2),
                     bellStud
                 ]
-                out.path(tripPts, color: F.rivetShadow, width: 2.2)
-                out.path(tripPts, color: contrast ? F.ivory : (ringing ? F.rustBright : (armed ? F.amber : F.brassDark)), width: 1.0)
+                out.polyline(tripPts, color: F.rivetShadow, width: 2.2, glow: 0)
+                out.polyline(tripPts, color: contrast ? F.ivory : (ringing ? F.rustBright : (armed ? F.amber : F.brassDark)), width: 1.0, glow: 0)
                 Self.drawMiniAlarmBell(&out, center: bellCenter,
                                        ringing: ringing, warning: bellWarning, armed: armed, contrast: contrast)
                 out.plinthPlate("ALERT", Rect2D(x: hC.x + 31, y: hC.y + 3.5, width: 42, height: 11.5),
@@ -246,7 +246,7 @@ struct HistoryStopBarView: SwiftalView {
                 func makeMarkBox(index: Int) -> Rect2D {
                     let mark = marks[index]
                     let mx = scaleLeft + HistoryStopBar.place(mark.value, metric) * scaleSpan
-                    let w = max(6.0, CoreTextMeasurer.shared.measure(mark.text, font: markFont).width + 1.6)
+                    let w = max(6.0, markFont.width(of: mark.text) + 1.6)
                     let clampedX = max(screwChamber.x + 1.0, min(screwChamber.maxX - 1.0 - w, mx - w * 0.5))
                     return Rect2D(x: clampedX, y: screwChamber.y + 1.0, width: w, height: 7.5)
                 }
@@ -628,7 +628,7 @@ struct HistoryStopBarView: SwiftalView {
                     let rad = deg * .pi / 180
                     pts.append(Point2D(x: center.x + cos(rad) * (r + rOff), y: center.y + sin(rad) * (r + rOff)))
                 }
-                out.path(pts, color: contrast ? F.ivory : F.amberWarm.opacity(rOff < 3 ? 0.95 : 0.55), width: 0.9)
+                out.polyline(pts, color: contrast ? F.ivory : F.amberWarm.opacity(rOff < 3 ? 0.95 : 0.55), width: 0.9, glow: 0)
             }
         } else if warning {
             let wedge = Rect2D(x: center.x + r - 2.0, y: center.y - r - 1.0, width: 4.4, height: 4.4)

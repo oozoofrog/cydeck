@@ -489,7 +489,7 @@ struct HistoryProcessBayTests {
             #expect(built.accessibilityNodes.contains { $0.identifier == "history.bay.close" })
             #expect(built.accessibilityNodes.contains { $0.identifier == "history.bay.row.0" })
             for run in built.textRuns {
-                let measured = CoreTextMeasurer.shared.measure(run.text, font: run.font).width
+                let measured = run.drawnWidth
                 #expect(measured <= run.frame.width + 0.6, "\(zone) \(language): '\(run.text)' \(measured) > \(run.frame.width)")
             }
         }

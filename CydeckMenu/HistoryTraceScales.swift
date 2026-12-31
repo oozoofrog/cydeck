@@ -988,7 +988,7 @@ struct HistoryScalesView: SwiftalView {
             let a = Float(s) * 0.22
             arcPts.append(Point2D(x: arcX - 3.0 + cos(a) * 4.5, y: pivotY + sin(a) * 6.4))
         }
-        out.path(arcPts, color: contrast ? F.ivory : F.brassDark, width: 0.85)
+        out.polyline(arcPts, color: contrast ? F.ivory : F.brassDark, width: 0.85, glow: 0)
         // Explicit zero-reference (`0`) top calibration index tick + mid-scale & full-load ticks
         for (ty, isZero) in [(pivotY - 4.8, true), (pivotY, false), (pivotY + 4.8, false)] {
             out.line(from: Point2D(x: arcX - 0.4, y: ty), to: Point2D(x: arcX + (isZero ? 3.0 : 2.0), y: ty),
@@ -1105,13 +1105,13 @@ struct HistoryScalesView: SwiftalView {
             let chosen: String = {
                 if let own {
                     let combined = Self.pair(own, total)
-                    if CoreTextMeasurer.shared.measure(combined, font: valFont).width <= valBox.width {
+                    if valFont.width(of: combined) <= valBox.width {
                         return combined
                     }
                 }
                 return total
             }()
-            out.emit(TextRun(text: HistoryProcessBayMechanisms.fitText(chosen, font: valFont, maxWidth: valBox.width),
+            out.emit(TextRun(text: chosen,
                              frame: valBox, font: valFont,
                              color: F.ivory, alignment: .trailing, lineLimit: 1))
         }
@@ -1447,7 +1447,7 @@ extension PrimitiveEmitter {
     mutating func plinthRoute(_ steps: [String], _ box: Rect2D, _ ink: ColorRGBA) {
         let font = HistoryFoundry.labelFont(6.2)
         var shown = steps[...], text = steps.joined(separator: " ▸ ")
-        while shown.count > 1, CoreTextMeasurer.shared.measure(text, font: font).width > box.width {
+        while shown.count > 1, font.width(of: text) > box.width {
             shown = shown.dropFirst()
             text = "… ▸ " + shown.joined(separator: " ▸ ")
         }
@@ -1456,9 +1456,7 @@ extension PrimitiveEmitter {
 
     /// Up to two wrapped lines without stranding short prefixes before long CJK words.
     mutating func plinthLines(_ text: String, _ box: Rect2D, _ ink: ColorRGBA) {
-        func width(_ text: String, _ size: Float) -> Float {
-            CoreTextMeasurer.shared.measure(text, font: HistoryFoundry.labelFont(size)).width
-        }
+        func width(_ text: String, _ size: Float) -> Float { HistoryFoundry.labelFont(size).width(of: text) }
         guard width(text, 6.5) > box.width else { return plinthText(text, box, size: 7, ink) }
         func split(_ size: Float) -> (first: String, rest: String) {
             var end = text.startIndex, space: String.Index?

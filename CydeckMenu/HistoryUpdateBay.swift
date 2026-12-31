@@ -521,9 +521,9 @@ struct HistoryUpdateBayView: SwiftalView {
     private func stageCanvas(size: Size2D, language: L10n.Language,
                              _ draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) -> some SwiftalView {
         Canvas(size: size) { f, out in
-            var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
-            L10n.withLocale(language.rawValue) { draw(&local) }
-            out.emitTranslated(local, dx: f.x, dy: f.y)
+            out.translated(by: f.origin) { local in
+                L10n.withLocale(language.rawValue) { draw(&local) }
+            }
         }.frame(width: size.width, height: size.height)
     }
 
@@ -546,10 +546,10 @@ struct HistoryUpdateBayView: SwiftalView {
 
     private static func shortLeverTitle(_ text: String, maxWidth: Float) -> String {
         let minFont = F.labelFont(5.2, weight: .bold)
-        if CoreTextMeasurer.shared.measure(text, font: minFont).width <= maxWidth { return text }
+        if minFont.width(of: text) <= maxWidth { return text }
         for sep in [" & ", " · ", " / ", " "] {
             if let first = text.components(separatedBy: sep).first, !first.isEmpty,
-               CoreTextMeasurer.shared.measure(first, font: minFont).width <= maxWidth {
+               minFont.width(of: first) <= maxWidth {
                 return first
             }
         }
@@ -778,8 +778,8 @@ struct HistoryUpdateBayView: SwiftalView {
             let pInner = Point2D.polar(wellC, innerR, a0)
             let pOuter = Point2D.polar(wellC, wellR - 1.4, a1)
             let pMid = Point2D.polar(wellC, (innerR + wellR) * 0.52, a0 + 0.28)
-            out.path([pInner, pMid, pOuter], color: F.rivetShadow, width: 4.2)
-            out.path([pInner, pMid, pOuter], color: contrast ? F.sootCharcoal : F.mix(F.brass, F.castIron, 0.32), width: 2.8)
+            out.polyline([pInner, pMid, pOuter], color: F.rivetShadow, width: 4.2, glow: 0)
+            out.polyline([pInner, pMid, pOuter], color: contrast ? F.sootCharcoal : F.mix(F.brass, F.castIron, 0.32), width: 2.8, glow: 0)
             out.line(from: pInner, to: pOuter, color: contrast ? F.ivory : F.brassBright.opacity(0.65), width: 0.7, glow: 0)
         }
 

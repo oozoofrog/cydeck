@@ -255,7 +255,7 @@ enum SwiftalMetricCell {
         let symbol = !metric.available ? "⊟ " : fault == .critical ? "ϟ " : fault == .warning ? "⚠ " : ""
         let reading = symbol + (metric.compactReading ?? metric.reading)
         let tag = (active ? "▸" : "") + label.tag
-        let tagWidth = CoreTextMeasurer.shared.measure(tag, font: .caption).width + 3
+        let tagWidth = FontSpec.caption.width(of: tag) + 3
         out.text(tag, frame: Rect2D(x: x, y: f.y + 6, width: tagWidth, height: 15), font: .caption, color: ink)
         out.fitted(label.name, Rect2D(x: x + tagWidth, y: f.y + 6, width: w - tagWidth, height: 15),
                    FontSpec(size: f.width < 90 ? 9 : 10), detail.opacity(alpha), alignment: .trailing)
@@ -355,7 +355,7 @@ enum SwiftalMetricCell {
             let w = max(12, rect.width - 2 * endInset)
             let symbol = !metric.available ? "⊟ " : fault == .critical ? "ϟ " : fault == .warning ? "⚠ " : ""
             let expandedTag = (active ? "▸" : "") + label.tag
-            let expandedTagWidth = CoreTextMeasurer.shared.measure(expandedTag, font: .caption).width + 3
+            let expandedTagWidth = FontSpec.caption.width(of: expandedTag) + 3
             let tagEndBox = Rect2D(x: rect.x + endInset, y: rect.y + 6, width: min(w, expandedTagWidth), height: 15)
             out.text(expandedTag, frame: tagEndBox, font: .caption, color: ink.opacity(expandedAlpha), alignment: .leading)
             if w > expandedTagWidth + 10 {
@@ -466,11 +466,11 @@ enum SwiftalImplantCell {
         }
         let badge = summary.badge ?? L10n.text("implant.vacantBadge")
         let badgeFont = FontSpec(size: f.width < 90 ? 7.5 : 8.5, monospaced: true)
-        let badgeW = min(w * 0.40, CoreTextMeasurer.shared.measure(badge, font: badgeFont).width + 1)
+        let badgeW = min(w * 0.40, badgeFont.width(of: badge) + 1)
         let tag = (active ? "▸" : "") + slot.tag
         let tagAvail = max(12, w - badgeW - 2)
         var tagFont = FontSpec(family: "Orbitron-Bold", size: f.width < 90 ? 7.5 : 8.5)
-        let tagMeasured = CoreTextMeasurer.shared.measure(tag, font: tagFont).width
+        let tagMeasured = tagFont.width(of: tag)
         if tagMeasured > tagAvail {
             tagFont.size = max(6.2, tagFont.size * tagAvail / tagMeasured)
         }

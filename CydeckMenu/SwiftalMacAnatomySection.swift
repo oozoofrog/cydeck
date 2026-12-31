@@ -215,9 +215,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
         let camera = geo.stageCamera(distance: distance)
         let core = Canvas { frame, out in
             guard !state.hideSharedElements else { return }
-            var local = PrimitiveEmitter(bounds: Rect2D(x: 0, y: 0, width: size.width, height: size.height))
-            drawCore(&local, geo: geo, phases: phases, scene: scene)
-            out.emitTranslated(local, dx: frame.x, dy: frame.y)
+            out.translated(by: frame.origin) { drawCore(&$0, geo: geo, phases: phases, scene: scene) }
         }
         .frame(width: size.width, height: size.height)
         let coreContent = ZStack(alignment: .topLeading) {
@@ -254,9 +252,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
             }
             Canvas { frame, out in
                 guard !state.hideSharedElements else { return }
-                var local = PrimitiveEmitter(bounds: Rect2D(x: 0, y: 0, width: size.width, height: size.height))
-                drawFocal(&local, geo: geo, phases: phases)
-                out.emitTranslated(local, dx: frame.x, dy: frame.y)
+                out.translated(by: frame.origin) { drawFocal(&$0, geo: geo, phases: phases) }
             }
             .frame(width: size.width, height: size.height)
             if !state.hideSharedElements && state.implantBlend >= 0.5 {
@@ -295,9 +291,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
     /// folding onto their own dies and the seat-lock outline.
     private func drawCore(_ out: inout PrimitiveEmitter, geo: AnatomyStageGeometry, phases: AnatomyChoreography,
                           scene: SwiftalMacSchematic) {
-        var cutaway = PrimitiveEmitter(bounds: Rect2D(x: 0, y: 0, width: geo.schematic.width, height: geo.schematic.height))
-        scene.draw(&cutaway, size: geo.schematicSize)
-        out.emitTranslated(cutaway, dx: geo.schematic.x, dy: geo.schematic.y)
+        out.translated(by: geo.schematic.origin) { scene.draw(&$0, size: geo.schematicSize) }
         guard phases.t > 0, phases.t < 0.52 else { return }
         let readings = state.readings
         let ease = AnatomyChoreography.ease(phases.fold)
@@ -353,7 +347,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
                                            metric: metric, label: data.label(id), fault: fault, active: active,
                                            focused: false, theme: state.theme, options: options, detail: detail,
                                            alpha: content, fill: state.transitions.smoothedFractions[id])
-            out.emitTranslated(cell, dx: 0, dy: 0, clip: Self.outset(rect, -1.5), dropChamfers: true)
+            out.cardContent(cell, clip: Self.outset(rect, -1.5))
         }
         let border = (active && options.increaseContrast ? Ink.focus.rgba : id.ink(metric, fault).rgba)
         let strength: Float = active || fault != .none || options.increaseContrast ? 1 : 0.55
@@ -422,7 +416,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
             SwiftalImplantCell.drawExpanded(&cell, frame: slotRect, summary: implant, active: active, focused: false,
                                             theme: state.theme, options: options, detail: detail,
                                             alpha: phases.implantContent)
-            out.emitTranslated(cell, dx: 0, dy: 0, clip: Self.outset(rect, -1.5), dropChamfers: true)
+            out.cardContent(cell, clip: Self.outset(rect, -1.5))
         }
         out.chamferRect(rect, cut: cut, fill: .clear, border: border.opacity(strength * min(1, 0.4 + e)),
                         borderWidth: active ? 2 : Float(state.theme.boundary))
@@ -502,7 +496,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
 
     static func reticleFont(_ title: String, width: Float) -> FontSpec {
         var font = FontSpec(family: "JetBrainsMono-Bold", size: 7, monospaced: true)
-        let measured = CoreTextMeasurer.shared.measure(title, font: font).width
+        let measured = font.width(of: title)
         if measured > width { font.size = max(5.5, font.size * width / measured) }
         return font
     }
@@ -734,12 +728,12 @@ struct SwiftalMacAnatomySection: SwiftalView {
         return Canvas { f, out in
             out.chamferRect(f, cut: 4, fill: Ink.ground.rgba, border: focused ? Ink.focus.rgba : Ink.yellow.rgba,
                             borderWidth: focused ? 2 : boundary)
-            let tagWidth: Float = min(150, CoreTextMeasurer.shared.measure(title, font: FontSpec(size: 11, weight: .bold)).width + 4)
+            let tagWidth: Float = min(150, FontSpec(size: 11, weight: .bold).width(of: title) + 4)
             out.fitted(title, Rect2D(x: f.x + 8, y: f.y + 4, width: tagWidth, height: 14),
                        FontSpec(size: 11, weight: .bold), Ink.yellow.rgba)
             let hint = PanelStratum.processes.tag + " " + PanelStratum.processes.shortcut
             let hintFont = FontSpec(family: "Orbitron-Bold", size: 7.5, tracking: 0.3)
-            let hintWidth = CoreTextMeasurer.shared.measure(hint, font: hintFont).width + 2
+            let hintWidth = hintFont.width(of: hint) + 2
             out.emit(TextRun(text: "· " + leader.name, frame: Rect2D(x: f.x + 12 + tagWidth, y: f.y + 4,
                                                                      width: max(10, f.width - tagWidth - hintWidth - 26), height: 14),
                              font: FontSpec(size: 11, monospacedDigits: true), color: Ink.text.rgba,
@@ -769,17 +763,17 @@ struct SwiftalMacAnatomySection: SwiftalView {
         return AnySwiftalView(Surface3D(id: ProximityFocus.previewMetricLayerID(id),
                                         transform: Transform3D(opacity: 0, interactive: false)) {
             Canvas { frame, out in
-                var local = PrimitiveEmitter(bounds: Rect2D(x: 0, y: 0, width: size.width, height: size.height))
-                if points.count > 1 {
-                    Self.trace(&local, points, Ink.ground.rgba.opacity(0.75), 3.6)
-                    Self.trace(&local, points, ink, 2.2, glow: glow)
+                out.translated(by: frame.origin) { local in
+                    if points.count > 1 {
+                        Self.trace(&local, points, Ink.ground.rgba.opacity(0.75), 3.6)
+                        Self.trace(&local, points, ink, 2.2, glow: glow)
+                    }
+                    if die.width > 1 && die.height > 1 {
+                        let ring = Self.outset(die, 2)
+                        local.roundedRect(ring, fill: ink.opacity(0.12), cornerRadius: 2,
+                                          border: ink, borderWidth: options.increaseContrast ? 2 : 1.6, glow: glow)
+                    }
                 }
-                if die.width > 1 && die.height > 1 {
-                    let ring = Self.outset(die, 2)
-                    local.roundedRect(ring, fill: ink.opacity(0.12), cornerRadius: 2,
-                                      border: ink, borderWidth: options.increaseContrast ? 2 : 1.6, glow: glow)
-                }
-                out.emitTranslated(local, dx: frame.x, dy: frame.y)
             }
             .frame(width: size.width, height: size.height)
         })
@@ -797,15 +791,15 @@ struct SwiftalMacAnatomySection: SwiftalView {
         return AnySwiftalView(Surface3D(id: ProximityFocus.previewImplantLayerID(slot),
                                         transform: Transform3D(opacity: 0, interactive: false)) {
             Canvas { frame, out in
-                var local = PrimitiveEmitter(bounds: Rect2D(x: 0, y: 0, width: size.width, height: size.height))
-                if route.count > 1 {
-                    Self.trace(&local, route, Ink.ground.rgba.opacity(0.75), 3.8)
-                    Self.trace(&local, route, ink, 2.2, glow: glow)
+                out.translated(by: frame.origin) { local in
+                    if route.count > 1 {
+                        Self.trace(&local, route, Ink.ground.rgba.opacity(0.75), 3.8)
+                        Self.trace(&local, route, ink, 2.2, glow: glow)
+                    }
+                    let ring = Rect2D(x: led.x - 4.5, y: led.y - 4.5, width: 9, height: 9)
+                    local.circle(ring, fill: ink.opacity(0.28))
+                    local.circle(ring, fill: ink, ringWidth: 1.4)
                 }
-                let ring = Rect2D(x: led.x - 4.5, y: led.y - 4.5, width: 9, height: 9)
-                local.circle(ring, fill: ink.opacity(0.28))
-                local.circle(ring, fill: ink, ringWidth: 1.4)
-                out.emitTranslated(local, dx: frame.x, dy: frame.y)
             }
             .frame(width: size.width, height: size.height)
         })
@@ -929,56 +923,17 @@ private struct InspectorProbe: SwiftalView {
 }
 
 extension PrimitiveEmitter {
+    /// One line of at least 8 pt.
     mutating func fitted(_ text: String, _ box: Rect2D, _ font: FontSpec, _ ink: ColorRGBA,
                          alignment: TextAlignment = .leading) {
-        var face = font
-        let width = CoreTextMeasurer.shared.measure(text, font: face).width
-        if width > box.width { face.size = max(8, face.size * box.width / width) }
-        emit(TextRun(text: text, frame: box, font: face, color: ink, alignment: alignment, lineLimit: 1))
+        self.text(text, frame: box, font: font, color: ink, alignment: alignment, lineLimit: 1, minimumScaleFactor: 8 / font.size)
     }
 
-    /// Re-emits a locally drawn canvas translated by `(dx, dy)`. Swiftal's canvas, line endpoints and rotation
-    /// pivots all use viewport coordinates. `clip` (local) clips every primitive and text run; `dropChamfers`
-    /// removes chamfer frames so only a card's content is kept.
-    mutating func emitTranslated(_ local: PrimitiveEmitter, dx: Float, dy: Float, clip: Rect2D? = nil,
-                                 dropChamfers: Bool = false) {
-        func clipped(_ rect: Rect2D) -> Rect2D {
-            guard let clip else { return rect }
-            return rect == .infinite ? clip : rect.intersected(with: clip)
-        }
-        for var p in local.primitives {
-            if dropChamfers && p.kind == .chamferRect { continue }
-            p.clipRect = clipped(p.clipRect)
-            p.frame.x += dx
-            p.frame.y += dy
-            if p.kind == .lineSegment {
-                p.param0 += dx
-                p.param1 += dy
-                p.param2 += dx
-                p.param3 += dy
-            }
-            if p.motion != .none {
-                p.motion.pivot.x += dx
-                p.motion.pivot.y += dy
-            }
-            // GPU effects (`.ember`, `.arc`, `.shockwave`, `.jitterOutline`, `.pulse`) translate with their frame.
-            // Their parameters are frame-center relative (bolt endpoints, ember half extents, ring radius),
-            // so they stay invariant under the origin shift.
-            if p.clipRect != .infinite {
-                p.clipRect.x += dx
-                p.clipRect.y += dy
-            }
-            emit(p)
-        }
-        for var run in local.textRuns {
-            run.clipRect = clipped(run.clipRect)
-            run.frame.x += dx
-            run.frame.y += dy
-            if run.clipRect != .infinite {
-                run.clipRect.x += dx
-                run.clipRect.y += dy
-            }
-            emit(run)
+    /// The content of a card that was drawn by itself, without its chamfered frame.
+    mutating func cardContent(_ card: PrimitiveEmitter, clip: Rect2D) {
+        translated(by: .zero, clip: clip) { out in
+            for primitive in card.primitives where primitive.kind != .chamferRect { out.emit(primitive) }
+            for run in card.textRuns { out.emit(run) }
         }
     }
 }

@@ -70,22 +70,6 @@ enum HistoryProcessBayMechanisms {
         return String(format: v >= 100 ? "%.0f %@" : "%.1f %@", v, units[idx])
     }
 
-    /// Fits `text` into `maxWidth` cleanly with middle/tail ellipsis only when strictly needed, never overflowing.
-    static func fitText(_ text: String, font: FontSpec, maxWidth: Float) -> String {
-        guard maxWidth > 4 else { return "" }
-        if CoreTextMeasurer.shared.measure(text, font: font).width <= maxWidth { return text }
-        var chars = Array(text)
-        let ellipsis = "…"
-        while chars.count > 1 {
-            chars.removeLast()
-            let candidate = String(chars) + ellipsis
-            if CoreTextMeasurer.shared.measure(candidate, font: font).width <= maxWidth {
-                return candidate
-            }
-        }
-        return String(chars.first.map(String.init) ?? "")
-    }
-
     // MARK: - Corner Guide Pillar Collars & Bayonet Locks
 
     /// Four machined brass Z-elevator guide pillar collars & bayonet lock pins seated at the 4 corners of the
@@ -178,7 +162,7 @@ enum HistoryProcessBayMechanisms {
         let statusBox = Rect2D(x: rect.x + 31.5, y: rect.y + 17.5, width: rect.width - 35.5, height: 9.0)
         out.roundedRect(statusBox.expanded(0.4), fill: F.rivetShadow, cornerRadius: 1.0)
         let ink = contrast ? F.ivory : (isPrimed ? F.parchment : F.amber)
-        out.emit(TextRun(text: fitText(status, font: font, maxWidth: statusBox.width - 4),
+        out.emit(TextRun(text: status,
                          frame: Rect2D(x: statusBox.x + 2, y: statusBox.y, width: statusBox.width - 4, height: statusBox.height),
                          font: font, color: ink, alignment: .leading, lineLimit: 1))
     }
@@ -238,7 +222,7 @@ enum HistoryProcessBayMechanisms {
                 let sy = box.y + 2.5 + t * max(2.0, stackTop - (box.y + 2.5))
                 coil.append(Point2D(x: sx, y: sy))
             }
-            out.path(coil, color: springCol, width: 1.0)
+            out.polyline(coil, color: springCol, width: 1.0, glow: 0)
         case .gpu:
             // Miniature 7-blade brass mechanical iris opened to exact live GPU % aperture.
             let r: Float = 8.2
@@ -326,7 +310,7 @@ enum HistoryProcessBayMechanisms {
         let caption = L10n.text("bay.topProcesses")
         let subFont = F.instrumentFont(6.0, weight: .medium)
         let subBox = Rect2D(x: plaque.x + 3.5, y: plaque.y + 13.0, width: plaque.width - 7, height: 9)
-        out.emit(TextRun(text: fitText(caption, font: subFont, maxWidth: subBox.width),
+        out.emit(TextRun(text: caption,
                          frame: subBox, font: subFont, color: contrast ? F.ivory : F.parchment,
                          alignment: .leading, lineLimit: 1))
     }
@@ -355,9 +339,9 @@ enum HistoryProcessBayMechanisms {
         let pidFont = F.instrumentFont(5.6, weight: .medium)
         let pidBox = Rect2D(x: plate.x + 3, y: plate.y + 13, width: plate.width - 6, height: 9)
         if let row {
-            out.emit(TextRun(text: fitText(row.name, font: nameFont, maxWidth: nameBox.width),
+            out.emit(TextRun(text: row.name,
                              frame: nameBox, font: nameFont, color: F.ivory, alignment: .leading, lineLimit: 1))
-            out.emit(TextRun(text: fitText("PID \(row.pid)", font: pidFont, maxWidth: pidBox.width),
+            out.emit(TextRun(text: "PID \(row.pid)",
                              frame: pidBox, font: pidFont, color: contrast ? F.ivory : F.parchment,
                              alignment: .leading, lineLimit: 1))
         } else {
@@ -1023,8 +1007,8 @@ enum HistoryProcessBayMechanisms {
         let topEnd = Point2D(x: fuseeX - 4.0 + f * 9.0, y: bay.midY - (3.2 + f * 5.2))
         let botStart = Point2D(x: barrel.x + 2, y: barrel.y + 5.4)
         let botEnd = Point2D(x: fuseeX + 5.0, y: bay.midY + 6.8)
-        out.path([topStart, pulley, topEnd], color: F.rivetShadow, width: 2.4)
-        out.path([topStart, pulley, topEnd], color: contrast ? F.ivory : HistoryMovement.blued, width: 1.25)
+        out.polyline([topStart, pulley, topEnd], color: F.rivetShadow, width: 2.4, glow: 0)
+        out.polyline([topStart, pulley, topEnd], color: contrast ? F.ivory : HistoryMovement.blued, width: 1.25, glow: 0)
         out.line(from: botStart, to: botEnd, color: F.rivetShadow, width: 2.0, glow: 0)
         out.line(from: botStart, to: botEnd, color: contrast ? F.ivory : HistoryMovement.blued, width: 1.0, glow: 0)
 

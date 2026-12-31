@@ -212,7 +212,7 @@ struct SwiftalLowPowerHUDView: SwiftalView {
                 Canvas(size: size) { f, out in
                     drawBarChrome(&out, f, palette: palette, fault: p.worstFault)
                     let badgeFont = palette.bodyFont(9.5, weight: .bold)
-                    let badgeW = min(64, max(36, CoreTextMeasurer.shared.measure(badgeText, font: badgeFont).width + 10))
+                    let badgeW = min(64, max(36, badgeFont.width(of: badgeText) + 10))
                     let badgeRect = Rect2D(x: f.x + 9, y: f.y + 7, width: badgeW, height: 18)
                     out.chamferRect(badgeRect, cut: 2.5, fill: palette.plateInsetFill,
                                     border: palette.accent, borderWidth: palette.badgeBorderWidth, glow: 0)
@@ -233,7 +233,7 @@ struct SwiftalLowPowerHUDView: SwiftalView {
                     if let numericStreams {
                         let loadFont = palette.bodyFont(10, weight: .semibold)
                         let prefixW = min(max(14, colW - 26),
-                                          CoreTextMeasurer.shared.measure(loadPrefix, font: loadFont).width + 3)
+                                          loadFont.width(of: loadPrefix) + 3)
                         out.fitted(loadPrefix, Rect2D(x: x0 + 7, y: f.y + 7, width: prefixW, height: 18),
                                    loadFont, palette.text, alignment: .leading)
                         out.numericText(
@@ -369,7 +369,7 @@ private struct LowPowerUpdateStatusRow: SwiftalView {
             let partial = short + "  \(percent)%"
             let font = palette.bodyFont(10.5, weight: .bold)
             let text = [full, partial].first {
-                CoreTextMeasurer.shared.measure($0, font: font).width <= innerW
+                font.width(of: $0) <= innerW
             } ?? "\(percent)%"
             out.fitted(text, Rect2D(x: innerX, y: f.y + 2, width: innerW, height: 15),
                        font, ink, alignment: .leading)
@@ -381,7 +381,7 @@ private struct LowPowerUpdateStatusRow: SwiftalView {
         } else if let retry = notice.retryAction {
             let small = palette.bodyFont(8.5, weight: .medium)
             let title = phase.title
-            if CoreTextMeasurer.shared.measure(title, font: small).width <= innerW {
+            if small.width(of: title) <= innerW {
                 out.fitted(title, Rect2D(x: innerX, y: f.y + 1, width: innerW, height: 10),
                            small, palette.text, alignment: .leading)
                 out.fitted(retry, Rect2D(x: innerX, y: f.y + 11, width: innerW, height: 12),
@@ -393,7 +393,7 @@ private struct LowPowerUpdateStatusRow: SwiftalView {
         } else {
             let font = palette.bodyFont(10.5, weight: .bold)
             let full = short + " · " + phase.title
-            let text = phase != .checking && CoreTextMeasurer.shared.measure(full, font: font).width <= innerW
+            let text = phase != .checking && font.width(of: full) <= innerW
                 ? full : phase.title
             out.fitted(text, Rect2D(x: innerX, y: f.y + 4, width: innerW, height: 16),
                        font, ink, alignment: .leading)
@@ -495,7 +495,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                 out.roundedRect(Rect2D(x: f.x + 1, y: f.y + 6, width: 2.5, height: max(8, f.height - 12)),
                                 fill: palette.accent, cornerRadius: 1, glow: 0)
                 let badgeFont = palette.bodyFont(9.5, weight: .bold)
-                let badgeW = min(68, max(38, CoreTextMeasurer.shared.measure(badge, font: badgeFont).width + 10))
+                let badgeW = min(68, max(38, badgeFont.width(of: badge) + 10))
                 let tx = f.x + 9
                 let availTitle = max(40, f.width - 16 - badgeW - 6)
                 out.fitted(titleText, Rect2D(x: tx, y: f.y + 4, width: availTitle, height: 19),
@@ -700,7 +700,7 @@ struct SwiftalLowPowerPanelView: SwiftalView {
                 if let numericStreams {
                     let loadFont = palette.bodyFont(11, weight: .bold)
                     let prefixW = min(max(20, summaryW * 0.45),
-                                      CoreTextMeasurer.shared.measure(loadPrefix, font: loadFont).width + 4)
+                                      loadFont.width(of: loadPrefix) + 4)
                     let numW: Float = 26
                     out.fitted(loadPrefix, Rect2D(x: f.x + 8, y: f.y + 6, width: prefixW, height: 16),
                                loadFont, faultColor, alignment: .leading)

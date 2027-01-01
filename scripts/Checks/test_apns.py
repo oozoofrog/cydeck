@@ -2,6 +2,7 @@ import asyncio
 import base64
 import importlib.util
 import json
+import logging
 import os
 from pathlib import Path
 import stat
@@ -20,6 +21,8 @@ import apns_push as apns
 spec = importlib.util.spec_from_file_location("server", SCRIPTS / "release-server.py")
 server = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(server)
+# On a busy Mac asyncio's slow-callback warnings land in assertLogs before the line under test.
+logging.getLogger("asyncio").propagate = False
 TOKEN = "ab" * 32
 BODY = dict(token=TOKEN, environment="production", appVersion="1.21.1", osVersion="26.0.1")
 

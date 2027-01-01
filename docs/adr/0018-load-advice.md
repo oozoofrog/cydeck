@@ -35,7 +35,15 @@ This is one evening. A day with long jobs that hold much memory, such as trainin
 
 ## Consequences
 
-- In a trial with the recorded load of a real evening, five of five sessions of Claude looked before a heavy job and used exactly the number. With the text before this decision none of five looked, and they used 4 to 8 jobs. None of five sessions of Codex looked: Codex 0.180.0 shows its model only the first line of the instructions, and the advice was not in it. It is there now. A trial with that line is still open.
+- In a trial each session of an agent got the same task, a parameter sweep with a free number of jobs, under the load that the Mac really had. A session followed when it started with at most the number that it got:
+
+  | Agent | Text before this decision | This text |
+  | --- | --- | --- |
+  | Claude Code | 0 of 5 looked, 4 to 8 jobs | 8 of 8 looked and followed (3 with the final text, 5 with the advice in a later line) |
+  | Codex 0.180.0 | 0 of 5 looked, 2 to 6 jobs | 5 of 5 looked and followed |
+  | Antigravity CLI 1.6.7 | 1 of 5 looked, 3 to 6 jobs | 3 of 5 looked and followed, the other two used 8 jobs |
+
+  Codex shows its model only the first line of the instructions. With the advice in a later line none of five looked. Antigravity puts the instructions in a file that the model opens only when it wants to. The three sessions that opened it looked, and the other two never opened it. The server can do nothing about that.
 - The number is a proposal: the free cores of the last minute, half of them with memory pressure `warning`, and one job on an overload or with memory pressure `critical`.
 - Two agents that ask at the same moment get the same number and can both start.
 - Processes of other users, such as system services, are in no group. The sum of the four groups is therefore smaller than the CPU share.

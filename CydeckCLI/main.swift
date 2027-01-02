@@ -35,12 +35,14 @@ USAGE
                                                   (--replace ENTRY overwrites another server named cydeck, only
                                                   if it is still the entry with that fingerprint; see status;
                                                   'cydeck install --help' says what is changed)
+  cydeck install claude-code --hooks             opt-in: install PreToolUse + SessionStart hooks in ~/.claude/settings.json
   cydeck uninstall AGENT|all                     remove the registration
+  cydeck uninstall claude-code --hooks           remove only Cydeck's hooks from ~/.claude/settings.json
   cydeck track (--pid N [--start-token T] | --name NAME | --path PATH) [--match exact|glob]
                 [--args-contain TEXT] [--children] [--duration S] [--interval S] [--spike-cpu P] [--sample-on-spike]
                 [--jsonl FILE]                    track processes in the foreground, print the summary
   cydeck baselines clear                         delete recorded job durations and replace their signature key
-  cydeck setup                                   print commands that register the MCP server by hand
+  cydeck setup [AGENT]                           print manual MCP registration and hook snippets
 
 AGENT is one of: claude-code, codex, antigravity, claude-desktop, cursor.
 
@@ -136,6 +138,10 @@ func run() async throws {
     }
     if ["install", "uninstall", "status"].contains(command) {
         try await registration(command, Array(all.dropFirst(2)))
+        return
+    }
+    if command == "setup" {
+        try setupCommand(Array(all.dropFirst(2)))
         return
     }
     let args = try Arguments(all.dropFirst(2), valueOptions: ["sort", "calls", "limit", "minutes", "name", "pid", "start-token", "path",
@@ -246,32 +252,6 @@ func run() async throws {
     case "track":
         try await track(args)
 
-    case "setup":
-        let path = executablePath()
-        let quoted = "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        let preflightHandler = ["type": "command", "if": "Bash(xcodebuild *)", "command": quoted + " preflight --agent claude-code"]
-        let alertsHandler = ["type": "command", "command": quoted + " alerts --hook claude-code"]
-        let hooks: [String: Any] = ["hooks": [
-            "PreToolUse": [["matcher": "Bash", "hooks": [preflightHandler]] as [String: Any]],
-            "SessionStart": [["hooks": [alertsHandler]] as [String: Any]],
-        ]]
-        let snippet = try JSONSerialization.data(withJSONObject: hooks, options: [.sortedKeys, .withoutEscapingSlashes])
-        print("""
-        Claude Code:
-          claude mcp add --scope user cydeck -e CYDECK_MANAGED=1 -- "\(path)" mcp
-
-        Codex:
-          codex mcp add cydeck --env CYDECK_MANAGED=1 -- "\(path)" mcp
-
-        Antigravity (~/.gemini/config/mcp_config.json) and other JSON MCP clients:
-          { "mcpServers": { "cydeck": { "command": "\(path)", "args": ["mcp"], "env": { "CYDECK_MANAGED": "1" } } } }
-
-        Claude Code hooks (PreToolUse preflight + SessionStart resource/load alerts):
-          \(String(decoding: snippet, as: UTF8.self))
-
-        CYDECK_MANAGED=1 marks the entry as Cydeck's own, so 'cydeck install' can update it later.
-        """)
-
     case "help", "--help", "-h":
         print(usage)
 
@@ -291,16 +271,81 @@ do {
     exit(CommandLine.arguments.dropFirst().first == "preflight" && hook ? 0 : 1)
 }
 
-// MARK: - Registration
+// MARK: - Setup & Registration
+
+func setupCommand(_ rest: [String]) throws {
+    let filter: AgentTarget?
+    if rest.isEmpty {
+        filter = nil
+    } else if rest.count == 1, let target = AgentTarget(rawValue: rest[0]) {
+        filter = target
+    } else {
+        let all = AgentTarget.allCases.map(\.rawValue).joined(separator: ", ")
+        throw CLIError("usage: cydeck setup [\(all)]")
+    }
+    let path = executablePath()
+    let quoted = ClaudeHookRegistrar.shellQuote(path)
+    let patterns = ClaudeHookRegistrar.defaultPreflightPatterns
+    let preflightHandlers: [[String: Any]] = patterns.map {
+        ["type": "command", "if": $0, "command": quoted + " preflight --agent claude-code"]
+    }
+    let alertsHandler: [String: Any] = ["type": "command", "command": quoted + " alerts --hook claude-code"]
+    let hooks: [String: Any] = ["hooks": [
+        "PreToolUse": [["matcher": "Bash", "hooks": preflightHandlers] as [String: Any]],
+        "SessionStart": [["hooks": [alertsHandler]] as [String: Any]],
+    ]]
+    let snippet = try JSONSerialization.data(withJSONObject: hooks, options: [.sortedKeys, .withoutEscapingSlashes])
+    var sections: [String] = []
+    if filter == nil || filter == .claudeCode {
+        sections.append("""
+        Claude Code:
+          claude mcp add --scope user cydeck -e CYDECK_MANAGED=1 -- "\(path)" mcp
+
+        Claude Code hooks (~/.claude/settings.json — PreToolUse preflight + SessionStart resource/load alerts):
+          \(String(decoding: snippet, as: UTF8.self))
+        """)
+    }
+    if filter == nil || filter == .codex {
+        sections.append("""
+        Codex:
+          codex mcp add cydeck --env CYDECK_MANAGED=1 -- "\(path)" mcp
+          # Optional SessionStart hook command: \(quoted) alerts --hook codex
+        """)
+    }
+    if filter == nil || filter == .antigravity || filter == .claudeDesktop || filter == .cursor {
+        let label: String = switch filter {
+        case .claudeDesktop: "Claude Desktop (~/Library/Application Support/Claude/claude_desktop_config.json)"
+        case .cursor: "Cursor (~/.cursor/mcp.json)"
+        case .antigravity: "Antigravity (~/.gemini/config/mcp_config.json)"
+        default: "Antigravity (~/.gemini/config/mcp_config.json) and other JSON MCP clients"
+        }
+        var block = """
+        \(label):
+          { "mcpServers": { "cydeck": { "command": "\(path)", "args": ["mcp"], "env": { "CYDECK_MANAGED": "1" } } } }
+        """
+        if filter == nil || filter == .antigravity {
+            block += "\n  # Optional Antigravity SessionStart hook command (injectSteps JSON): \(quoted) alerts --hook antigravity"
+        }
+        sections.append(block)
+    }
+    sections.append("""
+    Notes:
+      - CYDECK_MANAGED=1 marks the entry as Cydeck's own, so 'cydeck install' can update it later.
+      - SessionStart resource reviews require Resource Alerts enabled in Cydeck Settings > Alerts.
+    """)
+    print(sections.joined(separator: "\n\n"))
+}
 
 func registration(_ command: String, _ rest: [String]) async throws {
     var json = false
+    var hooks = false
     var replacing: String?
     var names: [String] = []
     if rest.contains(where: { $0 == "--help" || $0 == "-h" }) { print(registrationHelp()); return }
     var it = rest.makeIterator()
     while let a = it.next() {
         if a == "--json" { json = true }
+        else if a == "--hooks" { hooks = true }
         else if command == "install", a == "--replace" || a.hasPrefix("--replace=") {
             let value = a == "--replace" ? it.next() : String(a.dropFirst("--replace=".count))
             guard let value, !value.isEmpty, !value.hasPrefix("-") else {
@@ -323,6 +368,42 @@ func registration(_ command: String, _ rest: [String]) async throws {
         targets = AgentTarget.allCases
     }
     if replacing != nil, targets.count != 1 { throw CLIError("--replace applies to one agent, not 'all'") }
+    if hooks {
+        // SDD 0007 PRE-039: opt-in hook registration is supported only for claude-code.
+        guard targets == [.claudeCode] else {
+            let named = names.first ?? "all"
+            throw CLIError("--hooks is only supported for claude-code (got '\(named)'); run 'cydeck setup' for manual snippets")
+        }
+        let hookRegistrar = ClaudeHookRegistrar(binaryPath: executablePath())
+        if command == "status" {
+            let st = hookRegistrar.status(for: .claudeCode)
+            if json {
+                try printJSON([StatusRow(agent: "claude-code-hooks", state: st.state.code, detail: st.state.detail,
+                                         config: st.location, cli: nil, entry: st.entryFingerprint)])
+            } else {
+                let detail = st.state.detail.map { " (\($0))" } ?? ""
+                let entry = (st.state.code == "name_conflict" ? st.entryFingerprint.map { " entry \($0)" } : nil) ?? ""
+                print("\("claude-code-hooks".padding(toLength: 15, withPad: " ", startingAt: 0)) \(st.state.code)\(detail)\(entry)")
+                if let loc = st.location { print("settings: \(loc)") }
+            }
+            return
+        }
+        let o = command == "install" ? await hookRegistrar.install(for: .claudeCode, replacing: replacing) : await hookRegistrar.uninstall(for: .claudeCode)
+        let row = StatusRow(agent: "claude-code-hooks", state: o.ok ? o.action : "failed",
+                            detail: o.ok ? nil : o.message, config: o.status.location, cli: nil,
+                            backup: o.backup, entry: o.ok ? nil : o.status.entryFingerprint)
+        if json {
+            try printJSON([row])
+        } else {
+            print("claude-code-hooks \(o.ok ? o.action : "failed"): \(o.message)")
+            if command == "install", o.ok, ["registered", "updated", "replaced"].contains(o.action) {
+                print("  - Start a new Claude Code session to activate the hooks.")
+                print("  - SessionStart resource reviews also require Resource Alerts enabled in Cydeck Settings > Alerts.")
+            }
+        }
+        if !o.ok { exit(1) }
+        return
+    }
     let registrar = AgentRegistrar(binaryPath: executablePath())
 
     if command == "status" {
@@ -340,12 +421,33 @@ func registration(_ command: String, _ rest: [String]) async throws {
                 print("\(r.target.rawValue.padding(toLength: 15, withPad: " ", startingAt: 0)) \(r.state.code)\(detail)\(entry)\(cli)")
             }
             print("binary: \(registrar.binaryPath)")
+            let menu = MenuInstance.status()
+            let appLine: String = switch menu.state {
+            case .verified:
+                "running (pid \(menu.instance?.pid ?? 0))"
+            case .ambiguous:
+                "running (multiple instances)"
+            case .stopped, .unknown:
+                "not running"
+            }
+            let alertReport = AlertReport.read()
+            let alertsLine: String = if alertReport.state == "ok" {
+                "on"
+            } else if let reason = alertReport.reason {
+                reason.rawValue
+            } else {
+                alertReport.state
+            }
+            let enabledRules = LoadAlertStore().loadRules().filter(\.enabled).count
+            let hookState = ClaudeHookRegistrar(binaryPath: registrar.binaryPath).status(for: .claudeCode).state.code
+            print("app: \(appLine) · resource-alerts: \(alertsLine) · load-rules: \(enabledRules) enabled · claude-hooks: \(hookState)")
         }
         return
     }
 
     var failed = false
     var results: [StatusRow] = []
+    var installedTargets: [AgentTarget] = []
     for t in targets {
         let o = command == "install" ? await registrar.install(t, replacing: replacing) : await registrar.uninstall(t)
         // `all` skips agents that aren't installed on this Mac instead of failing on them.
@@ -355,10 +457,30 @@ func registration(_ command: String, _ rest: [String]) async throws {
             continue
         }
         if !o.ok { failed = true }
+        if command == "install", o.ok, ["registered", "updated", "replaced"].contains(o.action) {
+            installedTargets.append(t)
+        }
         results.append(StatusRow(agent: t.rawValue, state: o.ok ? o.action : "failed", detail: o.ok ? nil : o.message,
                                  config: o.status.location, cli: o.status.cliPath, backup: o.backup,
                                  entry: o.ok ? nil : o.status.entryFingerprint))
         if !json { print("\(t.rawValue.padding(toLength: 15, withPad: " ", startingAt: 0)) \(o.ok ? o.action : "failed"): \(o.message)") }
+    }
+    if !json, command == "install", !installedTargets.isEmpty {
+        let restartHint = installedTargets.contains(.claudeDesktop)
+            ? "Restart Claude Desktop (and start a new session in CLI agents) to load Cydeck."
+            : "Start a new agent session to load Cydeck."
+        print("")
+        print("Next steps:")
+        print("  - \(restartHint)")
+        let menu = MenuInstance.status()
+        if menu.state != .verified && menu.state != .ambiguous {
+            print("  - Launch Cydeck.app (open -a Cydeck) to record history for heavy_work and Resource Alerts.")
+        }
+        if installedTargets.contains(.claudeCode) {
+            print("  - Optional: run 'cydeck install claude-code --hooks' (or 'cydeck setup') for PreToolUse/SessionStart hooks, and enable Resource Alerts in Cydeck Settings > Alerts.")
+        } else {
+            print("  - Optional: run 'cydeck setup' for hooks, and enable Resource Alerts in Cydeck Settings > Alerts.")
+        }
     }
     if json { try printJSON(results) }
     if failed { exit(1) }
@@ -371,7 +493,9 @@ cydeck status|install|uninstall AGENT|all — register this binary's MCP server 
 
   cydeck status [AGENT|all] [--json]
   cydeck install AGENT|all [--replace ENTRY] [--json]
+  cydeck install claude-code --hooks [--replace ENTRY] [--json]
   cydeck uninstall AGENT|all [--json]
+  cydeck uninstall claude-code --hooks [--json]
 
 AGENT is one of: claude-code, codex, antigravity, claude-desktop, cursor.
 

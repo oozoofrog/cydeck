@@ -171,9 +171,11 @@ Choose one connection method per client. Your client can read local hardware met
 Homebrew also installs the CLI on your PATH. To register it from Terminal, run one of the following commands.
 
 ```sh
-cydeck status                    # registration state for every agent
+cydeck status                    # registration state for every agent (+ app, alerts, hooks)
 cydeck install claude-code       # or codex, antigravity, claude-desktop, cursor, all
+cydeck install claude-code --hooks   # opt-in PreToolUse + SessionStart hooks in ~/.claude/settings.json
 cydeck uninstall codex
+cydeck uninstall claude-code --hooks
 ```
 
 | Config edit | Behavior |
@@ -216,7 +218,7 @@ Restart your client if needed and ask which process is using the most CPU. See t
 | `get_agent_sessions` | `origin`, `sort` (`cpu`, `memory`, `disk`), `calls`, `attribute`, `limit` | Live sessions → recent calls and CPU leaders by nearest agent process; `origin: true` adds CPU, memory or disk rankings and launch chains |
 | `get_orphan_processes` | none | Leftovers → live processes an ended agent session left behind, such as a dev server started by a tool call. Never signals; terminate from the app UI after explicit confirmation |
 | `get_alerts` | none | Open resource reviews of the menu bar app (idle simulators, orphaned processes, memory pressure, large individual process footprints) plus active 6-axis load alert rules and recent fired load alert events. Never signals |
-| `configure_load_alerts` | `action` (`get`, `set`, `remove`, `events`), `metric` (`cpu`, `memory`, `disk`, `gpu`, `network`, `power`), `threshold`, `enabled`, `since`, `limit` | Configure shared 6-axis process load alert rules or read fired events (`load-alerts.json`). Connected MCP clients receive threshold crossings via `notifications/message` (or `wait_for(condition: "load_alert")`), and the menu bar app mirrors alerts as macOS notifications |
+| `configure_load_alerts` | `action` (`get`, `set`, `remove`, `events`, `subscribe`, `unsubscribe`), `metric` (`cpu`, `memory`, `disk`, `gpu`, `network`, `power`), `threshold`, `enabled`, `subscribe`, `since`, `limit` | Configure shared 6-axis process load alert rules (`load-alerts.json`), read fired events, or subscribe a session to live `notifications/message` pushes (or wait with `wait_for(condition: "load_alert")`). CydeckMenu mirrors crossings as macOS notifications while the panel is open |
 | `get_stats_history` | `minutes`, `maxPoints` | Recent trend → last hour, recording state and recovery hints (recorded by the menu bar app) |
 | `get_external_devices` | none | Connected hardware → 6 canonical implant slots (`dock`, `optics`, `audio`, `storage`, `link`, `uplink`) via zero-TCC IOKit, CoreGraphics, CoreAudio, and FileManager APIs. An iPhone or iPad on a cable has its battery `percent` and `state`; `unknown` means that it gave no answer. `fillFraction` is absent where nothing is measured |
 | `get_health` | none | Recorded MCP link health → state of this MCP link, running and installed Cydeck versions, menu app presence, history freshness and resource review counts (no live sample taken) |
@@ -225,7 +227,7 @@ With **Resource Alerts** on, Cydeck checks each current-user process once a minu
 
 Cydeck lists the process in the status menu and sends a macOS notification when permitted. Connected MCP clients receive a warning through `notifications/message` once per episode, including one already open at connection. Clients that hide these messages can use `get_alerts` for the process name, PID, start token and byte counts, or attach `cydeck alerts --hook claude-code` to a `SessionStart` hook (printed by `cydeck setup`). `diagnose_system` also checks the live footprint without requiring the menu app.
 
-For custom per-process load thresholds across all 6 hardware axes (`cpu`, `memory`, `disk`, `gpu`, `network`, `power`), configure rules via `configure_load_alerts`, `cydeck load-alerts set`, or **Settings › Alerts**. Rules persist in `$CYDECK_HOME/load-alerts.json` and trigger both macOS notifications and MCP `notifications/message` warnings.
+For custom per-process load thresholds across all 6 hardware axes (`cpu`, `memory`, `disk`, `gpu`, `network`, `power`), configure rules via `configure_load_alerts`, `cydeck load-alerts set`, or **Settings › Alerts**. Rules persist in `$CYDECK_HOME/load-alerts.json`. Call `configure_load_alerts` with `action: "subscribe"` (or `subscribe: true`) for live MCP `notifications/message` warnings, or poll `action: "events"`; CydeckMenu also delivers macOS notifications while the panel is open.
 
 On macOS 26, Cydeck reports volume capacity and free space. It skips cached Xcode, SwiftPM and simulator folder sizes on the boot volume (`volume_unqualified`) until directory accounting is qualified for that system.
 
@@ -247,7 +249,7 @@ cydeck sims --json               # CPU and memory per booted simulator device
 cydeck storage --json            # volume free space, drain rate, eligible cached sizes
 cydeck orphans --json            # live processes left by ended agent sessions (read-only)
 cydeck track --name Xcode --children --duration 60 --spike-cpu 200
-cydeck setup                     # print MCP registration and Claude Code hook snippets
+cydeck setup [AGENT]             # print manual MCP registration and hook snippets
 cydeck --help
 ```
 

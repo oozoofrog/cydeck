@@ -169,6 +169,8 @@ private struct WindowReader: NSViewRepresentable {
 struct SettingsPaneView: View {
     let pane: SettingsPane
     let model: SettingsModel
+    @State private var newRuleMetric: LoadAlertMetric = .gpu
+    @State private var newRuleThreshold: Double = LoadAlertMetric.gpu.defaultThreshold
     private var settings: AppSettings { model.settings }
 
     var body: some View {
@@ -268,6 +270,8 @@ struct SettingsPaneView: View {
             // The resource alerts need the records, so they keep the recording on.
             toggle("orphan.record", process.closedPanel || settings.resourceAlerts, .closedPanelRecording)
                 .disabled(settings.resourceAlerts)
+        } footer: {
+            Text(L10n.text("alerts.resourceFooter"))
         }
         Section {
             toggle("alerts.toggle", process.alerts, .originAlerts, note: settings.alertCondition).disabled(process.requesting)
@@ -288,7 +292,11 @@ struct SettingsPaneView: View {
                         in: ThresholdStepper.range(metric), step: ThresholdStepper.step(metric))
                     .labelsHidden()
             }
+        } footer: {
+            Text(L10n.text("alerts.thresholdFooter"))
         }
+        let configuredMetrics = Set(settings.loadAlertRules.map(\.metric))
+        let availableMetrics = LoadAlertMetric.allCases.filter { !configuredMetrics.contains($0) }
         Section {
             if settings.loadAlertRules.isEmpty {
                 Text(L10n.text("alerts.loadRulesEmpty"))
@@ -312,6 +320,43 @@ struct SettingsPaneView: View {
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("settings.loadAlert.remove." + rule.metric.rawValue)
                     }
+                }
+            }
+            if let fallback = availableMetrics.first {
+                let activeMetric = availableMetrics.contains(newRuleMetric) ? newRuleMetric : fallback
+                HStack(spacing: 8) {
+                    Picker(L10n.text("alerts.metric"), selection: Binding(
+                        get: { activeMetric },
+                        set: { picked in
+                            newRuleMetric = picked
+                            newRuleThreshold = picked.defaultThreshold
+                        }
+                    )) {
+                        ForEach(availableMetrics, id: \.self) { m in
+                            Text(m.rawValue.uppercased()).tag(m)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 96)
+                    .accessibilityIdentifier("settings.loadAlert.addMetric")
+                    TextField(L10n.text("alerts.metric"), value: $newRuleThreshold,
+                              format: .number.precision(.fractionLength(0)).grouping(.never))
+                        .labelsHidden()
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 60)
+                        .accessibilityIdentifier("settings.loadAlert.addThreshold")
+                    Text(activeMetric.unit)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Button(L10n.text("alerts.loadRulesAdd")) {
+                        let clamped = activeMetric.clamp(newRuleThreshold)
+                        model.send(.addLoadAlert(activeMetric, clamped))
+                        if let next = availableMetrics.first(where: { $0 != activeMetric }) {
+                            newRuleMetric = next
+                            newRuleThreshold = next.defaultThreshold
+                        }
+                    }
+                    .accessibilityIdentifier("settings.loadAlert.add")
                 }
             }
         } header: {

@@ -64,6 +64,7 @@ enum AppCommand: Equatable {
     case resourceAlerts, automaticUpdates, checkForUpdates, openReleaseNotes
     case toggleLoadAlert(LoadAlertMetric)
     case removeLoadAlert(LoadAlertMetric)
+    case addLoadAlert(LoadAlertMetric, Double)
 }
 
 /// The one place that carries out an `AppCommand`.
@@ -79,6 +80,7 @@ enum AppCommand: Equatable {
     var openReleaseNotes: () -> Void = {}
     var toggleLoadAlert: (LoadAlertMetric) -> Void = { _ in }
     var removeLoadAlert: (LoadAlertMetric) -> Void = { _ in }
+    var addLoadAlert: (LoadAlertMetric, Double) -> Void = { _, _ in }
 
     func perform(_ command: AppCommand) {
         var overlay = model.overlayOptions
@@ -118,6 +120,7 @@ enum AppCommand: Equatable {
         case .openReleaseNotes: openReleaseNotes()
         case let .toggleLoadAlert(metric): toggleLoadAlert(metric)
         case let .removeLoadAlert(metric): removeLoadAlert(metric)
+        case let .addLoadAlert(metric, threshold): addLoadAlert(metric, threshold)
         }
     }
 }

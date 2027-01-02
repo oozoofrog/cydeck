@@ -38,6 +38,7 @@
 - [ADR 0015 · Resource alerts from one writer, on time, without actions](../adr/0015-resource-alerts.md)
 - [ADR 0016 · One standard macOS settings window for both themes](../adr/0016-settings-window.md)
 - [ADR 0018 · Advice before a heavy job, without a queue](../adr/0018-load-advice.md)
+- [ADR 0019 · Agent onboarding and opt-in Claude Code hook registration](../adr/0019-agent-onboarding-and-claude-code-hooks.md)
 
 ## Document conventions
 

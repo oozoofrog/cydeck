@@ -38,7 +38,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         checkForUpdates: { [weak self] in self?.checkForUpdates() },
         openReleaseNotes: { [weak self] in self?.openReleaseNotes() },
         toggleLoadAlert: { [weak self] in self?.toggleLoadAlert($0) },
-        removeLoadAlert: { [weak self] in self?.removeLoadAlert($0) })
+        removeLoadAlert: { [weak self] in self?.removeLoadAlert($0) },
+        addLoadAlert: { [weak self] in self?.addLoadAlert($0, threshold: $1) })
     private lazy var settings = SettingsModel(commands: commands, perform: { [deck, commands, updates] command in
         guard !updates.updateOwnsInput else { return }
         deck.withoutKey { commands.perform(command) }
@@ -347,6 +348,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private func removeLoadAlert(_ metric: LoadAlertMetric) {
         let store = LoadAlertStore()
         _ = try? store.removeRule(metric: metric)
+    }
+
+    private func addLoadAlert(_ metric: LoadAlertMetric, threshold: Double) {
+        let store = LoadAlertStore()
+        _ = try? store.upsertRule(metric: metric, threshold: threshold, enabled: true, updatedBy: "Settings")
     }
 
     @objc private func performMenuCommand(_ sender: NSMenuItem) {

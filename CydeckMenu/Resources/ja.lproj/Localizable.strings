@@ -486,3 +486,6 @@
 "alerts.loadRulesEmpty" = "MCP・CLIの負荷ルールはまだありません。エージェントやCLIからCPU・GPU・メモリ・ディスク・ネットワーク・電力の通知を設定できます。";
 "alerts.loadRulesHelp" = "接続中のMCPエージェントおよびCLIと共有されます。";
 "alerts.loadRulesRemove" = "削除";
+"alerts.resourceFooter" = "バックグラウンドで1分ごとに確認し、MCPのアラート照会に連携します。";
+"alerts.thresholdFooter" = "パネルが開いている間、選択した指標を監視します。";
+"alerts.loadRulesAdd" = "追加";

@@ -50,7 +50,7 @@ struct LocalizationTests {
 
     @Test func bundledTranslationsMatch() throws {
         let en = try table("en")
-        #expect(en.count == 478)
+        #expect(en.count == 481)
         #expect(en["update.requiresSystem"] == "Cydeck %@ needs macOS %@")
         #expect(en["update.cubeHint"] != nil)
         en.values.forEach(expectEnglish)

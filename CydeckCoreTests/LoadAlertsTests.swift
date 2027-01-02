@@ -184,6 +184,12 @@ struct LoadAlertsTests {
         let unsubBody = try #require(structuredPayload(await h.response(6)))
         #expect(unsubBody["subscribed"] as? Bool == false)
 
+        // Set without subscribe should guide the agent on how to receive live pushes.
+        h.call(7, "configure_load_alerts", ["action": "set", "metric": "memory", "threshold": 2048])
+        let unsubscribedSetBody = try #require(structuredPayload(await h.response(7)))
+        let setNote = unsubscribedSetBody["note"] as? String ?? ""
+        #expect(setNote.contains("action=subscribe") && unsubscribedSetBody["subscribed"] as? Bool == false)
+
         h.close()
         #expect(await h.ended(within: 5))
     }

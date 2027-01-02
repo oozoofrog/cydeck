@@ -486,3 +486,6 @@
 "alerts.loadRulesEmpty" = "Aún no hay reglas MCP o CLI. Los agentes y la CLI pueden vigilar CPU, GPU, memoria, disco, red y energía.";
 "alerts.loadRulesHelp" = "Se comparte con los agentes MCP conectados y la CLI.";
 "alerts.loadRulesRemove" = "Eliminar";
+"alerts.resourceFooter" = "Comprueba cada minuto en segundo plano y alimenta las alertas MCP.";
+"alerts.thresholdFooter" = "Supervisa la métrica seleccionada mientras el panel está abierto.";
+"alerts.loadRulesAdd" = "Añadir";

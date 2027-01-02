@@ -970,7 +970,15 @@ public struct AlertReport: Encodable, Sendable {
     public var summaryLine: String {
         var parts: [String] = []
         if let reason, matched == 0 {
-            parts.append("Resource reviews are unavailable (\(reason.rawValue)). This does not mean that nothing is left over.")
+            let base = "Resource reviews are unavailable (\(reason.rawValue)). This does not mean that nothing is left over."
+            switch reason {
+            case .off:
+                parts.append(base + " Enable Resource Alerts in Cydeck Settings > Alerts (or the menu bar menu).")
+            case .appNotRunning:
+                parts.append(base + " Launch Cydeck.app and enable Resource Alerts.")
+            default:
+                parts.append(base)
+            }
         } else if matched == 0 {
             parts.append("No open resource reviews at \(observedAt.map { $0.ISO8601Format() } ?? "?").")
         } else {
@@ -993,17 +1001,25 @@ extension AlertReport {
     /// Agents whose `SessionStart` hook may run `cydeck alerts --hook`.
     public enum HookAgent: String, CaseIterable, Sendable { case claudeCode = "claude-code", codex, antigravity }
 
-    /// The line for the start of a session, or nil when nothing needs a review. It holds no name, path or session. A check that
-    /// should work and does not is told, because silence would mean "nothing". Without the app or with the switch off it is silent.
+    /// The line for the start of a session, or nil when nothing needs a review or recent load alert. It holds no name,
+    /// path or session. A check that should work and does not is told, because silence would mean "nothing". Without the
+    /// app or with the switch off it is silent unless recent 6-axis load alert events were recorded.
     public func hookOutput(for agent: HookAgent) -> String? {
         let count = reviewCount
+        let loadCount = loadAlerts?.count ?? 0
+        let loadNote = loadCount > 0 ? "\(loadCount) recent load alert event\(loadCount == 1 ? "" : "s")." : nil
         let text: String
         if count > 0 {
             text = ["Cydeck: \(count) resource review\(count == 1 ? " is" : "s are") open on this Mac. Use get_alerts for details if they matter "
-                + "to the task, and report them to the user. Do not stop, release or signal anything.", reason == nil ? nil : Self.more, pressureLine]
+                + "to the task, and report them to the user. Do not stop, release or signal anything.",
+                reason == nil ? nil : Self.more, pressureLine, loadNote]
                 .compactMap { $0 }.joined(separator: " ")
         } else if let reason, [.checkFailed, .oldData, .unreadable].contains(reason) {
-            text = "Cydeck: the resource reviews of this Mac are not known now (\(reason.rawValue)). This does not mean that nothing is left over."
+            text = ["Cydeck: the resource reviews of this Mac are not known now (\(reason.rawValue)). This does not mean that nothing is left over.",
+                    loadNote]
+                .compactMap { $0 }.joined(separator: " ")
+        } else if loadCount > 0 {
+            text = "Cydeck: \(loadCount) load alert event\(loadCount == 1 ? "" : "s") recorded recently on this Mac. Use get_alerts for details."
         } else {
             return nil
         }

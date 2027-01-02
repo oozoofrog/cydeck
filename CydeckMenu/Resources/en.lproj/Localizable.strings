@@ -486,3 +486,6 @@
 "alerts.loadRulesEmpty" = "No MCP or CLI load rules yet. Agents and CLI can watch CPU, GPU, memory, disk, network, and power.";
 "alerts.loadRulesHelp" = "Shared with connected MCP agents and CLI.";
 "alerts.loadRulesRemove" = "Remove";
+"alerts.resourceFooter" = "Checks once a minute in the background and powers MCP get_alerts.";
+"alerts.thresholdFooter" = "Monitors the selected metric while the panel is open.";
+"alerts.loadRulesAdd" = "Add";

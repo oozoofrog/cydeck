@@ -486,3 +486,6 @@
 "alerts.loadRulesEmpty" = "Noch keine MCP- oder CLI-Lastregeln. Agenten und CLI können CPU, GPU, Speicher, Datenträger, Netzwerk und Leistung überwachen.";
 "alerts.loadRulesHelp" = "Wird mit verbundenen MCP-Agenten und der CLI geteilt.";
 "alerts.loadRulesRemove" = "Entfernen";
+"alerts.resourceFooter" = "Prüft jede Minute im Hintergrund und versorgt MCP-Warnungen.";
+"alerts.thresholdFooter" = "Überwacht die gewählte Kennzahl, solange das Panel geöffnet ist.";
+"alerts.loadRulesAdd" = "Hinzufügen";

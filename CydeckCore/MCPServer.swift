@@ -1138,6 +1138,8 @@ public final class MCPServer: @unchecked Sendable {
                 } else {
                     stopLoadAlertWatcher()
                 }
+            } else if enabled && !loadAlertSubscribed {
+                note = "Rule saved; call configure_load_alerts with action=subscribe (or subscribe=true) for live notifications/message pushes, or poll action=events."
             }
         case "remove":
             rules = try loadAlerts.removeRule(metric: metric)

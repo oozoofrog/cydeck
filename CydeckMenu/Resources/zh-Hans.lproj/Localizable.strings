@@ -486,3 +486,6 @@
 "alerts.loadRulesEmpty" = "尚未设置 MCP 或 CLI 负载规则。代理和 CLI 可监控 CPU、GPU、内存、磁盘、网络与功耗。";
 "alerts.loadRulesHelp" = "与已连接的 MCP 代理和 CLI 共享。";
 "alerts.loadRulesRemove" = "移除";
+"alerts.resourceFooter" = "在后台每分钟检查一次，并为 MCP 警报查询提供数据。";
+"alerts.thresholdFooter" = "面板打开时监控所选指标。";
+"alerts.loadRulesAdd" = "添加";

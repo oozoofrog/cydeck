@@ -649,6 +649,9 @@ private struct Pressure {
     h.call(2, "get_alerts", [:])
     let off = try #require(await h.response(2)?["result"] as? Object), content = off["structuredContent"] as? Object
     #expect(off["isError"] as? Bool == false && content?["state"] as? String == "unavailable" && content?["reason"] as? String == "off")
+    let offText = ((off["content"] as? [Object])?.first?["text"] as? String) ?? ""
+    #expect(offText.contains("Settings > Alerts"))
+    #expect(AlertReport(unavailable: .appNotRunning).summaryLine.contains("Cydeck.app"))
     try Data("{".utf8).write(to: Alerts.fileURL(home: mac.home))
     h.call(3, "get_alerts", [:])
     let damaged = (await h.response(3)?["result"] as? Object)?["structuredContent"] as? Object
@@ -720,6 +723,20 @@ private struct Pressure {
     item.muted = true
     state.items = [item]
     #expect(AlertReport(state).hookOutput(for: .codex) == nil)
+
+    // Recent 6-axis load alert events are reported without leaking process names or paths (ALR-012).
+    var loadOnly = AlertReport(unavailable: .off)
+    loadOnly.loadAlerts = [LoadAlertEvent(id: "ev-1", metric: .gpu, threshold: 80, value: 94.0, pid: 901, name: "secret-gpu-proc")]
+    for agent in AlertReport.HookAgent.allCases {
+        let text = try #require(loadOnly.hookOutput(for: agent))
+        #expect(text.contains("1 load alert event") && text.contains("get_alerts") && !text.contains("secret-gpu-proc"))
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? Object)
+        if agent == .antigravity {
+            #expect(Set(object.keys) == ["injectSteps"])
+        } else {
+            #expect((object["hookSpecificOutput"] as? Object)?["hookEventName"] as? String == "SessionStart")
+        }
+    }
 }
 
 @Suite struct ProcessMemoryReviewTests {

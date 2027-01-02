@@ -486,3 +486,6 @@
 "alerts.loadRulesEmpty" = "설정된 MCP·CLI 부하 규칙이 없습니다. 에이전트와 CLI에서 CPU, GPU, 메모리, 디스크, 네트워크, 전력 알림을 추가할 수 있습니다.";
 "alerts.loadRulesHelp" = "연결된 MCP 에이전트 및 CLI와 공유됩니다.";
 "alerts.loadRulesRemove" = "제거";
+"alerts.resourceFooter" = "백그라운드에서 1분마다 검사하며 MCP 알림 조회와 연동됩니다.";
+"alerts.thresholdFooter" = "패널이 열려 있는 동안 선택한 지표를 감시합니다.";
+"alerts.loadRulesAdd" = "추가";

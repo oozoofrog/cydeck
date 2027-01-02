@@ -4,7 +4,6 @@ import Swiftal
 import simd
 
 private typealias F = HistoryFoundry
-private typealias BayGeo = HistoryProcessBayGeometry
 
 /// Geometry, timing, and mechanical kinematics for DEM's 6 o'Clock PTO Caliber Service Bay (`240 × 126 pt`).
 /// Reuses the exact `88 + 100 + 52 pt` 3-column foundry chassis shared by `PROC`, `AGENT`, `ALERT`, and B2 bays.
@@ -228,14 +227,14 @@ enum HistoryUpdateBayLayer: Hashable, Sendable {
             let anchor = SIMD3<Float>(HistoryPlinth.leftWidth / w, 0.5, 0)
             return Transform3D(
                 translation: open ? .zero : SIMD3(0, 0, -1.4),
-                rotationEuler: SIMD3(0, open ? 0 : BayGeo.leftWingFoldedYaw, 0),
+                rotationEuler: SIMD3(0, open ? 0 : HistoryPlinth.leftWingFoldedYaw, 0),
                 anchor: anchor
             )
         case .right:
             let anchor = SIMD3<Float>((HistoryPlinth.leftWidth + HistoryPlinth.centerWidth) / w, 0.5, 0)
             return Transform3D(
                 translation: open ? .zero : SIMD3(0, 0, -2.6),
-                rotationEuler: SIMD3(0, open ? 0 : BayGeo.rightWingFoldedYaw, 0),
+                rotationEuler: SIMD3(0, open ? 0 : HistoryPlinth.rightWingFoldedYaw, 0),
                 anchor: anchor
             )
         case .cartridge:

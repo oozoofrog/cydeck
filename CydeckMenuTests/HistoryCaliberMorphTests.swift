@@ -78,7 +78,7 @@ struct HistoryCaliberMorphTests {
         let h: CGFloat = if let plinth {
             HistoryPlinth.panelHeight(screen: plinth, process: process, data: data)
         } else if zone != nil {
-            HistoryProcessBayGeometry.expandedPanelHeight
+            HistoryBoard.panelHeight
         } else {
             HistoryBoard.panelHeight
         }
@@ -106,9 +106,9 @@ struct HistoryCaliberMorphTests {
             let s = try Self.makeState(zone: zone)
             #expect(s.size.height == HistoryBoard.panelHeight, "\(zone) should stay at \(HistoryBoard.panelHeight) pt")
             let rendered = await Self.scene(s)
-            #expect(HistoryCaliberParting.parseMarker(from: rendered) == nil, "\(zone) must not part or cover the main watch board")
-            #expect(HistorySplitCaliber.parseMarker(from: rendered) == nil, "\(zone) must not mount Split Caliber over the watch board")
-            #expect(HistoryProcessBayDrive.parseMarker(from: rendered)?.zone == zone)
+            #expect(rendered.accessibilityNodes.allSatisfy { !($0.identifier?.hasPrefix("history.morph.") ?? false) }, "\(zone) must not part or cover the main watch board")
+            #expect(rendered.accessibilityNodes.allSatisfy { !($0.identifier?.hasPrefix("history.sc.") ?? false) }, "\(zone) must not mount Split Caliber over the watch board")
+            #expect(HistoryDetailBottomPlate.parseMarker(from: rendered)?.zone == zone)
             let bayVP = try #require(rendered.viewports3D.first { $0.id == HistoryBoard.viewportID })
             #expect(abs(bayVP.frame.height - HistoryBoard.size.height) < 0.5)
             // Every B2 tile stays enabled on the live watch board, with the selected zone marked selected.
@@ -126,7 +126,7 @@ struct HistoryCaliberMorphTests {
             let s = try Self.makeState(plinth: screen)
             #expect(s.size.height > HistoryBoard.panelHeight, "\(screen) bottom-docked plinth extends cleanly below watch board")
             let rendered = await Self.scene(s)
-            #expect(HistoryCaliberParting.parseMarker(from: rendered) == nil, "\(screen) must not part or cover the main watch board")
+            #expect(rendered.accessibilityNodes.allSatisfy { !($0.identifier?.hasPrefix("history.morph.") ?? false) }, "\(screen) must not part or cover the main watch board")
             #expect(HistoryPlinth.state(in: rendered)?.screen == screen)
             let plinthVP = try #require(rendered.viewports3D.first { $0.id == "history.plinth" })
             #expect(abs(plinthVP.frame.y - HistoryTopProcessPlate.dockTop) < 0.5, "\(screen) plinth must dock at y=\(HistoryTopProcessPlate.dockTop)")
@@ -153,13 +153,13 @@ struct HistoryCaliberMorphTests {
             #expect(f.from.scale == SIMD3<Float>.one && f.to.scale == SIMD3<Float>.one)
             #expect(f.from.opacity == 1 && f.to.opacity == 1)
         }
-        #expect(HistoryPartingDrive().advance(procScene, at: 2.0).isEmpty)
+        #expect(procScene.spatialLayers.filter { $0.id.hasPrefix("history.morph.") }.isEmpty)
     }
 
     @Test func stillModeEmitsZeroAnimatedBottomDetailLayers() async throws {
         let s = await Self.scene(try Self.makeState(zone: .gpu, options: .init(reduceMotion: true)))
         #expect(s.spatialLayers.filter { $0.id.hasPrefix(HistoryPlateDrive.turn) || $0.id.hasPrefix(HistoryPlateDrive.slide) }.isEmpty)
-        #expect(s.spatialLayers.filter { $0.id.hasPrefix(HistoryPartingLayer.prefix) }.isEmpty)
+        #expect(s.spatialLayers.filter { $0.id.hasPrefix("history.morph.") }.isEmpty)
         #expect(HistoryPlateDrive().advance(s, at: 1).allSatisfy { $0.timeline.duration == 0 })
     }
 

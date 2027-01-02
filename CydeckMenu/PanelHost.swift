@@ -774,7 +774,7 @@ final class PanelHost {
         if let plinth = historyPlinth {
             demHeight = HistoryPlinth.panelHeight(screen: plinth.screen, process: processes.state.peek(), data: appliedData)
         } else if historyBay != nil {
-            demHeight = HistoryProcessBayGeometry.expandedPanelHeight
+            demHeight = HistoryBoard.panelHeight
         } else if demUpdate != nil {
             demHeight = HistoryUpdateBay.panelHeight
         } else {
@@ -1336,17 +1336,13 @@ final class PanelHost {
         host.frame = controller.view.bounds
         host.autoresizingMask = [.width, .height]
         let glides = HistoryGlideDrive(), movements = HistoryMovementDrive(epoch: beatEpoch, runaways: heldRunaways),
-            clock = HistoryClockDrive(), partingDrive = HistoryPartingDrive(),
-            splitCaliberDrive = HistorySplitCaliberDrive(),
-            bayDrive = HistoryProcessBayDrive(), plinthDrive = HistoryPlinthDrive(), plateDrive = HistoryPlateDrive(),
+            clock = HistoryClockDrive(), plinthDrive = HistoryPlinthDrive(), plateDrive = HistoryPlateDrive(),
             updateBayDrive = HistoryUpdateBayDrive()
         host.engine.onScenePublished = { [weak self, weak host, weak engine = host.engine] scene in
             guard let engine else { return }
             let now = GPUMotionClock.now(), changes = glides.advance(scene, at: now) + HistoryChange.flights(scene, at: now) + movements.advance(scene, at: now)
                 + clock.advance(scene, at: now, seconds: HistoryClock.seconds(at: Date()))
-                + partingDrive.advance(scene, at: now)
-                + splitCaliberDrive.advance(scene, at: now)
-                + bayDrive.advance(scene, at: now) + plinthDrive.advance(scene, at: now)
+                + plinthDrive.advance(scene, at: now)
                 + updateBayDrive.advance(scene, at: now) + plateDrive.advance(scene, at: now)
             for change in changes { engine.playSpatialTransition(change) }
             // Heat and the speed of a wheel change so slowly that the calm board keeps its frame rate.

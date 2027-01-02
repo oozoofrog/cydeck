@@ -157,7 +157,7 @@ struct HistoryProcDrilldown: Sendable {
         let label: String
     }
 
-    static let rowLimit = HistoryProcessBayGeometry.rowCount // 5
+    static let rowLimit = HistoryPlinth.rowCount // 5
     private static let origins: Set<String> = ["agents", "hosts", "unknown"]
 
     let metric: OriginMetric

@@ -1435,8 +1435,6 @@ struct CollaborationThemeTests {
     @Test func demRailCollaborationHardwareClearsAgentKeyBayCollarAndPreservesPlinthConstants() {
         #expect(HistoryPlinth.top == 265)
         #expect(HistoryPlinth.width == 240)
-        #expect(HistoryProcessBayGeometry.bayTop == 24)
-        #expect(HistoryProcessBayGeometry.expandedPanelHeight == HistoryBoard.panelHeight)
         #expect(HistoryUpdateBay.dockTop == HistoryTopProcessPlate.dockTop + HistoryTopProcessPlate.height + 6)
 
         for panelW: Float in [320, 360, 380] {

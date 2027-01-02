@@ -271,9 +271,11 @@ struct HistoryPlinthTests {
     @Test(arguments: [CGFloat(320), 360, 380])
     func unified240PtBayChassisAlignsExactlyWithProcessBay(_ width: CGFloat) async throws {
         let full = try PanelFixtures.processScreen()
-        let expectedX = (Float(width) - HistoryProcessBayGeometry.bayWidth) / 2
-        let expectedMaxX = expectedX + HistoryProcessBayGeometry.bayWidth
-        #expect(HistoryPlinth.width == HistoryProcessBayGeometry.bayWidth)
+        let expectedWidth: Float = 240
+        let expectedX = (Float(width) - expectedWidth) / 2
+        let expectedMaxX = expectedX + expectedWidth
+        #expect(HistoryPlinth.width == expectedWidth)
+        #expect(HistoryPlinth.bayWidth == expectedWidth)
         #expect(HistoryPlinth.top == HistoryTopProcessPlate.dockTop)
 
         var ringing = SwiftalProcessPanelState()
@@ -294,7 +296,7 @@ struct HistoryPlinthTests {
             #expect(!bayScene.textRuns.isEmpty, "\(screen) emitted no bay text at \(width)")
             #expect(bayScene.textRuns.contains { $0.text == "수납" }, "\(screen) missing flush copper 수납 latch")
             for run in bayScene.textRuns {
-                #expect(run.frame.x >= -0.5 && run.frame.maxX <= HistoryProcessBayGeometry.bayWidth + 0.5,
+                #expect(run.frame.x >= -0.5 && run.frame.maxX <= expectedWidth + 0.5,
                         "\(screen) '\(run.text)' escaped 240 pt bay at \(width)")
             }
             let fullScene = await Self.scene(panelState, process)
@@ -984,7 +986,7 @@ struct HistoryPlinthTests {
         let midBody = foldBody.transform(at: sampleTime).rotationEuler.x
         let midHeadYaw = foldHeadL.transform(at: sampleTime).rotationEuler.y
         #expect(midBody > 0.05 && midBody < 1.5)
-        #expect(midHeadYaw < -0.05 && midHeadYaw > HistoryProcessBayGeometry.leftWingFoldedYaw + 0.05)
+        #expect(midHeadYaw < -0.05 && midHeadYaw > HistoryPlinth.leftWingFoldedYaw + 0.05)
         let back = Dictionary(uniqueKeysWithValues: try await fly(.agents, at: sampleTime).map { ($0.id, $0) })
         #expect(abs((back[HistoryPlinthLayer.body.id]?.transform(at: sampleTime).rotationEuler.x ?? 0) - midBody) < 0.01)
         #expect(abs((back[HistoryPlinthLayer.headLeft.id]?.transform(at: sampleTime).rotationEuler.y ?? 0) - midHeadYaw) < 0.01)
@@ -1433,7 +1435,7 @@ struct HistoryPlinthTests {
         #expect(live.panel.activeHistoryBay == nil && live.panel.activeHistoryPlinth?.screen == .agents && live.window.frame.height == live.openHeight)
         live.panel.toggleHistoryZone(.cpu)
         #expect(live.panel.activeHistoryPlinth == nil && live.panel.activeHistoryZone == .cpu)
-        #expect(live.window.frame.height == S.fit(CGSize(width: S.panelWidth, height: HistoryProcessBayGeometry.expandedPanelHeight), on: live.window.screen ?? .main).height)
+        #expect(live.window.frame.height == S.fit(CGSize(width: S.panelWidth, height: HistoryBoard.panelHeight), on: live.window.screen ?? .main).height)
     }
 
     /// The menu, the shortcuts and the links of the CYDECK theme lead to the DEM screens.

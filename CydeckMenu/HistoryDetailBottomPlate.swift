@@ -4,12 +4,43 @@ import Swiftal
 
 private typealias F = HistoryFoundry
 
+struct HistoryBayState: Equatable, Sendable {
+    enum Phase: String, Equatable, Sendable {
+        case open
+        case closing
+        case swapping
+    }
+
+    var zone: MetricID
+    var phase: Phase = .open
+    /// Monotonic token distinguishing repeated open/close cycles; never placed in spatial layer IDs.
+    var generation: UInt64 = 0
+}
+
 /// The screen that the plate under the board shows for one zone. It uses the six rows of `HistoryTopProcessPlate`: a cover
 /// with the title and the latch falls over the first one, and the flaps, the drums and the gauges of the others turn to the
 /// five processes with the highest load. So the plate is never empty, and the board above stays as it is.
 enum HistoryDetailBottomPlate {
     static let rowCount = 5
     static let stowID = "history.bay.bottom.stow"
+    static let markerPrefix = "history.bay.marker."
+
+    static func markerID(zone: MetricID, phase: HistoryBayState.Phase = .open) -> String {
+        markerPrefix + zone.rawValue + "." + phase.rawValue
+    }
+
+    static func parseMarker(from scene: RenderScene) -> (zone: MetricID, phase: HistoryBayState.Phase)? {
+        for node in scene.accessibilityNodes {
+            guard let id = node.identifier, id.hasPrefix(markerPrefix) else { continue }
+            let rest = id.dropFirst(markerPrefix.count)
+            let parts = rest.split(separator: ".", maxSplits: 1)
+            guard parts.count == 2,
+                  let zone = MetricID(rawValue: String(parts[0])),
+                  let phase = HistoryBayState.Phase(rawValue: String(parts[1])) else { continue }
+            return (zone, phase)
+        }
+        return nil
+    }
 
     static func rowRect(_ index: Int) -> Rect2D { HistoryTopProcessPlate.rowRect(index + 1) }
     static func rowID(_ index: Int) -> String { "history.bay.bottom.row.\(index)" }
@@ -68,7 +99,7 @@ struct HistoryZoneDetailPlateView: SwiftalView {
                 HistoryPlateView(rows: rows, cover: HistoryPlateCover(title: title, isDown: true, isFocused: focusedID == HistoryDetailBottomPlate.stowID),
                                  figures: figures, options: options, assembly: assembly)
                 place(HistoryTopProcessPlate.rowRect(0)) {
-                    $0.accessibility(identifier: HistoryProcessBayDrive.markerID(zone: zone, phase: .open), label: "\(rows[0].tag) · \(title)", role: .group)
+                    $0.accessibility(identifier: HistoryDetailBottomPlate.markerID(zone: zone, phase: .open), label: "\(rows[0].tag) · \(title)", role: .group)
                 }
                 ForEach(0..<HistoryDetailBottomPlate.rowCount, id: \.self) { index in
                     let row = index < processes.count ? "\(processes[index].name), \(HistoryTopProcessPlate.spokenValue(processes[index], zone: zone))" : L10n.text("metric.unavailable")

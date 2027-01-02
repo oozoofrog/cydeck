@@ -153,6 +153,31 @@ struct ThemeShiftTests {
         #expect(deck.panel.shift?.phase == .entering && engine.layoutPassCount == entering)
     }
 
+    /// A theme change from DEM with an open zone plate folds the board (including per-section shadows) without per-frame layouts.
+    @Test func theOpenPlateThemeChangeNeedsNoPerFrameLayoutPass() async throws {
+        let deck = try await Deck(.dem)
+        defer { deck.close() }
+        let engine = try #require(deck.engine)
+        deck.panel.toggleHistoryZone(.cpu)
+        #expect(deck.panel.activeHistoryZone == .cpu)
+        try await deck.rests()
+
+        deck.panel.chooseAppearance(.cydeck)
+        await engine.waitUntilIdle()
+        let leaving = engine.layoutPassCount
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(deck.panel.shift?.phase == .leaving && engine.layoutPassCount == leaving)
+
+        try await waitUntil { deck.panel.shift?.phase == .entering }
+        try await waitUntil { deck.panel.shift?.isWaiting == false }
+        await engine.waitUntilIdle()
+        let entering = engine.layoutPassCount
+        #expect(entering - leaving <= 2, "the new theme and the new size of the window share a pass")
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(deck.panel.shift?.phase == .entering && engine.layoutPassCount == entering)
+        try await deck.arrives(.cydeck)
+    }
+
     @Test(arguments: PanelAppearance.allCases)
     func anotherChoiceTurnsTheScreenRound(_ old: PanelAppearance) async throws {
         let deck = try await Deck(old)
@@ -405,7 +430,7 @@ struct ThemeShiftTests {
         try await waitUntil { deck.panel.shift?.phase == .entering && deck.panel.takesInput }
         deck.panel.toggleHistoryZone(.cpu)
         #expect(deck.panel.shift == nil && deck.panel.activeHistoryZone == .cpu)
-        try await waitUntil { deck.height == HistoryProcessBayGeometry.expandedPanelHeight }
+        try await waitUntil { deck.height == HistoryBoard.panelHeight }
         // The open bay folds with the machine.
         deck.panel.chooseAppearance(.cydeck)
         #expect(deck.panel.shift?.phase == .leaving && deck.panel.activeHistoryZone == .cpu)

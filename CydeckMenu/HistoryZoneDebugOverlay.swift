@@ -19,7 +19,7 @@ struct HistoryZoneDebugOverlay: SwiftalView {
         let ko = state.language == .ko
         let gold = RGB(hex: 0xF0C954).rgba, copper = RGB(hex: 0xE5944E).rgba
         let board = HistoryBoard(state.data.screen.sample)
-        let stage = state.historyBay == nil ? HistoryBoard.size : HistoryProcessBayGeometry.expandedStageSize
+        let stage = HistoryBoard.size
         // The solids cover flat drawing. Keep the outline and its title clear of them.
         func zone(_ title: String, _ box: CGRect, color: ColorRGBA = copper, badge: (Rect2D) -> Float) -> Zone {
             var rect = Rect2D(box).expanded(4)

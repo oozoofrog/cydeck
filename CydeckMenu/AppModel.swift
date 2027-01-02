@@ -102,6 +102,8 @@ final class AppModel: PanelModel {
     nonisolated static let slowMetricsInterval: TimeInterval = 30
     nonisolated static let agentRecheckInterval: TimeInterval = 30
     nonisolated static let activityWatchInterval: Duration = .milliseconds(250)
+    /// A zone without two samples yet is read again after this time.
+    nonisolated static let zoneRescan: Duration = .milliseconds(400)
     nonisolated static let sparklineLength = 60
     nonisolated static let visibleCallLimit = 6
 
@@ -714,7 +716,7 @@ final class AppModel: PanelModel {
             // so real deltas land promptly without waiting for the next slow tick.
             if !zone.isPrimed, primeFollowUp == nil {
                 primeFollowUp = Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .milliseconds(400))
+                    try? await Task.sleep(for: Self.zoneRescan)
                     guard let self, !Task.isCancelled else { return }
                     self.primeFollowUp = nil
                     guard self.inspectedZone != nil || self.screen.panelAppearance == .dem else { return }

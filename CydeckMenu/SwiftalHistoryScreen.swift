@@ -85,6 +85,8 @@ extension SwiftalMainPanelView {
                         readings: state.readings,
                         snapshot: state.data.screen.zoneProcesses,
                         activeZone: state.historyBay?.zone,
+                        figures: state.figures,
+                        assembly: state.assembly,
                         options: state.theme.options,
                         focusedID: state.focusedID,
                         language: state.language,

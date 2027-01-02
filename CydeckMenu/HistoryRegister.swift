@@ -10,12 +10,17 @@ struct HistoryFigures: Equatable, Sendable {
         let text: String
         /// Decides the way the wheels turn.
         let value: Double
+        /// Flaps and the drums of the plate also turn from and to a text without a digit. A register does not.
+        var flips = false
+        /// Ink of a figure on the plate. It follows the load.
+        var ink: ColorRGBA?
     }
 
     struct Turn: Equatable, Sendable {
         fileprivate(set) var figure: Figure
-        /// `nil` until the figure changes. Also `nil` when a text has no digit.
+        /// `nil` until the figure changes. Also `nil` when a text of a register has no digit.
         fileprivate(set) var previous: String?
+        fileprivate(set) var previousInk: ColorRGBA?
         fileprivate(set) var forward = true
         /// Counts the changes. Two pairs of layers take turns, so a change is always a pair that was not on the board.
         fileprivate(set) var serial = 0
@@ -26,10 +31,13 @@ struct HistoryFigures: Equatable, Sendable {
     mutating func update(_ figures: [String: Figure]) {
         for (key, figure) in figures {
             guard var turn = turns[key] else { turns[key] = Turn(figure: figure); continue }
-            guard turn.figure.text != figure.text else { continue }
+            guard turn.figure.text != figure.text else {
+                turns[key]?.figure.ink = figure.ink
+                continue
+            }
             let old = turn.figure
-            let rolls = [old.text, figure.text].allSatisfy { $0.contains(where: \.isNumber) }
-            turn.previous = rolls ? old.text : nil
+            let rolls = figure.flips || [old.text, figure.text].allSatisfy { $0.contains(where: \.isNumber) }
+            (turn.previous, turn.previousInk) = (rolls ? old.text : nil, old.ink)
             (turn.forward, turn.serial, turn.figure) = (figure.value >= old.value, turn.serial + 1, figure)
             turns[key] = turn
         }
@@ -40,8 +48,21 @@ struct HistoryFigures: Equatable, Sendable {
     static func key(_ id: MetricID, _ row: Int = 0) -> String { id.rawValue + (row == 0 ? "" : ".\(row)") }
     static func key(fan index: Int) -> String { "fan.\(index)" }
 
-    static func current(_ readings: CutawayReadings, _ sample: Snapshot?) -> [String: Figure] {
+    /// The two figures of a row of the plate under the board.
+    enum Plate: String { case name, reading }
+    /// A row is a place on the plate. So its flaps turn from one screen of the plate to the next one.
+    static func key(plate row: Int, _ figure: Plate) -> String { "plate.\(row).\(figure.rawValue)" }
+    /// The text on flaps without a name.
+    static func text(_ name: String?) -> String { name ?? "—" }
+    static func name(_ text: String) -> String? { text == "—" ? nil : text }
+
+    /// `plate` holds the rows that the plate under the board shows, by their place from the top.
+    static func current(_ readings: CutawayReadings, _ sample: Snapshot?, plate: [HistoryPlateRow?] = []) -> [String: Figure] {
         var figures: [String: Figure] = [:]
+        for case let (index, row?) in plate.enumerated() {
+            figures[key(plate: index, .name)] = Figure(text: text(row.name), value: 0, flips: true)
+            figures[key(plate: index, .reading)] = Figure(text: row.reading, value: row.value, flips: true, ink: row.ink)
+        }
         for id in MetricID.allCases {
             guard let metric = readings.components[id] else { continue }
             if id == .network {

@@ -9,9 +9,10 @@ private typealias F = HistoryFoundry
 /// as 6 full-width (`230 × 20 pt`) cast-iron horological cartridges (`1 × 6` stack, `240 × 143 pt`).
 /// Zero disembodied text or digital UI — every single character and digit lives on a physical mechanism:
 /// - Zone designation: chiseled cast-brass riveted nameplate (`F.nameplate`),
-/// - Process name: 12-cell Mechanical Split-Flap Character Bank on a horizontal steel axle (`F.splitFlapBank`),
+/// - Process name: 12-cell Mechanical Split-Flap Character Bank on a horizontal steel axle (`HistoryFlapBank`),
 /// - Load fraction: recessed blued-steel Mechanical Vernier Slide-Scale Gauge,
-/// - Reading & unit: Multi-Wheel Mechanical Odometer Drum Register with dedicated unit drum (`F.drumCounter`).
+/// - Reading & unit: Multi-Wheel Mechanical Odometer Drum Register with dedicated unit drum (`HistoryDrumCounter`).
+/// A new name lets the flaps fall, a new reading turns the drums and slides the gauge (`HistoryPlateDrive`).
 enum HistoryTopProcessPlate {
     static let width: Float = HistoryPlinth.bayWidth // 240 pt
     static let height: Float = 143
@@ -27,18 +28,27 @@ enum HistoryTopProcessPlate {
     static let cellWidth: Float = width - 2 * padX // 230 pt
     static let cellHeight: Float = 20.0            // 6 * 20 + 5 * 2.2 + 12 = 143 pt
     static let flapCells: Int = 12
+    static var size: Size2D { Size2D(width: width, height: height) }
 
     /// Fixed 1-column × 6-row full-width horological cartridge layout matching DEM's 6 B2 zones.
     static let zones: [MetricID] = [.cpu, .gpu, .memory, .disk, .network, .battery]
 
-    static func cellRect(for zone: MetricID) -> Rect2D {
-        let row = zones.firstIndex(of: zone) ?? 0
-        return Rect2D(
-            x: padX,
-            y: padY + Float(row) * (cellHeight + rowGap),
-            width: cellWidth,
-            height: cellHeight
-        )
+    static func cellRect(for zone: MetricID) -> Rect2D { rowRect(zones.firstIndex(of: zone) ?? 0) }
+
+    static func rowRect(_ index: Int) -> Rect2D {
+        Rect2D(x: padX, y: padY + Float(index) * (cellHeight + rowGap), width: cellWidth, height: cellHeight)
+    }
+
+    /// The process with the highest load in every zone.
+    static func rows(_ snapshot: ZoneProcessSnapshot, hasBattery: Bool, active: MetricID? = nil, focusedID: String? = nil) -> [HistoryPlateRow] {
+        zones.map { zone in
+            let process = leader(for: zone, in: snapshot), isActive = active == zone
+            return HistoryPlateRow(tag: zoneTag(zone, hasBattery: hasBattery), name: process?.name,
+                                   reading: process.map { formattedValue($0, zone: zone) } ?? "—", value: process?.primaryValue ?? 0,
+                                   fraction: process.map { Float($0.fraction) }, accent: isActive ? F.amber : nil,
+                                   ink: process.map { $0.fraction >= 0.75 ? F.amber : F.ivory } ?? F.parchment.opacity(0.65),
+                                   isActive: isActive, isFocused: focusedID == accessibilityID(for: zone))
+        }
     }
 
     static func accessibilityID(for zone: MetricID) -> String {
@@ -196,87 +206,91 @@ enum HistoryTopProcessPlate {
     /// scale graduations, turned metal drive sleeve, and machined brass vernier collar seated at `fraction`.
     static func drawVernierGauge(_ out: inout PrimitiveEmitter, in slot: Rect2D,
                                  fraction: Float?, isActive: Bool, contrast: Bool) {
-        out.roundedRect(slot.expanded(0.4), fill: F.rivetShadow, cornerRadius: 1.2)
-        out.roundedRect(slot, fill: F.rivetShadow, cornerRadius: 1.0,
-                        border: contrast ? F.ivory.opacity(0.75) : F.brassDark, borderWidth: 0.5)
-
-        let rodLeft = slot.x + 2.2
-        let rodRight = slot.maxX - 2.2
-        let rodSpan = max(4.0, rodRight - rodLeft)
-        let rodY = slot.midY + 0.5
-
-        for step in 0...4 {
-            let tx = rodLeft + rodSpan * Float(step) / 4.0
-            let major = step == 0 || step == 2 || step == 4
-            out.line(from: Point2D(x: tx, y: slot.y + 0.6),
-                     to: Point2D(x: tx, y: slot.y + (major ? 2.6 : 1.8)),
-                     color: contrast ? F.ivory.opacity(0.8) : F.brass.opacity(major ? 0.85 : 0.5),
-                     width: 0.5, glow: 0)
-        }
-
-        out.line(from: Point2D(x: rodLeft, y: rodY), to: Point2D(x: rodRight, y: rodY),
-                 color: contrast ? F.ivory.opacity(0.45) : HistoryMovement.blued, width: 0.95, glow: 0)
-        for bx in [rodLeft - 0.9, rodRight + 0.9] {
-            let bushing = Rect2D(x: bx - 0.75, y: slot.y + 1.0, width: 1.5, height: slot.height - 2.0)
-            out.roundedRect(bushing, fill: contrast ? F.ivory : F.brassDark, cornerRadius: 0.3)
-        }
-
-        guard let raw = fraction else {
-            let stop = Rect2D(x: rodLeft, y: rodY - 1.7, width: 2.4, height: 3.4)
-            out.roundedRect(stop, fill: contrast ? F.ivory.opacity(0.6) : F.castIron, cornerRadius: 0.4,
+        drawVernierScale(&out, in: slot, contrast: contrast)
+        guard let fraction else {
+            let rod = vernierRod(slot)
+            out.roundedRect(Rect2D(x: rod.start.x, y: rod.start.y - 1.7, width: 2.4, height: 3.4),
+                            fill: contrast ? F.ivory.opacity(0.6) : F.castIron, cornerRadius: 0.4,
                             border: contrast ? F.ivory : F.brassDark, borderWidth: 0.45)
             return
         }
+        let slide = vernierSlide(in: slot, fraction: fraction)
+        drawVernierSleeve(&out, in: slot, fraction: fraction, share: slide.share, isActive: isActive, contrast: contrast)
+        out.translated(by: Point2D(x: slide.travel, y: 0)) { drawVernierCollar(&$0, in: slot, contrast: contrast) }
+    }
 
-        let clamped = min(1, max(0, raw))
-        let carriageX = rodLeft + 1.8 + clamped * max(0, rodSpan - 3.6)
-        let metal: ColorRGBA = if contrast { F.ivory }
-            else if isActive || clamped >= 0.75 { F.amberWarm }
-            else { F.copper }
+    /// The shaft of the gauge, and how far its collar can go.
+    private static func vernierRod(_ slot: Rect2D) -> (start: Point2D, length: Float, reach: Float) {
+        let length = max(4.0, slot.width - 4.4)
+        return (Point2D(x: slot.x + 2.2, y: slot.midY + 0.5), length, 1.8 + max(0, length - 3.6))
+    }
 
-        let fillW = max(1.6, carriageX - rodLeft)
-        let sleeve = Rect2D(x: rodLeft, y: rodY - 1.15, width: fillW, height: 2.3)
+    /// Where a reading puts the slide: the end of the shaft that it starts at, the way of the collar from there, and the
+    /// share of its full length that the sleeve has.
+    static func vernierSlide(in slot: Rect2D, fraction: Float) -> (start: Point2D, travel: Float, share: Float) {
+        let rod = vernierRod(slot), travel = 1.8 + min(1, max(0, fraction)) * (rod.reach - 1.8)
+        return (rod.start, travel, travel / rod.reach)
+    }
+
+    /// The parts of the gauge that never move.
+    static func drawVernierScale(_ out: inout PrimitiveEmitter, in slot: Rect2D, contrast: Bool) {
+        out.roundedRect(slot.expanded(0.4), fill: F.rivetShadow, cornerRadius: 1.2)
+        out.roundedRect(slot, fill: F.rivetShadow, cornerRadius: 1.0,
+                        border: contrast ? F.ivory.opacity(0.75) : F.brassDark, borderWidth: 0.5)
+        let rod = vernierRod(slot), end = rod.start.x + rod.length
+        for step in 0...4 {
+            let x = rod.start.x + rod.length * Float(step) / 4, major = step.isMultiple(of: 2)
+            out.line(from: Point2D(x: x, y: slot.y + 0.6), to: Point2D(x: x, y: slot.y + (major ? 2.6 : 1.8)),
+                     color: contrast ? F.ivory.opacity(0.8) : F.brass.opacity(major ? 0.85 : 0.5), width: 0.5, glow: 0)
+        }
+        out.line(from: rod.start, to: Point2D(x: end, y: rod.start.y),
+                 color: contrast ? F.ivory.opacity(0.45) : HistoryMovement.blued, width: 0.95, glow: 0)
+        for x in [rod.start.x - 0.9, end + 0.9] {
+            out.roundedRect(Rect2D(x: x - 0.75, y: slot.y + 1.0, width: 1.5, height: slot.height - 2.0),
+                            fill: contrast ? F.ivory : F.brassDark, cornerRadius: 0.3)
+        }
+    }
+
+    /// The turned sleeve between the start of the shaft and the collar. A layer that slides draws it at its full length.
+    static func drawVernierSleeve(_ out: inout PrimitiveEmitter, in slot: Rect2D, fraction: Float, share: Float = 1, isActive: Bool, contrast: Bool) {
+        let rod = vernierRod(slot), sleeve = Rect2D(x: rod.start.x, y: rod.start.y - 1.15, width: rod.reach * share, height: 2.3)
         if contrast {
             out.roundedRect(sleeve, fill: F.ivory, cornerRadius: 0.45)
         } else {
-            F.barrel(&out, sleeve, metal, cornerRadius: 0.45)
+            F.barrel(&out, sleeve, isActive || fraction >= 0.75 ? F.amberWarm : F.copper, cornerRadius: 0.45)
         }
+    }
 
-        let collar = Rect2D(x: carriageX - 1.7, y: slot.y + 0.8, width: 3.4, height: slot.height - 1.6)
+    /// The collar at the start of the shaft.
+    static func drawVernierCollar(_ out: inout PrimitiveEmitter, in slot: Rect2D, contrast: Bool) {
+        let start = vernierRod(slot).start
+        let collar = Rect2D(x: start.x - 1.7, y: slot.y + 0.8, width: 3.4, height: slot.height - 1.6)
         out.roundedRect(collar.expanded(0.35), fill: F.rivetShadow, cornerRadius: 0.6)
         out.roundedRect(collar, fill: contrast ? F.ivory : F.brassBright, cornerRadius: 0.45,
                         border: contrast ? F.rivetShadow : F.brassDark, borderWidth: 0.4,
                         gradient: contrast ? nil : F.lit(F.brassBright, 0.35, 0.35))
-        out.circle(.disk(Point2D(x: carriageX, y: rodY), 0.7), fill: F.rivetShadow)
+        out.circle(.disk(start, 0.7), fill: F.rivetShadow)
     }
 }
 
+/// The plate at rest: the process with the highest load in each zone. A row opens its zone.
 struct HistoryTopProcessPlateView: SwiftalView {
     let readings: CutawayReadings
     let snapshot: ZoneProcessSnapshot
     let activeZone: MetricID?
+    let figures: HistoryFigures
+    let assembly: HistoryAssembly?
     let options: DisplayOptions
     let focusedID: String?
     let language: L10n.Language
     let onSelectZone: @Sendable (MetricID) -> Void
 
     var body: some SwiftalView {
-        let size = Size2D(width: HistoryTopProcessPlate.width, height: HistoryTopProcessPlate.height)
-        let contrast = options.increaseContrast
-        let lowPower = options.lowPower
-        let hasBattery = readings.hasBattery
+        let size = HistoryTopProcessPlate.size, hasBattery = readings.hasBattery
         return L10n.withLocale(language.rawValue) {
             ZStack(alignment: .topLeading) {
-                Canvas(size: size) { f, out in
-                    out.translated(by: f.origin) { local in
-                        HistoryTopProcessPlate.drawChassis(&local, size: size, contrast: contrast, lowPower: lowPower)
-                        for zone in HistoryTopProcessPlate.zones {
-                            drawCartridge(&local, zone: zone, hasBattery: hasBattery, contrast: contrast, lowPower: lowPower)
-                        }
-                    }
-                }
-                .frame(width: size.width, height: size.height)
-
+                HistoryPlateView(rows: HistoryTopProcessPlate.rows(snapshot, hasBattery: hasBattery, active: activeZone, focusedID: focusedID),
+                                 figures: figures, options: options, assembly: assembly)
                 ForEach(HistoryTopProcessPlate.zones, id: \.self) { zone in
                     let rect = HistoryTopProcessPlate.cellRect(for: zone)
                     let id = HistoryTopProcessPlate.accessibilityID(for: zone)
@@ -294,55 +308,5 @@ struct HistoryTopProcessPlateView: SwiftalView {
             }
             .frame(width: size.width, height: size.height)
         }
-    }
-
-    // MARK: - Full-Width Horological Zone Cartridge
-
-    private func drawCartridge(_ out: inout PrimitiveEmitter, zone: MetricID,
-                               hasBattery: Bool, contrast: Bool, lowPower: Bool) {
-        let rect = HistoryTopProcessPlate.cellRect(for: zone)
-        let row = HistoryTopProcessPlate.leader(for: zone, in: snapshot)
-        let isFocused = focusedID == HistoryTopProcessPlate.accessibilityID(for: zone)
-        let isActive = activeZone == zone
-
-        // 1. Beveled cast-iron cartridge housing.
-        HistoryTopProcessPlate.drawCartridgeShell(&out, rect: rect, isFocused: isFocused, isActive: isActive, contrast: contrast)
-
-        // 2. Left stamped engraved brass zone escutcheon (`CPU`, `GPU`, `MEM`, `SSD`, `NET`, `BAT`/`PWR`).
-        let tag = HistoryTopProcessPlate.zoneTag(zone, hasBattery: hasBattery)
-        let tagBox = Rect2D(x: rect.x + 3.0, y: rect.y + 3.0, width: 24.0, height: rect.height - 6.0)
-        F.nameplate(&out, tag, tagBox, alignment: .center,
-                    metal: isActive ? F.amber : F.brass, contrast: contrast, shadows: !lowPower)
-
-        // 3. Center-Left 12-Cell Mechanical Split-Flap Character Bank (every letter on its own hinged flap!).
-        let flapBox = Rect2D(x: tagBox.maxX + 2.5, y: rect.y + 3.2, width: 112.0, height: rect.height - 6.4)
-        F.splitFlapBank(
-            &out,
-            text: row?.name,
-            in: flapBox,
-            cells: HistoryTopProcessPlate.flapCells,
-            ink: contrast ? F.ivory : F.parchment,
-            rim: isActive ? F.amber : F.brass,
-            contrast: contrast,
-            axleCaps: true
-        )
-
-        // 4. Center-Right Mechanical Vernier Slide-Scale Load Gauge (blued-steel shaft + brass carriage).
-        let gaugeBox = Rect2D(x: flapBox.maxX + 2.5, y: rect.y + 5.8, width: 33.0, height: rect.height - 11.6)
-        HistoryTopProcessPlate.drawVernierGauge(&out, in: gaugeBox, fraction: row.map { Float($0.fraction) },
-                                                isActive: isActive, contrast: contrast)
-
-        // 5. Right Multi-Wheel Mechanical Odometer Drum Register (digit wheels + brass bulkhead + unit drum).
-        let drumX = gaugeBox.maxX + 2.5
-        let drumW = max(36.0, rect.maxX - 3.0 - drumX)
-        let drumBox = Rect2D(x: drumX, y: rect.y + 3.2, width: drumW, height: rect.height - 6.4)
-        let valText = row.map { HistoryTopProcessPlate.formattedValue($0, zone: zone) } ?? "—"
-        let hot = (row?.fraction ?? 0) >= 0.75
-        let valInk: ColorRGBA = if contrast { F.ivory }
-            else if row == nil { F.parchment.opacity(0.65) }
-            else if hot { F.amber }
-            else { F.ivory }
-        F.drumCounter(&out, text: valText, in: drumBox, ink: valInk,
-                      rim: isActive ? F.amber : F.brass, contrast: contrast, axleCaps: true)
     }
 }

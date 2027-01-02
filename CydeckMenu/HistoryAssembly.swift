@@ -29,6 +29,8 @@ struct HistoryAssembly: Equatable, Sendable {
     static let ember = prefix + "ember", spark = prefix + "spark"
     /// The rail of the keys under the board. It lies in its own viewport.
     static let keys = prefix + "keys"
+    /// The plate under the board. It lies in its own viewport too.
+    static let plate = prefix + "plate"
     static let riseDuration = 0.61, foldDuration = 0.57
     /// A section needs this long to reach its place, and its seat then gives way once.
     private static let travel = 0.15, settling = 0.08
@@ -94,6 +96,11 @@ struct HistoryAssembly: Equatable, Sendable {
         Transform3D(translation: SIMD3(0, stands ? 0 : -14, 0), opacity: stands ? 1 : 0)
     }
 
+    /// The plate hangs on the boss under the board. It swings up on its top edge until only the edge is left.
+    static func platePose(stands: Bool) -> Transform3D {
+        Transform3D(rotationEuler: SIMD3(stands ? 0 : .pi / 2, 0, 0), anchor: SIMD3(0.5, 0, 0), depthBrightness: stands ? 1 : 0.3)
+    }
+
     static func light(_ board: HistoryBoard, stage: Size2D, stands: Bool) -> Transform3D {
         Transform3D(anchor: anchor(board.shaft, stage), opacity: stands ? 0 : 1)
     }
@@ -145,6 +152,8 @@ struct HistoryAssembly: Equatable, Sendable {
             }
         }
         fly(keys, keysPose, rising ? 0.44 : 0, rising ? travel : 0.12, .easeOut)
+        // The plate is the first part that goes and the last one that comes.
+        fly(plate, platePose, rising ? riseDuration - 0.24 : 0, rising ? 0.24 : 0.2, rising ? .easeOut : .easeInOut)
         let light = { Self.light(board, stage: boardStage, stands: $0) }
         fly(ember, light, rising ? 0.13 : foldDuration - 0.14, rising ? 0.2 : 0.12, .easeInOut)
         fly(spark, light, rising ? 0 : foldDuration - 0.06, rising ? 0.09 : 0.05, .easeInOut)

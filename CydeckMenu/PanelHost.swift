@@ -1196,7 +1196,8 @@ final class PanelHost {
             let eases = state.animated && !state.hideSharedElements && state.isBareBoard && last?.isBareBoard == true
             trains.update(pace, level: paceLevel, power: power, cpu: cpu, gpu: gpu, mail: mail, disk: disk, fans: state.fanRotors, eases: eases, at: now)
             state.trains = trains
-            figures.update(HistoryFigures.current(state.readings, state.data.screen.sample))
+            figures.update(HistoryFigures.current(state.readings, state.data.screen.sample,
+                                                  plate: HistoryTopProcessPlate.rows(state.data.screen.zoneProcesses, hasBattery: state.readings.hasBattery)))
             state.figures = figures
             state.minute = HistoryClock.minute(at: Date(), since: openedAt)
             calmBoard = !runsAway && HistoryCadence.isCalm(pace, cpu: cpu, level: paceLevel)
@@ -1335,7 +1336,7 @@ final class PanelHost {
         let glides = HistoryGlideDrive(), movements = HistoryMovementDrive(epoch: beatEpoch, runaways: heldRunaways),
             clock = HistoryClockDrive(), partingDrive = HistoryPartingDrive(),
             splitCaliberDrive = HistorySplitCaliberDrive(),
-            bayDrive = HistoryProcessBayDrive(), plinthDrive = HistoryPlinthDrive(),
+            bayDrive = HistoryProcessBayDrive(), plinthDrive = HistoryPlinthDrive(), plateDrive = HistoryPlateDrive(),
             updateBayDrive = HistoryUpdateBayDrive()
         host.engine.onScenePublished = { [weak self, weak host, weak engine = host.engine] scene in
             guard let engine else { return }
@@ -1344,7 +1345,7 @@ final class PanelHost {
                 + partingDrive.advance(scene, at: now)
                 + splitCaliberDrive.advance(scene, at: now)
                 + bayDrive.advance(scene, at: now) + plinthDrive.advance(scene, at: now)
-                + updateBayDrive.advance(scene, at: now)
+                + updateBayDrive.advance(scene, at: now) + plateDrive.advance(scene, at: now)
             for change in changes { engine.playSpatialTransition(change) }
             // Heat and the speed of a wheel change so slowly that the calm board keeps its frame rate.
             let end = changes.lazy.filter { !$0.timeline.repeats && !HistoryGlideDrive.isHeavy($0.id) && !$0.id.hasPrefix(HistoryChange.prefix) }.map { $0.timeline.startTime + Double($0.timeline.duration) }.max() ?? now

@@ -484,6 +484,7 @@
 "update.releaseNotes" = "Release Notes…";
 "alerts.loadRulesTitle" = "6-Axis Load Rules (MCP / CLI)";
 "alerts.loadRulesEmpty" = "No MCP or CLI load rules yet. Agents and CLI can watch CPU, GPU, memory, disk, network, and power.";
+"alerts.loadRulesUnreadable" = "The load rules file cannot be read, so no rule can be changed. Repair or delete load-alerts.json in the Cydeck data folder.";
 "alerts.loadRulesHelp" = "Shared with connected MCP agents and CLI.";
 "alerts.loadRulesRemove" = "Remove";
 "alerts.resourceFooter" = "Checks once a minute in the background and powers MCP get_alerts.";

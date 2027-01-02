@@ -169,8 +169,9 @@ private struct WindowReader: NSViewRepresentable {
 struct SettingsPaneView: View {
     let pane: SettingsPane
     let model: SettingsModel
-    @State private var newRuleMetric: LoadAlertMetric = .gpu
-    @State private var newRuleThreshold: Double = LoadAlertMetric.gpu.defaultThreshold
+    @State private var newRuleMetric: LoadAlertMetric?
+    /// What was typed for `newRuleMetric`. Nil stands for the default of the metric that the picker shows.
+    @State private var newRuleThreshold: String?
     private var settings: AppSettings { model.settings }
 
     var body: some View {
@@ -299,7 +300,7 @@ struct SettingsPaneView: View {
         let availableMetrics = LoadAlertMetric.allCases.filter { !configuredMetrics.contains($0) }
         Section {
             if settings.loadAlertRules.isEmpty {
-                Text(L10n.text("alerts.loadRulesEmpty"))
+                Text(L10n.text(settings.loadAlertRulesUnreadable ? "alerts.loadRulesUnreadable" : "alerts.loadRulesEmpty"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -322,14 +323,17 @@ struct SettingsPaneView: View {
                     }
                 }
             }
-            if let fallback = availableMetrics.first {
-                let activeMetric = availableMetrics.contains(newRuleMetric) ? newRuleMetric : fallback
+            if let fallback = availableMetrics.first, !settings.loadAlertRulesUnreadable {
+                let activeMetric = newRuleMetric.flatMap { availableMetrics.contains($0) ? $0 : nil } ?? fallback
+                // A rule from a session can take the metric away while a value is typed.
+                let typed = (activeMetric == newRuleMetric ? newRuleThreshold : nil) ?? Self.formatThreshold(activeMetric.defaultThreshold)
+                let threshold = Self.newThreshold(typed, activeMetric), range = activeMetric.range
                 HStack(spacing: 8) {
                     Picker(L10n.text("alerts.metric"), selection: Binding(
                         get: { activeMetric },
                         set: { picked in
                             newRuleMetric = picked
-                            newRuleThreshold = picked.defaultThreshold
+                            newRuleThreshold = nil
                         }
                     )) {
                         ForEach(availableMetrics, id: \.self) { m in
@@ -339,23 +343,22 @@ struct SettingsPaneView: View {
                     .labelsHidden()
                     .frame(width: 96)
                     .accessibilityIdentifier("settings.loadAlert.addMetric")
-                    TextField(L10n.text("alerts.metric"), value: $newRuleThreshold,
-                              format: .number.precision(.fractionLength(0)).grouping(.never))
+                    // Text and not a number: a number would reach the state only at Return, and the button would add another value.
+                    TextField(L10n.text("alerts.metric"), text: Binding(get: { typed }, set: { newRuleMetric = activeMetric; newRuleThreshold = $0 }))
                         .labelsHidden()
                         .multilineTextAlignment(.trailing)
                         .frame(width: 60)
                         .accessibilityIdentifier("settings.loadAlert.addThreshold")
-                    Text(activeMetric.unit)
+                    Text(verbatim: "\(activeMetric.unit) (\(Self.formatThreshold(range.lowerBound))–\(Self.formatThreshold(range.upperBound)))")
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 4)
                     Button(L10n.text("alerts.loadRulesAdd")) {
-                        let clamped = activeMetric.clamp(newRuleThreshold)
-                        model.send(.addLoadAlert(activeMetric, clamped))
-                        if let next = availableMetrics.first(where: { $0 != activeMetric }) {
-                            newRuleMetric = next
-                            newRuleThreshold = next.defaultThreshold
-                        }
+                        guard let threshold else { return }
+                        model.send(.addLoadAlert(activeMetric, threshold))
+                        newRuleMetric = nil
+                        newRuleThreshold = nil
                     }
+                    .disabled(threshold == nil)
                     .accessibilityIdentifier("settings.loadAlert.add")
                 }
             }
@@ -366,6 +369,11 @@ struct SettingsPaneView: View {
                 Text(L10n.text("alerts.loadRulesHelp"))
             }
         }
+    }
+
+    /// A whole number in the range of the metric. Anything else adds no rule, because it would watch something else than typed.
+    static func newThreshold(_ text: String, _ metric: LoadAlertMetric) -> Double? {
+        Int(text.trimmingCharacters(in: .whitespaces)).map(Double.init).flatMap { metric.range.contains($0) ? $0 : nil }
     }
 
     private static func formatThreshold(_ value: Double) -> String {

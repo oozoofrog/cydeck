@@ -530,6 +530,7 @@ private let idleDevice: [Double] = [
     _ = monitor.turnOff()
     mac.awake += 3_600_000_000_000
     #expect(mac.read().reason == .off)
+    #expect(mac.read(writerAlive: false).reason == .off, "the app was started again with the switch off")
     for reason in [AlertReport.Reason.appNotRunning, .off, .oldData, .unreadable, .checkFailed] {
         #expect(AlertReport(unavailable: reason).summaryLine.contains("does not mean that nothing is left over"))
     }
@@ -737,6 +738,7 @@ private struct Pressure {
             #expect((object["hookSpecificOutput"] as? Object)?["hookEventName"] as? String == "SessionStart")
         }
     }
+    #expect(loadOnly.hookOutput(for: .claudeCode, at: Date() + 3601) == nil, "an event of an hour ago is no news")
 }
 
 @Suite struct ProcessMemoryReviewTests {

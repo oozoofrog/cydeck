@@ -49,7 +49,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         $0.notificationsAllowed = alertList.allowed
         $0.automaticUpdates = updates.automaticChecks
         $0.updating = updates.updateOwnsInput
-        $0.loadAlertRules = LoadAlertStore().loadRules()
+        let rules = try? LoadAlertStore().readRules()
+        $0.loadAlertRules = rules ?? []
+        $0.loadAlertRulesUnreadable = rules == nil
     }
     private lazy var settingsWindow = SettingsWindow(settings)
 
@@ -352,6 +354,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     private func addLoadAlert(_ metric: LoadAlertMetric, threshold: Double) {
         let store = LoadAlertStore()
+        // A session can have made the rule while the value was typed. The window then shows that one.
+        guard !store.loadRules().contains(where: { $0.metric == metric }) else { return }
         _ = try? store.upsertRule(metric: metric, threshold: threshold, enabled: true, updatedBy: "Settings")
     }
 

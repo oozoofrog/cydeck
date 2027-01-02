@@ -14,6 +14,9 @@ private final class Seen: @unchecked Sendable {
     var answers: [@Sendable (Bool) -> Void] = []
     /// The actions are registered.
     var registered = false
+    /// The samples for the load alert rules, and whether there is a rule.
+    var hasLoadRules = false
+    var loadSamples: [Date] = [], loadChecks: [Date] = []
     /// Sleep: the wall clock goes on, the awake clock does not.
     var slept: TimeInterval = 0
 }
@@ -30,6 +33,7 @@ private final class Copy {
     init(home: URL, timeline: VirtualTimeline, pid: Int32, allowed: Bool = true, trial: Bool = false, log: Bool = false, name: String = "node", udid: String? = nil, footprint: UInt64 = 50_000_000, processes: @escaping () -> [Int32: Double]) {
         let recorder = LineageRecorder(home: home)
         self.recorder = recorder
+        nonisolated(unsafe) let clock = timeline
         let start = timeline.now(), seen = self.seen
         func awake() -> UInt64 { 1_000_000_000_000 + UInt64((timeline.now().timeIntervalSince(start) - seen.slept) * 1e9) }
         let writer = LineageIdentity(pid: pid, startToken: "\(pid)")
@@ -44,7 +48,9 @@ private final class Copy {
                                seen.sent.append(item.id)
                                if let accepts = seen.accepts { answer(accepts) } else { seen.answers.append(answer) }
                            }, withdraw: { [seen] in seen.withdrawn += $0 }, register: { [seen] in seen.registered = true }, clear: { [seen] in seen.registered = false }),
-                           holds: { ask!($0) }, log: trial || log ? AlertTrialLog(home: home) : nil, trial: trial, publish: { [seen] in seen.list = $0 })
+                           holds: { ask!($0) }, log: trial || log ? AlertTrialLog(home: home) : nil, trial: trial,
+                           sampleLoad: { [seen] in seen.loadSamples.append(clock.now()); return seen.hasLoadRules },
+                           checkLoad: { [seen] in seen.loadChecks.append(clock.now()) }, publish: { [seen] in seen.list = $0 })
         ask = { [unowned self] answer in
             questions.append(answer)
             let index = questions.count - 1
@@ -126,6 +132,55 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     await timeline.run(until: timeline.now() + 61)
     #expect(second.seen.list.source == .other(available: false) && !second.seen.list.isKnown, "no empty list without a check")
     first = nil
+}
+
+/// CPU, disk, GPU, network and power are rates: a minute between two samples is too long for them.
+@MainActor
+@Test func theMinuteCheckTakesTwoSamplesCloseTogether() async throws {
+    let home = try leftBehind([])
+    defer { try? FileManager.default.removeItem(at: home) }
+    let timeline = VirtualTimeline(t0), copy = Copy(home: home, timeline: timeline, pid: 1) { [:] }
+    copy.watch.setEnabled(true)
+    await timeline.run(until: t0 + 30)
+    #expect(copy.seen.loadSamples.count == 1 && copy.seen.loadChecks.isEmpty, "no rule, no second sample")
+    copy.seen.hasLoadRules = true
+    await timeline.run(until: t0 + 150)
+    #expect(copy.seen.loadSamples.count == 3 && copy.seen.loadChecks.count == 2)
+    for (first, second) in zip(copy.seen.loadSamples.dropFirst(), copy.seen.loadChecks) {
+        let gap = second.timeIntervalSince(first)
+        #expect(gap >= SystemSampler.minProcessInterval && gap <= SystemSampler.maxProcessInterval / 2)
+    }
+    await timeline.run(until: t0 + 180.5)
+    #expect(copy.seen.loadSamples.count == 4)
+    copy.watch.setEnabled(false)
+    await timeline.run(until: t0 + 400)
+    #expect(copy.seen.loadSamples.count == 4 && copy.seen.loadChecks.count == 2, "the switch is off")
+}
+
+/// The same two samples with the real process table: a process that starts to use the CPU is a crossing.
+@Test func theMinuteCheckSeesTheCPUOfAProcess() async throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let store = LoadAlertStore(directory: home), load = AlertWatch.loadChecks(home: home)
+    #expect(!load.sample(), "no rule")
+    _ = try store.upsertRule(metric: .cpu, threshold: 5, enabled: true, updatedBy: nil)
+    let child = Process(), input = Pipe()
+    child.executableURL = URL(fileURLWithPath: "/bin/sh")
+    child.arguments = ["-c", "read line; while :; do :; done"]
+    child.standardInput = input
+    try child.run()
+    defer { child.terminate() }
+    for _ in 0..<2 {
+        #expect(load.sample())
+        try await Task.sleep(for: .milliseconds(600))
+        load.check()
+    }
+    #expect(!store.readEvents(limit: 100).contains { $0.pid == child.processIdentifier })
+    input.fileHandleForWriting.write(Data("go\n".utf8))
+    #expect(load.sample())
+    try await Task.sleep(for: .milliseconds(600))
+    load.check()
+    #expect(store.readEvents(limit: 100).contains { $0.pid == child.processIdentifier && $0.metric == .cpu })
 }
 
 @MainActor

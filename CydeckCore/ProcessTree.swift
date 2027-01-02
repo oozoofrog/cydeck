@@ -227,10 +227,10 @@ public struct ProcessTree: Sendable {
         self.init(entries: entries, processes: rows, sessions: presences, at: date, reuseSampleName: true) { _, _ in true }
     }
 
-    private static func sanitize(_ raw: String) -> String {
-        let hasControl = raw.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F || ($0.value >= 0x80 && $0.value <= 0x9F) }
+    static func sanitize(_ raw: String) -> String {
+        let hasControl = raw.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F || ($0.value >= 0x80 && $0.value <= 0x9F) || $0.value == 0x2028 || $0.value == 0x2029 }
         guard hasControl else { return raw }
-        return raw.components(separatedBy: .controlCharacters).joined(separator: "\u{FFFD}")
+        return raw.components(separatedBy: .controlCharacters.union(.newlines)).joined(separator: "\u{FFFD}")
     }
 
     public func ordered(_ pids: [Int32], by metric: OriginMetric) -> [Int32] {

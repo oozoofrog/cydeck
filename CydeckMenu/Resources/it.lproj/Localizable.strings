@@ -484,6 +484,7 @@
 "update.releaseNotes" = "Note di rilascio…";
 "alerts.loadRulesTitle" = "Regole di carico a 6 assi (MCP / CLI)";
 "alerts.loadRulesEmpty" = "Nessuna regola MCP o CLI. Agenti e CLI possono monitorare CPU, GPU, memoria, disco, rete ed energia.";
+"alerts.loadRulesUnreadable" = "Il file delle regole di carico non è leggibile, quindi nessuna regola può essere modificata. Ripara o elimina load-alerts.json nella cartella dati di Cydeck.";
 "alerts.loadRulesHelp" = "Condiviso con gli agenti MCP connessi e la CLI.";
 "alerts.loadRulesRemove" = "Rimuovi";
 "alerts.resourceFooter" = "Controlla ogni minuto in background e alimenta gli avvisi MCP.";

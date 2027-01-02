@@ -218,7 +218,7 @@ public final class MCPServer: @unchecked Sendable {
         private let write: @Sendable (Data) async -> Bool
         private let lane = TaskLane(priority: .userInitiated)
         private var pendingBytes = 0
-        private var warningsEnabled = true
+        private(set) var warningsEnabled = true
 
         func setLogLevel(_ level: String) {
             warningsEnabled = !["error", "critical", "alert", "emergency"].contains(level)
@@ -851,7 +851,8 @@ public final class MCPServer: @unchecked Sendable {
                     "limit": ["type": "integer", "minimum": 1, "maximum": 20, "default": 10],
                 ],
             ],
-            "annotations": ["readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false]
+            // `remove` without a metric deletes every rule.
+            "annotations": ["readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false]
         ],
         [
             "name": "get_health", "title": "Health",
@@ -1106,6 +1107,15 @@ public final class MCPServer: @unchecked Sendable {
         guard ["get", "set", "remove", "events", "subscribe", "unsubscribe"].contains(action) else {
             throw ToolError("action must be get, set, remove, events, subscribe or unsubscribe")
         }
+        // A misspelled or empty metric must not remove every rule.
+        if let unknown = Set(args.keys).subtracting(["action", "metric", "threshold", "enabled", "subscribe", "since", "limit"]).sorted().first {
+            throw ToolError("unknown argument \(unknown)")
+        }
+        // "Remove what is disabled" or "only one" must not remove every rule either. With a metric the other arguments do
+        // nothing, and a client may fill in their defaults.
+        if action == "remove", !(args["metric"] is String), Set(args.keys) != ["action"] {
+            throw ToolError("name the metric to remove, or send only action=remove to remove every rule")
+        }
         let metric: LoadAlertMetric?
         if let raw = try Args.optionalString(args, "metric") {
             guard let m = LoadAlertMetric(rawValue: raw) else {
@@ -1121,10 +1131,11 @@ public final class MCPServer: @unchecked Sendable {
         var events: [LoadAlertEvent]?
         var cursor: String?
         var note: String?
+        var resumed: String?
 
         switch action {
         case "get":
-            rules = loadAlerts.loadRules()
+            rules = try loadAlerts.readRules()
             let recent = loadAlerts.readEvents(metric: metric, limit: 5)
             if !recent.isEmpty {
                 events = recent
@@ -1134,13 +1145,13 @@ public final class MCPServer: @unchecked Sendable {
             guard let metric else { throw ToolError("metric is required for set") }
             let threshold: Double?
             if args["threshold"] != nil && !(args["threshold"] is NSNull) {
-                let raw = try Args.double(args, "threshold", default: metric.defaultThreshold,
-                                          in: 0.0001...Double.greatestFiniteMagnitude)
-                threshold = metric.clamp(raw)
+                threshold = try Args.double(args, "threshold", default: metric.defaultThreshold, in: metric.range)
             } else {
                 threshold = nil
             }
             let enabled = try Args.bool(args, "enabled", default: true)
+            // Before the rule is stored: a refused request changes nothing.
+            _ = try Args.bool(args, "subscribe", default: false)
             rules = try loadAlerts.upsertRule(metric: metric, threshold: threshold, enabled: enabled, updatedBy: agentName)
             if args["subscribe"] != nil && !(args["subscribe"] is NSNull) {
                 if try Args.bool(args, "subscribe", default: false) {
@@ -1148,8 +1159,10 @@ public final class MCPServer: @unchecked Sendable {
                 } else {
                     stopLoadAlertWatcher()
                 }
+            } else if enabled && loadAlertTailMuted {
+                note = "Rule saved; this session is unsubscribed and gets no events. Call action=subscribe (or subscribe=true) to receive them."
             } else if enabled && !loadAlertSubscribed {
-                if !loadAlertTailMuted { startLoadAlertEventTailer() }
+                startLoadAlertEventTailer()
                 note = "Rule saved; events from CydeckMenu or an active evaluator push automatically over notifications/message. Call action=subscribe (or subscribe=true) if this session should also run the evaluator."
             }
         case "remove":
@@ -1164,6 +1177,7 @@ public final class MCPServer: @unchecked Sendable {
             let read = loadAlerts.readEvents(since: since, metric: metric, limit: limit)
             events = read
             cursor = read.last?.id ?? since
+            resumed = since
         case "subscribe":
             rules = loadAlerts.loadRules()
             startLoadAlertWatcher()
@@ -1178,7 +1192,7 @@ public final class MCPServer: @unchecked Sendable {
         }
 
         var report = LoadAlertReport(action: action, rules: rules, subscribed: loadAlertSubscribed,
-                                     events: events, cursor: cursor, note: note)
+                                     events: events, cursor: cursor, note: note, since: resumed)
         repeat {
             let body = try toolResult(text: report.summaryLine, json: report)
             if fits(body, id: id) { return result(id: id, body) }
@@ -1221,18 +1235,27 @@ public final class MCPServer: @unchecked Sendable {
         let output = self.output
         let poll = max(0.05, loadAlertTailInterval)
         loadAlertEventTailer = Task.detached(priority: .utility) {
-            var lastEventID = store.readEvents(limit: 1).last?.id
+            // The signature first: an event that comes after the read then always shows as a change.
             var lastSig = store.eventsFileSignature()
+            var lastEventID = store.readEvents(limit: 1).last?.id
             var delivered = Set<String>()
             while !Task.isCancelled {
                 let sig = store.eventsFileSignature()
                 if sig != lastSig {
-                    lastSig = sig
-                    let incoming = store.readEvents(since: lastEventID, limit: 10)
+                    let incoming = store.readEvents(since: lastEventID, limit: LoadAlertStore.maxStoredEvents)
+                    var isHeld = false
                     for event in incoming where !delivered.contains(event.id) {
-                        guard await output.sendWarning(event, logger: "cydeck.load_alerts") else { break }
+                        guard await output.sendWarning(event, logger: "cydeck.load_alerts") else {
+                            isHeld = await output.warningsEnabled
+                            break
+                        }
                         delivered.insert(event.id)
                         lastEventID = event.id
+                    }
+                    // A full output keeps the rest for the next look. A client that turned warnings off does not get them later.
+                    if !isHeld {
+                        lastSig = sig
+                        lastEventID = incoming.last?.id ?? lastEventID
                     }
                     if delivered.count > 256 { delivered = Set(delivered.suffix(128)) }
                 }
@@ -1792,9 +1815,7 @@ package enum Args {
             let threshold: Double?
             if args["threshold"] != nil && !(args["threshold"] is NSNull) {
                 guard let metric else { throw ToolError("threshold requires metric") }
-                let raw = try double(args, "threshold", default: metric.defaultThreshold,
-                                     in: 0.0001...Double.greatestFiniteMagnitude)
-                threshold = metric.clamp(raw)
+                threshold = try double(args, "threshold", default: metric.defaultThreshold, in: metric.range)
             } else {
                 threshold = nil
             }

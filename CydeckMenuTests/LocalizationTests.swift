@@ -50,7 +50,7 @@ struct LocalizationTests {
 
     @Test func bundledTranslationsMatch() throws {
         let en = try table("en")
-        #expect(en.count == 481)
+        #expect(en.count == 482)
         #expect(en["update.requiresSystem"] == "Cydeck %@ needs macOS %@")
         #expect(en["update.cubeHint"] != nil)
         en.values.forEach(expectEnglish)
@@ -116,7 +116,8 @@ struct LocalizationTests {
         #expect(unexpected.isEmpty, "\(language) keeps English: \(unexpected.map { "\($0)=\(en[$0] ?? "")" })")
         guard [.ko, .ja, .zhHans, .zhHant].contains(language) else { return }
         for (key, value) in values {
-            let words = Set(value.matches(of: #/[A-Za-z]{3,}/#).map { String($0.output) })
+            // The name of a file is the same in every language.
+            let words = Set(value.replacing("load-alerts.json", with: "").matches(of: #/[A-Za-z]{3,}/#).map { String($0.output) })
             let stray = words.subtracting(Self.universalWords).sorted()
             #expect(stray.isEmpty, "\(language) \(key): \(stray)")
         }

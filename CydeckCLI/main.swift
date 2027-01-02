@@ -23,7 +23,7 @@ USAGE
   cydeck orphans [--json]                        live processes left by ended agent sessions (read-only)
   cydeck alerts [--json]                         open resource reviews of the menu app (read-only)
   cydeck alerts --hook AGENT                     one line for the SessionStart hook of claude-code, codex or antigravity;
-                                                  silent when nothing is open
+                                                  silent when there is nothing to report
   cydeck load-alerts [get|set|remove|events] [--metric cpu|memory|disk|gpu|network|power]
                      [--threshold N] [--disabled] [--since ID] [--limit N] [--json]
                                                  configure 6-axis load alert rules or read fired events
@@ -35,9 +35,10 @@ USAGE
                                                   (--replace ENTRY overwrites another server named cydeck, only
                                                   if it is still the entry with that fingerprint; see status;
                                                   'cydeck install --help' says what is changed)
-  cydeck install claude-code --hooks             opt-in: install PreToolUse + SessionStart hooks in ~/.claude/settings.json
+  cydeck install claude-code --hooks             opt-in: install PreToolUse + SessionStart hooks in Claude Code's settings.json
+                                                  (in $CLAUDE_CONFIG_DIR when it is set, else in ~/.claude)
   cydeck uninstall AGENT|all                     remove the registration
-  cydeck uninstall claude-code --hooks           remove only Cydeck's hooks from ~/.claude/settings.json
+  cydeck uninstall claude-code --hooks           remove only Cydeck's hooks from the same settings.json
   cydeck track (--pid N [--start-token T] | --name NAME | --path PATH) [--match exact|glob]
                 [--args-contain TEXT] [--children] [--duration S] [--interval S] [--spike-cpu P] [--sample-on-spike]
                 [--jsonl FILE]                    track processes in the foreground, print the summary
@@ -60,6 +61,7 @@ struct Arguments {
             guard arg.hasPrefix("--") else { throw CLIError("unexpected argument '\(arg)'") }
             let key = String(arg.dropFirst(2))
             if let eq = key.firstIndex(of: "=") {
+                guard valueOptions.contains(String(key[..<eq])) else { throw CLIError("unknown option --\(key[..<eq])") }
                 options[String(key[..<eq])] = String(key[key.index(after: eq)...])
             } else if valueOptions.contains(key) {
                 guard let value = it.next() else { throw CLIError("--\(key) needs a value") }
@@ -285,30 +287,24 @@ func setupCommand(_ rest: [String]) throws {
     }
     let path = executablePath()
     let quoted = ClaudeHookRegistrar.shellQuote(path)
-    let patterns = ClaudeHookRegistrar.defaultPreflightPatterns
-    let preflightHandlers: [[String: Any]] = patterns.map {
-        ["type": "command", "if": $0, "command": quoted + " preflight --agent claude-code"]
-    }
-    let alertsHandler: [String: Any] = ["type": "command", "command": quoted + " alerts --hook claude-code"]
-    let hooks: [String: Any] = ["hooks": [
-        "PreToolUse": [["matcher": "Bash", "hooks": preflightHandlers] as [String: Any]],
-        "SessionStart": [["hooks": [alertsHandler]] as [String: Any]],
-    ]]
+    let registrar = ClaudeHookRegistrar(binaryPath: path)
+    let hooks = ["hooks": ["PreToolUse": [registrar.preflightGroup], "SessionStart": [registrar.sessionStartGroup]]]
+    let settings = (ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"] ?? "").isEmpty ? "~/.claude/settings.json" : registrar.environment.claudeSettingsURL().path
     let snippet = try JSONSerialization.data(withJSONObject: hooks, options: [.sortedKeys, .withoutEscapingSlashes])
     var sections: [String] = []
     if filter == nil || filter == .claudeCode {
         sections.append("""
         Claude Code:
-          claude mcp add --scope user cydeck -e CYDECK_MANAGED=1 -- "\(path)" mcp
+          claude mcp add --scope user cydeck -e CYDECK_MANAGED=1 -- \(quoted) mcp
 
-        Claude Code hooks (~/.claude/settings.json — PreToolUse preflight + SessionStart resource/load alerts):
+        Claude Code hooks (\(settings) — PreToolUse preflight + SessionStart resource/load alerts):
           \(String(decoding: snippet, as: UTF8.self))
         """)
     }
     if filter == nil || filter == .codex {
         sections.append("""
         Codex:
-          codex mcp add cydeck --env CYDECK_MANAGED=1 -- "\(path)" mcp
+          codex mcp add cydeck --env CYDECK_MANAGED=1 -- \(quoted) mcp
           # Optional SessionStart hook command: \(quoted) alerts --hook codex
         """)
     }
@@ -319,9 +315,10 @@ func setupCommand(_ rest: [String]) throws {
         case .antigravity: "Antigravity (~/.gemini/config/mcp_config.json)"
         default: "Antigravity (~/.gemini/config/mcp_config.json) and other JSON MCP clients"
         }
+        let jsonPath = String(decoding: try JSONSerialization.data(withJSONObject: path, options: [.fragmentsAllowed, .withoutEscapingSlashes]), as: UTF8.self)
         var block = """
         \(label):
-          { "mcpServers": { "cydeck": { "command": "\(path)", "args": ["mcp"], "env": { "CYDECK_MANAGED": "1" } } } }
+          { "mcpServers": { "cydeck": { "command": \(jsonPath), "args": ["mcp"], "env": { "CYDECK_MANAGED": "1" } } } }
         """
         if filter == nil || filter == .antigravity {
             block += "\n  # Optional Antigravity SessionStart hook command (injectSteps JSON): \(quoted) alerts --hook antigravity"
@@ -426,9 +423,11 @@ func registration(_ command: String, _ rest: [String]) async throws {
             case .verified:
                 "running (pid \(menu.instance?.pid ?? 0))"
             case .ambiguous:
-                "running (multiple instances)"
-            case .stopped, .unknown:
+                "unknown (the records of the app disagree)"
+            case .stopped:
                 "not running"
+            case .unknown:
+                "unknown"
             }
             let alertReport = AlertReport.read()
             let alertsLine: String = if alertReport.state == "ok" {
@@ -438,9 +437,9 @@ func registration(_ command: String, _ rest: [String]) async throws {
             } else {
                 alertReport.state
             }
-            let enabledRules = LoadAlertStore().loadRules().filter(\.enabled).count
+            let rulesLine = (try? LoadAlertStore().readRules()).map { "\($0.count(where: \.enabled)) enabled" } ?? "unreadable"
             let hookState = ClaudeHookRegistrar(binaryPath: registrar.binaryPath).status(for: .claudeCode).state.code
-            print("app: \(appLine) · resource-alerts: \(alertsLine) · load-rules: \(enabledRules) enabled · claude-hooks: \(hookState)")
+            print("app: \(appLine) · resource-alerts: \(alertsLine) · load-rules: \(rulesLine) · claude-hooks: \(hookState)")
         }
         return
     }
@@ -499,10 +498,13 @@ cydeck status|install|uninstall AGENT|all — register this binary's MCP server 
 
 AGENT is one of: claude-code, codex, antigravity, claude-desktop, cursor.
 
-What Cydeck changes: only the "cydeck" entry of the agent's config. Antigravity, Claude Desktop and Cursor JSON is
-edited as text, so every byte outside that entry stays as it was; Claude Code and Codex are
+What Cydeck changes without --hooks: only the "cydeck" entry of the agent's config. Antigravity, Claude Desktop and
+Cursor JSON is edited as text, so every byte outside that entry stays as it was; Claude Code and Codex are
 changed through their own CLI (claude/codex mcp add|remove).
-Before a change, a byte-exact copy of the config is saved in $CYDECK_HOME/backups/<agent>/ (default
+With --hooks: only Cydeck's own two groups in hooks.PreToolUse and hooks.SessionStart of Claude Code's settings.json,
+edited as text. The MCP entry stays as it is. A group that you changed (command patterns, timeout, matcher or other
+keys) counts as yours: install needs --replace for it, and uninstall leaves it.
+Before a change, a byte-exact copy of the config is saved in $CYDECK_HOME/backups/<agent>/ (claude-code-hooks/ for --hooks; default
 ~/Library/Application Support/Cydeck); the newest 5 that Cydeck made are kept.
 
 An entry is Cydeck's own only if it runs this binary (or an Cydeck.app bundle's, or carries
@@ -631,24 +633,31 @@ func loadAlertsCLI(_ rest: [String]) throws {
     let json = args.flags.contains("json")
     var events: [LoadAlertEvent]?
     var cursor: String?
+    var resumed: String?
     let rules: [LoadAlertRule]
 
     switch action {
     case "get":
-        rules = store.loadRules()
+        rules = try store.readRules()
         let recent = store.readEvents(metric: metric, limit: 5)
         if !recent.isEmpty { events = recent; cursor = recent.last?.id }
     case "set":
         guard let metric else { throw CLIError("set requires --metric (cpu|memory|disk|gpu|network|power)") }
         let threshold: Double?
         if let raw = args.options["threshold"] {
-            guard let v = Double(raw), v.isFinite, v > 0 else { throw CLIError("--threshold must be a positive number") }
-            threshold = metric.clamp(v)
+            guard let v = Double(raw), metric.range.contains(v) else {
+                throw CLIError("--threshold for \(metric.rawValue) must be from \(Int(metric.range.lowerBound)) to \(Int(metric.range.upperBound)) \(metric.unit)")
+            }
+            threshold = v
         } else {
             threshold = nil
         }
         rules = try store.upsertRule(metric: metric, threshold: threshold, enabled: !args.flags.contains("disabled"), updatedBy: "cli")
     case "remove":
+        // "Remove what is disabled" is not what remove does.
+        if let other = args.flags.subtracting(["json"]).union(Set(args.options.keys).subtracting(["metric"])).sorted().first {
+            throw CLIError("remove takes only --metric and --json, not --\(other)")
+        }
         rules = try store.removeRule(metric: metric)
     case "events":
         rules = store.loadRules()
@@ -656,11 +665,12 @@ func loadAlertsCLI(_ rest: [String]) throws {
         let read = store.readEvents(since: args.options["since"], metric: metric, limit: limit)
         events = read
         cursor = read.last?.id ?? args.options["since"]
+        resumed = args.options["since"]
     default:
         throw CLIError("unknown action '\(action)'")
     }
 
-    let report = LoadAlertReport(action: action, rules: rules, subscribed: false, events: events, cursor: cursor)
+    let report = LoadAlertReport(action: action, rules: rules, subscribed: false, events: events, cursor: cursor, since: resumed)
     if json {
         try printJSON(report)
         return
@@ -670,6 +680,6 @@ func loadAlertsCLI(_ rest: [String]) throws {
         print("  \(r.metric.rawValue.padding(toLength: 8, withPad: " ", startingAt: 0)) \(r.enabled ? "on " : "off")  >= \(String(format: "%.1f", r.threshold)) \(r.unit)")
     }
     for e in events ?? [] {
-        print("  [\(e.id.prefix(8))] \(e.summaryLine)")
+        print("  [\(e.id)] \(e.summaryLine)")
     }
 }

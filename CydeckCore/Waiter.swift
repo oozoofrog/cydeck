@@ -141,7 +141,6 @@ public final class Waiter: @unchecked Sendable {
     private let loadAlertStore: LoadAlertStore
     private let activity: ActivityStore?
     private var loadSampler: SystemSampler?
-    private var loadMonitor = LoadAlertMonitor()
     private var loadRules: [LoadAlertRule] = []
     private var loadCursor: String?
     private var triggeredLoadAlerts: [LoadAlertEvent]?
@@ -379,8 +378,8 @@ public final class Waiter: @unchecked Sendable {
                                     ended: "all load alert rules were disabled")
                 }
             }
-            // Check persisted events fired by CydeckMenu or another watcher first.
-            let stored = loadAlertStore.readEvents(since: loadCursor, metric: metric, limit: 5)
+            // Events of CydeckMenu or a session first. They belong to the shared rules, not to a threshold of this wait.
+            let stored = metric == nil ? loadAlertStore.readEvents(since: loadCursor, limit: 5) : []
             if !stored.isEmpty {
                 triggeredLoadAlerts = stored
                 return Observed(observation: .init(at: Date(), valid: true), satisfied: true)
@@ -393,11 +392,12 @@ public final class Waiter: @unchecked Sendable {
             let snapshot = sampler.sample(includeProcesses: true, includeGPU: needsGPU, includeNetwork: needsNet)
             let table = Proc.currentUserTable()
             let sessions = activity?.connectedAgents() ?? []
-            let fired = loadMonitor.evaluate(processes: snapshot.topProcesses ?? [], rules: activeRules,
+            // A new monitor each time: the wait ends on any process at the threshold, also one that started after the wait.
+            let fired = LoadAlertMonitor().evaluate(processes: snapshot.topProcesses ?? [], rules: activeRules,
                                              table: table, sessions: sessions,
                                              fireImmediatelyOnFirstSample: true, at: snapshot.timestamp)
             if !fired.isEmpty {
-                loadAlertStore.appendEvents(fired)
+                // Not stored: a process that was high before the wait is no crossing.
                 triggeredLoadAlerts = Array(fired.prefix(5))
                 return Observed(observation: .init(at: Date(), valid: true), satisfied: true)
             }

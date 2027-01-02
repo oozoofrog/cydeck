@@ -200,6 +200,89 @@ import Testing
         #expect(try String(contentsOf: f.settingsURL, encoding: .utf8) == mixedJSON)
     }
 
+    /// G2: a group whose patterns, timeout or handlers the user changed is the user's. Install asks, uninstall leaves it.
+    @Test func aGroupThatTheUserChangedIsNeverReplacedOrRemoved() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let r = ClaudeHookRegistrar(binaryPath: try f.fakeBundle(), environment: f.env())
+        #expect((await r.install()).ok)
+        let installed = try String(contentsOf: f.settingsURL, encoding: .utf8)
+        let handler = #"{"command":"'\#(r.binaryPath)' alerts --hook claude-code","timeout":10,"type":"command"}"#
+        #expect(installed.contains(handler))
+        let changes = [
+            (#""if":"Bash(make*)""#, #""if":"Bash(just*)""#),
+            (#""if":"Bash(make*)""#, #""if":"Bash(cargo test*)""#),
+            (handler, handler.replacingOccurrences(of: "10", with: "30")),
+            (handler, handler.replacingOccurrences(of: #","timeout":10"#, with: "")),
+            (handler, handler + "," + handler),
+            // The shell expands this path, so that nothing is at its literal name says nothing.
+            (handler, handler.replacingOccurrences(of: "'\(r.binaryPath)'", with: "/Users/me/Builds/*/Cydeck.app/Contents/MacOS/cydeck")),
+            (handler, #"{"type":"command","command":"\#(r.binaryPath)","args":["alerts","--hook","claude-code"],"timeout":10}"#),
+        ]
+        for (old, new) in changes {
+            let changed = installed.replacingOccurrences(of: old, with: new)
+            #expect(changed != installed)
+            try f.writeSettings(changed)
+            guard case .nameConflict = r.status().state else { Issue.record("\(new): \(r.status().state)"); continue }
+            #expect(!(await r.install()).ok)
+            #expect(!(await r.uninstall()).ok)
+            #expect(try String(contentsOf: f.settingsURL, encoding: .utf8) == changed)
+        }
+    }
+
+    /// G2: the app was moved or deleted. Its hooks fail at every call, so install and uninstall must still know them.
+    @Test func hooksOfAnAppThatIsGoneAreUpdatedAndRemoved() async throws {
+        for removes in [false, true] {
+            let f = try Fixture()
+            defer { f.cleanup() }
+            let old = try f.fakeBundle(name: "old/Cydeck"), new = try f.fakeBundle(name: "new/Cydeck")
+            #expect((await ClaudeHookRegistrar(binaryPath: old, environment: f.env()).install()).ok)
+            try FileManager.default.removeItem(at: f.root.appendingPathComponent("old"))
+            let r = ClaudeHookRegistrar(binaryPath: new, environment: f.env())
+            #expect(r.status().state == .pathUpdateNeeded(registered: old))
+            let outcome = removes ? await r.uninstall() : await r.install()
+            #expect(outcome.ok && outcome.action == (removes ? "removed" : "updated"), "\(outcome.message)")
+            #expect(r.status().state == (removes ? .notInstalled : .installed))
+
+            // Another app that is not there now, for example on a volume that is not mounted, stays the user's.
+            try f.writeSettings(#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"'/Volumes/None/Tool.app/Contents/MacOS/cydeck' alerts --hook claude-code","timeout":10}]}]}}"#)
+            guard case .nameConflict = r.status().state else { Issue.record("\(r.status().state)"); continue }
+        }
+    }
+
+    /// G4: the new file keeps the mode, the access list and the attributes of the old one.
+    @Test func theNewFileKeepsAccessListAndAttributes() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try f.writeSettings("{}")
+        let path = f.settingsURL.path
+        #expect(chmod(path, 0o640) == 0 && setxattr(path, "com.example.note", "kept", 4, 0, 0) == 0)
+        func allow(_ entry: String, _ path: String) throws {
+            let tool = try Process.run(URL(fileURLWithPath: "/bin/chmod"), arguments: ["+a", entry, path])
+            tool.waitUntilExit()
+            #expect(tool.terminationStatus == 0)
+        }
+        try allow("everyone deny execute", path)
+        // New files in the folder get this entry. The settings file is older and does not have it.
+        try allow("everyone allow read,file_inherit", f.settingsURL.deletingLastPathComponent().path)
+        func accessList() -> String? {
+            guard let acl = acl_get_file(path, ACL_TYPE_EXTENDED) else { return nil }
+            defer { acl_free(UnsafeMutableRawPointer(acl)) }
+            guard let text = acl_to_text(acl, nil) else { return nil }
+            defer { acl_free(text) }
+            return String(cString: text)
+        }
+        let before = try #require(accessList()), r = ClaudeHookRegistrar(binaryPath: try f.fakeBundle(), environment: f.env())
+        let outcome = await r.install()
+        #expect(outcome.ok, "\(outcome.message)")
+        #expect(accessList() == before && !before.contains("inherited"))
+        #expect(getxattr(path, "com.example.note", nil, 0, 0, 0) == 4)
+        #expect(try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int == 0o640)
+        let clear = try Process.run(URL(fileURLWithPath: "/bin/chmod"), arguments: ["-N", path])
+        clear.waitUntilExit()
+        #expect((await r.uninstall()).ok && accessList() == nil, "a file without a list gets none from the folder")
+    }
+
     /// G1/G2 ambiguity rejection: JSON comments and duplicate keys return check_failed and never touch the file.
     @Test func commentsAndDuplicateKeysAreRefusedWithoutMutation() async throws {
         let f = try Fixture()
@@ -241,6 +324,8 @@ import Testing
         let setup = try await runCydeck(["setup", "claude-code"], environment: env)
         #expect(setup.status == 0)
         #expect(setup.out.contains("~/.claude/settings.json"))
+        // A folder name must not run as a command when the line is pasted.
+        #expect(setup.out.contains("-e CYDECK_MANAGED=1 -- '") && !setup.out.contains("-- \""))
         let jsonLine = try #require(setup.out.split(separator: "\n").first { $0.trimmingCharacters(in: .whitespaces).hasPrefix("{\"hooks\":") })
         let obj = try #require(try JSONSerialization.jsonObject(with: Data(jsonLine.trimmingCharacters(in: .whitespaces).utf8)) as? [String: Any])
         let hooks = try #require(obj["hooks"] as? [String: Any])

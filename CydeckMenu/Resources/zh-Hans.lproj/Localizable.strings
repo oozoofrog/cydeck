@@ -484,6 +484,7 @@
 "update.releaseNotes" = "发行说明…";
 "alerts.loadRulesTitle" = "6 轴负载规则 (MCP / CLI)";
 "alerts.loadRulesEmpty" = "尚未设置 MCP 或 CLI 负载规则。代理和 CLI 可监控 CPU、GPU、内存、磁盘、网络与功耗。";
+"alerts.loadRulesUnreadable" = "无法读取负载规则文件，因此不能更改规则。请修复或删除 Cydeck 数据文件夹中的 load-alerts.json。";
 "alerts.loadRulesHelp" = "与已连接的 MCP 代理和 CLI 共享。";
 "alerts.loadRulesRemove" = "移除";
 "alerts.resourceFooter" = "在后台每分钟检查一次，并为 MCP 警报查询提供数据。";

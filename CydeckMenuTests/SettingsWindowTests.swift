@@ -183,6 +183,34 @@ struct SettingsWindowTests {
         }
     }
 
+    /// The row starts at the default of the metric that it shows, and is away while the rules file cannot be read.
+    @Test func theNewRuleStartsAtTheDefaultOfItsMetric() throws {
+        let fixture = try ThemeHostFixture(.cydeck, hud: true)
+        defer { fixture.tearDown() }
+        func fields(_ change: @escaping (inout AppSettings) -> Void) -> [String] {
+            let view = NSHostingView(rootView: SettingsPaneView(pane: .alerts, model: model(panel(fixture), fixture, complete: change)))
+            let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = view
+            window.setContentSize(view.fittingSize)
+            view.layoutSubtreeIfNeeded()
+            // The first field is the threshold of the open panel.
+            return descendants(view).compactMap { ($0 as? NSTextField).flatMap { $0.isEditable ? $0.stringValue : nil } }.dropFirst().map { $0 }
+        }
+        #expect(fields { _ in } == ["85"])
+        #expect(fields { $0.loadAlertRules = [LoadAlertRule(metric: .cpu, threshold: 85), LoadAlertRule(metric: .gpu, threshold: 85)] } == ["1024"])
+        #expect(fields { $0.loadAlertRulesUnreadable = true }.isEmpty)
+    }
+
+    /// A value that cannot be watched adds no rule instead of another one.
+    @Test func onlyAValueInTheRangeAddsARule() {
+        for metric in LoadAlertMetric.allCases {
+            let low = Int(metric.range.lowerBound), high = Int(metric.range.upperBound)
+            #expect(SettingsPaneView.newThreshold("\(low)", metric) == metric.range.lowerBound && SettingsPaneView.newThreshold(" \(high) ", metric) == metric.range.upperBound)
+            for text in ["\(low - 1)", "\(high + 1)", "", "1,5", "x"] { #expect(SettingsPaneView.newThreshold(text, metric) == nil, "\(metric) \(text)") }
+        }
+    }
+
     /// The app has no main menu of its own, so the settings window gets the standard keys from this one.
     @Test func theStandardKeysReachTheWindow() throws {
         let items = try #require(SettingsWindow.keys().items.first?.submenu).items

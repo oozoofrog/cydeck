@@ -174,14 +174,21 @@ public struct LoadAlertEvent: Codable, Equatable, Sendable, Identifiable {
 /// Fires once each time a live process crosses from `< threshold` to `>= threshold`, preventing alert storms.
 /// Confined to one actor or single task; never shared across threads.
 public final class LoadAlertMonitor: @unchecked Sendable {
+    /// How long "below" counts. After a longer pause (closed panel, switched off, sleep) nobody knows when the process
+    /// rose, so the next check is a first check again. The minute check may miss one turn.
+    public static let maxPause: TimeInterval = Alerts.interval * 2.5
+
     private var belowByMetric: [LoadAlertMetric: Set<Proc.Key>] = [:]
     private var lastThresholdByMetric: [LoadAlertMetric: Double] = [:]
+    /// The evaluation that `belowByMetric` comes from.
+    private var dateByMetric: [LoadAlertMetric: Date] = [:]
 
     public init() {}
 
     public func reset() {
         belowByMetric.removeAll()
         lastThresholdByMetric.removeAll()
+        dateByMetric.removeAll()
     }
 
     /// Evaluates `processes` against every enabled rule and returns newly crossed events.
@@ -213,7 +220,10 @@ public final class LoadAlertMonitor: @unchecked Sendable {
 
         for rule in enabledRules {
             let metric = rule.metric
+            // No value at all is a sample without a pair, not a process below the threshold.
+            guard processes.contains(where: { metric.measuredValue(from: $0) != nil }) else { continue }
             let hadPrior = lastThresholdByMetric[metric] == rule.threshold
+                && dateByMetric[metric].map { date.timeIntervalSince($0) <= Self.maxPause } == true
             if !hadPrior {
                 belowByMetric[metric] = []
                 lastThresholdByMetric[metric] = rule.threshold
@@ -236,7 +246,8 @@ public final class LoadAlertMonitor: @unchecked Sendable {
                         value: value,
                         pid: row.pid,
                         startToken: row.startToken,
-                        name: TrackReport.clip(row.name, 48),
+                        // A process chooses its own name, and this one goes into text for agents.
+                        name: TrackReport.clip(ProcessTree.sanitize(row.name), 48),
                         agentPid: origin.agentPid,
                         agentName: origin.agentName.map { TrackReport.clip($0, 32) },
                         unattributed: origin.unattributed
@@ -244,6 +255,7 @@ public final class LoadAlertMonitor: @unchecked Sendable {
                 }
             }
             belowByMetric[metric] = nextBelow
+            dateByMetric[metric] = date
         }
         return events
     }
@@ -306,6 +318,7 @@ public final class LoadAlertStore: Sendable {
 
     /// Lightweight `stat`-only signature of `load-alert-events.jsonl` so read-only tailers do zero file reads when idle.
     public struct FileSignature: Equatable, Sendable {
+        public var inode: UInt64
         public var mtimeSec: Int
         public var mtimeNsec: Int
         public var size: Int64
@@ -314,7 +327,7 @@ public final class LoadAlertStore: Sendable {
     public func eventsFileSignature() -> FileSignature? {
         var st = stat()
         guard lstat(eventsURL.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return nil }
-        return FileSignature(mtimeSec: st.st_mtimespec.tv_sec, mtimeNsec: st.st_mtimespec.tv_nsec, size: Int64(st.st_size))
+        return FileSignature(inode: st.st_ino, mtimeSec: st.st_mtimespec.tv_sec, mtimeNsec: st.st_mtimespec.tv_nsec, size: Int64(st.st_size))
     }
 
     private func withFileLock<T>(_ body: () throws -> T) throws -> T {
@@ -329,58 +342,69 @@ public final class LoadAlertStore: Sendable {
         return try body()
     }
 
-    public func loadRules() -> [LoadAlertRule] {
-        guard let data = try? Data(contentsOf: rulesURL),
-              let file = try? JSONLinesFile.decoder.decode(RulesFile.self, from: data) else { return [] }
-        return file.rules.sorted { $0.metric.rawValue < $1.metric.rawValue }
-    }
+    /// The rules, and none when the file cannot be read. A change of the rules must use `readRules`.
+    public func loadRules() -> [LoadAlertRule] { (try? readRules()) ?? [] }
 
-    public func saveRules(_ rules: [LoadAlertRule]) throws {
-        try withFileLock {
-            // Keep one canonical entry per metric.
-            var byMetric: [LoadAlertMetric: LoadAlertRule] = [:]
-            for rule in rules { byMetric[rule.metric] = rule }
-            let ordered = LoadAlertMetric.allCases.compactMap { byMetric[$0] }
-            let data = try JSONLinesFile.encoder.encode(RulesFile(rules: ordered))
-            let tmp = directory.appendingPathComponent(".load-alerts.\(UUID().uuidString).tmp")
-            try data.write(to: tmp, options: .atomic)
-            chmod(tmp.path, 0o600)
-            if rename(tmp.path, rulesURL.path) != 0 {
-                try? FileManager.default.removeItem(at: tmp)
-                throw StoreError.io("replace load-alerts.json")
-            }
+    /// Throws when a file is there and one of its rules cannot be read: a change would otherwise drop every rule.
+    public func readRules() throws -> [LoadAlertRule] {
+        let data: Data
+        do { data = try Data(contentsOf: rulesURL) } catch CocoaError.fileReadNoSuchFile { return [] }
+        guard let file = try? JSONLinesFile.decoder.decode(RulesFile.self, from: data) else {
+            throw StoreError.io("the load alert rules cannot be read, so none was changed. Repair or delete \(rulesURL.path)")
         }
+        return file.rules.sorted { $0.metric.rawValue < $1.metric.rawValue }
     }
 
     @discardableResult
     public func upsertRule(metric: LoadAlertMetric, threshold: Double?, enabled: Bool, updatedBy: String?) throws -> [LoadAlertRule] {
         try withFileLock {
-            var rules = loadRules()
+            var rules = try readRules()
             let existing = rules.first { $0.metric == metric }
             let resolvedThreshold = metric.clamp(threshold ?? existing?.threshold ?? metric.defaultThreshold)
             let rule = LoadAlertRule(metric: metric, threshold: resolvedThreshold, enabled: enabled, updatedAt: Date(), updatedBy: updatedBy)
             rules.removeAll { $0.metric == metric }
             rules.append(rule)
-            try saveRulesUnlocked(rules)
-            return loadRules()
+            try saveRules(rules)
+            return try readRules()
         }
     }
+
+    /// Keeps the shared rule of the panel threshold in step with the panel. A rule that Settings, an agent or the CLI wrote
+    /// stays as it is.
+    public func mirrorPanelRule(metric: LoadAlertMetric, threshold: Double, enabled: Bool) throws {
+        try withFileLock {
+            let old = try readRules(), owner = "CydeckMenu"
+            var rules = old
+            for index in rules.indices where rules[index].updatedBy == owner && rules[index].metric != metric { rules[index].enabled = false }
+            let rule = LoadAlertRule(metric: metric, threshold: threshold, enabled: enabled, updatedBy: owner)
+            if let index = rules.firstIndex(where: { $0.metric == metric }) {
+                if rules[index].updatedBy == owner, (rules[index].threshold, rules[index].enabled) != (rule.threshold, enabled) { rules[index] = rule }
+            } else if enabled {
+                rules.append(rule)
+            }
+            if rules != old { try saveRules(rules) }
+        }
+    }
+
+    /// Also true after every rule was removed.
+    public var hasRulesFile: Bool { FileManager.default.fileExists(atPath: rulesURL.path) }
 
     @discardableResult
     public func removeRule(metric: LoadAlertMetric?) throws -> [LoadAlertRule] {
         try withFileLock {
-            var rules = loadRules()
+            var rules = try readRules()
             if let metric {
                 rules.removeAll { $0.metric == metric }
             } else {
                 rules.removeAll()
             }
-            try saveRulesUnlocked(rules)
-            return loadRules()
+            try saveRules(rules)
+            return try readRules()
         }
     }
 
-    private func saveRulesUnlocked(_ rules: [LoadAlertRule]) throws {
+    /// Only inside the file lock.
+    private func saveRules(_ rules: [LoadAlertRule]) throws {
         var byMetric: [LoadAlertMetric: LoadAlertRule] = [:]
         for rule in rules { byMetric[rule.metric] = rule }
         let ordered = LoadAlertMetric.allCases.compactMap { byMetric[$0] }
@@ -394,6 +418,11 @@ public final class LoadAlertStore: Sendable {
         }
     }
 
+    /// A rule reports the same process at most once in this time. The panel, the minute check and a session see one
+    /// crossing at different times, but never further apart than `LoadAlertMonitor.maxPause` and the interval of a rate
+    /// (15 s at most). A value that swings around the threshold would otherwise fill the file and every session.
+    public static let repeatInterval: TimeInterval = 300
+
     public func appendEvents(_ events: [LoadAlertEvent]) {
         guard !events.isEmpty else { return }
         _ = try? withFileLock {
@@ -401,11 +430,10 @@ public final class LoadAlertStore: Sendable {
             var seenIDs = Set(existing.map(\.id))
             for event in events {
                 guard !seenIDs.contains(event.id) else { continue }
-                // Cross-process deduplication: suppress identical (metric, pid, startToken) crossings within 5 s.
                 let isDup = existing.contains { prior in
-                    prior.metric == event.metric && prior.pid == event.pid
+                    prior.metric == event.metric && prior.threshold == event.threshold && prior.pid == event.pid
                         && prior.startToken == event.startToken
-                        && abs(prior.date.timeIntervalSince(event.date)) < 5.0
+                        && abs(event.date.timeIntervalSince(prior.date)) < Self.repeatInterval
                 }
                 guard !isDup else { continue }
                 seenIDs.insert(event.id)
@@ -431,10 +459,11 @@ public final class LoadAlertStore: Sendable {
         }
     }
 
-    /// Reads stored load alert events newest-last. When `since` matches a prior event ID, returns only strictly newer events.
-    /// When `since` parses as an ISO-8601 date, returns events strictly after that timestamp.
+    /// Stored events, oldest first. Without `since` these are the newest `limit` events. After `since` (an event ID or an
+    /// ISO-8601 date) they are the oldest `limit` ones, so a reader that goes on from the last one misses none.
     public func readEvents(since: String? = nil, metric: LoadAlertMetric? = nil, limit: Int = 10) -> [LoadAlertEvent] {
-        guard let data = try? Data(contentsOf: eventsURL), !data.isEmpty else { return [] }
+        // The ring holds 100 short lines. Something much larger, or no regular file, is not ours to read.
+        guard let size = eventsFileSignature()?.size, size > 0, size <= 1 << 20, let data = try? Data(contentsOf: eventsURL) else { return [] }
         var decoded: [LoadAlertEvent] = []
         for line in data.split(separator: 10) where !line.isEmpty {
             if let event = try? JSONLinesFile.decoder.decode(LoadAlertEvent.self, from: Data(line)) {
@@ -452,7 +481,7 @@ public final class LoadAlertStore: Sendable {
             decoded = decoded.filter { $0.metric == metric }
         }
         let cap = max(1, min(Self.maxStoredEvents, limit))
-        return Array(decoded.suffix(cap))
+        return since?.isEmpty == false ? Array(decoded.prefix(cap)) : decoded.suffix(cap)
     }
 }
 
@@ -465,22 +494,27 @@ public struct LoadAlertReport: Encodable, Sendable {
     public var eventsOmitted: Int?
     public var cursor: String?
     public var note: String?
+    /// The cursor that the events follow: what does not fit stays for the next read.
+    private let since: String?
+
+    private enum CodingKeys: String, CodingKey { case action, rules, subscribed, events, eventsOmitted, cursor, note }
 
     public init(action: String, rules: [LoadAlertRule], subscribed: Bool,
-                events: [LoadAlertEvent]? = nil, cursor: String? = nil, note: String? = nil) {
+                events: [LoadAlertEvent]? = nil, cursor: String? = nil, note: String? = nil, since: String? = nil) {
         self.action = action
         self.rules = rules
         self.subscribed = subscribed
         self.events = events
         self.cursor = cursor
         self.note = note
+        self.since = since?.isEmpty == false ? since : nil
     }
 
     public var summaryLine: String {
         let enabled = rules.filter(\.enabled)
         let rulePart = enabled.isEmpty
             ? "No load alert rules enabled."
-            : "Active load alerts: " + enabled.map { "\($0.metric.rawValue) >= \(String(format: "%.0f", $0.threshold))\($0.unit)" }.joined(separator: ", ") + "."
+            : "Active load alerts: " + enabled.map { "\($0.metric.rawValue) >= \(String(format: "%g", $0.threshold))\($0.unit)" }.joined(separator: ", ") + "."
         let subPart = subscribed ? " Push notifications subscribed." : ""
         let evPart = (events?.isEmpty == false) ? " \(events!.count) alert event(s)." : ""
         return rulePart + subPart + evPart
@@ -488,7 +522,12 @@ public struct LoadAlertReport: Encodable, Sendable {
 
     mutating func trim() -> Bool {
         if var ev = events, !ev.isEmpty {
-            ev.removeFirst() // keep newest events
+            if let since {
+                ev.removeLast()
+                cursor = ev.last?.id ?? since
+            } else {
+                ev.removeFirst() // keep newest events
+            }
             events = ev
             eventsOmitted = (eventsOmitted ?? 0) + 1
             return true

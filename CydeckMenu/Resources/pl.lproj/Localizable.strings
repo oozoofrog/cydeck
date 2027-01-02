@@ -484,6 +484,7 @@
 "update.releaseNotes" = "Informacje o wydaniu…";
 "alerts.loadRulesTitle" = "Reguły obciążenia 6 osi (MCP / CLI)";
 "alerts.loadRulesEmpty" = "Brak reguł MCP lub CLI. Agenci i CLI mogą monitorować CPU, GPU, pamięć, dysk, sieć i moc.";
+"alerts.loadRulesUnreadable" = "Nie można odczytać pliku reguł obciążenia, więc nie da się zmienić żadnej reguły. Napraw lub usuń load-alerts.json w folderze danych Cydeck.";
 "alerts.loadRulesHelp" = "Współdzielone z połączonymi agentami MCP i CLI.";
 "alerts.loadRulesRemove" = "Usuń";
 "alerts.resourceFooter" = "Sprawdza co minutę w tle i zasila alerty MCP.";

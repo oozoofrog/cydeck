@@ -535,9 +535,8 @@ final class AppModel: PanelModel {
             let threshold = uiRule.threshold / unitDiv
             let store = loadAlerts
             Task(priority: .utility) {
-                if !store.loadRules().contains(where: { $0.metric == metric }) {
-                    _ = try? store.upsertRule(metric: metric, threshold: threshold, enabled: true, updatedBy: "CydeckMenu")
-                }
+                // Only the first time. Later the file says what the user wants, also when a rule is gone.
+                if !store.hasRulesFile { try? store.mirrorPanelRule(metric: metric, threshold: threshold, enabled: true) }
             }
         }
         screen.menuBarOptions = .load(from: defaults)

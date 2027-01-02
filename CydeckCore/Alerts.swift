@@ -928,10 +928,11 @@ public struct AlertReport: Encodable, Sendable {
             guard let state = try AlertFile.load(home: home) else { return AlertReport(unavailable: .off) }
             file = state
         } catch { return AlertReport(unavailable: .unreadable) }
+        // First, because nothing writes the file while the switch is off: its writer can be gone and the app run again.
+        guard file.enabled else { return AlertReport(unavailable: .off, observedAt: file.checkedAt) }
         guard !boot.isEmpty, file.boot == boot, token(file.writer.pid) == file.writer.startToken else {
             return AlertReport(unavailable: .appNotRunning, observedAt: file.checkedAt)
         }
-        guard file.enabled else { return AlertReport(unavailable: .off, observedAt: file.checkedAt) }
         guard awake >= file.checkedAwake, awake - file.checkedAwake <= Alerts.staleNs else {
             return AlertReport(unavailable: .oldData, observedAt: file.checkedAt)
         }
@@ -1003,11 +1004,11 @@ extension AlertReport {
 
     /// The line for the start of a session, or nil when nothing needs a review or recent load alert. It holds no name,
     /// path or session. A check that should work and does not is told, because silence would mean "nothing". Without the
-    /// app or with the switch off it is silent unless recent 6-axis load alert events were recorded.
-    public func hookOutput(for agent: HookAgent) -> String? {
+    /// app or with the switch off it is silent unless 6-axis load alert events were recorded in the last hour.
+    public func hookOutput(for agent: HookAgent, at now: Date = Date()) -> String? {
         let count = reviewCount
-        let loadCount = loadAlerts?.count ?? 0
-        let loadNote = loadCount > 0 ? "\(loadCount) recent load alert event\(loadCount == 1 ? "" : "s")." : nil
+        let loadCount = loadAlerts?.count { now.timeIntervalSince($0.date) < 3600 } ?? 0
+        let loadNote = loadCount > 0 ? "\(loadCount) load alert event\(loadCount == 1 ? "" : "s") in the last hour." : nil
         let text: String
         if count > 0 {
             text = ["Cydeck: \(count) resource review\(count == 1 ? " is" : "s are") open on this Mac. Use get_alerts for details if they matter "
@@ -1019,7 +1020,7 @@ extension AlertReport {
                     loadNote]
                 .compactMap { $0 }.joined(separator: " ")
         } else if loadCount > 0 {
-            text = "Cydeck: \(loadCount) load alert event\(loadCount == 1 ? "" : "s") recorded recently on this Mac. Use get_alerts for details."
+            text = "Cydeck: \(loadCount) load alert event\(loadCount == 1 ? "" : "s") recorded in the last hour on this Mac. Use get_alerts for details."
         } else {
             return nil
         }

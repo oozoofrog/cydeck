@@ -484,6 +484,7 @@
 "update.releaseNotes" = "リリースノート…";
 "alerts.loadRulesTitle" = "6軸負荷ルール (MCP / CLI)";
 "alerts.loadRulesEmpty" = "MCP・CLIの負荷ルールはまだありません。エージェントやCLIからCPU・GPU・メモリ・ディスク・ネットワーク・電力の通知を設定できます。";
+"alerts.loadRulesUnreadable" = "負荷ルールのファイルを読み込めないため、ルールを変更できません。Cydeckのデータフォルダにあるload-alerts.jsonを修復するか削除してください。";
 "alerts.loadRulesHelp" = "接続中のMCPエージェントおよびCLIと共有されます。";
 "alerts.loadRulesRemove" = "削除";
 "alerts.resourceFooter" = "バックグラウンドで1分ごとに確認し、MCPのアラート照会に連携します。";

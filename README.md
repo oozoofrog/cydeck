@@ -173,15 +173,16 @@ Homebrew also installs the CLI on your PATH. To register it from Terminal, run o
 ```sh
 cydeck status                    # registration state for every agent (+ app, alerts, hooks)
 cydeck install claude-code       # or codex, antigravity, claude-desktop, cursor, all
-cydeck install claude-code --hooks   # opt-in PreToolUse + SessionStart hooks in ~/.claude/settings.json
+cydeck install claude-code --hooks   # opt-in PreToolUse + SessionStart hooks for Claude Code
 cydeck uninstall codex
 cydeck uninstall claude-code --hooks
 ```
 
 | Config edit | Behavior |
 |---|---|
-| Scope | Adds, updates, or removes only the `cydeck` entry in the agent's configuration |
+| Scope without `--hooks` | Adds, updates, or removes only the `cydeck` entry in the agent's configuration |
 | Claude Code, Codex | Through the agent's own registration command |
+| `--hooks` (Claude Code) | Adds, updates, or removes only Cydeck's two groups in `hooks.PreToolUse` and `hooks.SessionStart` of `settings.json` (in `$CLAUDE_CONFIG_DIR` when it is set, else in `~/.claude`). A group that you changed is yours and is never replaced or removed without `--replace`. A group that differs only in which copy of Cydeck it runs is still Cydeck's |
 | Antigravity, Claude Desktop, Cursor | Byte-exact patch: only the bytes of the `cydeck` member in the JSON file change |
 | Existing `cydeck` entry that Cydeck did not create | Never replaced unless you confirm that exact entry: `cydeck install <agent> --replace <fingerprint>` |
 | Backup | A byte-exact backup of the configuration is written before every change |
@@ -227,7 +228,7 @@ With **Resource Alerts** on, Cydeck checks each current-user process once a minu
 
 Cydeck lists the process in the status menu and sends a macOS notification when permitted. Connected MCP clients receive a warning through `notifications/message` once per episode, including one already open at connection. Clients that hide these messages can use `get_alerts` for the process name, PID, start token and byte counts, or attach `cydeck alerts --hook claude-code` to a `SessionStart` hook (printed by `cydeck setup`). `diagnose_system` also checks the live footprint without requiring the menu app.
 
-For custom per-process load thresholds across all 6 hardware axes (`cpu`, `memory`, `disk`, `gpu`, `network`, `power`), configure rules via `configure_load_alerts`, `cydeck load-alerts set`, or **Settings › Alerts**. Rules persist in `$CYDECK_HOME/load-alerts.json`. Every connected MCP session automatically tails `load-alert-events.jsonl` (zero extra process scans) and pushes crossings over `notifications/message` whenever CydeckMenu (open panel, or closed panel with **Resource Alerts** on) or one single-writer leased session (`action: "subscribe"`) records an event.
+For custom per-process load thresholds across all 6 hardware axes (`cpu`, `memory`, `disk`, `gpu`, `network`, `power`), configure rules via `configure_load_alerts`, `cydeck load-alerts set`, or **Settings › Alerts**. Rules persist in `$CYDECK_HOME/load-alerts.json`. Every connected MCP session automatically tails `load-alert-events.jsonl` (zero extra process scans) and pushes crossings over `notifications/message` whenever CydeckMenu (open panel, or closed panel with **Resource Alerts** on) or one single-writer leased session (`action: "subscribe"`) records an event. With the panel closed, Cydeck checks the rules once a minute from two samples 2 seconds apart. An event means that a process Cydeck saw below the threshold went over it, so a process that is already high at the first check is not reported. A process that swings around the threshold is reported about once in five minutes, not every time.
 
 On macOS 26, Cydeck reports volume capacity and free space. It skips cached Xcode, SwiftPM and simulator folder sizes on the boot volume (`volume_unqualified`) until directory accounting is qualified for that system.
 
@@ -256,15 +257,15 @@ cydeck --help
 ## Build from source
 
 ```sh
-make CONFIGURATION=Release        # builds Cydeck.app with the CLI
-make test                         # unit tests and subprocess integration tests
+xcodebuild -project Cydeck.xcodeproj -scheme Cydeck -destination 'platform=macOS' build   # Cydeck.app with the CLI
+xcodebuild -project Cydeck.xcodeproj -scheme Cydeck -destination 'platform=macOS' test    # unit tests and subprocess integration tests
 scripts/bundle.sh                 # builds and installs /Applications/Cydeck.app
 scripts/bundle.sh /tmp            # stages an independent /tmp/Cydeck.app
 CYDECK_SIGN_IDENTITY=<SHA-1> scripts/bundle.sh
 scripts/smoke-mcp.sh /Applications/Cydeck.app/Contents/MacOS/cydeck
 ```
 
-Open `Cydeck.xcworkspace` in Xcode 27.3 and select **Cydeck App** → **My Mac**. Press ⌘R to build and run the menu bar app. The external build target runs Make and stages the signed app in Xcode’s build products directory, leaving /Applications untouched. Make compiles CydeckCore with `swiftc` and links it statically into the CLI and the menu app. Only external Swiftal products use SwiftPM, via `Dependencies/Package.swift`. Use `make cli` to build just the CLI without fetching Swiftal.
+Open `Cydeck.xcodeproj` in Xcode 27.3 and select **Cydeck** → **My Mac**. Press ⌘R to build and run the menu bar app. This build stays in Xcode's build products directory and leaves /Applications untouched. Xcode gets Swiftal through SwiftPM.
 
 The Swift smoke driver uses a private temporary directory to exercise the CLI and MCP server. With Accessibility access and a running app, `scripts/check-popover.swift com.oozoofrog.cydeck` checks the menu bar button and panel transition.
 

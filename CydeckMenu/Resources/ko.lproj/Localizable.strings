@@ -484,6 +484,7 @@
 "update.releaseNotes" = "릴리스 노트…";
 "alerts.loadRulesTitle" = "6축 부하 규칙 (MCP / CLI)";
 "alerts.loadRulesEmpty" = "설정된 MCP·CLI 부하 규칙이 없습니다. 에이전트와 CLI에서 CPU, GPU, 메모리, 디스크, 네트워크, 전력 알림을 추가할 수 있습니다.";
+"alerts.loadRulesUnreadable" = "부하 규칙 파일을 읽을 수 없어 규칙을 바꿀 수 없습니다. Cydeck 데이터 폴더의 load-alerts.json을 고치거나 지우세요.";
 "alerts.loadRulesHelp" = "연결된 MCP 에이전트 및 CLI와 공유됩니다.";
 "alerts.loadRulesRemove" = "제거";
 "alerts.resourceFooter" = "백그라운드에서 1분마다 검사하며 MCP 알림 조회와 연동됩니다.";

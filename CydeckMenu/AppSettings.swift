@@ -18,6 +18,8 @@ struct AppSettings: Equatable {
     var updating = false
     /// Shared 6-axis load alert rules (`load-alerts.json`) configured by MCP agents, CLI, or CydeckMenu.
     var loadAlertRules: [LoadAlertRule] = []
+    /// The rules file is there and cannot be read. No rule can be changed then.
+    var loadAlertRulesUnreadable = false
 }
 
 extension AppSettings {

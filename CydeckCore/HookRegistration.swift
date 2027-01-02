@@ -7,8 +7,9 @@ import Foundation
 /// Guarantees:
 /// - G1: Edits `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`) textually, touching only Cydeck-owned
 ///   standalone matcher groups in `hooks.PreToolUse` and `hooks.SessionStart`. Every other byte remains identical.
-/// - G2: Ownership requires `type == "command"`, no unknown handler keys, POSIX single-quoted command running this binary
-///   or a `com.oozoofrog.cydeck` bundle binary with exact arguments (`preflight --agent claude-code` / `alerts --hook claude-code`).
+/// - G2: Ownership requires exactly the group that Cydeck writes: its keys, timeout and `if` patterns, and a POSIX
+///   single-quoted command running this binary or a `com.oozoofrog.cydeck` bundle binary (or one that is gone) with exact
+///   arguments (`preflight --agent claude-code` / `alerts --hook claude-code`).
 ///   Mixed groups or customized handlers are classified as `nameConflict` with full SHA-256 fingerprint and left untouched
 ///   unless explicitly confirmed via `--replace <fingerprint>` (only for standalone customized groups; mixed groups with
 ///   foreign sibling handlers are never modified).
@@ -73,10 +74,11 @@ extension RegistrationEnvironment {
 public final class ClaudeHookRegistrar: Sendable {
     public let binaryPath: String
     public let environment: RegistrationEnvironment
-    public let preflightPatterns: [String]
     /// Test hook called right before the atomic rename of `settings.json`.
     let beforeCommit: (@Sendable (URL) -> Void)?
 
+    /// A group with another list is the user's (G2). When this list changes, accept the old one too, so that its groups
+    /// are updated.
     public static let defaultPreflightPatterns: [String] = [
         "Bash(xcodebuild *)",
         "Bash(swift build*)",
@@ -89,13 +91,13 @@ public final class ClaudeHookRegistrar: Sendable {
         "Bash(./gradlew*)",
         "Bash(make*)",
     ]
+    /// Seconds until Claude Code goes on without the answer of a hook.
+    static let hookTimeout = 10
 
     public init(binaryPath: String, environment: RegistrationEnvironment = .current(),
-                preflightPatterns: [String] = ClaudeHookRegistrar.defaultPreflightPatterns,
                 beforeCommit: (@Sendable (URL) -> Void)? = nil) {
         self.binaryPath = binaryPath
         self.environment = environment
-        self.preflightPatterns = preflightPatterns
         self.beforeCommit = beforeCommit
     }
 
@@ -221,7 +223,7 @@ public final class ClaudeHookRegistrar: Sendable {
                     let fp = analysis.fingerprint ?? "?"
                     return HookRegistrationOutcome(
                         target: .claudeCode, ok: false, action: "failed",
-                        message: "custom Cydeck hook in \(name) (\(detail); entry \(fp)) was not installed by Cydeck; left unchanged",
+                        message: "the Cydeck hook in \(name) (\(detail); entry \(fp)) is not the one that Cydeck wrote; left unchanged. Remove it by hand if you no longer need it",
                         status: currentStatus, backup: nil
                     )
                 case .checkFailed(let why):
@@ -232,10 +234,8 @@ public final class ClaudeHookRegistrar: Sendable {
                 }
             }
 
-            let preGroup = try preflightGroupJSON()
-            let sessGroup = try sessionStartGroupJSON()
-            let preGroupObj = try JSONSerialization.jsonObject(with: preGroup) as! [String: Any]
-            let sessGroupObj = try JSONSerialization.jsonObject(with: sessGroup) as! [String: Any]
+            let preGroupObj = preflightGroup, sessGroupObj = sessionStartGroup
+            let preGroup = try Self.encode(preGroupObj), sessGroup = try Self.encode(sessGroupObj)
 
             let edited: Data
             if install {
@@ -282,6 +282,12 @@ public final class ClaudeHookRegistrar: Sendable {
                 if let backup { unlink(backup.path) }
                 throw ConfigError("could not write in \(dir.path): \(String(cString: strerror(errno))) (left unchanged)")
             }
+            // Before the content: the folder can give new files an access list that lets others read.
+            guard original == nil || Self.copyAccess(from: target.path, to: temp.path) else {
+                let why = String(cString: strerror(errno))
+                close(fd)
+                throw abort("could not copy the group, access list and attributes of \(name): \(why) (left unchanged)")
+            }
             let written = edited.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
             let ok = written == edited.count && fchmod(fd, mode) == 0 && fsync(fd) == 0
             close(fd)
@@ -297,7 +303,7 @@ public final class ClaudeHookRegistrar: Sendable {
                     throw abort(errno == EEXIST ? changedMsg : "could not create \(name): \(String(cString: strerror(errno))) (left unchanged)")
                 }
             } else {
-                guard JSONConfigEditor.fingerprint(target, data: nil) == beforeFingerprint else { throw abort(changedMsg) }
+                guard let beforeFingerprint, JSONConfigEditor.fingerprint(target, data: nil) == beforeFingerprint else { throw abort(changedMsg) }
                 guard rename(temp.path, target.path) == 0 else {
                     throw abort("could not replace \(name): \(String(cString: strerror(errno))) (left unchanged)")
                 }
@@ -333,22 +339,38 @@ public final class ClaudeHookRegistrar: Sendable {
         }
     }
 
-    // MARK: - Group generation
-
-    private func preflightGroupJSON() throws -> Data {
-        let quoted = Self.shellQuote(binaryPath)
-        let handlers: [[String: Any]] = preflightPatterns.map { pattern in
-            ["type": "command", "if": pattern, "command": quoted + " preflight --agent claude-code"]
-        }
-        let group: [String: Any] = ["matcher": "Bash", "hooks": handlers]
-        return try JSONSerialization.data(withJSONObject: group, options: [.sortedKeys, .withoutEscapingSlashes])
+    /// The new file takes the place of the old one, so it takes its group, access list and attributes. `copyfile` would mix
+    /// the access list with the one that the folder gives to new files.
+    private static func copyAccess(from old: String, to new: String) -> Bool {
+        var before = stat(), after = stat()
+        guard lstat(old, &before) == 0, lstat(new, &after) == 0,
+              before.st_gid == after.st_gid || chown(new, before.st_uid, before.st_gid) == 0,
+              copyfile(old, new, nil, copyfile_flags_t(COPYFILE_XATTR)) == 0 else { return false }
+        // Without a list the answer is nil and ENOENT. Another error must not count as "no list".
+        errno = 0
+        let list = acl_get_file(old, ACL_TYPE_EXTENDED)
+        defer { if let list { acl_free(UnsafeMutableRawPointer(list)) } }
+        guard list != nil || errno == ENOENT else { return false }
+        guard let wanted = list ?? acl_init(0) else { return false }
+        defer { if list == nil { acl_free(UnsafeMutableRawPointer(wanted)) } }
+        return acl_set_file(new, ACL_TYPE_EXTENDED, wanted) == 0
     }
 
-    private func sessionStartGroupJSON() throws -> Data {
-        let quoted = Self.shellQuote(binaryPath)
-        let handler: [String: Any] = ["type": "command", "command": quoted + " alerts --hook claude-code"]
-        let group: [String: Any] = ["hooks": [handler]]
-        return try JSONSerialization.data(withJSONObject: group, options: [.sortedKeys, .withoutEscapingSlashes])
+    // MARK: - Group generation
+
+    /// Also printed by `cydeck setup`, so a group pasted by hand is Cydeck's own too.
+    public var preflightGroup: [String: Any] {
+        ["matcher": "Bash", "hooks": Self.defaultPreflightPatterns.map { pattern -> [String: Any] in
+            ["type": "command", "if": pattern, "command": Self.shellQuote(binaryPath) + " preflight --agent claude-code", "timeout": Self.hookTimeout]
+        }]
+    }
+
+    public var sessionStartGroup: [String: Any] {
+        ["hooks": [["type": "command", "command": Self.shellQuote(binaryPath) + " alerts --hook claude-code", "timeout": Self.hookTimeout] as [String: Any]]]
+    }
+
+    private static func encode(_ group: [String: Any]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: group, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 
     // MARK: - Ownership & classification (G2)
@@ -378,6 +400,8 @@ public final class ClaudeHookRegistrar: Sendable {
         case .preToolUse: ["preflight", "--agent", "claude-code"]
         case .sessionStart: ["alerts", "--hook", "claude-code"]
         }
+        // Claude Code also takes the arguments apart from the command.
+        let text = ([command] + (handler["args"] as? [String] ?? [])).joined(separator: " ")
         let looksLikeCydeck: Bool = {
             if let tokens, let bin = tokens.first {
                 let base = URL(fileURLWithPath: bin).lastPathComponent
@@ -385,33 +409,32 @@ public final class ClaudeHookRegistrar: Sendable {
                     if tokens.dropFirst().first == expectedArgs.first { return true }
                 }
             }
-            return command.contains("cydeck") && command.contains(expectedArgs[0])
+            return text.contains("cydeck") && text.contains(expectedArgs[0])
         }()
         guard looksLikeCydeck else { return .foreign }
 
         // Strict ownership check (G2).
-        guard (handler["type"] as? String) == "command",
+        guard (handler["type"] as? String) == "command", handler["args"] == nil,
               let tokens, tokens.count == 1 + expectedArgs.count,
               Array(tokens.dropFirst()) == expectedArgs else {
             return .customCydeck(command)
         }
         let bin = tokens[0]
         guard !bin.contains("\0") else { return .customCydeck(command) }
-        switch event {
-        case .preToolUse:
-            let allowedKeys: Set<String> = ["type", "command", "if"]
-            guard Set(handler.keys).isSubset(of: allowedKeys),
-                  let pattern = handler["if"] as? String, !pattern.isEmpty else {
-                return .customCydeck(command)
-            }
-        case .sessionStart:
-            guard Set(handler.keys) == ["type", "command"] else {
-                return .customCydeck(command)
-            }
+        let keys: Set<String> = switch event {
+        case .preToolUse: ["type", "command", "timeout", "if"]
+        case .sessionStart: ["type", "command", "timeout"]
         }
+        guard Set(handler.keys) == keys, handler["timeout"] as? Int == Self.hookTimeout else { return .customCydeck(command) }
         if AgentRegistrar.samePath(bin, binaryPath) { return .exactCurrent }
-        if AgentRegistrar.isOurBundleBinary(bin) { return .ownedDrift(bin) }
+        if AgentRegistrar.isOurBundleBinary(bin) || Self.isGoneBundleBinary(bin) { return .ownedDrift(bin) }
         return .customCydeck(command)
+    }
+
+    /// The binary of a Cydeck.app that was moved or deleted: nothing is at its path now, so its bundle cannot be asked.
+    private static func isGoneBundleBinary(_ path: String) -> Bool {
+        var st = stat()
+        return path.hasPrefix("/") && path.hasSuffix("/Cydeck.app/Contents/MacOS/cydeck") && lstat(path, &st) != 0 && [ENOENT, ENOTDIR].contains(errno)
     }
 
     private func analyze(_ doc: HookConfigDocument) -> Analysis {
@@ -419,8 +442,6 @@ public final class ClaudeHookRegistrar: Sendable {
         var driftPath: String?
         var conflictSummaries: [String] = []
         var conflictData = Data()
-        var preHasExactPatterns = false
-        var sessHasExact = false
 
         func inspectEvent(_ event: HookEvent, groups: [HookElement]) {
             for (idx, group) in groups.enumerated() {
@@ -429,12 +450,13 @@ public final class ClaudeHookRegistrar: Sendable {
                 let foreignCount = kinds.count { if case .foreign = $0 { return true }; return false }
                 if foreignCount == kinds.count { continue } // purely user-owned group
 
-                // Check matcher / extra group-level keys for standalone ownership.
-                let groupKeysValid: Bool = switch event {
+                // The group as a whole must be the one Cydeck writes. Another matcher, pattern list or number of handlers is the user's change.
+                let isOurGroup: Bool = switch event {
                 case .preToolUse:
                     Set(group.object.keys) == ["matcher", "hooks"] && (group.object["matcher"] as? String) == "Bash"
+                        && handlers.map { $0["if"] as? String } == Self.defaultPreflightPatterns
                 case .sessionStart:
-                    Set(group.object.keys) == ["hooks"]
+                    Set(group.object.keys) == ["hooks"] && handlers.count == 1
                 }
 
                 let hasCustom = kinds.contains { if case .customCydeck = $0 { return true }; return false }
@@ -444,7 +466,7 @@ public final class ClaudeHookRegistrar: Sendable {
                     conflictData.append(group.raw)
                     continue
                 }
-                if hasCustom || !groupKeysValid {
+                if hasCustom || !isOurGroup {
                     switch event {
                     case .preToolUse: result.preToolUseCustomIndices.append(idx)
                     case .sessionStart: result.sessionStartCustomIndices.append(idx)
@@ -461,14 +483,6 @@ public final class ClaudeHookRegistrar: Sendable {
                 }
                 for kind in kinds {
                     if case .ownedDrift(let oldBin) = kind, driftPath == nil { driftPath = oldBin }
-                }
-                if event == .preToolUse {
-                    let existingPatterns = handlers.compactMap { $0["if"] as? String }
-                    let allCurrent = kinds.allSatisfy { if case .exactCurrent = $0 { return true }; return false }
-                    if allCurrent && existingPatterns == preflightPatterns { preHasExactPatterns = true }
-                } else {
-                    let allCurrent = kinds.allSatisfy { if case .exactCurrent = $0 { return true }; return false }
-                    if allCurrent && handlers.count == 1 { sessHasExact = true }
                 }
             }
         }
@@ -487,8 +501,7 @@ public final class ClaudeHookRegistrar: Sendable {
             result.state = .notInstalled
         } else if let driftPath {
             result.state = .pathUpdateNeeded(registered: driftPath)
-        } else if hasOwnedPre && hasOwnedSess && preHasExactPatterns && sessHasExact
-                    && result.preToolUseOwnedIndices.count == 1 && result.sessionStartOwnedIndices.count == 1 {
+        } else if result.preToolUseOwnedIndices.count == 1 && result.sessionStartOwnedIndices.count == 1 {
             result.state = .installed
         } else {
             result.state = .pathUpdateNeeded(registered: binaryPath)
@@ -497,14 +510,14 @@ public final class ClaudeHookRegistrar: Sendable {
     }
 
     /// Strict POSIX command tokenizer supporting single quotes (`'\''`), double quotes, and plain tokens.
-    /// Rejects shell control operators (`;`, `|`, `&`, `<`, `>`, `` ` ``, `$`, newline) outside quotes so
+    /// Rejects what the shell would act on or expand (`;`, `|`, `&`, `<`, `>`, `` ` ``, `$`, `*`, `~`, newline) outside quotes so
     /// compound user commands are never mistaken for plain Cydeck hooks.
     static func parsePOSIXCommand(_ command: String) -> [String]? {
         var tokens: [String] = []
         var current = ""
         var inToken = false
         var i = command.startIndex
-        let forbidden: Set<Character> = [";", "|", "&", "<", ">", "`", "$", "\n", "\r"]
+        let forbidden: Set<Character> = [";", "|", "&", "<", ">", "`", "$", "\n", "\r", "*", "?", "[", "{", "~", "(", ")", "#"]
         while i < command.endIndex {
             let ch = command[i]
             if ch == " " || ch == "\t" {

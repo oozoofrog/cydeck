@@ -274,7 +274,7 @@ struct HistoryPlinthTests {
         let expectedX = (Float(width) - HistoryProcessBayGeometry.bayWidth) / 2
         let expectedMaxX = expectedX + HistoryProcessBayGeometry.bayWidth
         #expect(HistoryPlinth.width == HistoryProcessBayGeometry.bayWidth)
-        #expect(HistoryPlinth.top == HistoryPlinth.boardTop + HistoryProcessBayGeometry.bayTop)
+        #expect(HistoryPlinth.top == HistoryTopProcessPlate.dockTop)
 
         var ringing = SwiftalProcessPanelState()
         ringing.alerts = true
@@ -957,7 +957,7 @@ struct HistoryPlinthTests {
         #expect(headL.timeline.startTime < headR.timeline.startTime)
         #expect(headL.timeline.startTime < row0L.timeline.startTime)
         #expect(row0L.timeline.startTime < row4L.timeline.startTime)
-        #expect(body.transform(at: 10).translation.z <= -20 && abs(body.transform(at: 10).translation.x) >= 24 && abs(body.transform(at: 10).translation.x) <= 36 && body.transform(at: 12).translation == .zero)
+        #expect(body.transform(at: 10).translation.z <= -20 && body.transform(at: 10).translation.y <= -14 && body.transform(at: 12).translation == .zero)
         #expect(headL.transform(at: 10).rotationEuler.y < -3.0 && headL.transform(at: 12).rotationEuler.y == 0)
         #expect(headR.transform(at: 10).rotationEuler.y > 3.0 && headR.transform(at: 12).rotationEuler.y == 0)
 
@@ -1045,10 +1045,10 @@ struct HistoryPlinthTests {
         let scene = try #require(host.engine.latestScene)
         #expect(abs(CGFloat(scene.viewport.height) - live.window.frame.height) < 0.5,
                 "\(screen): scene viewport \(scene.viewport.height) must match resized window \(live.window.frame.height)")
-        // At t ≈ 0, the core spine starts recessed on the lateral rail strictly inside the watch bezel (`24 <= |x| <= 36, z <= -20`).
+        // At t ≈ 0, the core spine starts recessed behind the 6 o'Clock PTO Docking Manifold (`y <= -14, z <= -20`).
         let liveBody = try #require(host.spatialTransform(forLayer: HistoryPlinthLayer.body.id))
-        #expect(liveBody.translation.z <= -20 && abs(liveBody.translation.x) >= 24 && abs(liveBody.translation.x) <= 36,
-                "\(screen): body must start stowed on lateral rail inside bezel, got \(liveBody.translation)")
+        #expect(liveBody.translation.z <= -20 && liveBody.translation.y <= -14,
+                "\(screen): body must start stowed below 6 o'Clock PTO manifold, got \(liveBody.translation)")
         let liveLeft = try #require(host.spatialTransform(forLayer: HistoryPlinthLayer.headLeft.id))
         #expect(liveLeft.rotationEuler.y < -2.5, "\(screen): headLeft wing must start folded behind core, got yaw=\(liveLeft.rotationEuler.y)")
         #expect(host.metalView.layerContentsPlacement == .topLeft,
@@ -1892,19 +1892,22 @@ struct HistoryPlinthTests {
             #expect(layout.alertHornSeamX > L + 255.0, "w=\(intW)")
             #expect(layout.alertPod.x >= L + 255.9, "ADR 0017: alertPod must clear 2-fan E-core envelope at w=\(intW)")
 
-            // In-place articulated swing-arm links each detached outer Gimbal Cradle pod cleanly into the transformed bay side boss.
+            // Articulated brass linkage routes from each outer Gimbal Cradle pod along the outer rail down through
+            // the 6 o'Clock PTO Docking Manifold into the bottom bay (`y = 265 pt`), zero crossing of B1/B2.
             for screen in HistoryPlinthScreen.allCases {
                 let pts = layout.linkagePoints(for: screen)
-                #expect(pts.count == 3, "\(screen) w=\(intW)")
+                let expectedCount = screen == .alerts ? 7 : 5
+                #expect(pts.count == expectedCount, "\(screen) w=\(intW)")
                 for pt in pts {
                     #expect(pt.x - 4.1 >= 1.5 && pt.x + 4.1 <= width - 1.5, "\(screen) bearing at x=\(pt.x) overflows w=\(intW)")
                 }
-                let endX = pts.last!.x
-                if screen == .trace {
-                    #expect(abs(endX - (layout.bayLeading + 1.5)) < 0.5)
-                } else {
-                    #expect(abs(endX - (layout.bayLeading + HistoryPlinth.bayWidth - 1.5)) < 0.5)
+                if screen == .alerts {
+                    #expect(pts[1].x == layout.alertHornSeamX && pts[2].x == layout.alertHornSeamX,
+                            "ALERT upper linkage must stay on alertHornSeamX clear of 2-fan B1 E-core barrel at w=\(intW)")
                 }
+                let end = pts.last!
+                #expect(abs(end.x - layout.ptoCenterX) < 0.5)
+                #expect(abs(end.y - (HistoryTopProcessPlate.dockTop - 1.5)) < 0.5)
             }
         }
     }
@@ -2129,6 +2132,7 @@ struct HistoryPlinthTests {
         defer { live.close() }
         let engine = try #require(live.panel.swiftalHostView?.engine)
         live.panel.togglePlinth(.agents)
+        try await waitUntil { live.window.frame.height == live.openHeight }
         #expect(live.window.frame.height == live.openHeight, "the window has its full height before the leaves come down")
         try await waitUntil { engine.latestScene.map { HistoryPlinth.state(in: $0) != nil } ?? false }
         try await waitUntil { live.model.screen.tree != nil }
@@ -2141,7 +2145,7 @@ struct HistoryPlinthTests {
         #expect(live.panel.activeHistoryPlinth?.phase == .closing && live.window.frame.height == live.openHeight)
         try await Task.sleep(for: .milliseconds(150))
         #expect(engine.layoutPassCount == passes, "nothing is laid out while the leaves fold")
-        try await waitUntil { live.panel.activeHistoryPlinth == nil }
+        try await waitUntil { live.panel.activeHistoryPlinth == nil && live.window.frame.height == HistoryBoard.panelHeight }
         #expect(live.window.frame.height == HistoryBoard.panelHeight)
     }
 

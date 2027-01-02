@@ -179,67 +179,67 @@ struct HistoryProcessBayTests {
         }
     }
 
-    @Test func bayDriveSchedulesFourStageUnfoldReverseFoldAndNeverRestartsOnLiveTelemetry() async throws {
+    @Test func bayDriveSchedulesBottomPlateTransformReverseFoldAndNeverRestartsOnLiveTelemetry() async throws {
         let drive = HistoryProcessBayDrive()
         let opened = try bayState(zone: .memory, phase: .open)
         let openScene = await scene(opened)
 
-        // Bounded fixed 12 articulated full-caliber layer IDs (`hatch`, `chassis`, `seed`, `busA`, `busB`, `stage(0..4)`, `link`, `crown`).
-        let bayLayers = openScene.spatialLayers.filter { $0.id.hasPrefix(HistoryProcessBayLayer.prefix) }
-        #expect(bayLayers.count == HistoryProcessBayLayer.allCases.count)
+        // Bounded fixed 6 mechanical louver row layer IDs (`history.bottom.row.0..5`) matching `HistoryTopProcessPlate`.
+        let bottomLayers = openScene.spatialLayers.filter { $0.id.hasPrefix(HistoryDetailBottomPlate.rowLayerPrefix) }
+        #expect(bottomLayers.count == HistoryDetailBottomPlate.slotCount)
 
         let t0: Double = 100
         let unfold = drive.advance(openScene, at: t0)
-        #expect(unfold.count == HistoryProcessBayLayer.allCases.count)
+        #expect(unfold.count == HistoryDetailBottomPlate.slotCount)
         let byID = Dictionary(uniqueKeysWithValues: unfold.map { ($0.id, $0) })
 
-        // Verify strict Split Caliber causal emergence ordering on MEM:
-        // busB -> busA -> seed -> stage(4) bottom-up -> stage(0) -> link -> crown (after bay.gate at 0.48..0.52 s).
-        let busB = try #require(byID[HistoryProcessBayLayer.busB.id])
-        let busA = try #require(byID[HistoryProcessBayLayer.busA.id])
-        let seed = try #require(byID[HistoryProcessBayLayer.seed.id])
-        let stage4 = try #require(byID[HistoryProcessBayLayer.stage(4).id])
-        let stage0 = try #require(byID[HistoryProcessBayLayer.stage(0).id])
-        let link = try #require(byID[HistoryProcessBayLayer.link.id])
-        let crown = try #require(byID[HistoryProcessBayLayer.crown.id])
-        #expect(busB.timeline.startTime < busA.timeline.startTime)
-        #expect(busA.timeline.startTime < seed.timeline.startTime)
-        #expect(seed.timeline.startTime < stage4.timeline.startTime)
-        #expect(stage4.timeline.startTime < stage0.timeline.startTime, "MEM stacks bronze cam-weights bottom-up (4 -> 0)")
-        #expect(link.timeline.startTime < crown.timeline.startTime)
+        // Top-to-bottom mechanical cascade on open (`row.0 < row.1 < ... < row.5`), rigid-body `scale == .one`, `opacity == 1`.
+        for slot in 0..<(HistoryDetailBottomPlate.slotCount - 1) {
+            let cur = try #require(byID[HistoryDetailBottomPlate.rowLayerID(slot)])
+            let next = try #require(byID[HistoryDetailBottomPlate.rowLayerID(slot + 1)])
+            #expect(cur.timeline.startTime < next.timeline.startTime)
+        }
         #expect(unfold.allSatisfy { $0.from.scale == .one && $0.to.scale == .one && $0.from.opacity == 1 && $0.to.opacity == 1 })
 
-        // A live telemetry refresh on the same open zone must NOT restart the morph sequence.
+        // A live telemetry refresh on the same open zone must NOT restart the transform sequence.
         #expect(drive.advance(openScene, at: t0 + 0.5).isEmpty)
 
-        // Closing reverses exact order: crown -> link -> stage(0..4) -> seed -> busB (retracting before bay.gate drops).
+        // Closing reverses bottom-to-top (`row.5 < row.4 < ... < row.0`).
         let closingScene = await scene(try bayState(zone: .memory, phase: .closing))
         let fold = drive.advance(closingScene, at: t0 + 2.0)
-        #expect(fold.count == HistoryProcessBayLayer.allCases.count)
+        #expect(fold.count == HistoryDetailBottomPlate.slotCount)
         let fByID = Dictionary(uniqueKeysWithValues: fold.map { ($0.id, $0) })
-        #expect(try #require(fByID[HistoryProcessBayLayer.crown.id]).timeline.startTime
-            < #require(fByID[HistoryProcessBayLayer.link.id]).timeline.startTime)
-        #expect(try #require(fByID[HistoryProcessBayLayer.link.id]).timeline.startTime
-            < #require(fByID[HistoryProcessBayLayer.stage(0).id]).timeline.startTime)
-        #expect(try #require(fByID[HistoryProcessBayLayer.stage(4).id]).timeline.startTime
-            < #require(fByID[HistoryProcessBayLayer.seed.id]).timeline.startTime)
-        #expect(try #require(fByID[HistoryProcessBayLayer.seed.id]).timeline.startTime
-            < #require(fByID[HistoryProcessBayLayer.busB.id]).timeline.startTime)
+        for slot in 0..<(HistoryDetailBottomPlate.slotCount - 1) {
+            let upper = try #require(fByID[HistoryDetailBottomPlate.rowLayerID(slot)])
+            let lower = try #require(fByID[HistoryDetailBottomPlate.rowLayerID(slot + 1)])
+            #expect(lower.timeline.startTime < upper.timeline.startTime)
+        }
     }
 
     /// A new sample carries the gauges of a row and leaves the unfold flights alone.
     @Test(arguments: [(MetricID.cpu, ["fill", "carriage"]), (.gpu, ["slit", "top", "bottom"]), (.network, ["capsule.0", "capsule.1"]), (.battery, ["column", "column.float"])])
     func aNewShareGlidesTheRowGauges(_ zone: MetricID, _ parts: [String]) async throws {
-        func board(_ fraction: Double) async throws -> RenderScene {
+        func directBay(_ fraction: Double) async throws -> RenderScene {
             var state = try bayState(zone: zone)
             var screen = state.data.screen
             let others = ZoneProcessRow(pid: 2, name: "b", fraction: 0.9, primaryValue: 9)
             screen.zoneProcesses = ZoneProcessSnapshot(observedAt: Date(), rows: [zone.zoneProcessMetric: [
                 others, ZoneProcessRow(pid: 1, name: "a", fraction: fraction, secondaryFraction: fraction, primaryValue: 1)]], isPrimed: true)
             state.data = PanelData(screen)
-            return await scene(state)
+            let view = HistoryProcessBayView(
+                bay: try #require(state.historyBay),
+                board: HistoryBoard(screen.sample),
+                readings: state.readings,
+                snapshot: screen.zoneProcesses,
+                pressure: nil,
+                options: state.theme.options,
+                focusedID: nil,
+                language: state.language,
+                onClose: {}
+            )
+            return await SwiftalEngine(root: view, viewport: HistoryProcessBayGeometry.expandedStageSize, scale: 2, clearColor: .clear).buildScene()
         }
-        let bay = HistoryProcessBayDrive(), glides = HistoryGlideDrive(), low = try await board(0.3), high = try await board(0.8)
+        let bay = HistoryProcessBayDrive(), glides = HistoryGlideDrive(), low = try await directBay(0.3), high = try await directBay(0.8)
         #expect(!bay.advance(low, at: 0).isEmpty)
         #expect(glides.advance(low, at: 0).allSatisfy { $0.timeline.duration == 0 })
         #expect(bay.advance(high, at: 0.2).isEmpty)
@@ -256,7 +256,19 @@ struct HistoryProcessBayTests {
         let rows = [0.9, 0.15, 0.05, 0.01, 0].enumerated().map { ZoneProcessRow(pid: Int32($0 + 1), name: "a", fraction: $1, primaryValue: $1) }
         screen.zoneProcesses = ZoneProcessSnapshot(observedAt: Date(), rows: [zone.zoneProcessMetric: rows], isPrimed: true)
         state.data = PanelData(screen)
-        let reaches = try await scene(state).reachOfSqueezedLayers().filter { $0.key.contains("Row") }
+        let view = HistoryProcessBayView(
+            bay: try #require(state.historyBay),
+            board: HistoryBoard(screen.sample),
+            readings: state.readings,
+            snapshot: screen.zoneProcesses,
+            pressure: nil,
+            options: state.theme.options,
+            focusedID: nil,
+            language: state.language,
+            onClose: {}
+        )
+        let directScene = await SwiftalEngine(root: view, viewport: HistoryProcessBayGeometry.expandedStageSize, scale: 2, clearColor: .clear).buildScene()
+        let reaches = try await directScene.reachOfSqueezedLayers().filter { $0.key.contains("Row") }
         #expect(reaches.count == rows.count)
         for (id, reach) in reaches.sorted(by: { $0.key < $1.key }) { #expect(reach <= 0.75, "\(id) runs \(reach) pt out") }
     }
@@ -285,30 +297,28 @@ struct HistoryProcessBayTests {
         }
     }
 
-    @Test func b2ProcessBayDocksFlatInStationaryViewportAndRoutesPTOStepClearOfTiles() async throws {
+    @Test func b2DetailPlateDocksBelowUncoveredWatchBoardWithSixMatchingRowSlots() async throws {
         let s = try bayState(zone: .cpu, formFactor: .macBookPro, language: .ko, width: 360)
         let built = await scene(s)
-        // In-place B2 bay shares `HistoryBoard.viewportID`'s hardware depth buffer (`258 × 248 pt`) so the parting
-        // dial shutters (`z >= 0.0`) strictly occlude the recessed caliber cavity (`z in [-27.5, -0.5]`) with zero pop.
         let boardVP = try #require(built.viewports3D.first { $0.id == HistoryBoard.viewportID })
         #expect(abs(boardVP.frame.height - HistoryBoard.size.height) < 0.5, "board viewport must stay 248 pt tall")
-        let bayLayers = built.spatialLayers.filter { $0.id.hasPrefix(HistoryProcessBayLayer.prefix) }
-        #expect(bayLayers.count == HistoryProcessBayLayer.allCases.count)
-        #expect(bayLayers.allSatisfy { $0.viewportID == HistoryBoard.viewportID })
-        // Strict monotonic hardware Z-hierarchy inside the shared depth buffer:
-        // link (-6.0) < chassis (-4.5) < busB (-3.4) < busA (-2.6) < seed (-1.8) < stage (-1.2) < hatch (-0.8) < crown (-0.5) < dial (0.0).
-        let g = HistoryProcessBayGeometry(zone: .cpu, board: HistoryBoard(s.data.screen.sample))
-        #expect(g.linkTransform(extended: true).translation.z == -6.0)
-        #expect(g.chassisTransform(open: true).translation.z > g.linkTransform(extended: true).translation.z)
-        #expect(g.crownTransform(open: true).translation.z < 0.0)
-        #expect(HistoryProcessBayGeometry.stowedZ == -26)
-        #expect(HistoryProcessBayGeometry.stowedZ + HistoryProcessBayGeometry.tierStackDepth * 5 > -34)
+        let bottomVP = try #require(built.viewports3D.first { $0.id == HistoryDetailBottomPlate.viewportID })
+        #expect(abs(bottomVP.frame.y - HistoryDetailBottomPlate.dockTop) < 0.5)
+        #expect(abs(bottomVP.frame.height - HistoryDetailBottomPlate.height) < 0.5)
+        let rowLayers = built.spatialLayers.filter { $0.id.hasPrefix(HistoryDetailBottomPlate.rowLayerPrefix) }
+        #expect(rowLayers.count == HistoryDetailBottomPlate.slotCount)
+        #expect(rowLayers.allSatisfy { $0.viewportID == HistoryDetailBottomPlate.viewportID })
+        // Exact 6-row grid parity with `HistoryTopProcessPlate` (`slot 0..5`).
+        for (i, zone) in HistoryTopProcessPlate.zones.enumerated() {
+            #expect(HistoryDetailBottomPlate.slotRect(i) == HistoryTopProcessPlate.cellRect(for: zone))
+        }
     }
 
     @Test func stillBoardEmitsZeroAnimatedBayLayersOrPrimitives() async throws {
         for options in [DisplayOptions(reduceMotion: true), DisplayOptions(lowPower: true)] {
             let s = try bayState(zone: .cpu, options: options)
             let built = await scene(s)
+            #expect(!built.spatialLayers.contains { $0.id.hasPrefix(HistoryDetailBottomPlate.rowLayerPrefix) })
             #expect(!built.spatialLayers.contains { $0.id.hasPrefix(HistoryProcessBayLayer.prefix) })
             #expect(!built.primitives.contains { $0.motion.isAnimated })
         }
@@ -550,12 +560,12 @@ struct HistoryProcessBayTests {
         for formFactor in [MacFormFactor.macBookPro, .macMini] {
             let s = try bayState(zone: zone, formFactor: formFactor, language: language, width: 320)
             let built = await scene(s)
-            #expect(built.accessibilityNodes.contains { $0.identifier == "history.bay.close" })
-            #expect(built.accessibilityNodes.contains { $0.identifier == "history.bay.row.0" })
-            for run in built.textRuns {
-                // The name of a process may end in `…` after some characters, the words of Cydeck may not.
-                let isName = run.text == "Google Chrome" && run.frame.width >= 5 * run.font.size && run.font.size <= run.frame.height
-                #expect(run.isWhole || isName, "\(zone) \(language): '\(run.text)' at \(run.font.size) in \(run.frame.width) × \(run.frame.height)")
+            #expect(built.accessibilityNodes.contains { $0.identifier == "history.bay.bottom.stow" })
+            #expect(built.accessibilityNodes.contains { $0.identifier == "history.bay.bottom.row.0" })
+            for run in built.textRuns where run.frame.y >= HistoryDetailBottomPlate.dockTop - 1 {
+                // Single-character split-flap cells and drum wheels fit their apertures; header & label words stay whole.
+                let isCellGlyph = run.text.count == 1
+                #expect(run.isWhole || isCellGlyph, "\(zone) \(language): '\(run.text)' at \(run.font.size) in \(run.frame.width) × \(run.frame.height)")
             }
         }
     }
@@ -564,10 +574,10 @@ struct HistoryProcessBayTests {
         try await L10n.withLocale("en") {
             let s = try bayState(zone: .cpu, formFactor: .macBookPro, language: .ko, width: 360)
             let texts = Set(await scene(s).textRuns.map(\.text))
-            let koSubtitle = L10n.withLocale("ko") { HistoryProcessBayMechanisms.mechanismSubtitle(.cpu, hasBattery: true) }
-            let enSubtitle = L10n.withLocale("en") { HistoryProcessBayMechanisms.mechanismSubtitle(.cpu, hasBattery: true) }
-            #expect(texts.contains(koSubtitle), "expected Korean crown subtitle '\(koSubtitle)' in \(texts)")
-            #expect(!texts.contains(enSubtitle), "unexpected English crown subtitle '\(enSubtitle)' in \(texts)")
+            let koTitle = L10n.withLocale("ko") { L10n.text("bay.topProcesses") }
+            let enTitle = L10n.withLocale("en") { L10n.text("bay.topProcesses") }
+            #expect(texts.contains(koTitle), "expected Korean bottom detail title '\(koTitle)' in \(texts)")
+            #expect(!texts.contains(enTitle), "unexpected English bottom detail title '\(enTitle)' in \(texts)")
         }
     }
 
@@ -670,8 +680,8 @@ struct HistoryProcessBayTests {
         }
     }
 
-    @Test func b2AndPlinthDetailScreensMountBottomMechanicalDetailPlates() async throws {
-        // 1. Every B2 zone detail mounts `HistoryZoneDetailPlateView` in the bottom 143 pt slot with zero lowPower shadows/glow.
+    @Test func b2AndPlinthDetailScreensTransformBottomPanelWithoutCoveringWatchBoard() async throws {
+        // 1. Every B2 zone detail transforms the bottom 143 pt slot into `HistoryZoneDetailPlateView` with zero lowPower shadows/glow.
         for zone in MetricID.allCases {
             var state = try bayState(zone: zone, formFactor: .macBookPro, language: .en)
             state.theme = Theme(options: DisplayOptions(lowPower: true))
@@ -691,17 +701,14 @@ struct HistoryProcessBayTests {
             }
         }
 
-        // 2. Every PROC / AGENT / ALERT plinth mounts `HistoryPlinthDetailPlateView` below the upper bay with zero overlap.
+        // 2. Every PROC / AGENT / ALERT plinth docks `HistoryPlinthView` strictly in the bottom slot (`y = 265 pt`) without covering the watch board.
         var screen = try PanelFixtures.processScreen()
         screen.panelAppearance = .dem
         screen.zoneProcesses = sampleZoneProcesses()
-        screen.loadAlertRules = [LoadAlertRule(metric: .gpu, threshold: 80, enabled: true, updatedBy: "claude-code")]
-        screen.recentLoadAlertEvents = [LoadAlertEvent(id: "ev-bottom-1", metric: .gpu, threshold: 80, value: 91.0, pid: 500, name: "MetalCompiler")]
         let data = PanelData(screen)
         let procState = SwiftalProcessPanelState()
         for plinthScreen in HistoryPlinthScreen.allCases {
             let h = HistoryPlinth.panelHeight(screen: plinthScreen, process: procState, data: data)
-            let bottomTop = HistoryPlinth.bottomDockTop(screen: plinthScreen, process: procState, data: data)
             var state = SwiftalPanelState(
                 data: data,
                 theme: Theme(options: DisplayOptions(lowPower: true)),
@@ -715,16 +722,13 @@ struct HistoryProcessBayTests {
                 root: SwiftalMainPanelView(state: state, streams: .init(screen)),
                 viewport: vp, scale: 2, clearColor: .clear
             ).buildScene()
-            let bottomPrims = built.primitives.filter { $0.frame.y >= bottomTop - 3 }
-            #expect(!bottomPrims.isEmpty, "\(plinthScreen): companion bottom plate must render")
+            let plinthVP = try #require(built.viewports3D.first { $0.id == "history.plinth" })
+            #expect(abs(plinthVP.frame.y - HistoryTopProcessPlate.dockTop) < 0.5, "\(plinthScreen): plinth must dock at y=\(HistoryTopProcessPlate.dockTop)")
+            let stow = try #require(built.accessibilityNodes.first { $0.identifier == "history.plinth.close" })
+            #expect(stow.frame.y >= HistoryTopProcessPlate.dockTop && stow.frame.maxY <= Float(h))
+            let bottomPrims = built.primitives.filter { $0.frame.y >= HistoryTopProcessPlate.dockTop - 3 }
+            #expect(!bottomPrims.isEmpty)
             #expect(!bottomPrims.contains { $0.kind == .shadow || $0.glowRadius > 0 }, "\(plinthScreen): zero shadow/glow in lowPower")
-            let stow = try #require(built.accessibilityNodes.first { $0.identifier == "history.plinth.bottom.stow" })
-            #expect(stow.frame.y >= bottomTop && stow.frame.maxY <= Float(h))
-            let row0 = try #require(built.accessibilityNodes.first { $0.identifier == "history.plinth.bottom.row.0" })
-            #expect(row0.frame.y >= bottomTop && row0.frame.maxY <= Float(h))
-            if plinthScreen == .alerts {
-                #expect(row0.label?.contains("MetalCompiler") == true, "ALERT bottom plate should surface recent fired load alert")
-            }
         }
     }
 
@@ -791,6 +795,18 @@ struct HistoryProcessBayTests {
             ps.historyPlinth = HistoryPlinthState(screen: screen, phase: .open)
             try await render(ps, to: "plinth-\(screen.rawValue).png")
         }
+        // Two-fan ALERT verification snapshot (proves outboard alertHornSeamX clears B1 E-core barrel).
+        var twoFanAlert = try PanelFixtures.processScreen()
+        twoFanAlert.panelAppearance = .dem
+        twoFanAlert.sample?.sensors?.fans = [
+            .init(rpm: 1545, minRPM: 1000, maxRPM: 5000),
+            .init(rpm: 1610, minRPM: 1000, maxRPM: 5000)
+        ]
+        let twoFanData = PanelData(twoFanAlert)
+        let twoFanH = HistoryPlinth.panelHeight(screen: .alerts, process: plinthProcess, data: twoFanData)
+        var twoFanState = SwiftalPanelState(data: twoFanData, size: CGSize(width: 360, height: twoFanH), pinnedPhase: 0, language: .ko)
+        twoFanState.historyPlinth = HistoryPlinthState(screen: .alerts, phase: .open)
+        try await render(twoFanState, to: "plinth-alerts-2fan.png")
 
         // 1. Settled snapshots of all 6 B2 zones (plus desktop PWR & NET socket fallback).
         for zone in MetricID.allCases {

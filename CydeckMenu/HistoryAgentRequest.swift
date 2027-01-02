@@ -267,7 +267,7 @@ extension SwiftalPanelState {
         guard isHistoryScreen else { return .suppressed }
         if assembly != nil { return .suppressed }
         if demUpdate != nil && historyPlinth == nil && historyBay == nil { return .updateBay }
-        if let bay = historyBay { return .splitCaliber(bay.zone) }
+        if historyBay != nil { return .bareBoard }
         if let plinth = historyPlinth {
             return plinth.screen == .agents ? .agentBay : .plinth(plinth.screen)
         }

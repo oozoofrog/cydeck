@@ -283,31 +283,6 @@ struct HistoryBoardView: SwiftalView {
                     ZStack(alignment: .topLeading) {
                         if let assembly {
                             pieces(assembly, stage)
-                        } else if let bay, !options.still,
-                                  HistorySplitCaliber.isActive(zone: bay.zone, hasBattery: readings.hasBattery) {
-                            HistorySplitCaliberView(
-                                bay: bay,
-                                board: board,
-                                data: data,
-                                readings: readings,
-                                rotors: rotors,
-                                trains: trains,
-                                figures: figures,
-                                pace: pace,
-                                cores: cores,
-                                clock: clock,
-                                zoneProcesses: zoneProcesses,
-                                options: options,
-                                focusedID: focusedID,
-                                language: language,
-                                demRequests: demRequests,
-                                onClose: onCloseBay
-                            ).frame(width: stage.width, height: stage.height)
-                        } else if let target = morphTarget {
-                            partedLayers(target: target, closing: morphClosing, stage: stage)
-                            if let bay {
-                                processBay(bay, stage: stage)
-                            }
                         } else {
                             layers(.whole(board))
                             HistoryBoardRequestView(board: board, marks: demRequests, options: options,
@@ -460,9 +435,19 @@ struct HistoryBoardView: SwiftalView {
             layer { out in
                 if ease.isOver { for picture in flat where (Self.faces..<Self.digits).contains(picture.z) { picture.draw(&out) } }
                 if let activeZone = bay?.zone, s.tiles.contains(activeZone), let box = board.packages[activeZone] {
-                    let rim = options.increaseContrast ? HistoryFoundry.ivory : HistoryFoundry.amber
-                    out.chamferRect(Rect2D(box).expanded(1.4), cut: 4.5, fill: .clear,
-                                    border: rim.opacity(0.92), borderWidth: 1.4)
+                    let frame = Rect2D(box).expanded(1.8)
+                    let rim = options.increaseContrast ? HistoryFoundry.ivory : HistoryFoundry.amberWarm
+                    out.chamferRect(frame.expanded(0.8), cut: 4.8, fill: .clear,
+                                    border: HistoryFoundry.rivetShadow.opacity(0.9), borderWidth: 2.6)
+                    out.chamferRect(frame, cut: 4.5, fill: .clear,
+                                    border: rim, borderWidth: 1.8)
+                    // Twin top/bottom center brass-amber engagement detent pins marking the active B2 tile cleanly.
+                    let detent = options.increaseContrast ? HistoryFoundry.ivory : HistoryFoundry.amber
+                    for dy in [frame.y, frame.maxY] {
+                        let pin = Rect2D(x: frame.midX - 5.5, y: dy - 1.3, width: 11.0, height: 2.6)
+                        out.chamferRect(pin.expanded(0.35), cut: 0.7, fill: HistoryFoundry.rivetShadow)
+                        out.chamferRect(pin, cut: 0.6, fill: detent)
+                    }
                 }
             }
             raised("registers.still" + tail, HistoryRegister.height, order: Self.digits) { _, out in
@@ -650,25 +635,15 @@ struct HistoryBoardView: SwiftalView {
     private func tileTarget(_ id: MetricID, label: String, in box: CGRect) -> some SwiftalView {
         let nodeID = "history.b2." + id.rawValue
         let selected = bay?.zone == id
-        let parted = morphTarget != nil
         let toggle = onToggleZone
-        if parted {
-            // While parted behind an in-place transformed panel, keep a11y/geometry node non-interactive
-            // so foreground row clicks never fall through to background tiles.
-            Canvas(size: Size2D(width: Float(box.width), height: Float(box.height))) { _, _ in }
-                .frame(width: Float(box.width), height: Float(box.height))
-                .accessibility(identifier: nodeID, label: label, role: .button, isSelected: selected, isEnabled: false)
-                .padding(EdgeInsets(top: Float(box.minY), leading: Float(box.minX)))
-        } else {
-            Canvas(size: Size2D(width: Float(box.width), height: Float(box.height))) { _, _ in }
-                .frame(width: Float(box.width), height: Float(box.height))
-                .onTap { toggle(id) }
-                .focusable(id: nodeID, action: { toggle(id) })
-                .cursor(.pointingHand)
-                .accessibility(identifier: nodeID, label: label, help: L10n.text("bay.tileHelp"),
-                               role: .button, isSelected: selected)
-                .padding(EdgeInsets(top: Float(box.minY), leading: Float(box.minX)))
-        }
+        Canvas(size: Size2D(width: Float(box.width), height: Float(box.height))) { _, _ in }
+            .frame(width: Float(box.width), height: Float(box.height))
+            .onTap { toggle(id) }
+            .focusable(id: nodeID, action: { toggle(id) })
+            .cursor(.pointingHand)
+            .accessibility(identifier: nodeID, label: label, help: L10n.text("bay.tileHelp"),
+                           role: .button, isSelected: selected)
+            .padding(EdgeInsets(top: Float(box.minY), leading: Float(box.minX)))
     }
 
     private func layer(_ draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) -> some SwiftalView {

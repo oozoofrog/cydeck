@@ -80,13 +80,12 @@ enum HistoryPlinth {
     /// Exact bay width (`240 pt`, `±0 px` parity with `HistoryProcessBayGeometry.bayWidth`).
     static let bayWidth: Float = BayGeo.bayWidth
     static let width: Float = bayWidth
-    /// Default in-place top of the transformed `240 pt` bay inside the `280 pt` watch (`16 + 24 = 40 pt`).
-    static let top: Float = boardTop + BayGeo.bayTop
+    /// Docked top of the transformed `240 pt` bay strictly below the uncovered watch board (`265 pt`).
+    static let top: Float = HistoryTopProcessPlate.dockTop
 
-    /// Exact vertical top for an in-place transformed `PROC`, `AGENT`, or `ALERT` bay of height `bayHeight`,
-    /// centered cleanly inside the `248 pt` parted watch caliber (keeping `boardTop = 16 pt` minimum margin).
+    /// Vertical top for a bottom-docked `PROC`, `AGENT`, or `ALERT` bay strictly below the uncovered watch board.
     static func inPlaceTop(bayHeight: Float) -> Float {
-        max(boardTop, boardTop + (HistoryBoard.size.height - bayHeight) / 2)
+        HistoryTopProcessPlate.dockTop
     }
     static let headerHeight: Float = BayGeo.headerHeight // 30 pt
     static let headerGap: Float = BayGeo.headerGap       // 4 pt
@@ -171,19 +170,10 @@ enum HistoryPlinth {
             || !data.collaboration.detailBadges().isEmpty
     }
 
-    /// Exact vertical top for the companion bottom detail plate below an open `PROC`, `AGENT`, or `ALERT` bay.
-    /// Aligns with `HistoryDetailBottomPlate.dockTop` (`265 pt`, `1 pt` below the `248 pt` watch stage) in all standard states and yields only when a tall banner expands past `264 pt`.
-    static func bottomDockTop(screen: HistoryPlinthScreen, process: SwiftalProcessPanelState, data: PanelData?) -> Float {
-        let h = bayHeight(screen: screen, process: process, data: data)
-        let top = inPlaceTop(bayHeight: h)
-        return max(HistoryDetailBottomPlate.dockTop, top + h + 1.0)
-    }
-
-    /// Exact panel height for an in-place transformed `PROC`, `AGENT`, or `ALERT` bay plus its companion bottom detail plate.
-    /// Stays locked at `HistoryBoard.panelHeight` (`418 pt`) across standard states and expands cleanly when a tall banner shifts the bottom plate down.
+    /// Exact panel height for a bottom-docked `PROC`, `AGENT`, or `ALERT` bay strictly below the uncovered watch board.
     static func panelHeight(screen: HistoryPlinthScreen, process: SwiftalProcessPanelState, data: PanelData?) -> CGFloat {
-        let bottomTop = bottomDockTop(screen: screen, process: process, data: data)
-        return max(HistoryBoard.panelHeight, CGFloat(bottomTop + HistoryDetailBottomPlate.height + HistoryTopProcessPlate.bottomMargin))
+        let h = bayHeight(screen: screen, process: process, data: data)
+        return max(HistoryBoard.panelHeight, CGFloat(HistoryTopProcessPlate.dockTop + h + HistoryTopProcessPlate.bottomMargin))
     }
 
     /// Top of the board in the panel. Locked to `16 pt` across closed, top-process plate, B2 tile bay, `PROC`/`AGENT`/`ALERT` bays, and the 6 o'Clock update bay.
@@ -331,13 +321,8 @@ enum HistoryPlinthLayer: Hashable, Sendable {
                 depthBrightness: open ? 1.0 : 0.45
             )
         case .body:
-            let stowed: SIMD3<Float> = switch screen {
-            case .trace:  SIMD3(-32, 0, -22)
-            case .agents: SIMD3(32, 0, -22)
-            case .alerts: SIMD3(28, -10, -22)
-            }
             return Transform3D(
-                translation: open ? .zero : stowed,
+                translation: open ? .zero : SIMD3(0, -18, -22),
                 anchor: SIMD3(0.5, 0.5, 0),
                 depthBrightness: open ? 1.0 : 0.40
             )
@@ -531,29 +516,36 @@ struct HistoryCasePodsLayout: Equatable, Sendable {
     /// Rightmost outer extent of the `AGENT` pod's protruding fluted winding crown (including `0.45 pt` rim).
     var agentCrownRight: Float { agentPod.maxX + 1.95 }
 
-    /// Articulated in-place brass hinge linkage connecting the anchored outer Gimbal Cradle pod's inner edge
-    /// directly into the side mounting boss of the transformed `240 pt` bay (`bayLeading...bayLeading + 240`).
+    /// Articulated brass hinge linkage routing along the stationary outer Gimbal Cradle rails down through the
+    /// 6 o'Clock PTO Docking Manifold into the bottom bay (`y = 265 pt`), never crossing B1 or B2.
     func linkagePoints(for screen: HistoryPlinthScreen) -> [Point2D] {
-        let bayLeft = bayLeading
-        let bayRight = bayLeading + HistoryPlinth.bayWidth
+        let dockY = HistoryTopProcessPlate.dockTop - 1.5
         switch screen {
         case .trace:
             return [
                 Point2D(x: procPod.maxX - 1.0, y: procPod.midY),
-                Point2D(x: (procPod.maxX + bayLeft) / 2, y: procPod.midY),
-                Point2D(x: bayLeft + 1.5, y: procPod.midY)
+                Point2D(x: leftCaseSeamX, y: procPod.midY),
+                Point2D(x: leftCaseSeamX, y: soleY),
+                Point2D(x: ptoCenterX, y: soleY),
+                Point2D(x: ptoCenterX, y: dockY)
             ]
         case .agents:
             return [
                 Point2D(x: agentPod.x + 1.0, y: agentPod.midY),
-                Point2D(x: (agentPod.x + bayRight) / 2, y: agentPod.midY),
-                Point2D(x: bayRight - 1.5, y: agentPod.midY)
+                Point2D(x: rightCaseSeamX, y: agentPod.midY),
+                Point2D(x: rightCaseSeamX, y: soleY),
+                Point2D(x: ptoCenterX, y: soleY),
+                Point2D(x: ptoCenterX, y: dockY)
             ]
         case .alerts:
             return [
                 Point2D(x: alertPod.x + 1.0, y: alertPod.midY),
-                Point2D(x: (alertPod.x + bayRight) / 2, y: alertPod.midY),
-                Point2D(x: bayRight - 1.5, y: alertPod.midY)
+                Point2D(x: alertHornSeamX, y: alertPod.midY),
+                Point2D(x: alertHornSeamX, y: trunnionY),
+                Point2D(x: rightCaseSeamX, y: trunnionY),
+                Point2D(x: rightCaseSeamX, y: soleY),
+                Point2D(x: ptoCenterX, y: soleY),
+                Point2D(x: ptoCenterX, y: dockY)
             ]
         }
     }
@@ -610,7 +602,6 @@ struct HistoryCasePodsView: SwiftalView {
         var camera = PanelSpatial.nestedCamera(size, distance: PanelSpatial.distance(panelHeight: Float(S.panelHeight)))
         camera.orthographic = true
         let trains = panel.trains
-        let alertLink = linkedScreen == .alerts
 
         func linkageSurface(_ screen: HistoryPlinthScreen) -> some SwiftalView {
             let socketY = HistoryPlinthLayer.linkSocketY(for: screen)
@@ -625,21 +616,9 @@ struct HistoryCasePodsView: SwiftalView {
             .padding(EdgeInsets(top: socketY, leading: 0))
         }
 
-        let morphTarget: HistoryMorphTarget? = panel.historyBay.map { .zone($0.zone) }
-            ?? panel.historyPlinth.map { .pod($0.screen) }
-        let morphClosing: Bool = (panel.historyBay?.phase ?? .open) != .open
-            || (panel.historyPlinth?.phase ?? .open) != .open
-        let activeBayTop: Float = {
-            guard let plinth = panel.historyPlinth else { return HistoryPlinth.top }
-            let h = HistoryPlinth.bayHeight(screen: plinth.screen, process: process, data: panel.data)
-            return HistoryPlinth.inPlaceTop(bayHeight: h)
-        }()
-
         func podSurface(_ screen: HistoryPlinthScreen, _ draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) -> some SwiftalView {
-            let pose = HistoryCaliberParting.podTransform(for: screen, target: morphTarget, layout: layout,
-                                                          bayTop: activeBayTop, closing: morphClosing)
             let id = still ? ("history.height.part.pod." + screen.rawValue) : HistoryPartingLayer.pod(screen).id
-            return Surface3D(id: id, transform: pose) {
+            return Surface3D(id: id, transform: .identity) {
                 Canvas(size: size) { f, out in
                     out.translated(by: f.origin) { draw(&$0) }
                 }.frame(width: width, height: railHeight)
@@ -659,9 +638,6 @@ struct HistoryCasePodsView: SwiftalView {
                 Surface3D(id: panel.assembly == nil ? "history.height.keys" : HistoryAssembly.keys,
                           transform: HistoryAssembly.keysPose(stands: stands)) {
                     ZStack(alignment: .topLeading) {
-                        if !still, let linkedScreen, !alertLink {
-                            linkageSurface(linkedScreen)
-                        }
                         Canvas(size: size) { f, out in
                             out.translated(by: f.origin) { local in
                                 Self.drawGimbalCradle(&local, layout: layout, contrast: contrast, lowPower: lowPower)
@@ -670,6 +646,10 @@ struct HistoryCasePodsView: SwiftalView {
                                 }
                             }
                         }.frame(width: width, height: railHeight)
+
+                        if !still, let linkedScreen {
+                            linkageSurface(linkedScreen)
+                        }
 
                         podSurface(.trace) { local in
                             Self.drawProcPod(&local, layout: layout, selected: open == .trace,
@@ -696,10 +676,6 @@ struct HistoryCasePodsView: SwiftalView {
                         if panel.assembly == nil {
                             HistoryPodsRequestOverlay(marks: demRequests, layout: layout, size: size,
                                                       contrast: contrast, still: still)
-                        }
-
-                        if !still, let linkedScreen, alertLink {
-                            linkageSurface(linkedScreen)
                         }
 
                         if let motion = collab.motion {
@@ -755,9 +731,15 @@ struct HistoryCasePodsView: SwiftalView {
             out.polyline(rail, color: contrast ? F.sootCharcoal : F.castIron, width: 2.2, glow: 0)
             out.polyline(rail, color: rim.opacity(0.8), width: 0.7, glow: 0)
         }
-        // Upper-right Gimbal Cradle stanchion (`rightCaseSeamX`) rising from 3 o'clock trunnion to the ALERT turret mount.
+        // Upper-right Gimbal Cradle stanchion steps outboard to `alertHornSeamX` (`L+255.5`) above the 3 o'clock
+        // trunnion so it clears the 2-fan B1 E-core outer barrel (`L+253.7`) across all widths (`320...380 pt`).
+        let hornX = layout.alertHornSeamX
         let alertTopY = layout.alertPod.y + 19.5
-        let upperRightRail = [Point2D(x: rightX, y: alertTopY), Point2D(x: rightX, y: trunY)]
+        let upperRightRail = [
+            Point2D(x: hornX, y: alertTopY),
+            Point2D(x: hornX, y: trunY),
+            Point2D(x: rightX, y: trunY)
+        ]
         out.polyline(upperRightRail, color: F.rivetShadow, width: 3.6, glow: 0)
         out.polyline(upperRightRail, color: contrast ? F.sootCharcoal : F.castIron, width: 2.2, glow: 0)
         out.polyline(upperRightRail, color: rim.opacity(0.8), width: 0.7, glow: 0)
@@ -813,10 +795,10 @@ struct HistoryCasePodsView: SwiftalView {
             : (screen == .alerts ? F.rustBright : (screen == .agents ? F.verdigrisBright : F.amberWarm))
         F.bayArticulatedLinkage(&out, points: pts, accent: rodColor, contrast: contrast, lowPower: lowPower)
         if let end = pts.last {
-            let boss = Rect2D(x: end.x - 3.0, y: end.y - 5.5, width: 6.0, height: 11.0)
+            let boss = Rect2D(x: end.x - 6.0, y: end.y - 4.5, width: 12.0, height: 5.5)
             out.chamferRect(boss.expanded(0.4), cut: 1.0, fill: F.rivetShadow)
             out.chamferRect(boss, cut: 0.8, fill: contrast ? F.rivetShadow : F.castIron,
-                            border: rodColor, borderWidth: 0.7)
+                            border: rodColor, borderWidth: 0.75)
         }
     }
 
@@ -1043,9 +1025,9 @@ struct HistoryCasePodsView: SwiftalView {
             : isWarn ? F.amberWarm
             : selected ? F.amberWarm : F.brass
 
-        // Machined cast-iron & brass minute-repeater mounting struts bolting ALERT cleanly to the stationary upper-right
-        // Gimbal Cradle stanchion (`rightCaseSeamX`) so ALERT never floats detached when closed.
-        let stanchionX = layout.rightCaseSeamX
+        // Machined cast-iron & brass minute-repeater mounting struts bolting ALERT cleanly to the outboard upper-right
+        // Gimbal Cradle stanchion (`alertHornSeamX`) strictly clear of the 2-fan B1 E-core barrel.
+        let stanchionX = layout.alertHornSeamX
         for (by, inset) in [(rect.y + 19.5, Float(6.0)), (rect.maxY - 12.0, Float(4.0))] {
             let strut = Rect2D(x: stanchionX - 1.0, y: by - 2.3, width: max(4.0, rect.x + inset - (stanchionX - 1.0)), height: 4.6)
             out.chamferRect(strut.expanded(0.35), cut: 0.9, fill: F.rivetShadow)

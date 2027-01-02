@@ -32,17 +32,12 @@ struct HistoryLook: Equatable, Sendable {
 }
 
 extension SwiftalMainPanelView {
-    /// DEM shows `B1` and `B2` suspended inside a stationary outer Gimbal Cradle with three sculptural watch-case
-    /// appendages, and the unified flat `240 pt` bay docked below the stationary 6 o'Clock PTO Manifold (for both
-    /// B2 die tiles and outer `PROC`/`AGENT`/`ALERT` appendages; zero bottom key rail, pure `280 pt` closed height).
+    /// DEM shows `B1` and `B2` permanently uncovered inside a stationary outer Gimbal Cradle with three sculptural
+    /// watch-case appendages, while the bottom `240 pt` bay docked below the 6 o'Clock PTO Manifold transforms
+    /// cleanly between the 6-zone Top-Load Index Plate, a B2 zone Top-5 mechanical register, and `PROC`/`AGENT`/`ALERT`.
     func historyScreen(_ collaboration: CollaborationPresentation) -> AnySwiftalView {
         let size = Size2D(width: Float(state.size.width), height: Float(state.size.height))
         let bayLeading = (size.width - HistoryPlinth.bayWidth) / 2
-        let plinthTop: Float = {
-            guard let plinth = state.historyPlinth else { return HistoryPlinth.top }
-            let h = HistoryPlinth.bayHeight(screen: plinth.screen, process: processes.state.value, data: state.data)
-            return HistoryPlinth.inPlaceTop(bayHeight: h)
-        }()
         // While the board eases, its shapes have a paint order of their own.
         let above: Int32 = state.looks.isEmpty && !state.trains.runsUp ? 0 : 1 << 28
         return AnySwiftalView(ZStack(alignment: .topLeading) {
@@ -56,7 +51,7 @@ extension SwiftalMainPanelView {
                                     onSelect: actions.onTogglePlinth).zIndex(above)
                 if let bay = state.historyBay {
                     HistoryZoneDetailPlateView(
-                        zone: bay.zone,
+                        bay: bay,
                         readings: state.readings,
                         snapshot: state.data.screen.zoneProcesses,
                         options: state.theme.options,
@@ -67,19 +62,10 @@ extension SwiftalMainPanelView {
                     .padding(EdgeInsets(top: HistoryDetailBottomPlate.dockTop, leading: bayLeading))
                     .zIndex(above)
                 } else if let plinth = state.historyPlinth {
-                    let bottomTop = HistoryPlinth.bottomDockTop(screen: plinth.screen, process: processes.state.value, data: state.data)
-                    HistoryPlinthDetailPlateView(
-                        screen: plinth.screen,
-                        data: state.data,
-                        process: processes.state.value,
-                        collaboration: collaboration,
-                        options: state.theme.options,
-                        focusedID: state.focusedID,
-                        language: state.language,
-                        onClose: { actions.onTogglePlinth(plinth.screen) }
-                    )
-                    .padding(EdgeInsets(top: bottomTop, leading: bayLeading))
-                    .zIndex(above)
+                    HistoryPlinthView(panel: state, state: plinth, actions: actions, processes: processes,
+                                      collaboration: collaboration)
+                        .padding(EdgeInsets(top: HistoryTopProcessPlate.dockTop, leading: bayLeading))
+                        .zIndex(above)
                 } else {
                     HistoryTopProcessPlateView(
                         readings: state.readings,
@@ -95,11 +81,6 @@ extension SwiftalMainPanelView {
                     .padding(EdgeInsets(top: HistoryTopProcessPlate.dockTop, leading: bayLeading))
                     .zIndex(above)
                 }
-            }
-            if let plinth = state.historyPlinth {
-                HistoryPlinthView(panel: state, state: plinth, actions: actions, processes: processes,
-                                  collaboration: collaboration)
-                    .padding(EdgeInsets(top: plinthTop, leading: bayLeading))
             }
             if state.data.screen.debugZoneLabelsEnabled { HistoryZoneDebugOverlay(state: state).zIndex(above) }
         }.frame(width: size.width, height: size.height, alignment: .topLeading))

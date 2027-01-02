@@ -1,42 +1,80 @@
 import CydeckCore
 import Foundation
 import Swiftal
+import simd
 
 private typealias F = HistoryFoundry
 
-/// Shared geometry for DEM's `240 × 143 pt` bottom mechanical detail register docked at `HistoryTopProcessPlate.dockTop`
-/// (`y = 265 pt`) whenever a B2 zone bay (`CPU`..`BAT`) or an outer watch-case detail (`PROC`/`AGENT`/`ALERT`) is open.
-/// Eliminates the `143 pt` empty bottom void while keeping the total panel height locked at `418 pt` (`±0 px`).
+/// Shared geometry and GPU mechanical louver kinematics for DEM's transforming `240 × 143 pt` bottom plate
+/// docked at `HistoryTopProcessPlate.dockTop` (`y = 265 pt`), strictly below the always-uncovered watch board.
+/// Uses the exact same 6-row grid (`slot 0..5`, `230 × 20 pt`, `2.2 pt` gap) as `HistoryTopProcessPlate`:
+/// - Slot `0`: Header cartridge (`[ZONE]` nameplate + recessed enameled title + `[STOW]` brass latch).
+/// - Slots `1...5`: Top-5 ranked mechanical process cartridges (rank tag + 12-cell split-flap + vernier + drum).
 enum HistoryDetailBottomPlate {
+    static let viewportID = "history.bottom.detail"
+    static let rowLayerPrefix = "history.bottom.row."
     static let width: Float = HistoryTopProcessPlate.width   // 240 pt
     static let height: Float = HistoryTopProcessPlate.height // 143 pt
     static let dockTop: Float = HistoryTopProcessPlate.dockTop // 265 pt
 
-    static let padX: Float = 5.0
-    static let headerY: Float = 6.0
-    static let headerHeight: Float = 16.5
-    static let rowsTop: Float = 25.5
+    static let padX: Float = HistoryTopProcessPlate.padX         // 5.0 pt
+    static let padY: Float = HistoryTopProcessPlate.padY         // 6.0 pt
+    static let slotCount: Int = 6
     static let rowCount: Int = 5
-    static let rowHeight: Float = 20.2
-    static let rowGap: Float = 2.2
-    static let cellWidth: Float = width - 2 * padX // 230 pt
+    static let rowHeight: Float = HistoryTopProcessPlate.cellHeight // 20.0 pt
+    static let rowGap: Float = HistoryTopProcessPlate.rowGap        // 2.2 pt
+    static let cellWidth: Float = HistoryTopProcessPlate.cellWidth  // 230.0 pt
 
-    static var headerRect: Rect2D {
-        Rect2D(x: padX, y: headerY, width: cellWidth, height: headerHeight)
+    static let unfoldDuration: Float = 0.36
+    static let foldDuration: Float = 0.26
+    static let swapDuration: Float = 0.16
+    /// Horizontal brass axle louver turn angle when stowed/swapping (strictly `scale == .one`, `opacity == 1`).
+    static let stowedPitch: Float = -88 * .pi / 180
+
+    static func rowLayerID(_ slot: Int) -> String {
+        rowLayerPrefix + "\(slot)"
     }
 
-    static var stowRect: Rect2D {
-        let w: Float = 46.0
-        return Rect2D(x: padX + cellWidth - w, y: headerY, width: w, height: headerHeight)
-    }
-
-    static func rowRect(_ index: Int) -> Rect2D {
+    static func slotRect(_ slot: Int) -> Rect2D {
         Rect2D(
             x: padX,
-            y: rowsTop + Float(index) * (rowHeight + rowGap),
+            y: padY + Float(slot) * (rowHeight + rowGap),
             width: cellWidth,
             height: rowHeight
         )
+    }
+
+    static var headerRect: Rect2D { slotRect(0) }
+
+    static var stowRect: Rect2D {
+        let h = headerRect
+        let w: Float = 46.0
+        return Rect2D(x: h.maxX - 3.0 - w, y: h.y + 2.5, width: w, height: h.height - 5.0)
+    }
+
+    static func rowRect(_ index: Int) -> Rect2D {
+        slotRect(index + 1)
+    }
+
+    static func rowTransform(slot: Int, open: Bool) -> Transform3D {
+        let anchor = SIMD3<Float>(0.5, slotRect(slot).midY / height, 0)
+        guard !open else { return Transform3D(anchor: anchor) }
+        return Transform3D(
+            translation: SIMD3(0, 0, -2.0),
+            rotationEuler: SIMD3(stowedPitch, 0, 0),
+            anchor: anchor,
+            depthBrightness: 0.72
+        )
+    }
+
+    static func unfoldWindow(slot: Int) -> HistoryProcessBayGeometry.StageWindow {
+        .init(start: Float(slot) * 0.026, duration: 0.22, curve: .easeOut)
+    }
+
+    static func foldWindow(slot: Int, compressed: Bool) -> HistoryProcessBayGeometry.StageWindow {
+        let reverse = Float((slotCount - 1) - slot)
+        let scale: Float = compressed ? (swapDuration / foldDuration) : 1.0
+        return .init(start: reverse * 0.018 * scale, duration: 0.16 * scale, curve: .easeInOut)
     }
 
     struct CartridgeEntry: Sendable {
@@ -49,30 +87,32 @@ enum HistoryDetailBottomPlate {
         var spoken: String
     }
 
-    /// Draws the shared riveted header bar (`[ZONE/SCREEN TAG] [STAMPED TITLE] [STOW LATCH]`).
+    /// Draws Slot 0: full-width cast-iron header cartridge matching `HistoryTopProcessPlate` row geometry
+    /// (`[ZONE TAG] [STAMPED TITLE PLAQUE] [STOW LATCH]`).
     static func drawHeader(_ out: inout PrimitiveEmitter, tag: String, subtitle: String,
                            stowFocused: Bool, contrast: Bool, lowPower: Bool) {
         let h = headerRect
-        let tagRect = Rect2D(x: h.x, y: h.y, width: 34.0, height: h.height)
+        HistoryTopProcessPlate.drawCartridgeShell(&out, rect: h, isFocused: false, isActive: true, contrast: contrast)
+
+        let tagRect = Rect2D(x: h.x + 3.0, y: h.y + 3.0, width: 28.0, height: h.height - 6.0)
         F.nameplate(&out, tag, tagRect, alignment: .center,
                     metal: F.amber, contrast: contrast, shadows: !lowPower)
 
         let stow = stowRect
         let midX = tagRect.maxX + 3.0
         let midW = max(24.0, stow.x - 3.0 - midX)
-        let titleRect = Rect2D(x: midX, y: h.y, width: midW, height: h.height)
-        // Recessed enameled cast-iron header plaque with engraved brass-bevel rim (matches top caliber crown plaque).
-        out.chamferRect(titleRect.expanded(0.45), cut: 1.5, fill: F.rivetShadow)
-        out.chamferRect(titleRect, cut: 1.3, fill: contrast ? F.rivetShadow : F.sootCharcoal,
-                        border: contrast ? F.ivory : F.brass, borderWidth: 0.7,
+        let titleRect = Rect2D(x: midX, y: h.y + 2.8, width: midW, height: h.height - 5.6)
+        out.chamferRect(titleRect.expanded(0.4), cut: 1.4, fill: F.rivetShadow)
+        out.chamferRect(titleRect, cut: 1.2, fill: contrast ? F.rivetShadow : F.sootCharcoal,
+                        border: contrast ? F.ivory : F.brass, borderWidth: 0.65,
                         gradient: contrast ? nil : F.hollow(F.sootCharcoal, 0.28))
         if !contrast {
             for rx in [titleRect.x + 2.6, titleRect.maxX - 2.6] {
-                F.rivet(&out, at: Point2D(x: rx, y: titleRect.midY), radius: 0.75, cap: F.brass)
+                F.rivet(&out, at: Point2D(x: rx, y: titleRect.midY), radius: 0.7, cap: F.brass)
             }
         }
-        let textRect = Rect2D(x: titleRect.x + 5.0, y: titleRect.y + 1.0,
-                              width: max(10.0, titleRect.width - 10.0), height: titleRect.height - 2.0)
+        let textRect = Rect2D(x: titleRect.x + 5.0, y: titleRect.y + 0.8,
+                              width: max(10.0, titleRect.width - 10.0), height: titleRect.height - 1.6)
         out.fitted(subtitle, textRect, F.labelFont(7.2, weight: .semibold),
                    contrast ? F.ivory : F.parchment, alignment: .center)
 
@@ -81,7 +121,7 @@ enum HistoryDetailBottomPlate {
                     metal: stowRim, contrast: contrast, shadows: !lowPower)
     }
 
-    /// Draws one full-width (`230 × 20.2 pt`) pure-mechanical horological cartridge:
+    /// Draws one full-width (`230 × 20 pt`) pure-mechanical horological cartridge in Slots `1...5`:
     /// left brass escutcheon tag + 12-cell split-flap character bank + vernier slide-scale gauge + drum counter.
     static func drawEntry(_ out: inout PrimitiveEmitter, _ entry: CartridgeEntry, index: Int,
                           contrast: Bool, lowPower: Bool) {
@@ -124,12 +164,14 @@ enum HistoryDetailBottomPlate {
     }
 }
 
-// MARK: - B2 Zone Detail Bottom Panel (Top-5 Mechanical Process Register)
+// MARK: - B2 Zone Detail Bottom Panel (Transforming 6-Row Mechanical Register)
 
-/// Docked beneath `HistorySplitCaliberView` when any B2 zone (`CPU`..`BAT`) is unfolded.
-/// Displays the active zone's Top-5 processes on full-width 12-cell split-flap banks, vernier gauges, and drum counters.
+/// Transforms DEM's `240 × 143 pt` bottom plate in-place when any B2 zone (`CPU`..`BAT`) is selected,
+/// keeping the upper watch movement 100% uncovered and live at all times.
+/// Slot `0` carries the active zone header & stow latch; Slots `1...5` display the Top-5 processes on
+/// 12-cell split-flap banks, vernier slide-scale gauges, and odometer drum counters.
 struct HistoryZoneDetailPlateView: SwiftalView {
-    let zone: MetricID
+    let bay: HistoryBayState
     let readings: CutawayReadings
     let snapshot: ZoneProcessSnapshot
     let options: DisplayOptions
@@ -137,7 +179,9 @@ struct HistoryZoneDetailPlateView: SwiftalView {
     let language: L10n.Language
     let onClose: @Sendable () -> Void
 
-    private func entries(hasBattery: Bool) -> [HistoryDetailBottomPlate.CartridgeEntry] {
+    private var zone: MetricID { bay.zone }
+
+    private func entries() -> [HistoryDetailBottomPlate.CartridgeEntry] {
         let metric = zone.zoneProcessMetric
         let primed = snapshot.isPrimed(for: metric)
         let rows = primed ? snapshot.rows(for: metric) : []
@@ -172,29 +216,82 @@ struct HistoryZoneDetailPlateView: SwiftalView {
         let size = Size2D(width: HistoryDetailBottomPlate.width, height: HistoryDetailBottomPlate.height)
         let contrast = options.increaseContrast
         let lowPower = options.lowPower
+        let still = options.still
         let hasBattery = readings.hasBattery
         let stowFocused = focusedID == "history.bay.bottom.stow"
+        let markerID = HistoryProcessBayDrive.markerID(zone: zone, phase: bay.phase)
+
+        var camera = PanelSpatial.nestedCamera(size, distance: PanelSpatial.distance(panelHeight: Float(S.panelHeight)))
+        camera.orthographic = true
 
         return L10n.withLocale(language.rawValue) {
             let tag = HistoryTopProcessPlate.zoneTag(zone, hasBattery: hasBattery)
             let primed = snapshot.isPrimed(for: zone.zoneProcessMetric)
             let subtitle = primed ? L10n.text("bay.topProcesses") : L10n.text("bay.sampling")
-            let rows = entries(hasBattery: hasBattery)
+            let rows = entries()
             let stowRect = HistoryDetailBottomPlate.stowRect
+            let headerRect = HistoryDetailBottomPlate.headerRect
 
             return ZStack(alignment: .topLeading) {
-                Canvas(size: size) { f, out in
-                    out.translated(by: f.origin) { local in
-                        HistoryTopProcessPlate.drawChassis(&local, size: size, contrast: contrast, lowPower: lowPower)
-                        HistoryDetailBottomPlate.drawHeader(&local, tag: tag, subtitle: subtitle,
-                                                            stowFocused: stowFocused, contrast: contrast, lowPower: lowPower)
-                        for (index, entry) in rows.enumerated() {
-                            HistoryDetailBottomPlate.drawEntry(&local, entry, index: index,
-                                                               contrast: contrast, lowPower: lowPower)
+                if still {
+                    Canvas(size: size) { f, out in
+                        out.translated(by: f.origin) { local in
+                            HistoryTopProcessPlate.drawChassis(&local, size: size, contrast: contrast, lowPower: lowPower)
+                            HistoryDetailBottomPlate.drawHeader(&local, tag: tag, subtitle: subtitle,
+                                                                stowFocused: stowFocused, contrast: contrast, lowPower: lowPower)
+                            for (index, entry) in rows.enumerated() {
+                                HistoryDetailBottomPlate.drawEntry(&local, entry, index: index,
+                                                                   contrast: contrast, lowPower: lowPower)
+                            }
                         }
                     }
+                    .frame(width: size.width, height: size.height)
+                } else {
+                    Viewport3D(id: HistoryDetailBottomPlate.viewportID, camera: camera, depthBuffer: .automatic) {
+                        ZStack(alignment: .topLeading) {
+                            Canvas(size: size) { f, out in
+                                out.translated(by: f.origin) { local in
+                                    HistoryTopProcessPlate.drawChassis(&local, size: size, contrast: contrast, lowPower: lowPower)
+                                }
+                            }
+                            .frame(width: size.width, height: size.height)
+
+                            Surface3D(id: HistoryDetailBottomPlate.rowLayerID(0),
+                                      transform: HistoryDetailBottomPlate.rowTransform(slot: 0, open: true)) {
+                                Canvas(size: size) { f, out in
+                                    out.translated(by: f.origin) { local in
+                                        HistoryDetailBottomPlate.drawHeader(&local, tag: tag, subtitle: subtitle,
+                                                                            stowFocused: stowFocused, contrast: contrast, lowPower: lowPower)
+                                    }
+                                }
+                                .frame(width: size.width, height: size.height)
+                            }
+                            .frame(width: size.width, height: size.height)
+
+                            ForEach(0..<HistoryDetailBottomPlate.rowCount, id: \.self) { index in
+                                Surface3D(id: HistoryDetailBottomPlate.rowLayerID(index + 1),
+                                          transform: HistoryDetailBottomPlate.rowTransform(slot: index + 1, open: true)) {
+                                    Canvas(size: size) { f, out in
+                                        out.translated(by: f.origin) { local in
+                                            HistoryDetailBottomPlate.drawEntry(&local, rows[index], index: index,
+                                                                               contrast: contrast, lowPower: lowPower)
+                                        }
+                                    }
+                                    .frame(width: size.width, height: size.height)
+                                }
+                                .frame(width: size.width, height: size.height)
+                            }
+                        }
+                        .frame(width: size.width, height: size.height)
+                    }
+                    .frame(width: size.width, height: size.height)
                 }
-                .frame(width: size.width, height: size.height)
+
+                // Phase marker for GPU louver drive (`HistoryProcessBayDrive`).
+                Canvas(size: Size2D(width: headerRect.width, height: headerRect.height)) { _, _ in }
+                    .frame(width: headerRect.width, height: headerRect.height)
+                    .accessibility(identifier: markerID, label: "\(tag) · \(subtitle)", role: .group)
+                    .padding(EdgeInsets(top: headerRect.y, leading: headerRect.x))
 
                 ForEach(0..<HistoryDetailBottomPlate.rowCount, id: \.self) { index in
                     let rect = HistoryDetailBottomPlate.rowRect(index)
@@ -210,261 +307,6 @@ struct HistoryZoneDetailPlateView: SwiftalView {
                     .focusable(id: "history.bay.bottom.stow", action: onClose)
                     .cursor(.pointingHand)
                     .accessibility(identifier: "history.bay.bottom.stow", label: L10n.text("bay.stowLabel"), role: .button)
-                    .padding(EdgeInsets(top: stowRect.y, leading: stowRect.x))
-            }
-            .frame(width: size.width, height: size.height)
-        }
-    }
-}
-
-// MARK: - PROC / AGENT / ALERT Detail Bottom Panel (Mechanical Auxiliary Register)
-
-/// Docked beneath `HistoryPlinthView` when `PROC`, `AGENT`, or `ALERT` is open.
-/// - `PROC`: Top-5 ranked processes (or leftover orphans on Orphan tab) with split-flap names & drum counters.
-/// - `AGENT`: Mechanical MCP Call Telegraph Register showing the 5 newest tool calls (agent tag + split-flap tool + clock drum).
-/// - `ALERT`: Mechanical 6-Axis Load Alert Register showing recent fired load alert events and active `load-alerts.json` rules.
-struct HistoryPlinthDetailPlateView: SwiftalView {
-    let screen: HistoryPlinthScreen
-    let data: PanelData
-    let process: SwiftalProcessPanelState
-    let collaboration: CollaborationPresentation
-    let options: DisplayOptions
-    let focusedID: String?
-    let language: L10n.Language
-    let onClose: @Sendable () -> Void
-
-    private static let timeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "HH:mm"
-        return f
-    }()
-
-    private func headerMeta() -> (tag: String, subtitle: String) {
-        switch screen {
-        case .trace:
-            let sub = process.tab == .orphan ? L10n.text("process.orphan") : L10n.text("bay.topProcesses")
-            return ("PROC", sub)
-        case .agents:
-            let sub = collaboration.summary.activePeerCount > 0
-                ? L10n.text("collab.connected")
-                : L10n.text("agent.idle")
-            return ("AGT", sub)
-        case .alerts:
-            return ("ALRT", L10n.text("alerts.loadRulesTitle"))
-        }
-    }
-
-    private func entries() -> [HistoryDetailBottomPlate.CartridgeEntry] {
-        switch screen {
-        case .trace: return traceEntries()
-        case .agents: return agentEntries()
-        case .alerts: return alertEntries()
-        }
-    }
-
-    private func traceEntries() -> [HistoryDetailBottomPlate.CartridgeEntry] {
-        if process.tab == .orphan, let orphans = data.screen.orphans {
-            let rows = Array(orphans.processes.prefix(HistoryDetailBottomPlate.rowCount))
-            let maxMem = max(1.0, Double(rows.map(\.memoryBytes).max() ?? 1))
-            return (0..<HistoryDetailBottomPlate.rowCount).map { i in
-                let rank = "#\(i + 1)"
-                guard i < rows.count else {
-                    return .init(tag: rank, label: nil, reading: "—", fraction: nil, spoken: "\(i + 1). —")
-                }
-                let p = rows[i]
-                let mem = HistoryTopProcessPlate.compactBytes(Double(p.memoryBytes))
-                let frac = Float(min(1, Double(p.memoryBytes) / maxMem))
-                return .init(tag: rank, label: p.name, reading: mem, fraction: frac, hot: i == 0, active: i == 0,
-                             spoken: "\(i + 1). \(p.name), \(mem)")
-            }
-        }
-        // Rank processes from the live tree or topProcesses by the active OriginMetric.
-        let metric = process.metric
-        let candidates: [(pid: Int32, id: String, name: String, value: Double)] = {
-            if let tree = data.screen.tree {
-                return tree.nodes.values
-                    .compactMap { node -> (Int32, String, String, Double)? in
-                        guard let v = node.own.value(metric), v > 0 else { return nil }
-                        return (node.pid, node.identity, node.name, v)
-                    }
-                    .sorted { $0.3 > $1.3 }
-            }
-            return data.screen.topProcesses.compactMap { p -> (Int32, String, String, Double)? in
-                let v: Double = switch metric {
-                case .cpu: p.cpuPercent
-                case .memory: Double(p.memoryBytes)
-                case .disk: (p.readBytesPerSecond ?? 0) + (p.writeBytesPerSecond ?? 0)
-                }
-                guard v > 0 else { return nil }
-                return (p.pid, "\(p.pid)", p.name, v)
-            }
-        }()
-        let top = Array(candidates.prefix(HistoryDetailBottomPlate.rowCount))
-        let maxVal = max(1.0, top.first?.value ?? 1.0)
-        return (0..<HistoryDetailBottomPlate.rowCount).map { i in
-            let rank = "#\(i + 1)"
-            guard i < top.count else {
-                return .init(tag: rank, label: nil, reading: "—", fraction: nil, spoken: "\(i + 1). —")
-            }
-            let item = top[i]
-            let reading: String = switch metric {
-            case .cpu: item.value >= 10 ? String(format: "%.0f%%", item.value) : String(format: "%.1f%%", item.value)
-            case .memory: HistoryTopProcessPlate.compactBytes(item.value)
-            case .disk: HistoryTopProcessPlate.compactRate(item.value)
-            }
-            let frac = Float(min(1, item.value / maxVal))
-            let selected = process.selected == item.id
-            return .init(tag: rank, label: item.name, reading: reading, fraction: frac,
-                         hot: frac >= 0.85, active: selected || i == 0,
-                         spoken: "\(i + 1). \(item.name), \(reading)")
-        }
-    }
-
-    private func agentEntries() -> [HistoryDetailBottomPlate.CartridgeEntry] {
-        let calls = Array(data.visibleCalls.prefix(HistoryDetailBottomPlate.rowCount))
-        let reference = data.screen.sample?.timestamp ?? calls.first?.date ?? Date()
-        return (0..<HistoryDetailBottomPlate.rowCount).map { i in
-            guard i < calls.count else {
-                return .init(tag: "MCP", label: nil, reading: "—", fraction: nil, spoken: "\(i + 1). —")
-            }
-            let c = calls[i]
-            let tag = Self.agentShortTag(c.agent)
-            let age = Self.compactAge(max(0, reference.timeIntervalSince(c.date)))
-            let frac = Float(max(0.15, 1.0 - Double(i) * 0.18))
-            return .init(tag: tag, label: c.tool, reading: age, fraction: frac,
-                         hot: false, active: i == 0,
-                         spoken: "\(c.agent), \(c.tool), \(age)")
-        }
-    }
-
-    private static func compactAge(_ seconds: TimeInterval) -> String {
-        let s = max(0, Int(seconds.rounded()))
-        if s < 60 { return "\(s)s" }
-        let m = s / 60
-        if m < 60 { return "\(m)m" }
-        let h = min(99, m / 60)
-        return "\(h)h"
-    }
-
-    private func alertEntries() -> [HistoryDetailBottomPlate.CartridgeEntry] {
-        var list: [HistoryDetailBottomPlate.CartridgeEntry] = []
-        // 1. Most recent fired 6-axis load alert events (highlighted in rust/amber).
-        for ev in data.screen.recentLoadAlertEvents.reversed().prefix(2) {
-            let tag = Self.loadMetricTag(ev.metric)
-            let reading = Self.formatLoadValue(ev.value, metric: ev.metric)
-            let frac = Float(min(1.0, ev.value / max(1.0, ev.threshold * 1.5)))
-            list.append(.init(
-                tag: tag,
-                label: ev.name,
-                reading: reading,
-                fraction: frac,
-                hot: true,
-                active: true,
-                spoken: "\(tag), \(ev.name), \(reading)"
-            ))
-        }
-        // 2. Active/configured 6-axis rules from load-alerts.json.
-        for rule in data.screen.loadAlertRules where list.count < HistoryDetailBottomPlate.rowCount {
-            let tag = Self.loadMetricTag(rule.metric)
-            let reading = Self.formatLoadValue(rule.threshold, metric: rule.metric)
-            let span = max(1.0, rule.metric.range.upperBound - rule.metric.range.lowerBound)
-            let frac = Float(min(1.0, max(0.05, (rule.threshold - rule.metric.range.lowerBound) / span)))
-            let owner = rule.updatedBy ?? (rule.enabled ? "ARMED" : "OFF")
-            list.append(.init(
-                tag: tag,
-                label: owner,
-                reading: rule.enabled ? reading : "OFF",
-                fraction: rule.enabled ? frac : nil,
-                hot: false,
-                active: rule.enabled,
-                spoken: "\(tag), \(owner), \(rule.enabled ? reading : "OFF")"
-            ))
-        }
-        // 3. Standby mechanical rows for unconfigured axes (never repeating axes already listed).
-        let usedMetrics = Set(data.screen.loadAlertRules.map(\.metric))
-        let standbyAxes = LoadAlertMetric.allCases.filter { !usedMetrics.contains($0) }
-        var axisIdx = 0
-        while list.count < HistoryDetailBottomPlate.rowCount {
-            let tag = axisIdx < standbyAxes.count ? Self.loadMetricTag(standbyAxes[axisIdx]) : "—"
-            axisIdx += 1
-            list.append(.init(tag: tag, label: nil, reading: "OFF", fraction: nil, spoken: "\(tag), OFF"))
-        }
-        return list
-    }
-
-    private static func agentShortTag(_ agent: String) -> String {
-        let lower = agent.lowercased()
-        if lower.contains("claude") { return "CLD" }
-        if lower.contains("codex") { return "CDX" }
-        if lower.contains("antigravity") || lower.contains("agy") { return "AGY" }
-        if lower.contains("cursor") { return "CUR" }
-        return String(agent.prefix(3)).uppercased()
-    }
-
-    private static func loadMetricTag(_ metric: LoadAlertMetric) -> String {
-        switch metric {
-        case .cpu: "CPU"
-        case .gpu: "GPU"
-        case .memory: "MEM"
-        case .disk: "SSD"
-        case .network: "NET"
-        case .power: "PWR"
-        }
-    }
-
-    private static func formatLoadValue(_ value: Double, metric: LoadAlertMetric) -> String {
-        switch metric {
-        case .cpu, .gpu:
-            return value >= 10 ? String(format: "%.0f%%", value) : String(format: "%.1f%%", value)
-        case .memory:
-            return HistoryTopProcessPlate.compactBytes(value * 1_048_576)
-        case .disk, .network:
-            return HistoryTopProcessPlate.compactRate(value * 1_048_576)
-        case .power:
-            return value >= 10 ? String(format: "%.0fW", value) : String(format: "%.1fW", value)
-        }
-    }
-
-    var body: some SwiftalView {
-        let size = Size2D(width: HistoryDetailBottomPlate.width, height: HistoryDetailBottomPlate.height)
-        let contrast = options.increaseContrast
-        let lowPower = options.lowPower
-        let stowFocused = focusedID == "history.plinth.bottom.stow"
-
-        return L10n.withLocale(language.rawValue) {
-            let meta = headerMeta()
-            let rows = entries()
-            let stowRect = HistoryDetailBottomPlate.stowRect
-
-            return ZStack(alignment: .topLeading) {
-                Canvas(size: size) { f, out in
-                    out.translated(by: f.origin) { local in
-                        HistoryTopProcessPlate.drawChassis(&local, size: size, contrast: contrast, lowPower: lowPower)
-                        HistoryDetailBottomPlate.drawHeader(&local, tag: meta.tag, subtitle: meta.subtitle,
-                                                            stowFocused: stowFocused, contrast: contrast, lowPower: lowPower)
-                        for (index, entry) in rows.enumerated() {
-                            HistoryDetailBottomPlate.drawEntry(&local, entry, index: index,
-                                                               contrast: contrast, lowPower: lowPower)
-                        }
-                    }
-                }
-                .frame(width: size.width, height: size.height)
-
-                ForEach(0..<HistoryDetailBottomPlate.rowCount, id: \.self) { index in
-                    let rect = HistoryDetailBottomPlate.rowRect(index)
-                    Canvas(size: Size2D(width: rect.width, height: rect.height)) { _, _ in }
-                        .frame(width: rect.width, height: rect.height)
-                        .accessibility(identifier: "history.plinth.bottom.row.\(index)", label: rows[index].spoken, role: .staticText)
-                        .padding(EdgeInsets(top: rect.y, leading: rect.x))
-                }
-
-                Canvas(size: Size2D(width: stowRect.width, height: stowRect.height)) { _, _ in }
-                    .frame(width: stowRect.width, height: stowRect.height)
-                    .onTap(onClose)
-                    .focusable(id: "history.plinth.bottom.stow", action: onClose)
-                    .cursor(.pointingHand)
-                    .accessibility(identifier: "history.plinth.bottom.stow", label: L10n.text("plinth.stowLabel"), role: .button)
                     .padding(EdgeInsets(top: stowRect.y, leading: stowRect.x))
             }
             .frame(width: size.width, height: size.height)

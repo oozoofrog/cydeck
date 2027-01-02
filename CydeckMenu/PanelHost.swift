@@ -1634,7 +1634,7 @@ final class PanelHost {
             playSound(.select)
             render()
             bayTransitionTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(Int(HistoryProcessBayGeometry.swapFoldDuration * 1000) + 20))
+                try? await Task.sleep(for: .milliseconds(Int(HistoryDetailBottomPlate.swapDuration * 1000) + 20))
                 guard let self, !Task.isCancelled, self.historyBay?.generation == gen,
                       let nextZone = self.pendingHistoryZone else { return }
                 self.bayTransitionTask = nil
@@ -1652,37 +1652,22 @@ final class PanelHost {
         playSound(.select)
         let shouldQuicken = !instant && isExposed
         clearPointerEffects()
-        let hasBattery = appliedData?.screen.sample?.battery != nil
-        let isSplit = HistorySplitCaliber.isActive(zone: zone, hasBattery: hasBattery)
         if shouldQuicken, let host = swiftalHostView {
-            let board = HistoryBoard(appliedData?.screen.sample)
-            let g = HistoryProcessBayGeometry(zone: zone, board: board)
-            for part in HistoryProcessBayLayer.allCases {
-                host.setSpatialTransform(part.transform(in: g, open: false, splitCaliber: isSplit), forLayer: part.id)
-            }
-            if isSplit {
-                // Pre-seat all Split Caliber start poses before `render()` so frame 0 is pixel-identical to closed watch (H7).
-                let memLevel: Float = if zone == .disk, let disk = appliedData?.screen.sample?.disk, disk.totalBytes > 0 {
-                    Float(min(1.0, max(0.0, 1.0 - Double(disk.availableBytes) / Double(disk.totalBytes))))
-                } else if let mem = appliedData?.screen.sample?.memory, mem.totalBytes > 0 {
-                    Float(Double(mem.usedBytes) / Double(mem.totalBytes))
-                } else {
-                    0.5
-                }
-                for flight in HistorySplitCaliber.flights(zone: zone, hasBattery: hasBattery, memoryLevel: memLevel, board: board, open: true, at: 0) {
-                    host.setSpatialTransform(flight.from, forLayer: flight.id)
-                }
+            for slot in 0..<HistoryDetailBottomPlate.slotCount {
+                host.setSpatialTransform(
+                    HistoryDetailBottomPlate.rowTransform(slot: slot, open: false),
+                    forLayer: HistoryDetailBottomPlate.rowLayerID(slot)
+                )
             }
         }
         applyHistoryBaySize()
         if shouldQuicken {
-            let dur = isSplit ? HistorySplitCaliber.openDuration : HistoryProcessBayGeometry.unfoldDuration
-            quicken(until: GPUMotionClock.now() + Double(dur) + 0.05)
+            quicken(until: GPUMotionClock.now() + Double(HistoryDetailBottomPlate.unfoldDuration) + 0.05)
         }
         render()
     }
 
-    /// Folds the open DEM B2 process bay back into its tile and restores the compact board height.
+    /// Folds the open DEM bottom zone detail register back to the 6-zone Top-Load Index Plate.
     func closeHistoryBay() {
         guard let current = historyBay else { return }
         bayTransitionTask?.cancel()
@@ -1700,10 +1685,7 @@ final class PanelHost {
         historyBay = HistoryBayState(zone: current.zone, phase: .closing, generation: gen)
         playSound(.toggle)
         render()
-        let hasBattery = appliedData?.screen.sample?.battery != nil
-        let closeDur = HistorySplitCaliber.isActive(zone: current.zone, hasBattery: hasBattery)
-            ? HistorySplitCaliber.closeDuration
-            : HistoryProcessBayGeometry.foldDuration
+        let closeDur = HistoryDetailBottomPlate.foldDuration
         quicken(until: GPUMotionClock.now() + Double(closeDur) + 0.05)
         bayTransitionTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(Int(closeDur * 1000) + 20))

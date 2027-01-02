@@ -100,62 +100,75 @@ struct HistoryCaliberMorphTests {
                              scale: 2, clearColor: .clear).buildScene()
     }
 
-    @Test func allNinePanelsTransformInPlaceWithinWatchFootprint() async throws {
-        // Every B2 tile stays at exact 280 pt closed watch height (zero separate lower panel).
+    @Test func allNinePanelsTransformBottomPanelWithoutCoveringWatchBoard() async throws {
+        // Every B2 zone keeps the 258×248 watch board 100% uncovered & interactive and transforms the bottom 143 pt plate (`418 pt` total).
         for zone in MetricID.allCases {
             let s = try Self.makeState(zone: zone)
-            #expect(s.size.height == HistoryBoard.panelHeight, "\(zone) should stay at 280 pt")
+            #expect(s.size.height == HistoryBoard.panelHeight, "\(zone) should stay at \(HistoryBoard.panelHeight) pt")
             let rendered = await Self.scene(s)
-            #expect(HistoryCaliberParting.parseMarker(from: rendered)?.target == .zone(zone))
+            #expect(HistoryCaliberParting.parseMarker(from: rendered) == nil, "\(zone) must not part or cover the main watch board")
+            #expect(HistorySplitCaliber.parseMarker(from: rendered) == nil, "\(zone) must not mount Split Caliber over the watch board")
             #expect(HistoryProcessBayDrive.parseMarker(from: rendered)?.zone == zone)
             let bayVP = try #require(rendered.viewports3D.first { $0.id == HistoryBoard.viewportID })
             #expect(abs(bayVP.frame.height - HistoryBoard.size.height) < 0.5)
+            // Every B2 tile stays enabled on the live watch board, with the selected zone marked selected.
+            for id in MetricID.allCases {
+                let tile = try #require(rendered.accessibilityNodes.first { $0.identifier == "history.b2." + id.rawValue })
+                #expect(tile.isEnabled, "\(id) tile must remain interactive while \(zone) detail is open")
+                #expect(tile.isSelected == (id == zone))
+            }
+            let bottomVP = try #require(rendered.viewports3D.first { $0.id == HistoryDetailBottomPlate.viewportID })
+            #expect(bottomVP.frame.y >= HistoryDetailBottomPlate.dockTop - 0.5)
+            #expect(abs(bottomVP.frame.height - HistoryDetailBottomPlate.height) < 0.5)
         }
-        // Standard PROC / AGENT / ALERT states also stay locked at `HistoryBoard.panelHeight` (zero window resize jump).
+        // Every PROC / AGENT / ALERT plinth keeps the watch board uncovered and docks `HistoryPlinthView` in the bottom slot (`y = 265 pt`).
         for screen in HistoryPlinthScreen.allCases {
             let s = try Self.makeState(plinth: screen)
-            #expect(s.size.height == HistoryBoard.panelHeight, "\(screen) standard state should stay at panelHeight")
+            #expect(s.size.height > HistoryBoard.panelHeight, "\(screen) bottom-docked plinth extends cleanly below watch board")
             let rendered = await Self.scene(s)
-            #expect(HistoryCaliberParting.parseMarker(from: rendered)?.target == .pod(screen))
+            #expect(HistoryCaliberParting.parseMarker(from: rendered) == nil, "\(screen) must not part or cover the main watch board")
             #expect(HistoryPlinth.state(in: rendered)?.screen == screen)
+            let plinthVP = try #require(rendered.viewports3D.first { $0.id == "history.plinth" })
+            #expect(abs(plinthVP.frame.y - HistoryTopProcessPlate.dockTop) < 0.5, "\(screen) plinth must dock at y=\(HistoryTopProcessPlate.dockTop)")
+            for id in MetricID.allCases {
+                let tile = try #require(rendered.accessibilityNodes.first { $0.identifier == "history.b2." + id.rawValue })
+                #expect(tile.isEnabled, "\(id) tile must remain interactive while \(screen) plinth is open")
+            }
         }
     }
 
-    @Test func partingDrivePreservesRigidBodyInvariantsAndSelectedOriginContinuity() async throws {
-        let drive = HistoryPartingDrive()
-        let splitDrive = HistorySplitCaliberDrive()
+    @Test func bottomPlateAndPlinthDrivesPreserveRigidBodyInvariants() async throws {
+        let bayDrive = HistoryProcessBayDrive()
+        let plinthDrive = HistoryPlinthDrive()
 
-        // Selecting CPU drives Architecture C (Split Caliber): 9 double-faced leaves + foreground Hero Organ,
-        // preserving rigid-body scale == .one and opacity == 1 on all solid layers.
+        // Selecting CPU drives the 6 mechanical louver rows (`history.bottom.row.0..5`) in the bottom panel
+        // with rigid-body `scale == .one` and `opacity == 1`, leaving the watch board uncovered.
         let cpuScene = await Self.scene(try Self.makeState(zone: .cpu))
-        let cpuSplitFlights = splitDrive.advance(cpuScene, at: 1.0)
-        #expect(!cpuSplitFlights.isEmpty)
-        for f in cpuSplitFlights where !f.id.contains("spark") {
+        let cpuFlights = bayDrive.advance(cpuScene, at: 1.0)
+        #expect(cpuFlights.count == HistoryDetailBottomPlate.slotCount)
+        for f in cpuFlights {
             #expect(f.from.scale == SIMD3<Float>.one && f.to.scale == SIMD3<Float>.one)
             #expect(f.from.opacity == 1 && f.to.opacity == 1)
         }
-        // Selecting PROC pod keeps the PROC pod anchored under the cursor (`translation == .zero`, 0-pt click-close!)
-        // while parting all 8 board parts cleanly behind the workbench via `HistoryPartingDrive`.
+        let stowNode = try #require(cpuScene.accessibilityNodes.first { $0.identifier == "history.bay.bottom.stow" })
+        #expect(stowNode.frame.y >= HistoryDetailBottomPlate.dockTop && stowNode.frame.maxY <= Float(HistoryBoard.panelHeight))
+
+        // Selecting PROC drives the bottom-docked plinth bay via `HistoryPlinthDrive` without parting the watch board.
         let procScene = await Self.scene(try Self.makeState(plinth: .trace))
-        let procFlights = drive.advance(procScene, at: 2.0)
-        #expect(procFlights.count == HistoryPartingLayer.boardCases.count)
+        let procFlights = plinthDrive.advance(procScene, at: 2.0)
+        #expect(!procFlights.isEmpty)
         for f in procFlights {
             #expect(f.from.scale == SIMD3<Float>.one && f.to.scale == SIMD3<Float>.one)
             #expect(f.from.opacity == 1 && f.to.opacity == 1)
         }
-        #expect(!procFlights.contains { $0.id == HistoryPartingLayer.pod(.trace).id })
-        // B2 full-caliber morph has ZERO top index bar keys and makes the entire transformed caliber clickable (0-pt return).
-        #expect(!cpuScene.accessibilityNodes.contains { ($0.identifier ?? "").hasPrefix("history.bay.switch.") })
-        let closeNode = try #require(cpuScene.accessibilityNodes.first { $0.identifier == "history.bay.close" })
-        #expect(abs(closeNode.frame.width - HistoryCaliberMachines.frame.width) < 1.0)
-        #expect(abs(closeNode.frame.height - HistoryCaliberMachines.frame.height) < 1.0)
+        #expect(HistoryPartingDrive().advance(procScene, at: 2.0).isEmpty)
     }
 
-    @Test func stillModeEmitsZeroAnimatedPartingLayers() async throws {
+    @Test func stillModeEmitsZeroAnimatedBottomDetailLayers() async throws {
         let s = await Self.scene(try Self.makeState(zone: .gpu, options: .init(reduceMotion: true)))
+        #expect(s.spatialLayers.filter { $0.id.hasPrefix(HistoryDetailBottomPlate.rowLayerPrefix) }.isEmpty)
         #expect(s.spatialLayers.filter { $0.id.hasPrefix(HistoryPartingLayer.prefix) }.isEmpty)
-        let drive = HistoryPartingDrive()
-        #expect(drive.advance(s, at: 1.0).isEmpty)
+        #expect(HistoryProcessBayDrive().advance(s, at: 1.0).isEmpty)
     }
 
     @Test func renderMorphSnapshots() async throws {

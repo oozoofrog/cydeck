@@ -29,11 +29,11 @@ struct HistoryZoneDebugOverlay: SwiftalView {
         }
         var result = (board.instruments.map { [zone(ko ? "B1 로터·코어" : "B1 Rotor·Cores", $0) { $0.y - 14 }] } ?? [])
             + [zone(ko ? "B2 다이 타일" : "B2 Die Tiles", board.tiles) { $0.maxY + 1 }]
-        if let bay = state.historyBay {
-            let g = HistoryProcessBayGeometry(zone: bay.zone, board: board)
-            let bayCG = CGRect(x: CGFloat(g.bayRect.x), y: CGFloat(g.bayRect.y),
-                               width: CGFloat(g.bayRect.width), height: CGFloat(g.bayRect.height))
-            result.append(zone(ko ? "B3 프로세스 기구" : "B3 Process Bay", bayCG, color: gold) { $0.maxY + 1 })
+        if state.historyBay != nil {
+            let bottomX = (width - HistoryDetailBottomPlate.width) / 2
+            let rect = Rect2D(x: bottomX, y: HistoryDetailBottomPlate.dockTop,
+                              width: HistoryDetailBottomPlate.width, height: HistoryDetailBottomPlate.height)
+            result.append(Zone(title: ko ? "B3 프로세스 기구" : "B3 Process Bay", rect: rect, color: gold, badgeY: rect.y + 1))
         }
         return result
     }

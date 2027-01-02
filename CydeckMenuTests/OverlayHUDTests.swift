@@ -993,6 +993,12 @@ struct OverlayHUDTests {
         defer { deck.hide(); window.orderOut(nil) }
         let hudFrame = window.frame
         let host = try #require(deck.hostingView)
+        // A look after the wait comes too late on a busy Mac: the flight has gone on by then.
+        var expansions: [Float] = []
+        let resize = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: nil) { _ in
+            MainActor.assumeIsolated { expansions.append(deck.panel.deck.isFlying ? Float(deck.panel.deck.expansion) : -1) }
+        }
+        defer { NotificationCenter.default.removeObserver(resize) }
         deck.expand()
         #expect(deck.mode == .expanding && deck.isFlightRunning)
         try await waitUntil { !window.hasShadow && window.frame.size == deck.panel.size }
@@ -1000,7 +1006,7 @@ struct OverlayHUDTests {
         let panelFrame = window.frame
         #expect(panelFrame.size == deck.panel.size && panelFrame.contains(hudFrame) && !window.hasShadow,
                 "\(panelFrame) \(deck.panel.size) hud=\(hudFrame) shadow=\(window.hasShadow)")
-        #expect(deck.panel.deck.isFlying && deck.panel.deck.expansion == 0)
+        #expect(expansions == [0])
         let scene = host.engine.latestScene
         #expect(scene?.viewport.width == Float(panelFrame.width))
         for time in [0.08, 0.16, 0.24] {

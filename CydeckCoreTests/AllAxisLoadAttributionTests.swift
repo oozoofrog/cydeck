@@ -6,6 +6,24 @@ import Testing
 struct AllAxisLoadAttributionTests {
     // MARK: - 1. Zero external CLI tools for load analysis
 
+    /// A zone that a person opens asks for a scan at once. Less than `minProcessInterval` after the last one it only primes
+    /// the counters, so the last rows stay, but never longer than the counters count.
+    @Test func aScanThatOnlyPrimesKeepsTheLastRows() {
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        func rows(_ name: String) -> [ZoneProcessRow] { [ZoneProcessRow(pid: 1, name: name, fraction: 0.4, primaryValue: 42)] }
+        func primes(after seconds: Double) -> ZoneProcessSnapshot {
+            ZoneProcessSnapshot(observedAt: start + seconds, rows: [.cpu: rows("idle"), .memory: rows("Xcode")], isPrimed: false, primedZones: [.memory])
+        }
+        let last = ZoneProcessSnapshot(observedAt: start, rows: [.cpu: rows("WindowServer"), .memory: rows("Safari")], isPrimed: false, primedZones: [.cpu, .memory])
+        let soon = primes(after: 0.1).keepingRows(of: last)
+        #expect(soon.isPrimed(for: .cpu) && soon.rows(for: .cpu) == rows("WindowServer") && soon.rows(for: .memory) == rows("Xcode") && !soon.isPrimed)
+        #expect(!soon.isPrimed(for: .gpu))
+        let again = primes(after: 0.2).keepingRows(of: soon)
+        #expect(again.rows(for: .cpu) == rows("WindowServer"))
+        #expect(!primes(after: SystemSampler.maxProcessInterval + 0.1).keepingRows(of: again).isPrimed(for: .cpu), "kept rows do not get younger")
+        #expect(last.keepingRows(of: again).rows(for: .cpu) == rows("WindowServer"))
+    }
+
     @Test func loadAnalysisSourcesContainZeroExternalNetworkOrProfilingCLIs() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

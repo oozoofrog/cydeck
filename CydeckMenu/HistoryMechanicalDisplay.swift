@@ -206,29 +206,24 @@ struct HistoryFlapBank: Sendable {
     }
 }
 
-/// Separate physical wheel cells (one digit on each curved cylinder, a fixed brass decimal shutter and a thicker brass
-/// bulkhead before the unit drum) in a lit brass bezel with optional axle caps.
+/// Four digit wheels and a drum for the unit in a lit bezel with optional axle caps. Every row has the same windows, and a
+/// shorter number leaves the first wheels blank. No point stands between the digits: a wheel that counts tenths has a light
+/// face and dark ink (`HistoryFoundry.tenthsFace`), as on an odometer.
 struct HistoryDrumCounter: Sendable {
     /// What one wheel shows.
     struct Wheel: Equatable, Sendable {
-        enum Kind { case digit, unit, blank }
-        let kind: Kind
-        let text: String
-        let frame: Rect2D
-        let font: FontSpec
+        var text = ""
+        var isTenths = false
     }
 
-    /// The wheels of one text. Their number and their widths follow it.
-    struct Face: Equatable, Sendable {
-        var wheels: [Wheel] = []
-        var decimalAfter: Int?
-    }
-
+    static let digits = 4
     let ink: ColorRGBA, rim: ColorRGBA
     let contrast: Bool
+    /// The digits from the left to the right, and the unit as the last one.
+    let windows: [Rect2D]
     private let box: Rect2D, housing: Rect2D, inner: Rect2D
     private let capWidth: Float
-    private static let bulkhead: Float = 0.95, digitGap: Float = 0.55, decimalGap: Float = 1.75
+    private static let bulkhead: Float = 0.95, gap: Float = 0.55
 
     /// `nil` when the box is too small for a wheel.
     init?(_ box: Rect2D, ink: ColorRGBA, rim: ColorRGBA, contrast: Bool, axleCaps: Bool = true) {
@@ -236,79 +231,56 @@ struct HistoryDrumCounter: Sendable {
         (self.box, self.ink, self.rim, self.contrast) = (box, ink, rim, contrast)
         capWidth = axleCaps && box.width >= 28 ? 1.9 : 0
         housing = Rect2D(x: box.x + capWidth, y: box.y, width: max(8, box.width - 2 * capWidth), height: box.height)
-        inner = Rect2D(x: housing.x + 0.7, y: housing.y + 0.7, width: max(6, housing.width - 1.4), height: max(4, housing.height - 1.4))
+        let inner = Rect2D(x: housing.x + 0.7, y: housing.y + 0.7, width: max(6, housing.width - 1.4), height: max(4, housing.height - 1.4))
+        self.inner = inner
+        let unit = inner.width * 0.27, count = Float(Self.digits)
+        let width = (inner.width - unit - Self.bulkhead - Self.gap * (count - 1)) / count
+        windows = (0..<Self.digits).map { Rect2D(x: inner.x + Float($0) * (width + Self.gap), y: inner.y, width: width, height: inner.height) }
+            + [Rect2D(x: inner.maxX - unit, y: inner.y, width: unit, height: inner.height)]
     }
 
-    /// The line that the wheels turn on, and how far it lies behind their front. A quarter turn takes a digit to the edge
-    /// of its window, where it stands on its side. So no digit ever leaves the window.
+    /// The line that the wheels turn on, and how far it lies behind their front. A quarter turn takes a face to the edge of
+    /// its window, where it stands on its side. So no face ever leaves the window.
     var axle: Point2D { Point2D(x: inner.midX, y: inner.midY) }
-    var radius: Float { inner.height * 0.45 }
+    var radius: Float { inner.height * 0.4 }
 
-    /// Splits a text into digit wheels, the place of the decimal point and the unit. A text without a digit has one drum.
-    func face(_ text: String) -> Face {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        var digits: [Character] = [], unit = "", face = Face()
-        for letter in trimmed {
-            if letter.isNumber {
-                digits.append(letter)
-            } else if letter == ".", !digits.isEmpty, unit.isEmpty, face.decimalAfter == nil {
-                face.decimalAfter = digits.count - 1
-            } else if !digits.isEmpty, letter != " " {
+    /// What the wheels show for a text. A text without a digit stands on the last digit wheel.
+    func face(_ text: String) -> [Wheel] {
+        var digits: [Wheel] = [], unit = "", hasTenths = false
+        for letter in text where letter != " " {
+            if letter.isNumber, unit.isEmpty {
+                digits.append(Wheel(text: String(letter)))
+            } else if letter == ".", !digits.isEmpty, unit.isEmpty {
+                hasTenths = true
+            } else {
                 unit.append(letter)
             }
         }
-        guard !digits.isEmpty else {
-            face.wheels = [Wheel(kind: .blank, text: trimmed, frame: inner, font: F.instrumentFont(min(7.2, inner.height * 0.68), weight: .bold)
-                .scaled(toFit: trimmed, width: max(4, inner.width - 1.4), minimumScaleFactor: 0.6))]
-            return face
-        }
-        let bulkhead = unit.isEmpty ? 0 : Self.bulkhead
-        let share = min(0.46, max(0.24, Float(unit.count) * 0.13 + 0.11))
-        let unitWidth = unit.isEmpty ? 0 : max(7.0, (inner.width - bulkhead) * share)
-        let area = max(6.0, inner.width - bulkhead - unitWidth)
-        let gaps = (0..<(digits.count - 1)).map { face.decimalAfter == $0 ? Self.decimalGap : Self.digitGap }
-        let width = max(2.8, (area - gaps.reduce(0, +)) / Float(digits.count))
-        let size = max(4.4, min(7.4, min(inner.height * 0.72, width * 1.25)))
-        var x = inner.x
-        for (i, digit) in digits.enumerated() {
-            let frame = Rect2D(x: x, y: inner.y, width: width, height: inner.height), text = String(digit)
-            face.wheels.append(Wheel(kind: .digit, text: text, frame: frame, font: F.instrumentFont(size, weight: .bold)
-                .scaled(toFit: text, width: max(2.2, width - 0.5), minimumScaleFactor: 0.55)))
-            x = frame.maxX + (i < gaps.count ? gaps[i] : 0)
-        }
-        if !unit.isEmpty {
-            let frame = Rect2D(x: inner.x + area + bulkhead, y: inner.y, width: unitWidth, height: inner.height)
-            face.wheels.append(Wheel(kind: .unit, text: unit, frame: frame, font: F.instrumentFont(max(4.0, min(6.2, inner.height * 0.58)), weight: .bold)
-                .scaled(toFit: unit, width: max(3.5, unitWidth - 0.9), minimumScaleFactor: 0.5)))
-        }
-        return face
+        if digits.isEmpty { (digits, unit) = ([Wheel(text: unit)], "") }
+        digits[digits.count - 1].isTenths = hasTenths
+        return Array(repeating: Wheel(), count: max(0, Self.digits - digits.count)) + digits.suffix(Self.digits) + [Wheel(text: unit)]
     }
 
-    /// The change from one text to another one. With other windows every wheel turns, and the decimal point with them:
-    /// a point between the old digits would show a wrong number.
+    /// The change from one text to another one.
     struct Turn {
-        let old: Face, new: Face
-        let leaves: [Int], comes: [Int]
-        let point: Bool
+        let old: [Wheel], new: [Wheel]
+        let wheels: [Int]
+        /// The last digit wheel turns from a dark face to a light one or back. Otherwise the face stands still behind the digits.
+        var turnsFace: Bool { old.map(\.isTenths) != new.map(\.isTenths) }
     }
 
     /// `nil` when no wheel has to turn.
     func turn(from before: String, to after: String) -> Turn? {
-        let old = face(before), new = face(after)
-        guard old.decimalAfter == new.decimalAfter, old.wheels.map(\.frame) == new.wheels.map(\.frame) else {
-            return Turn(old: old, new: new, leaves: Array(old.wheels.indices), comes: Array(new.wheels.indices), point: true)
-        }
-        let turning = new.wheels.indices.filter { old.wheels[$0].text != new.wheels[$0].text }
-        return turning.isEmpty ? nil : Turn(old: old, new: new, leaves: turning, comes: turning, point: false)
+        let old = face(before), new = face(after), wheels = new.indices.filter { old[$0] != new[$0] }
+        return wheels.isEmpty ? nil : Turn(old: old, new: new, wheels: wheels)
     }
 
     /// The counter at rest.
     func draw(_ out: inout PrimitiveEmitter, _ text: String) {
         let face = face(text)
         drawHousing(&out)
-        drawWells(&out, face)
-        drawPoint(&out, face, ink)
-        drawFigures(&out, face, face.wheels.indices, ink)
+        drawWells(&out)
+        drawFigures(&out, face, face.indices, ink, lightFace: true)
     }
 
     /// Axle caps and the brass bezel over the dark cavity of the drums.
@@ -331,18 +303,11 @@ struct HistoryDrumCounter: Sendable {
     }
 
     /// The wheels without their figures, and the walls between them.
-    func drawWells(_ out: inout PrimitiveEmitter, _ face: Face) {
-        for (i, wheel) in face.wheels.enumerated() {
-            let frame = wheel.frame
-            if wheel.kind == .unit {
-                let x = frame.x - Self.bulkhead * 0.5
-                out.line(from: Point2D(x: x, y: inner.y - 0.3), to: Point2D(x: x, y: inner.maxY + 0.3),
-                         color: contrast ? F.ivory : F.brass, width: Self.bulkhead, glow: 0)
-            }
+    func drawWells(_ out: inout PrimitiveEmitter) {
+        for (i, frame) in windows.enumerated() {
+            let isUnit = i == Self.digits
             if !contrast {
-                if wheel.kind != .blank {
-                    out.roundedRect(frame, fill: RGB(hex: wheel.kind == .unit ? 0x201A14 : 0x171310).rgba, cornerRadius: 0.35)
-                }
+                out.roundedRect(frame, fill: RGB(hex: isUnit ? 0x201A14 : 0x171310).rgba, cornerRadius: 0.35)
                 // The crown of the cylinder is light, and it is dark where it turns away.
                 let crown = max(1.0, frame.height * 0.24), top = min(1.8, frame.height * 0.22), bottom = min(1.6, frame.height * 0.20)
                 out.roundedRect(Rect2D(x: frame.x, y: frame.y, width: frame.width, height: top), fill: ColorRGBA.black.opacity(0.72), cornerRadius: 0.35)
@@ -350,28 +315,47 @@ struct HistoryDrumCounter: Sendable {
                 out.roundedRect(Rect2D(x: frame.x + 0.2, y: frame.midY - crown * 0.5, width: max(1, frame.width - 0.4), height: crown),
                                 fill: F.ivory.opacity(0.06), cornerRadius: 0.3)
             }
-            guard wheel.kind == .digit, i + 1 < face.wheels.count, face.wheels[i + 1].kind == .digit else { continue }
-            let decimal = face.decimalAfter == i, x = frame.maxX + (decimal ? Self.decimalGap : Self.digitGap) * 0.5
-            out.line(from: Point2D(x: x, y: inner.y), to: Point2D(x: x, y: inner.maxY),
-                     color: contrast ? F.ivory.opacity(0.45) : F.brassDark.opacity(decimal ? 0.95 : 0.82), width: decimal ? 0.9 : Self.digitGap, glow: 0)
+            guard i > 0 else { continue }
+            let wall = isUnit ? Self.bulkhead : Self.gap, x = frame.x - wall * 0.5, over: Float = isUnit ? 0.3 : 0
+            out.line(from: Point2D(x: x, y: inner.y - over), to: Point2D(x: x, y: inner.maxY + over),
+                     color: isUnit ? (contrast ? F.ivory : F.brass) : contrast ? F.ivory.opacity(0.45) : F.brassDark.opacity(0.82), width: wall, glow: 0)
         }
     }
 
-    /// The decimal shutter with its enamel dot.
-    func drawPoint(_ out: inout PrimitiveEmitter, _ face: Face, _ ink: ColorRGBA) {
-        guard let i = face.decimalAfter, face.wheels.indices.contains(i + 1), face.wheels[i + 1].kind == .digit else { return }
-        let dot = Point2D(x: face.wheels[i].frame.maxX + Self.decimalGap * 0.5, y: inner.maxY - 2.3)
-        out.circle(.disk(dot, 1.3), fill: F.rivetShadow)
-        out.circle(.disk(dot, 0.95), fill: contrast ? F.ivory : F.mix(ink, F.ivory, 0.4))
+    /// The light face of the tenths, without its digit.
+    func drawLightFace(_ out: inout PrimitiveEmitter, _ face: [Wheel]) {
+        for (wheel, window) in zip(face, windows) where wheel.isTenths { F.tenthsFace(&out, window, contrast: contrast) }
     }
 
-    /// The figures on these wheels.
-    func drawFigures(_ out: inout PrimitiveEmitter, _ face: Face, _ wheels: some Sequence<Int>, _ ink: ColorRGBA) {
-        for i in wheels {
-            let wheel = face.wheels[i], spare: Float = wheel.kind == .digit ? 0.2 : 0
-            out.emit(TextRun(text: wheel.text, frame: Rect2D(x: wheel.frame.x, y: wheel.frame.y - spare, width: wheel.frame.width, height: wheel.frame.height + 2 * spare),
-                             font: wheel.font, color: contrast ? F.ivory : wheel.kind == .unit ? F.mix(ink, F.parchment, 0.35) : ink,
+    /// The figures on these wheels. `lightFace` draws the light face of the tenths with its digit.
+    func drawFigures(_ out: inout PrimitiveEmitter, _ face: [Wheel], _ wheels: some Sequence<Int>, _ ink: ColorRGBA, lightFace: Bool) {
+        for i in wheels where !face[i].text.isEmpty {
+            let wheel = face[i], window = windows[i], isUnit = i == Self.digits
+            if lightFace, wheel.isTenths { F.tenthsFace(&out, window, contrast: contrast) }
+            let size = isUnit ? max(4.0, min(6.2, inner.height * 0.58)) : max(4.4, min(7.4, min(inner.height * 0.72, window.width * 1.25)))
+            out.emit(TextRun(text: wheel.text, frame: Rect2D(x: window.x, y: window.y - 0.2, width: window.width, height: window.height + 0.4),
+                             font: F.instrumentFont(size, weight: .bold).scaled(toFit: wheel.text, width: max(2.2, window.width - 0.7), minimumScaleFactor: 0.5),
+                             color: wheel.isTenths ? F.tenthsInk : contrast ? F.ivory : isUnit ? F.mix(ink, F.parchment, 0.35) : ink,
                              alignment: .center, lineLimit: 1))
         }
+    }
+}
+
+extension HistoryFoundry {
+    /// Ink on the light face of the tenths.
+    static let tenthsInk = rivetShadow
+
+    /// The face of a wheel that counts tenths: ivory in the middle, and dark where the wheel turns away. Increase Contrast
+    /// shows it plain, with notched corners.
+    static func tenthsFace(_ out: inout PrimitiveEmitter, _ window: Rect2D, contrast: Bool) {
+        let height = window.height * 0.88, face = Rect2D(x: window.x + 0.15, y: window.midY - height / 2, width: window.width - 0.3, height: height)
+        guard !contrast else {
+            out.chamferRect(face, cut: min(1.4, face.width * 0.25), fill: ivory)
+            return
+        }
+        let light = mix(ivory, parchment, 0.35), dark = mix(parchment, rivetShadow, 0.5), edge = face.height * 0.15
+        out.roundedRect(face, fill: light, cornerRadius: 0)
+        out.linearGradient(Rect2D(x: face.x, y: face.y, width: face.width, height: edge), startColor: dark, endColor: light, angleRadians: .pi / 2)
+        out.linearGradient(Rect2D(x: face.x, y: face.maxY - edge, width: face.width, height: edge), startColor: light, endColor: dark, angleRadians: .pi / 2)
     }
 }

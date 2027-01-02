@@ -40,14 +40,14 @@ enum HistoryTopProcessPlate {
     }
 
     /// The process with the highest load in every zone.
-    static func rows(_ snapshot: ZoneProcessSnapshot, hasBattery: Bool, active: MetricID? = nil, focusedID: String? = nil) -> [HistoryPlateRow] {
+    static func rows(_ snapshot: ZoneProcessSnapshot, hasBattery: Bool, focusedID: String? = nil) -> [HistoryPlateRow] {
         zones.map { zone in
-            let process = leader(for: zone, in: snapshot), isActive = active == zone
+            let process = leader(for: zone, in: snapshot)
             return HistoryPlateRow(tag: zoneTag(zone, hasBattery: hasBattery), name: process?.name,
                                    reading: process.map { formattedValue($0, zone: zone) } ?? "—", value: process?.primaryValue ?? 0,
-                                   fraction: process.map { Float($0.fraction) }, accent: isActive ? F.amber : nil,
+                                   fraction: process.map { Float($0.fraction) },
                                    ink: process.map { $0.fraction >= 0.75 ? F.amber : F.ivory } ?? F.parchment.opacity(0.65),
-                                   isActive: isActive, isFocused: focusedID == accessibilityID(for: zone))
+                                   isFocused: focusedID == accessibilityID(for: zone))
         }
     }
 
@@ -86,7 +86,9 @@ enum HistoryTopProcessPlate {
         case .disk:
             return compactRate(row.primaryValue)
         case .network:
-            return row.isSocketFallback ? "\(Int(row.primaryValue.rounded()))s" : compactRate(row.primaryValue)
+            guard row.isSocketFallback else { return compactRate(row.primaryValue) }
+            let count = row.primaryValue.rounded()
+            return count < 10_000 ? String(format: "%.0fs", count) : String(format: "%.0fKs", count / 1000)
         case .battery:
             return row.primaryValue >= 10
                 ? String(format: "%.0fW", row.primaryValue)
@@ -129,10 +131,15 @@ enum HistoryTopProcessPlate {
         return String(format: "%.0fB/s", v)
     }
 
+    /// The reading with all its digits. The drum has room for four.
+    static func spokenValue(_ row: ZoneProcessRow, zone: MetricID) -> String {
+        row.isSocketFallback && zone == .network ? String(format: "%.0fs", row.primaryValue) : formattedValue(row, zone: zone)
+    }
+
     static func spokenLabel(zone: MetricID, row: ZoneProcessRow?, hasBattery: Bool) -> String {
         let tag = zoneTag(zone, hasBattery: hasBattery)
         guard let row else { return "\(tag), —" }
-        return "\(tag), \(row.name), \(formattedValue(row, zone: zone))"
+        return "\(tag), \(row.name), \(spokenValue(row, zone: zone))"
     }
 
     // MARK: - Shared Cast-Iron Horological Escutcheon Chassis & Vernier Gauge
@@ -276,12 +283,11 @@ enum HistoryTopProcessPlate {
 /// The plate at rest: the process with the highest load in each zone. A row opens its zone.
 struct HistoryTopProcessPlateView: SwiftalView {
     let readings: CutawayReadings
+    let rows: [HistoryPlateRow]
     let snapshot: ZoneProcessSnapshot
-    let activeZone: MetricID?
     let figures: HistoryFigures
     let assembly: HistoryAssembly?
     let options: DisplayOptions
-    let focusedID: String?
     let language: L10n.Language
     let onSelectZone: @Sendable (MetricID) -> Void
 
@@ -289,8 +295,7 @@ struct HistoryTopProcessPlateView: SwiftalView {
         let size = HistoryTopProcessPlate.size, hasBattery = readings.hasBattery
         return L10n.withLocale(language.rawValue) {
             ZStack(alignment: .topLeading) {
-                HistoryPlateView(rows: HistoryTopProcessPlate.rows(snapshot, hasBattery: hasBattery, active: activeZone, focusedID: focusedID),
-                                 figures: figures, options: options, assembly: assembly)
+                HistoryPlateView(rows: rows, cover: HistoryPlateCover(), figures: figures, options: options, assembly: assembly)
                 ForEach(HistoryTopProcessPlate.zones, id: \.self) { zone in
                     let rect = HistoryTopProcessPlate.cellRect(for: zone)
                     let id = HistoryTopProcessPlate.accessibilityID(for: zone)
@@ -301,8 +306,7 @@ struct HistoryTopProcessPlateView: SwiftalView {
                         .onTap { onSelectZone(zone) }
                         .focusable(id: id, action: { onSelectZone(zone) })
                         .cursor(.pointingHand)
-                        .accessibility(identifier: id, label: label, help: L10n.text("bay.tileHelp"),
-                                       role: .button, isSelected: activeZone == zone)
+                        .accessibility(identifier: id, label: label, help: L10n.text("bay.tileHelp"), role: .button)
                         .padding(EdgeInsets(top: rect.y, leading: rect.x))
                 }
             }

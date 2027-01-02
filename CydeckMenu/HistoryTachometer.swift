@@ -42,7 +42,7 @@ struct HistoryTachometer: Sendable {
         // Fixed 4-wheel counter on standard Macs; 5 wheels only if the fan limit or reading reaches 10,000 RPM.
         let slotCount = max(fan.limit, Double(fan.rpm)) >= 10_000 ? 5 : 4
         register = HistoryRegister(HistoryFigures.key(fan: index), fan.isKnown ? String(fan.rpm) : "—", Rect2D(number), size: 6.5,
-                                   color: contrast ? F.ivory : F.parchment, spec: .fan(digits: slotCount), turn: turn)
+                                   color: contrast ? F.ivory : F.parchment, spec: .fan(digits: slotCount), turn: turn, contrast: contrast)
     }
 
     /// The dial stays small, so the blades show their speed.
@@ -85,7 +85,7 @@ struct HistoryTachometer: Sendable {
 
     /// Layer 3 (`z = bezelHeight`, painted AFTER rolling wheels): cut-out brass bezel and fixed `RPM` plate.
     func drawBezel(_ out: inout PrimitiveEmitter) {
-        register.drawBezel(&out, contrast: contrast)
+        register.drawBezel(&out)
         if hub == nil {
             // A small plate under the frame holds the unit.
             out.chamferRect(unit.expanded(0.5), cut: 1.6, fill: F.rivetShadow)

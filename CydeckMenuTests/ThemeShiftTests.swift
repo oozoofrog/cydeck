@@ -359,18 +359,43 @@ struct ThemeShiftTests {
         try await waitUntil { deck.host.mode == .compact }
     }
 
-    @Test func aBayThatWasClosingBehindOtherWindowsLeavesNoTallWindow() async throws {
+    /// A zone has the height of the closed panel. The size for a screen that is gone again must not come late.
+    @Test(arguments: [0, 1, 2, 4, 8, 16]) func aZoneRightAfterAScreenLeavesNoTallWindow(_ yields: Int) async throws {
         let deck = try await Deck(.dem)
         defer { deck.close() }
+        deck.panel.togglePlinth(.alerts)
+        for _ in 0..<yields { await Task.yield() }
         deck.panel.toggleHistoryZone(.cpu)
-        try await waitUntil { deck.panel.activeHistoryBay?.phase == .open }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(deck.panel.size.height == HistoryBoard.panelHeight && deck.height == HistoryBoard.panelHeight)
+    }
+
+    /// While an update loads, a person can open a zone. The next step of the update takes its place again, at its full height.
+    @Test func anUpdateThatTakesThePlaceOfAZoneHasItsHeight() async throws {
+        let deck = try await Deck(.dem)
+        defer { deck.panel.softwareUpdate = nil; deck.close() }
+        deck.panel.softwareUpdate = UpdateNotice(phase: .downloading(30), release: nil)
+        try await waitUntil { deck.height == HistoryUpdateBay.panelHeight }
         deck.panel.toggleHistoryZone(.cpu)
-        try #require(deck.panel.activeHistoryBay?.phase == .closing)
+        try await waitUntil { deck.height == HistoryBoard.panelHeight }
+        deck.panel.softwareUpdate = UpdateNotice(phase: .downloading(31), release: nil)
+        #expect(deck.panel.activeHistoryZone == nil)
+        try await waitUntil { deck.height == HistoryUpdateBay.panelHeight }
+    }
+
+    @Test func aScreenThatWasClosingBehindOtherWindowsLeavesNoTallWindow() async throws {
+        let deck = try await Deck(.dem)
+        defer { deck.close() }
+        deck.panel.togglePlinth(.alerts)
+        try #require(deck.panel.activeHistoryPlinth?.phase == .open)
+        try await waitUntil { deck.height > HistoryBoard.panelHeight }
+        deck.panel.togglePlinth(.alerts)
+        try #require(deck.panel.activeHistoryPlinth?.phase == .closing)
         deck.window.covered = true
         deck.panel.reconcile()
         deck.window.covered = false
         deck.panel.reconcile()
-        #expect(deck.panel.activeHistoryBay == nil && deck.height == HistoryBoard.panelHeight)
+        #expect(deck.panel.activeHistoryPlinth == nil && deck.height == HistoryBoard.panelHeight)
     }
 
     @Test func aClickOnATileEndsTheRise() async throws {
@@ -422,8 +447,7 @@ struct ThemeShiftTests {
             #expect(spoken(whole) == spoken(pieces), "\(name)")
             func corners(_ scene: RenderScene) -> Int { scene.meshes3D.reduce(0) { $0 + $1.mesh.vertices.count } }
             #expect(corners(whole) == corners(pieces), "\(name)")
-            func texts(_ scene: RenderScene) -> [String] { scene.textRuns.map(\.text).sorted() }
-            #expect(texts(whole) == texts(pieces), "\(name)")
+            #expect(whole.shownRuns.map(\.text).sorted() == pieces.textRuns.map(\.text).sorted(), "\(name)")
         }
     }
 

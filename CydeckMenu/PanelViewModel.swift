@@ -87,6 +87,12 @@ import Foundation
 
     @discardableResult func apply(_ snapshot: ScreenSnapshot) -> PanelData {
         var screen = snapshot
+        if appearance == .dem, let kept = appliedData?.screen.zoneProcesses {
+            // The model forgets the processes as soon as another theme is chosen. DEM is still on the screen then, and it
+            // stays if the person changes their mind. Old rows do not come back with a panel that was closed for a while.
+            if screen.zoneProcesses != .empty { screen.zoneProcesses = screen.zoneProcesses.keepingRows(of: kept) }
+            else if Date.now.timeIntervalSince(kept.observedAt) <= SystemSampler.maxProcessInterval { screen.zoneProcesses = kept }
+        }
         screen.panelAppearance = appearance
         if let previous = appliedData, previous.screen.panelAppearance != appearance {
             clearCrumbs()

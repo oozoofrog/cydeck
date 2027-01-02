@@ -214,6 +214,8 @@ struct SwiftalPanelState: Equatable, Sendable {
     var historyBay: HistoryBayState? = nil
     /// The open DEM screen under the board (nil when stowed).
     var historyPlinth: HistoryPlinthState? = nil
+    /// The screen was open before another window covered the panel.
+    var plinthStood = false
     /// The machine builds up or folds (nil at rest).
     var assembly: HistoryAssembly? = nil
     var stratum: PanelStratum = .system

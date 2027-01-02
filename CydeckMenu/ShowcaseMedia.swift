@@ -172,7 +172,7 @@ final class ShowcaseMedia {
     // MARK: - The host
 
     private var size: CGSize {
-        CGSize(width: S.panelWidth, height: screen.panelAppearance == .dem ? (bay == nil ? HistoryBoard.panelHeight : HistoryProcessBayGeometry.expandedPanelHeight) : S.panelHeight)
+        CGSize(width: S.panelWidth, height: screen.panelAppearance == .dem ? HistoryBoard.panelHeight : S.panelHeight)
     }
 
     /// `PanelHost.render` with the clock of the film.
@@ -196,7 +196,7 @@ final class ShowcaseMedia {
                           disk: [state.readings.diskRead, state.readings.diskWrite], fans: state.fanRotors, eases: eases, at: now)
             state.trains = trains
             figures.update(HistoryFigures.current(state.readings, state.data.screen.sample,
-                                                  plate: HistoryTopProcessPlate.rows(state.data.screen.zoneProcesses, hasBattery: state.readings.hasBattery)))
+                                                  plate: state.plateRows))
             state.figures = figures
             state.looks = eases ? last?.looks ?? [] : []
             if let last, last != state {
@@ -381,14 +381,14 @@ final class ShowcaseMedia {
 
     // MARK: - Script
 
-    private enum Cue { case read(Int), ask(String, String?), wait(String), answer, open(MetricID), close, closed, leave, enter, entered }
+    private enum Cue { case read(Int), ask(String, String?), wait(String), answer, open(MetricID), close, leave, enter, entered }
 
     private static var script: [(time: Double, cue: Cue)] {
         let fold = 8.15, rise = fold + HistoryAssembly.foldDuration + 0.06
         var cues: [(time: Double, cue: Cue)] = (-3...14).map { (Double($0), .read($0)) }
         cues += [(0.6, .ask("get_top_processes", "cpu 5")),
                  (2.35, .ask("get_system_stats", nil)),
-                 (4.35, .open(.cpu)), (7.35, .close), (7.35 + Double(HistorySplitCaliber.closeDuration) + 0.02, .closed),
+                 (4.35, .open(.cpu)), (7.35, .close),
                  (fold, .leave), (rise, .enter), (rise + ThemeShift.Tube.on, .entered),
                  (9.75, .ask("get_developer_storage", nil)),
                  (11.45, .wait("cpu_idle")), (13.55, .answer)]
@@ -401,9 +401,8 @@ final class ShowcaseMedia {
         case .ask(let tool, let detail): ask(tool, detail)
         case .wait(let detail): ask("wait_for", detail, waits: true)
         case .answer: answer()
-        case .open(let zone): bay = HistoryBayState(zone: zone, phase: .open, generation: 1)
-        case .close: bay = bay.map { HistoryBayState(zone: $0.zone, phase: .closing, generation: 2) }
-        case .closed: bay = nil
+        case .open(let zone): bay = HistoryBayState(zone: zone)
+        case .close: bay = nil
         case .leave: return await leaveDEM()
         case .enter: return await enterCydeck()
         case .entered: shift = nil
@@ -417,8 +416,8 @@ final class ShowcaseMedia {
         // Closer to the tabs and the cutaway, where Alt carries the requests.
         let hands = Camera(scale: 3, origin: CGPoint(x: dem.origin.x, y: 60))
         guard time > 7.5 else {
-            // Closer to the open bay (240 pt wide on the board).
-            let center = CGPoint(x: S.panelWidth / 2, y: CGFloat(HistoryPlinth.boardTop + HistoryBoard.size.height / 2))
+            // Closer to the plate with the processes of the open zone. The lower half of the board stays in the picture.
+            let center = CGPoint(x: S.panelWidth / 2, y: HistoryBoard.panelHeight - canvas.height / 4 / 2)
             let bay = Camera(scale: 4, origin: CGPoint(x: canvas.width / 2 - center.x * 4, y: canvas.height / 2 - center.y * 4))
             return dem.toward(bay, (time - 5.1) / 0.6).toward(dem, (time - 6.9) / 0.5)
         }

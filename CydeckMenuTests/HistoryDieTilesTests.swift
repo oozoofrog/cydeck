@@ -79,9 +79,9 @@ struct HistoryDieTilesTests {
             case .network:
                 #expect(texts.filter { !["K", "M"].contains($0) } == ["NET"]
                     + (networkAvailable ? ["9", "9", "5", "MB/s", "1", "1", "5", "KB/s", "↓", "↑"] : ["—", "—", "↓", "↑"]))
-                #expect(regs.count == 2 && regs[0].slots.hasDecimal == networkAvailable && regs[1].slots.hasDecimal == networkAvailable)
+                #expect(regs.count == 2 && regs[0].slots.hasTenths == networkAvailable && regs[1].slots.hasTenths == networkAvailable)
             case .disk:
-                #expect(texts == ["SSD", "9", "9", "0", "GB"] && regs.first?.slots.hasDecimal == true)
+                #expect(texts == ["SSD", "9", "9", "0", "GB"] && regs.first?.slots.hasTenths == true)
             case .battery:
                 #expect(texts == ["PWR", "1", "2", "5", "W"])
             default: #expect(texts.count >= 2)
@@ -378,7 +378,7 @@ struct HistoryDieTilesTests {
             #expect(parts(live) == parts(still) && !parts(still).isEmpty)
             #expect(!still.spatialLayers.contains { $0.id.hasPrefix(HistoryGlideDrive.prefix) || $0.id.hasPrefix(HistoryChange.prefix) })
             #expect(!still.primitives.contains { $0.motion.isAnimated })
-            #expect(still.textRuns.map(\.text) == live.textRuns.map(\.text))
+            #expect(still.textRuns.map(\.text) == live.shownRuns.map(\.text))
         }
     }
 
@@ -535,7 +535,9 @@ struct HistoryDieTilesTests {
         func panel(_ load: Double) throws -> SwiftalPanelState {
             try self.panel(load) {
                 $0.sample?.sensors?.fans = Array(repeating: .init(rpm: 1200 + load * 45, minRPM: 1200, maxRPM: 5777), count: fans)
-                $0.sample?.network.sentBytesPerSecond = load * 1_048_576
+                // "186" and "6.0": the light face of the tenths turns too.
+                $0.sample?.network.sentBytesPerSecond = (load > 50 ? 3 : 1) * load * 1_048_576
+                $0.sample?.disk?.availableBytes = UInt64((load > 50 ? 3 : 1) * load * 1_073_741_824)
             }
         }
         let board = ShownBoard(), last = try panel(loads.1)
@@ -559,7 +561,7 @@ struct HistoryDieTilesTests {
         }
     }
 
-    /// Fixed-slot counters keep identical window, sign, unit, and decimal-shutter geometry across every reading,
+    /// Fixed-slot counters keep identical window, sign, and unit geometry across every reading,
     /// rolling symmetrically when digit counts either grow or shrink.
     @Test(arguments: [
         ("100%", "99%", HistoryRegister.Spec.percent, TextAlignment.center),
@@ -582,8 +584,34 @@ struct HistoryDieTilesTests {
         #expect(before.engravedSignFrame == after.engravedSignFrame)
         #expect(before.engravedUnitFrame == after.engravedUnitFrame)
         #expect(before.unitDrumWindow == after.unitDrumWindow)
-        #expect(before.decimalShutterPoint == after.decimalShutterPoint)
         #expect(after.parts.count == 2, "fixed-slot counters roll symmetrically even when digit counts decrease")
+    }
+
+    /// The last wheel has a light face while it counts tenths. The face turns with its digit when that changes, and stands
+    /// still behind the digits otherwise.
+    @Test(arguments: [("99.9GB", "100GB", true), ("100GB", "99.9GB", true), ("10GB", "1.0GB", true), ("99.8GB", "99.9GB", false), ("↓9.5KB/s", "↓9.7KB/s", false)])
+    func theLightFaceOfTheTenthsTurnsWithItsDigit(old: String, new: String, turnsFace: Bool) throws {
+        for contrast in [false, true] {
+            var figures = HistoryFigures()
+            figures.update(["a": .init(text: old, value: 1)])
+            figures.update(["a": .init(text: new, value: 2)])
+            let register = HistoryRegister("a", new, Rect2D(width: 40, height: 9.6), size: 7, color: .text, spec: new.hasPrefix("↓") ? .rate(sign: "↓") : .storage,
+                                           framed: false, turn: figures.turns["a"], contrast: contrast)
+            func drawn(_ draw: (inout PrimitiveEmitter) -> Void) -> (shapes: Int, dark: [String]) {
+                var out = PrimitiveEmitter(bounds: Rect2D(width: 40, height: 9.6))
+                draw(&out)
+                return (out.primitives.count, out.textRuns.filter { $0.color == HistoryFoundry.tenthsInk }.map(\.text))
+            }
+            let leaves = drawn(register.parts[0].draw), comes = drawn(register.parts[1].draw)
+            #expect((leaves.shapes > 0) == (turnsFace && old.contains(".")) && (comes.shapes > 0) == (turnsFace && new.contains(".")))
+            #expect(leaves.dark.isEmpty != old.contains(".") && comes.dark.isEmpty != new.contains("."))
+            // An old drawing of the wells fades behind the new figure, so it must not hold the light face.
+            func rest(_ text: String) -> HistoryRegister {
+                HistoryRegister("a", text, Rect2D(width: 40, height: 9.6), size: 7, color: .text, spec: register.spec, framed: false, contrast: contrast)
+            }
+            #expect(drawn(rest(old).drawWells).shapes == drawn(rest(new).drawWells).shapes)
+            #expect((drawn(rest(new).drawDigits).shapes > 0) == new.contains("."))
+        }
     }
 
     @Test func aReturningBoardEndsTheTurnItHad() async throws {
@@ -623,11 +651,22 @@ struct HistoryDieTilesTests {
         }
     }
 
+    /// The wheels of a smaller number cannot hold the larger one, so that change shows no wrong digits on its way.
+    @Test func aNumberThatLosesAWheelDoesNotTurn() {
+        for (old, new, turns) in [("1000W", "999W", false), ("999W", "998W", true)] {
+            var figures = HistoryFigures()
+            figures.update(["a": .init(text: old, value: 2)])
+            figures.update(["a": .init(text: new, value: 1)])
+            let register = HistoryRegister("a", new, Rect2D(width: 40, height: 9.6), size: 7, color: .text, spec: .watts(), framed: false, turn: figures.turns["a"])
+            #expect(register.parts.isEmpty != turns, "\(old) -> \(new)")
+        }
+    }
+
     /// Every figure stands inside its fixed frame with its sign and its unit, and the frame inside its box.
     /// Static badges (`AC`) emit zero digit windows rather than pretending letters sit on numeric wheels.
     @Test func aFrameHoldsTheWholeFigure() {
         let cases: [(String, HistoryRegister.Spec)] = [
-            ("8%", .percent), ("100%", .percent), ("104GB", .storage), ("1.25TB", .storage),
+            ("8%", .percent), ("100%", .percent), ("104GB", .storage), ("1.2TB", .storage),
             ("↓1.1MB/s", .rate(sign: "↓")), ("↑82.0KB/s", .rate(sign: "↑")), ("60W", .watts()), ("AC", .badge), ("—", .percent),
         ]
         for (text, spec) in cases {
@@ -913,28 +952,32 @@ struct HistoryDieTilesTests {
             let loadDigits = Array(Set(String(Int(load)).map(String.init))).sorted()
             for text in ["GPU"] + loadDigits + (load == 0 ? ["P", "E", "%"] : []) {
                 // Engraved names also emit a lit bevel run; measure contrast for the actual ink runs.
-                let runs = full.textRuns.filter { ($0.text == text || $0.text == text + "!") && $0.color != HistoryFoundry.engravedEdge }
-                let color = try #require(runs.first, "\(text)").color, glyph = luminance(SIMD3(Double(color.r), Double(color.g), Double(color.b)))
-                func painted(_ ink: ColorRGBA) async throws -> [UInt8] {
-                    var one = full
-                    one.textRuns = runs.map { var run = $0; run.color = ink; return run }
-                    return try await pixels(one)
+                // A digit of the tenths has dark ink on a light wheel, so each ink is measured on its own ground.
+                let named = full.textRuns.filter { ($0.text == text || $0.text == text + "!") && $0.color != HistoryFoundry.engravedEdge }
+                let first = try #require(named.first, "\(text)").color, inks = [first] + (named.contains { $0.color == HistoryFoundry.tenthsInk } && first != HistoryFoundry.tenthsInk ? [HistoryFoundry.tenthsInk] : [])
+                for color in inks {
+                    let runs = named.filter { $0.color == color }, glyph = luminance(SIMD3(Double(color.r), Double(color.g), Double(color.b)))
+                    func painted(_ ink: ColorRGBA) async throws -> [UInt8] {
+                        var one = full
+                        one.textRuns = runs.map { var run = $0; run.color = ink; return run }
+                        return try await pixels(one)
+                    }
+                    // White and black glyphs differ only where the glyph covers the pixel. The faint edge does not count.
+                    let white = try await painted(ColorRGBA(r: 1, g: 1, b: 1, a: 1)), black = try await painted(ColorRGBA(r: 0, g: 0, b: 0, a: 1))
+                    var under: [SIMD3<Double>] = []
+                    for i in stride(from: 0, to: ground.count, by: 4) where Int(white[i]) - Int(black[i]) >= 128 {
+                        let blue = Double(ground[i]), green = Double(ground[i + 1]), red = Double(ground[i + 2])
+                        under.append(SIMD3(red, green, blue) / 255)
+                    }
+                    try #require(under.count > 8, "\(text)")
+                    let ratios: [Double] = under.map { (ground: SIMD3<Double>) -> Double in
+                        let back = luminance(ground)
+                        return (max(glyph, back) + 0.05) / (min(glyph, back) + 0.05)
+                    }.sorted()
+                    // The per cent sign touches the rim of its register with a few edge pixels.
+                    let worst = ratios[ratios.count / 50]
+                    #expect(worst >= 4.5, "\(text) at \(load) %: \(worst)")
                 }
-                // White and black glyphs differ only where the glyph covers the pixel. The faint edge does not count.
-                let white = try await painted(ColorRGBA(r: 1, g: 1, b: 1, a: 1)), black = try await painted(ColorRGBA(r: 0, g: 0, b: 0, a: 1))
-                var under: [SIMD3<Double>] = []
-                for i in stride(from: 0, to: ground.count, by: 4) where Int(white[i]) - Int(black[i]) >= 128 {
-                    let blue = Double(ground[i]), green = Double(ground[i + 1]), red = Double(ground[i + 2])
-                    under.append(SIMD3(red, green, blue) / 255)
-                }
-                try #require(under.count > 8, "\(text)")
-                let ratios: [Double] = under.map { (ground: SIMD3<Double>) -> Double in
-                    let back = luminance(ground)
-                    return (max(glyph, back) + 0.05) / (min(glyph, back) + 0.05)
-                }.sorted()
-                // The per cent sign touches the rim of its register with a few edge pixels.
-                let worst = ratios[ratios.count / 50]
-                #expect(worst >= 4.5, "\(text) at \(load) %: \(worst)")
             }
         }
     }

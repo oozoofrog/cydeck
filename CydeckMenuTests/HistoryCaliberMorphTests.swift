@@ -117,9 +117,9 @@ struct HistoryCaliberMorphTests {
                 #expect(tile.isEnabled, "\(id) tile must remain interactive while \(zone) detail is open")
                 #expect(tile.isSelected == (id == zone))
             }
-            let bottomVP = try #require(rendered.viewports3D.first { $0.id == HistoryDetailBottomPlate.viewportID })
-            #expect(bottomVP.frame.y >= HistoryDetailBottomPlate.dockTop - 0.5)
-            #expect(abs(bottomVP.frame.height - HistoryDetailBottomPlate.height) < 0.5)
+            let bottomVP = try #require(rendered.viewports3D.first { $0.id == "history.plate" })
+            #expect(bottomVP.frame.y >= HistoryTopProcessPlate.dockTop - 0.5)
+            #expect(abs(bottomVP.frame.height - HistoryTopProcessPlate.size.height) < 0.5)
         }
         // Every PROC / AGENT / ALERT plinth keeps the watch board uncovered and docks `HistoryPlinthView` in the bottom slot (`y = 265 pt`).
         for screen in HistoryPlinthScreen.allCases {
@@ -137,21 +137,13 @@ struct HistoryCaliberMorphTests {
         }
     }
 
-    @Test func bottomPlateAndPlinthDrivesPreserveRigidBodyInvariants() async throws {
-        let bayDrive = HistoryProcessBayDrive()
+    @Test func plinthDrivePreservesRigidBodyInvariants() async throws {
         let plinthDrive = HistoryPlinthDrive()
 
-        // Selecting CPU drives the 6 mechanical louver rows (`history.bottom.row.0..5`) in the bottom panel
-        // with rigid-body `scale == .one` and `opacity == 1`, leaving the watch board uncovered.
+        // Selecting CPU turns the plate under the board (`HistoryPlateMotionTests`) and leaves the watch board uncovered.
         let cpuScene = await Self.scene(try Self.makeState(zone: .cpu))
-        let cpuFlights = bayDrive.advance(cpuScene, at: 1.0)
-        #expect(cpuFlights.count == HistoryDetailBottomPlate.slotCount)
-        for f in cpuFlights {
-            #expect(f.from.scale == SIMD3<Float>.one && f.to.scale == SIMD3<Float>.one)
-            #expect(f.from.opacity == 1 && f.to.opacity == 1)
-        }
         let stowNode = try #require(cpuScene.accessibilityNodes.first { $0.identifier == "history.bay.bottom.stow" })
-        #expect(stowNode.frame.y >= HistoryDetailBottomPlate.dockTop && stowNode.frame.maxY <= Float(HistoryBoard.panelHeight))
+        #expect(stowNode.frame.y >= HistoryTopProcessPlate.dockTop && stowNode.frame.maxY <= Float(HistoryBoard.panelHeight))
 
         // Selecting PROC drives the bottom-docked plinth bay via `HistoryPlinthDrive` without parting the watch board.
         let procScene = await Self.scene(try Self.makeState(plinth: .trace))
@@ -166,9 +158,9 @@ struct HistoryCaliberMorphTests {
 
     @Test func stillModeEmitsZeroAnimatedBottomDetailLayers() async throws {
         let s = await Self.scene(try Self.makeState(zone: .gpu, options: .init(reduceMotion: true)))
-        #expect(s.spatialLayers.filter { $0.id.hasPrefix(HistoryDetailBottomPlate.rowLayerPrefix) }.isEmpty)
+        #expect(s.spatialLayers.filter { $0.id.hasPrefix(HistoryPlateDrive.turn) || $0.id.hasPrefix(HistoryPlateDrive.slide) }.isEmpty)
         #expect(s.spatialLayers.filter { $0.id.hasPrefix(HistoryPartingLayer.prefix) }.isEmpty)
-        #expect(HistoryProcessBayDrive().advance(s, at: 1.0).isEmpty)
+        #expect(HistoryPlateDrive().advance(s, at: 1).allSatisfy { $0.timeline.duration == 0 })
     }
 
     @Test func renderMorphSnapshots() async throws {

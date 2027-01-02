@@ -1040,7 +1040,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
     private func handlePointer(_ event: NSEvent) -> Bool {
         if let notice = panel.altUpdate, updateOwnsInput || (mode == .compact && notice.phase.action != nil),
            handleUpdatePointer(event, notice: notice) { return true }
-        guard mode == .compact else { return event.type == .leftMouseDown && !panel.takesInput }
+        guard mode == .compact else { return event.type == .leftMouseDown && panel.swallows(event) }
         guard !suspended else { return true }
         let point = pointerLocation(event)
         switch event.type {
@@ -1700,11 +1700,12 @@ final class DeckHost: NSObject, NSWindowDelegate {
             let gen = generation
             let nextViewport = Size2D(width: Float(size.width), height: Float(size.height))
             Task { @MainActor [weak self] in
-                guard let self, self.generation == gen, self.mode == .expanded else { return }
+                // Another screen may have asked for another size in the meantime.
+                guard let self, self.generation == gen, self.mode == .expanded, self.panel.size == size else { return }
                 await host.engine.update(viewport: nextViewport) {
                     self.panel.syncSurface()
                 } apply: { commit in
-                    guard self.generation == gen, self.mode == .expanded else { return }
+                    guard self.generation == gen, self.mode == .expanded, self.panel.size == size else { return }
                     CATransaction.begin()
                     CATransaction.setDisableActions(true)
                     self.syncDrawableGravity(on: host, corner: .topLeft)

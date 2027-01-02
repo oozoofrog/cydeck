@@ -36,13 +36,6 @@ final class HistoryProcessBayDrive: @unchecked Sendable {
     }
 
     func advance(_ scene: RenderScene, at now: Double) -> [SpatialTransition] {
-        let bottomLayers = Dictionary(
-            scene.spatialLayers.lazy.filter { $0.id.hasPrefix(HistoryDetailBottomPlate.rowLayerPrefix) }.map { ($0.id, $0.declared) }
-        ) { $1 }
-        if !bottomLayers.isEmpty {
-            return advanceBottomPlate(scene, layers: bottomLayers, at: now)
-        }
-
         let layers = Dictionary(
             scene.spatialLayers.lazy.filter { $0.id.hasPrefix(HistoryProcessBayLayer.prefix) }.map { ($0.id, $0.declared) }
         ) { $1 }
@@ -109,58 +102,6 @@ final class HistoryProcessBayDrive: @unchecked Sendable {
                     id: id,
                     from: anchoredFrom,
                     to: anchoredTo,
-                    timeline: GPUTimeline(startTime: now + Double(window.start), duration: window.duration, curve: window.curve)
-                )
-                flights[id] = flight
-                changes.append(flight)
-            }
-        }
-        return changes
-    }
-
-    private func advanceBottomPlate(_ scene: RenderScene, layers: [String: Transform3D], at now: Double) -> [SpatialTransition] {
-        guard let marker = Self.parseMarker(from: scene) else {
-            active = nil
-            flights.removeAll()
-            return []
-        }
-        let next = Active(zone: marker.zone, phase: marker.phase)
-        guard next != active else { return [] }
-        let previous = active
-        active = next
-
-        var changes: [SpatialTransition] = []
-        switch marker.phase {
-        case .open:
-            let resuming = previous?.zone == marker.zone && previous?.phase == .closing
-            for slot in 0..<HistoryDetailBottomPlate.slotCount {
-                let id = HistoryDetailBottomPlate.rowLayerID(slot)
-                guard let settled = layers[id] else { continue }
-                let from = (resuming ? flights[id]?.transform(at: now) : nil)
-                    ?? HistoryDetailBottomPlate.rowTransform(slot: slot, open: false)
-                let window = HistoryDetailBottomPlate.unfoldWindow(slot: slot)
-                let start = resuming ? now : (now + Double(window.start))
-                let flight = SpatialTransition(
-                    id: id,
-                    from: from,
-                    to: settled,
-                    timeline: GPUTimeline(startTime: start, duration: window.duration, curve: window.curve)
-                )
-                flights[id] = flight
-                changes.append(flight)
-            }
-        case .closing, .swapping:
-            let compressed = marker.phase == .swapping
-            for slot in 0..<HistoryDetailBottomPlate.slotCount {
-                let id = HistoryDetailBottomPlate.rowLayerID(slot)
-                guard let declared = layers[id] else { continue }
-                let from = (previous?.zone == marker.zone ? flights[id]?.transform(at: now) : nil) ?? declared
-                let to = HistoryDetailBottomPlate.rowTransform(slot: slot, open: false)
-                let window = HistoryDetailBottomPlate.foldWindow(slot: slot, compressed: compressed)
-                let flight = SpatialTransition(
-                    id: id,
-                    from: from,
-                    to: to,
                     timeline: GPUTimeline(startTime: now + Double(window.start), duration: window.duration, curve: window.curve)
                 )
                 flights[id] = flight

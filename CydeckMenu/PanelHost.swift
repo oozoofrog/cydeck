@@ -228,9 +228,13 @@ final class PanelHost {
         if previousNotice?.phase == .ready { focusInstallTarget(false, animated: false) }
         let hadDEMBay = appearance == .dem && previousNotice != nil
         let hasDEMBay = demUpdate != nil
-        if hasDEMBay && (historyPlinth != nil || historyBay != nil) {
+        let takesPlace = hasDEMBay && (historyPlinth != nil || historyBay != nil)
+        if takesPlace {
             forgetPlinth()
-            historyBay = nil
+            if historyBay != nil {
+                historyBay = nil
+                viewModel.send(.inspectedZone(nil))
+            }
         }
         // Ownership also changes with the theme, while the notice stays the same.
         if publishedUpdateInput != updateOwnsInput {
@@ -241,7 +245,7 @@ final class PanelHost {
             }
             onUpdatePresentationChange?()
         }
-        if appearance == .dem && hadDEMBay != hasDEMBay {
+        if appearance == .dem && (hadDEMBay != hasDEMBay || takesPlace) {
             applyHistoryBaySize()
         }
         if appearance == .dem {
@@ -432,11 +436,10 @@ final class PanelHost {
     private var historyBay: HistoryBayState?
     /// The panel was covered while a bay closed. The window still has the height of the bay.
     private var lostBay = false
-    private var pendingHistoryZone: MetricID?
-    private var bayTransitionTask: Task<Void, Never>?
-    private var historyBayGeneration: UInt64 = 0
     /// The DEM screen under the board. Only one of the bay and the plinth is open.
     private var historyPlinth: HistoryPlinthState?
+    /// Another window covered the panel while the screen was open. It stands there at once when the panel comes back.
+    private var plinthStood = false
     private struct PlinthRequest {
         let screen: HistoryPlinthScreen
         var focus: String?
@@ -445,6 +448,8 @@ final class PanelHost {
     /// Comes after the present screen has folded.
     private var nextPlinth: PlinthRequest?
     private var plinthTask: Task<Void, Never>?
+    /// The body of the open screen has swung down.
+    private var plinthStands: Bool { HistoryPlinth.stands(swiftalHostView?.spatialTransform(forLayer: HistoryPlinth.body)) }
     /// The next process screen of the DEM theme shows the leftovers instead of the scales.
     private var awaitsLeftovers = false
     private var telemetryFrom: [MetricID: Float] = [:]
@@ -1080,10 +1085,7 @@ final class PanelHost {
         quickTask?.cancel()
         quickTask = nil
         quickUntil = 0
-        bayTransitionTask?.cancel()
-        bayTransitionTask = nil
         historyBay = nil
-        pendingHistoryZone = nil
         viewModel.send(.inspectedZone(nil))
         forgetPlinth()
         heldRunaways.removeAll()
@@ -1132,7 +1134,7 @@ final class PanelHost {
         state.gitHubStarState = gitHubStarState
         state.focusedID = swiftalHostView?.focusedID
         state.historyBay = historyBay
-        state.historyPlinth = historyPlinth
+        (state.historyPlinth, state.plinthStood) = (historyPlinth, plinthStood)
         state.assembly = assembly
         state.transitions = transitions
         state.collaborationCues = collaborationCues
@@ -1197,7 +1199,7 @@ final class PanelHost {
             trains.update(pace, level: paceLevel, power: power, cpu: cpu, gpu: gpu, mail: mail, disk: disk, fans: state.fanRotors, eases: eases, at: now)
             state.trains = trains
             figures.update(HistoryFigures.current(state.readings, state.data.screen.sample,
-                                                  plate: HistoryTopProcessPlate.rows(state.data.screen.zoneProcesses, hasBattery: state.readings.hasBattery)))
+                                                  plate: state.plateRows))
             state.figures = figures
             state.minute = HistoryClock.minute(at: Date(), since: openedAt)
             calmBoard = !runsAway && HistoryCadence.isCalm(pace, cpu: cpu, level: paceLevel)
@@ -1592,110 +1594,29 @@ final class PanelHost {
         else { resize(on: window?.screen ?? NSScreen.main) }
     }
 
-    /// Touches a B2 tile on the DEM board: unfolds its 4-stage Transformer process mechanism bay below the board,
-    /// folds it back on a second tap, or swaps cleanly via reverse fold when tapping another B2 tile.
+    /// Turns the plate under the DEM board to the processes of a zone, or back to all zones on a second tap. The board stays
+    /// as it is, and the plate goes from any screen straight to the next one (`HistoryPlateDrive`).
     func toggleHistoryZone(_ zone: MetricID) {
         settleTheme()
         guard appearance == .dem else { return }
-        bayTransitionTask?.cancel()
-        bayTransitionTask = nil
+        guard historyBay?.zone != zone else { return closeHistoryBay() }
         forgetPlinth()
-        let instant = theme.options.reduceMotion || lowPower
-        if let current = historyBay {
-            if current.zone == zone {
-                if current.phase == .open {
-                    closeHistoryBay()
-                    return
-                }
-                // Re-tapped while closing: re-open cleanly.
-                pendingHistoryZone = nil
-                historyBayGeneration &+= 1
-                historyBay = HistoryBayState(zone: zone, phase: .open, generation: historyBayGeneration)
-                viewModel.send(.inspectedZone(zone))
-                playSound(.select)
-                render()
-                return
-            }
-            if instant {
-                pendingHistoryZone = nil
-                historyBayGeneration &+= 1
-                historyBay = HistoryBayState(zone: zone, phase: .open, generation: historyBayGeneration)
-                viewModel.send(.inspectedZone(zone))
-                playSound(.select)
-                render()
-                return
-            }
-            // Fold back into the previous tile, then unfold directly from the newly touched tile.
-            pendingHistoryZone = zone
-            historyBayGeneration &+= 1
-            let gen = historyBayGeneration
-            historyBay = HistoryBayState(zone: current.zone, phase: .swapping, generation: gen)
-            viewModel.send(.inspectedZone(zone))
-            playSound(.select)
-            render()
-            bayTransitionTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(Int(HistoryDetailBottomPlate.swapDuration * 1000) + 20))
-                guard let self, !Task.isCancelled, self.historyBay?.generation == gen,
-                      let nextZone = self.pendingHistoryZone else { return }
-                self.bayTransitionTask = nil
-                self.pendingHistoryZone = nil
-                self.historyBayGeneration &+= 1
-                self.historyBay = HistoryBayState(zone: nextZone, phase: .open, generation: self.historyBayGeneration)
-                self.render()
-            }
-            return
-        }
-        pendingHistoryZone = nil
-        historyBayGeneration &+= 1
-        historyBay = HistoryBayState(zone: zone, phase: .open, generation: historyBayGeneration)
+        historyBay = HistoryBayState(zone: zone)
         viewModel.send(.inspectedZone(zone))
         playSound(.select)
-        let shouldQuicken = !instant && isExposed
         clearPointerEffects()
-        if shouldQuicken, let host = swiftalHostView {
-            for slot in 0..<HistoryDetailBottomPlate.slotCount {
-                host.setSpatialTransform(
-                    HistoryDetailBottomPlate.rowTransform(slot: slot, open: false),
-                    forLayer: HistoryDetailBottomPlate.rowLayerID(slot)
-                )
-            }
-        }
         applyHistoryBaySize()
-        if shouldQuicken {
-            quicken(until: GPUMotionClock.now() + Double(HistoryDetailBottomPlate.unfoldDuration) + 0.05)
-        }
         render()
     }
 
-    /// Folds the open DEM bottom zone detail register back to the 6-zone Top-Load Index Plate.
+    /// Turns the plate back to all zones.
     func closeHistoryBay() {
-        guard let current = historyBay else { return }
-        bayTransitionTask?.cancel()
-        bayTransitionTask = nil
-        pendingHistoryZone = nil
-        if theme.options.reduceMotion || lowPower || current.phase == .closing {
-            historyBay = nil
-            viewModel.send(.inspectedZone(nil))
-            applyHistoryBaySize()
-            render()
-            return
-        }
-        historyBayGeneration &+= 1
-        let gen = historyBayGeneration
-        historyBay = HistoryBayState(zone: current.zone, phase: .closing, generation: gen)
+        guard historyBay != nil else { return }
+        historyBay = nil
+        viewModel.send(.inspectedZone(nil))
         playSound(.toggle)
+        applyHistoryBaySize()
         render()
-        let closeDur = HistoryDetailBottomPlate.foldDuration
-        quicken(until: GPUMotionClock.now() + Double(closeDur) + 0.05)
-        bayTransitionTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(Int(closeDur * 1000) + 20))
-            guard let self, !Task.isCancelled, self.historyBay?.generation == gen else { return }
-            self.bayTransitionTask = nil
-            self.historyBay = nil
-            self.viewModel.send(.inspectedZone(nil))
-            self.applyHistoryBaySize()
-            self.render()
-        }
     }
 
     // MARK: - Screens of the DEM theme
@@ -1735,17 +1656,23 @@ final class PanelHost {
             cancelAgentContextMenu()
             processes.abortScrub()
         }
+        let request = PlinthRequest(screen: screen, focus: focus, traced: traced)
+        if nextPlinth != nil, historyPlinth?.screen != screen {
+            // The open screen is already making room. The last key counts, and it does not have to wait longer.
+            nextPlinth = request
+            return
+        }
         plinthTask?.cancel()
         (plinthTask, nextPlinth) = (nil, nil)
         // Before the bay lets go of the processes, so that the tree stays.
         viewModel.send(.processScreen(true))
         if historyBay != nil {
-            bayTransitionTask?.cancel()
-            (bayTransitionTask, historyBay, pendingHistoryZone) = (nil, nil, nil)
+            historyBay = nil
             viewModel.send(.inspectedZone(nil))
         }
-        let request = PlinthRequest(screen: screen, focus: focus, traced: traced)
-        guard let old = historyPlinth, old.phase != .closing, old.screen != screen, !theme.options.reduceMotion, !lowPower, isExposed else {
+        // A screen that does not stand yet has nothing to fold. The new one takes its leaves over where they are.
+        guard let old = historyPlinth, old.phase != .closing, old.screen != screen, plinthStands,
+              !theme.options.reduceMotion, !lowPower, isExposed else {
             return showPlinth(request)
         }
         nextPlinth = request
@@ -1773,38 +1700,51 @@ final class PanelHost {
         if historyPlinth?.screen == .agents && screen != .agents { cancelAgentContextMenu() }
         if historyPlinth?.screen == .alerts && screen != .alerts { processes.abortScrub() }
         (historyPlinth, nextPlinth) = (next, nil)
-        let leftovers = awaitsLeftovers
-        if changes || (screen == .trace && !request.traced && leftovers) {
-            processes.update {
-                if screen == .trace, !request.traced {
-                    $0.page = 0
-                    $0.drilledGroupID = nil
-                    $0.selected = nil
-                    $0.goneTarget = nil
-                    if $0.tab == .orphan, !leftovers { $0.tab = .trace }
-                } else if screen != .trace {
-                    $0.page = 0
-                }
-            }
+        if changes { plinthStood = false }
+        if changes || (screen == .trace && !request.traced && awaitsLeftovers) {
+            turnProcesses(to: request)
             if changes { playSound(.select) }
         }
         awaitsLeftovers = false
-        let shouldAnimateOpen = changes && (previous == nil || previous?.phase == .swapping)
-            && !theme.options.reduceMotion && !lowPower && isExposed
+        let moves = changes && !theme.options.reduceMotion && !lowPower && isExposed
         clearPointerEffects()
-        if shouldAnimateOpen, let host = swiftalHostView {
+        if moves, let host = swiftalHostView, !isShown(screen, on: host) {
             // Pre-seed stowed rigid poses BEFORE publishing the new scene so the interval between
-            // `consumer.submit(scene:)` and `onScenePublished` can never flash the bay flat-open.
-            for layer in HistoryPlinthLayer.allCases {
+            // `consumer.submit(scene:)` and `onScenePublished` can never flash the bay flat-open. The body of a swap is still
+            // the one of the old screen, and its fold goes on until the new scene is there.
+            for layer in HistoryPlinthLayer.allCases where layer != .body || previous?.phase != .swapping {
                 host.setSpatialTransform(layer.transform(screen: screen, open: false), forLayer: layer.id)
             }
         }
         applyHistoryBaySize()
-        if shouldAnimateOpen {
+        if moves {
             quicken(until: GPUMotionClock.now() + Double(HistoryPlinth.openDuration) + 0.05)
         }
         render()
         if let focus = request.focus { focusAfterLayout(focus) }
+    }
+
+    /// PROC opens with its scales, unless a review item leads to the processes that a session left behind.
+    private func turnProcesses(to request: PlinthRequest) {
+        let screen = request.screen, leftovers = awaitsLeftovers
+        processes.update {
+            if screen == .trace, !request.traced {
+                $0.page = 0
+                $0.drilledGroupID = nil
+                $0.selected = nil
+                $0.goneTarget = nil
+                if $0.tab == .orphan, !leftovers { $0.tab = .trace }
+            } else if screen != .trace {
+                $0.page = 0
+            }
+        }
+    }
+
+    /// The leaves of the last published scene can go on to `screen` from where they are. A screen that was closed again
+    /// before its scene was there has left them in their place, and `HistoryPlinthDrive` has not seen it go.
+    private func isShown(_ screen: HistoryPlinthScreen, on host: SwiftalHostView) -> Bool {
+        guard let last = host.engine.latestScene.flatMap(HistoryPlinth.state(in:)) else { return false }
+        return last.phase != .swapping || last.screen == screen
     }
 
     /// Folds the open screen behind the board.
@@ -2537,6 +2477,30 @@ final class PanelHost {
         return appearance == .dem && shift.phase == .entering && !shift.isWaiting
     }
 
+    /// The controls of PROC, AGENT and ALERT do not swing with their leaves. Until a leaf stands, the index plate or nothing is
+    /// seen in their place, and a click there must not connect an agent or turn the alerts off.
+    /// The latch of a zone lies on the first row. The second click of a double click on it must not open the CPU detail.
+    func swallows(_ event: NSEvent) -> Bool {
+        guard takesInput else { return true }
+        guard appearance == .dem, let host = swiftalHostView, let scene = host.engine.latestScene else { return false }
+        let place = host.convert(event.locationInWindow, from: nil)
+        let point = Point2D(x: Float(place.x - host.bounds.midX) + HistoryPlinth.bayWidth / 2,
+                            y: Float(host.isFlipped ? place.y : host.bounds.height - place.y) - HistoryPlinth.top)
+        guard point.y >= 0, (0...HistoryPlinth.bayWidth).contains(point.x) else { return false }
+        let tops = Dictionary(scene.spatialLayers.map { ($0.id, $0.frame.y) }) { $1 }
+        guard historyPlinth != nil else {
+            guard point.x >= HistoryPlateCover.frame.x, point.y <= HistoryTopProcessPlate.rowRect(0).maxY else { return false }
+            // A cover that is not in the scene still has the place of its last flight.
+            guard event.clickCount == 1, tops[HistoryPlateDrive.cover] != nil else { return event.clickCount > 1 }
+            let rest = HistoryPlateCover.pose(isDown: historyBay != nil).rotationEuler.x
+            return host.spatialTransform(forLayer: HistoryPlateDrive.cover).map { abs($0.rotationEuler.x - rest) > 0.1 } ?? false
+        }
+        guard !theme.options.reduceMotion, !lowPower else { return false }
+        guard plinthStands else { return true }
+        let leaf = HistoryPlinth.leaf(at: point, in: Set(tops.keys), footerTop: tops[HistoryPlinthLayer.footer.id].map { $0 - HistoryPlinth.top })
+        return host.spatialTransform(forLayer: leaf.id).map { max(abs($0.rotationEuler.x), abs($0.rotationEuler.y)) > 0.1 } ?? false
+    }
+
     private var canShiftTheme: Bool {
         viewModel.hasSample && !theme.options.reduceMotion && !lowPower && !crt.isClosing && allowsThemeShift()
     }
@@ -3051,30 +3015,20 @@ final class PanelHost {
         quickTask?.cancel()
         quickTask = nil
         quickUntil = 0
-        bayTransitionTask?.cancel()
-        bayTransitionTask = nil
         if closing || historyPlinth?.phase == .closing {
             lostBay = lostBay || !closing
             forgetPlinth()
         } else if let next = nextPlinth {
             (historyPlinth, nextPlinth) = (HistoryPlinthState(screen: next.screen), nil)
+            turnProcesses(to: next)
+            awaitsLeftovers = false
         }
+        plinthStood = historyPlinth != nil
         plinthTask?.cancel()
         plinthTask = nil
         if closing {
             historyBay = nil
-            pendingHistoryZone = nil
             viewModel.send(.inspectedZone(nil))
-        } else if let bay = historyBay, bay.phase != .open {
-            if let next = pendingHistoryZone {
-                historyBayGeneration &+= 1
-                historyBay = HistoryBayState(zone: next, phase: .open, generation: historyBayGeneration)
-                pendingHistoryZone = nil
-            } else {
-                historyBay = nil
-                lostBay = true
-                viewModel.send(.inspectedZone(nil))
-            }
         }
         cancelTransition()
         settleTransitions()

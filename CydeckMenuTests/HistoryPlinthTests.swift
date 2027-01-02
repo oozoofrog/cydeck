@@ -957,7 +957,7 @@ struct HistoryPlinthTests {
         #expect(headL.timeline.startTime < headR.timeline.startTime)
         #expect(headL.timeline.startTime < row0L.timeline.startTime)
         #expect(row0L.timeline.startTime < row4L.timeline.startTime)
-        #expect(body.transform(at: 10).translation.z <= -20 && body.transform(at: 10).translation.y <= -14 && body.transform(at: 12).translation == .zero)
+        #expect(body.transform(at: 10).rotationEuler.x > 1.5 && body.transform(at: 12).rotationEuler == .zero)
         #expect(headL.transform(at: 10).rotationEuler.y < -3.0 && headL.transform(at: 12).rotationEuler.y == 0)
         #expect(headR.transform(at: 10).rotationEuler.y > 3.0 && headR.transform(at: 12).rotationEuler.y == 0)
 
@@ -981,18 +981,47 @@ struct HistoryPlinthTests {
 
         // Turned back half way, every part reverses seamlessly from its exact live on-screen pose.
         let sampleTime = 16.21
-        let midBodyZ = foldBody.transform(at: sampleTime).translation.z
+        let midBody = foldBody.transform(at: sampleTime).rotationEuler.x
         let midHeadYaw = foldHeadL.transform(at: sampleTime).rotationEuler.y
-        #expect(midBodyZ < -1 && midBodyZ > -25)
+        #expect(midBody > 0.05 && midBody < 1.5)
         #expect(midHeadYaw < -0.05 && midHeadYaw > HistoryProcessBayGeometry.leftWingFoldedYaw + 0.05)
         let back = Dictionary(uniqueKeysWithValues: try await fly(.agents, at: sampleTime).map { ($0.id, $0) })
-        #expect(abs((back[HistoryPlinthLayer.body.id]?.transform(at: sampleTime).translation.z ?? 0) - midBodyZ) < 0.01)
+        #expect(abs((back[HistoryPlinthLayer.body.id]?.transform(at: sampleTime).rotationEuler.x ?? 0) - midBody) < 0.01)
         #expect(abs((back[HistoryPlinthLayer.headLeft.id]?.transform(at: sampleTime).rotationEuler.y ?? 0) - midHeadYaw) < 0.01)
+        // The wings wait for a body that still swings.
+        let swing = try #require(back[HistoryPlinthLayer.body.id]?.timeline), wing = try #require(back[HistoryPlinthLayer.headLeft.id]?.timeline)
+        #expect(swing.startTime == sampleTime && wing.startTime >= swing.startTime + Double(swing.duration))
 
         let closedFly = try await fly(nil, at: 18)
         #expect(closedFly.isEmpty)
         let alertsFly = try await fly(.alerts, at: 19)
         #expect(alertsFly.contains { $0.id == HistoryPlinthLayer.rowRight(5).id }, "ALERT unfolds all 6 mechanical rows")
+    }
+
+    /// `showPlinth` stows every layer before the first scene. A banner that comes later still holds that pose.
+    @Test func aBannerThatComesLaterStandsInItsPlace() async throws {
+        let drive = HistoryPlinthDrive(), footer = HistoryPlinthLayer.footer.id
+        var process = SwiftalProcessPanelState()
+        func fly(at now: Double) async throws -> [SpatialTransition] {
+            drive.advance(await Self.scene(try Self.state(.alerts, process: process), process), at: now)
+        }
+        #expect(!(try await fly(at: 0)).contains { $0.id == footer })
+        (process.alertMessage, process.offerSettings) = ("alerts.allow", true)
+        let late = try await fly(at: 5), settled = HistoryPlinthLayer.footer.transform(screen: .alerts, open: true)
+        #expect(late.map(\.id) == [footer] && late.allSatisfy { $0.from == settled && $0.to == settled && $0.timeline.duration == 0 })
+        #expect(try await fly(at: 6).isEmpty)
+    }
+
+    /// A banner that comes while the screen is still opening waits for its turn. Alone it would hang under nothing.
+    @Test func aBannerThatComesEarlyWaitsForTheBody() async throws {
+        let drive = HistoryPlinthDrive(), footer = HistoryPlinthLayer.footer
+        var process = SwiftalProcessPanelState()
+        _ = drive.advance(await Self.scene(try Self.state(.alerts, process: process), process), at: 0)
+        (process.alertMessage, process.offerSettings) = ("alerts.allow", true)
+        let flights = drive.advance(await Self.scene(try Self.state(.alerts, process: process), process), at: 0.05)
+        let flight = try #require(flights.first), window = HistoryPlinth.unfoldWindow(for: footer)
+        #expect(flights.count == 1 && flight.id == footer.id && flight.from == footer.transform(screen: .alerts, open: false) && flight.to == footer.transform(screen: .alerts, open: true))
+        #expect(abs(flight.timeline.startTime - Double(window.start)) < 0.001 && flight.timeline.duration == window.duration)
     }
 
     @Test(arguments: HistoryPlinthScreen.allCases)
@@ -1045,10 +1074,9 @@ struct HistoryPlinthTests {
         let scene = try #require(host.engine.latestScene)
         #expect(abs(CGFloat(scene.viewport.height) - live.window.frame.height) < 0.5,
                 "\(screen): scene viewport \(scene.viewport.height) must match resized window \(live.window.frame.height)")
-        // At t ≈ 0, the core spine starts recessed behind the 6 o'Clock PTO Docking Manifold (`y <= -14, z <= -20`).
+        // At t ≈ 0, the core spine stands on its edge under the 6 o'Clock PTO Docking Manifold.
         let liveBody = try #require(host.spatialTransform(forLayer: HistoryPlinthLayer.body.id))
-        #expect(liveBody.translation.z <= -20 && liveBody.translation.y <= -14,
-                "\(screen): body must start stowed below 6 o'Clock PTO manifold, got \(liveBody.translation)")
+        #expect(liveBody.rotationEuler.x > 1.5, "\(screen): body must start on its edge below 6 o'Clock PTO manifold, got \(liveBody.rotationEuler)")
         let liveLeft = try #require(host.spatialTransform(forLayer: HistoryPlinthLayer.headLeft.id))
         #expect(liveLeft.rotationEuler.y < -2.5, "\(screen): headLeft wing must start folded behind core, got yaw=\(liveLeft.rotationEuler.y)")
         #expect(host.metalView.layerContentsPlacement == .topLeft,
@@ -1209,6 +1237,12 @@ struct HistoryPlinthTests {
             try? FileManager.default.removeItem(at: directory)
         }
 
+        /// Opens a screen and waits until its body has swung down.
+        func stand(_ screen: HistoryPlinthScreen?) async throws {
+            if let screen { panel.togglePlinth(screen) }
+            try await waitUntil { HistoryPlinth.stands(panel.swiftalHostView?.spatialTransform(forLayer: HistoryPlinth.body)) }
+        }
+
         func openHeight(for screen: HistoryPlinthScreen) -> CGFloat {
             let h = HistoryPlinth.panelHeight(screen: screen, process: panel.processController.state.peek(), data: panel.appliedData)
             return S.fit(CGSize(width: S.panelWidth, height: h), on: window.screen ?? .main).height
@@ -1327,6 +1361,7 @@ struct HistoryPlinthTests {
         let swapItem = try #require(swapCapturedMenu?.items.first { ($0.representedObject as? String) == "disconnect" })
         let swapTarget = try #require(swapItem.target as AnyObject?)
         let swapAction = try #require(swapItem.action)
+        try await live.stand(nil)
         live.panel.togglePlinth(.trace) // enters .swapping
         #expect(live.panel.activeHistoryPlinth?.phase == .swapping)
         #expect(live.panel.activeAgentMenu == nil, "M2: swap initiation must cancel activeAgentMenu")
@@ -2097,7 +2132,7 @@ struct HistoryPlinthTests {
     func aCoveredPanelComesBackWithTheNextScreen(_ next: HistoryPlinthScreen?) async throws {
         let live = try await Live(reduceMotion: false)
         defer { live.close() }
-        live.panel.togglePlinth(.trace)
+        try await live.stand(.trace)
         if let next { live.panel.togglePlinth(next) } else { live.panel.closePlinth() }
         try #require(live.panel.activeHistoryPlinth?.phase == (next == nil ? .closing : .swapping))
         live.window.covered = true
@@ -2111,10 +2146,34 @@ struct HistoryPlinthTests {
         try await waitUntil { live.window.frame.height == (next.map { live.openHeight(for: $0) } ?? HistoryBoard.panelHeight) }
     }
 
+    /// An open screen does not come out a second time, and the index plate does not show up behind it.
+    @Test func aScreenThatWasCoveredStandsAtOnce() async throws {
+        let live = try await Live(reduceMotion: false)
+        defer { live.close() }
+        try await live.stand(.agents)
+        live.window.covered = true
+        live.panel.reconcile()
+        try #require(!live.panel.isExposed)
+        live.window.covered = false
+        live.panel.reconcile()
+        func isBack() -> Bool { live.panel.swiftalHostView?.engine.latestScene.flatMap(HistoryPlinth.state(in:)) == HistoryPlinthState(screen: .agents) }
+        try await waitUntil { isBack() }
+        let host = try #require(live.panel.swiftalHostView)
+        #expect(HistoryPlinth.stands(host.spatialTransform(forLayer: HistoryPlinth.body)))
+        #expect(host.spatialTransform(forLayer: HistoryPlateDrive.plate) == HistoryAssembly.platePose(stands: false))
+        // Closed and opened again, it comes out as always.
+        live.panel.closePlinth()
+        try await waitUntil { live.panel.activeHistoryPlinth == nil }
+        await host.engine.waitUntilIdle()
+        live.panel.togglePlinth(.agents)
+        try await waitUntil { isBack() }
+        #expect(live.panel.swiftalHostView?.engine.latestScene.map(HistoryPlinth.stoodBefore(in:)) == false)
+    }
+
     @Test func reduceMotionEndsAFoldAtOnce() async throws {
         let live = try await Live(reduceMotion: false)
         defer { live.close() }
-        live.panel.togglePlinth(.trace)
+        try await live.stand(.trace)
         live.panel.togglePlinth(.agents)
         try #require(live.panel.activeHistoryPlinth?.phase == .swapping)
         live.panel.settings(Theme(options: .init(reduceMotion: true)))
@@ -2152,7 +2211,10 @@ struct HistoryPlinthTests {
     @Test func aScreenFoldsAwayBeforeTheNextOneComesDown() async throws {
         let live = try await Live(reduceMotion: false)
         defer { live.close() }
+        live.panel.togglePlinth(.agents)
         live.panel.togglePlinth(.trace)
+        #expect(live.panel.activeHistoryPlinth == HistoryPlinthState(screen: .trace), "a screen that does not stand yet has nothing to fold")
+        try await live.stand(nil)
         live.panel.togglePlinth(.agents)
         #expect(live.panel.activeHistoryPlinth == HistoryPlinthState(screen: .trace, phase: .swapping))
         // The last key counts.
@@ -2163,6 +2225,273 @@ struct HistoryPlinthTests {
         #expect(live.panel.activeHistoryPlinth == HistoryPlinthState(screen: .alerts), "a key that is touched again brings the screen back")
         try await Task.sleep(for: .milliseconds(400))
         #expect(live.panel.activeHistoryPlinth == HistoryPlinthState(screen: .alerts) && live.window.frame.height == live.openHeight)
+    }
+
+    /// The last key does not start the fold again. Each try that the Mac delays takes longer, so the fastest one counts.
+    @Test func anotherKeyDuringAFoldDoesNotHaveToWaitLonger() async throws {
+        let live = try await Live(reduceMotion: false), clock = ContinuousClock()
+        defer { live.close() }
+        var fastest = Duration.seconds(9)
+        for _ in 0..<4 {
+            try await live.stand(.trace)
+            let start = clock.now
+            live.panel.togglePlinth(.agents)
+            try await Task.sleep(for: .milliseconds(200))
+            live.panel.togglePlinth(.alerts)
+            try await waitUntil { live.panel.activeHistoryPlinth == HistoryPlinthState(screen: .alerts) }
+            fastest = min(fastest, clock.now - start)
+            live.panel.closePlinth()
+            try await waitUntil { live.panel.activeHistoryPlinth == nil }
+        }
+        #expect(fastest < .milliseconds(200) + .seconds(Double(HistoryPlinth.swapDuration)), "\(fastest)")
+    }
+
+    /// A zone and the same screen again, before the scene of the zone is there. The screen stands, and the plate stays folded.
+    @Test(arguments: [0, 1, 2, 4, 8, 16]) func aScreenThatComesBackAtOnceStands(_ yields: Int) async throws {
+        let live = try await Live(reduceMotion: false)
+        defer { live.close() }
+        let host = try #require(live.panel.swiftalHostView)
+        try await live.stand(.trace)
+        live.panel.toggleHistoryZone(.cpu)
+        for _ in 0..<yields { await Task.yield() }
+        live.panel.togglePlinth(.trace)
+        await host.engine.waitUntilIdle()
+        try await Task.sleep(for: .seconds(Double(HistoryPlinth.openDuration)))
+        #expect(live.panel.activeHistoryPlinth == HistoryPlinthState(screen: .trace) && live.window.frame.height == live.openHeight)
+        #expect(HistoryPlinth.stands(host.spatialTransform(forLayer: HistoryPlinth.body)))
+        #expect(host.spatialTransform(forLayer: HistoryPlateDrive.plate) == HistoryAssembly.platePose(stands: false))
+    }
+
+    /// Until a screen stands, it has nothing to fold. The next one takes its leaves over at once.
+    @Test func aScreenThatStillSwingsDownIsNotFolded() async throws {
+        // The body needs 0.32 s. A busy Mac can use up that time, so there are five tries.
+        var opened = false
+        for _ in 0..<5 where !opened {
+            let live = try await Live(reduceMotion: false)
+            defer { live.close() }
+            let host = try #require(live.panel.swiftalHostView)
+            live.panel.togglePlinth(.trace)
+            await host.engine.waitUntilIdle()
+            live.panel.togglePlinth(.agents)
+            opened = live.panel.activeHistoryPlinth == HistoryPlinthState(screen: .agents)
+        }
+        #expect(opened)
+    }
+
+    /// The keys of a screen lie where they belong from its first scene on, but a person sees them only when their leaf has come.
+    @Test func aClickWaitsUntilItsLeafStands() async throws {
+        let live = try await Live(reduceMotion: false)
+        defer { live.close() }
+        let host = try #require(live.panel.swiftalHostView), controller = live.panel.processController
+        func angle(_ layer: HistoryPlinthLayer) -> SIMD3<Float> { host.spatialTransform(forLayer: layer.id)?.rotationEuler ?? .zero }
+        func click() throws {
+            let key = try Self.node("process.sort.memory", try #require(host.engine.latestScene)).frame
+            let place = host.convert(CGPoint(x: CGFloat(key.midX), y: host.isFlipped ? CGFloat(key.midY) : host.bounds.height - CGFloat(key.midY)), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                live.window.sendEvent(try #require(NSEvent.mouseEvent(with: type, location: place, modifierFlags: [], timestamp: 0, windowNumber: live.window.windowNumber,
+                                                                     context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+            }
+        }
+        // PROC swings down after the index plate, and AGENT and back takes the leaves over in the middle of the way.
+        for keys in [[HistoryPlinthScreen.trace], [.agents, .trace]] {
+            for key in keys {
+                live.panel.togglePlinth(key)
+                await host.engine.waitUntilIdle()
+            }
+            var folded = 0
+            while abs(angle(.body).x) > 0.01 || abs(angle(.headLeft).y) > 0.1 {
+                try click()
+                folded += 1
+                try await Task.sleep(for: .milliseconds(10))
+                #expect(controller.state.peek().metric == .cpu, "click \(folded)")
+            }
+            #expect(folded > 0)
+            try await Task.sleep(for: .milliseconds(50))
+            try click()
+            try await waitUntil { controller.state.peek().metric == .memory }
+            controller.update { $0.metric = .cpu }
+            live.panel.closePlinth()
+            try await waitUntil { live.panel.activeHistoryPlinth == nil }
+            await host.engine.waitUntilIdle()
+        }
+    }
+
+    @Test func everyPointOfTheBayBelongsToALeafThatIsThere() {
+        let all = Set(HistoryPlinthLayer.allCases.map(\.id)), few = all.subtracting([HistoryPlinthLayer.rowLeft(5).id, HistoryPlinthLayer.rowRight(5).id])
+        func leaf(_ x: Float, _ y: Float, _ layers: Set<String>) -> HistoryPlinthLayer { HistoryPlinth.leaf(at: Point2D(x: x, y: y), in: layers) }
+        #expect(leaf(20, 10, all) == .headLeft && leaf(120, 10, all) == .body && leaf(200, 10, all) == .headRight)
+        for row in 0..<6 {
+            let y = HistoryPlinth.firstRowY + Float(row) * HistoryPlinth.rowPitch + 10
+            #expect(leaf(20, y, all) == .rowLeft(row) && leaf(120, y, all) == .body && leaf(215, y, all) == .rowRight(row))
+            #expect(leaf(215, y, few) == .rowRight(min(row, 4)))
+        }
+        #expect(leaf(20, 900, all) == .rowLeft(5) && leaf(20, 100, []) == .body)
+        for x in [Float(20), 120, 215] {
+            #expect(HistoryPlinth.leaf(at: Point2D(x: x, y: 245), in: all, footerTop: 245) == .footer)
+            #expect(HistoryPlinth.leaf(at: Point2D(x: x, y: 244), in: all, footerTop: 245) != .footer)
+        }
+    }
+
+    /// The footer swings out after the body. The button for the system settings lies on it, and half of it under the centre.
+    @Test func aButtonOfTheFooterWaitsForTheFooter() async throws {
+        let live = try await Live(reduceMotion: false)
+        defer { live.close() }
+        let host = try #require(live.panel.swiftalHostView)
+        live.panel.processController.update { $0.offerSettings = true }
+        live.panel.togglePlinth(.alerts)
+        await host.engine.waitUntilIdle()
+        try await waitUntil { host.engine.latestScene?.spatialLayers.contains { $0.id == HistoryPlinthLayer.footer.id } == true }
+        func down(y: Float) throws -> NSEvent {
+            let y = HistoryPlinth.top + y, x = host.bounds.midX
+            let place = host.convert(CGPoint(x: x, y: host.isFlipped ? CGFloat(y) : host.bounds.height - CGFloat(y)), to: nil)
+            return try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: place, modifierFlags: [], timestamp: 0, windowNumber: live.window.windowNumber,
+                                                   context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        func pose(_ id: String) -> Float { host.spatialTransform(forLayer: id)?.rotationEuler.x ?? 0 }
+        var early = 0
+        while abs(pose(HistoryPlinthLayer.footer.id)) > 0.1 {
+            if abs(pose(HistoryPlinth.body)) < 0.01 {
+                early += 1
+                let footer = live.panel.swallows(try down(y: 250)), isStillFolded = abs(pose(HistoryPlinthLayer.footer.id)) > 0.1
+                #expect(footer || !isStillFolded)
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(early > 0)
+        for y in [Float(100), 250] { #expect(!live.panel.swallows(try down(y: y)), "\(y)") }
+    }
+
+    /// The latch of a zone lies on the row of the CPU. Two quick clicks on it close the detail and open nothing.
+    @Test(arguments: [false, true]) func twoClicksOnTheLatchCloseTheZone(_ reduceMotion: Bool) async throws {
+        let live = try await Live(reduceMotion: reduceMotion)
+        defer { live.close() }
+        let host = try #require(live.panel.swiftalHostView), latch = HistoryPlateCover.latchFrame
+        func click(_ count: Int, at point: Point2D) throws {
+            let y = HistoryPlinth.top + point.y, x = host.bounds.midX + CGFloat(point.x - HistoryPlinth.bayWidth / 2)
+            let place = host.convert(CGPoint(x: x, y: host.isFlipped ? CGFloat(y) : host.bounds.height - CGFloat(y)), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                live.window.sendEvent(try #require(NSEvent.mouseEvent(with: type, location: place, modifierFlags: [], timestamp: 0, windowNumber: live.window.windowNumber,
+                                                                     context: nil, eventNumber: 0, clickCount: count, pressure: 1)))
+            }
+        }
+        let place = Point2D(x: latch.midX, y: latch.midY)
+        // `1` is a second click that came too late for a double click while the cover still rises.
+        for second in reduceMotion ? [2] : [2, 1] {
+            live.panel.toggleHistoryZone(.memory)
+            await host.engine.waitUntilIdle()
+            try await Task.sleep(for: .milliseconds(400))
+            try click(1, at: place)
+            try await waitUntil { live.panel.activeHistoryBay == nil }
+            await host.engine.waitUntilIdle()
+            try await Task.sleep(for: .milliseconds(50))
+            try click(second, at: place)
+            try await Task.sleep(for: .milliseconds(400))
+            #expect(live.panel.activeHistoryBay == nil, "click \(second)")
+        }
+        // The row answers again as soon as the cover is up, and the other rows never wait.
+        try click(1, at: place)
+        try await waitUntil { live.panel.activeHistoryBay?.zone == .cpu }
+        try click(1, at: Point2D(x: place.x, y: HistoryTopProcessPlate.rowRect(3).midY))
+        try await waitUntil { live.panel.activeHistoryBay?.zone != .cpu }
+        // In low power mode the cover is no part any more. Its last place must not hold the row back.
+        await host.engine.waitUntilIdle()
+        try await Task.sleep(for: .milliseconds(400))
+        live.panel.lowPower = true
+        await host.engine.waitUntilIdle()
+        live.panel.closeHistoryBay()
+        await host.engine.waitUntilIdle()
+        try await Task.sleep(for: .milliseconds(100))
+        try click(1, at: place)
+        try await waitUntil { live.panel.activeHistoryBay?.zone == .cpu }
+    }
+
+    /// The number windows of PROC, AGENT and ALERT follow the same rule as the wheels of the board.
+    /// The engraved scales of the chosen process in PROC are no windows: they show `own/total` as text and keep the point.
+    @Test func noNumberOfAScreenHasAPoint() async throws {
+        #expect(HistoryFoundry.wheels("6.4%") == ("64%", 1) && HistoryFoundry.wheels("≥12.4 MB/s") == ("≥124 MB/s", 3))
+        for whole in ["148%", "—", "PID 812", "v1.27.0", "1.27", "…"] { #expect(HistoryFoundry.wheels(whole) == (whole, nil)) }
+        // The digit of the tenths is a text of its own. The window shows it in the gap of the others.
+        for (text, letters) in [("6.4%", ["4", "6 %"]), ("148%", ["148%"])] {
+            var out = PrimitiveEmitter(bounds: Rect2D(width: 60, height: 30))
+            HistoryFoundry.bayOdometerWindow(&out, rect: Rect2D(width: 60, height: 30), text: text, contrast: false)
+            #expect(out.textRuns.map(\.text) == letters)
+        }
+        for view in try Self.views(.en) {
+            let runs = await Self.scene(try Self.state(view.screen, snapshot: view.snapshot, process: view.process), view.process).textRuns
+            let numbers = runs.map(\.text).filter { $0.wholeMatch(of: /[≥↓↑]?\s*\d+\.\d ?[%A-Za-z\/]*/) != nil }
+            let scales = ["138.7%", "≥2.3 MB/s"]
+            #expect(numbers.allSatisfy { view.name.hasPrefix("trace") && scales.contains($0) }, "\(view.name): \(numbers)")
+        }
+    }
+
+    /// The rails of the rack stand behind the strip of the chosen process. In front of it they cut its route and its scales.
+    @Test func noRailCrossesTheTextOfTheChosenProcess() async throws {
+        let view = try #require(try Self.views(.en).first { $0.name == "trace" })
+        let scene = await Self.scene(try Self.state(view.screen, snapshot: view.snapshot, process: view.process), view.process)
+        let value = try #require(scene.textRuns.first { $0.text == "138.7%" }).frame
+        let frames = scene.primitives.map(\.frame)
+        let strip = try #require(frames.lastIndex { $0.y <= value.y && $0.maxY >= value.maxY && $0.width > 120 && $0.height < 40 })
+        let rails = frames.indices.filter { frames[$0].width < 8 && frames[$0].height > 60 && frames[$0].y < value.y && frames[$0].maxY > value.maxY }
+        #expect(rails.count >= 6 && rails.allSatisfy { $0 < strip }, "\(rails) \(strip)")
+    }
+
+    /// The body of a swap folds until the scene of the next screen is there. Nothing pushes it to its edge before that.
+    @Test func theOldBodyFoldsUntilTheNextSceneIsThere() async throws {
+        // The scene needs about one frame. A busy Mac can use up that time, so there are five tries.
+        var angles: [Float] = []
+        for _ in 0..<5 where !angles.contains(where: { $0 < 89 }) {
+            let live = try await Live(reduceMotion: false)
+            defer { live.close() }
+            let host = try #require(live.panel.swiftalHostView)
+            try await live.stand(.trace)
+            live.panel.togglePlinth(.alerts)
+            while live.panel.activeHistoryPlinth?.screen == .trace { try await Task.sleep(for: .milliseconds(1)) }
+            guard host.engine.latestScene.flatMap(HistoryPlinth.state(in:))?.screen == .trace else { continue }
+            angles.append(abs(try #require(host.spatialTransform(forLayer: HistoryPlinth.body)).rotationEuler.x) * 180 / .pi)
+        }
+        #expect(angles.contains { $0 < 89 }, "\(angles)")
+    }
+
+    /// The controls of a screen do not fold with it. The index plate comes back where they are, so a click on a figure there
+    /// must not connect an agent or turn the alerts off.
+    @Test(arguments: HistoryPlinthScreen.allCases) func aScreenThatFoldsTakesNoClick(_ screen: HistoryPlinthScreen) async throws {
+        let view = try #require(try Self.views(.en).first { $0.screen == screen })
+        for phase in [HistoryPlinthState.Phase.open, .swapping, .closing] {
+            var state = try Self.state(screen, snapshot: view.snapshot, process: view.process)
+            state.historyPlinth = HistoryPlinthState(screen: screen, phase: phase)
+            let done = Signal<Int>(0), count: @Sendable () -> Void = { MainActor.assumeIsolated { done.update { $0 += 1 } } }
+            let actions = SwiftalPanelActions(perform: { _, _ in count() }, confirm: { _ in count() }, onTraceProcess: { _, _, _ in count() }, onJumpToAgent: { _ in count() },
+                                              onTraceAgent: { _ in count() }, onClosePlinth: count, onShowAgentContextMenu: { _, _ in count() })
+            let controller = SwiftalProcessController(view.process)
+            let host = try SwiftalMainPanelView(state: state, actions: actions, streams: .init(view.snapshot), processes: controller).makeHost(context: SwiftalMetalContext.shared())
+            await host.engine.waitUntilIdle()
+            var reached = false
+            for y in stride(from: HistoryTopProcessPlate.dockTop + 2, to: Float(state.size.height), by: 7) where !reached {
+                for x in stride(from: Float(62), to: 298, by: 9) where !reached {
+                    _ = host.metalView.onPointerTap?(Point2D(x: x, y: y))
+                    reached = done.value > 0 || controller.state.peek() != view.process
+                }
+            }
+            #expect(reached == (phase == .open), "\(screen) \(phase)")
+        }
+    }
+
+    /// The footer is no part of the body. Folded, it must be as invisible as the body, or its strip hangs there alone.
+    @Test(arguments: HistoryPlinthScreen.allCases) func theFooterIsGoneWhenTheBodyIs(_ screen: HistoryPlinthScreen) {
+        for part in [HistoryPlinthLayer.body, .footer] {
+            #expect(cos(part.transform(screen: screen, open: false).rotationEuler.x) < 0.02 && part.transform(screen: screen, open: true).rotationEuler.x == 0)
+        }
+        let body = HistoryPlinth.unfoldWindow(for: .body), footer = HistoryPlinth.unfoldWindow(for: .footer)
+        #expect(footer.start >= body.start + body.duration)
+        #expect(HistoryPlinth.foldWindow(for: .footer).start + HistoryPlinth.foldWindow(for: .footer).duration <= HistoryPlinth.foldWindow(for: .body).start)
+    }
+
+    /// The small port beside the clutch has no point, so the spoken row says the whole load.
+    @Test func thePortOfAnAgentThatIsNotCoupledIsSpoken() async throws {
+        let view = try #require(try Self.views(.en).first { $0.name == "agents" })
+        let scene = await Self.scene(try Self.state(view.screen, snapshot: view.snapshot, process: view.process), view.process)
+        #expect(scene.textRuns.contains { $0.text == "136%" })
+        #expect(try Self.node(PanelFocus.row(.codex).id, scene).value?.contains("CPU 136%") == true)
     }
 
     @Test func aChangeOfThemeTakesTheScreenAlong() async throws {
@@ -2388,26 +2717,28 @@ struct HistoryPlinthTests {
         ringing.alerts = true
         ringing.thresholds[.cpu] = 85
         let screens: [(HistoryPlinthScreen, SwiftalProcessPanelState)] = [(.trace, .init()), (.agents, .init()), (.alerts, ringing)]
-        let times: [Double] = [0.00, 0.14, 0.28, 0.42, 0.56, 0.75]
+        let times = [0.00, 0.08, 0.14, 0.20, 0.28, 0.34, 0.42, 0.50, 0.56, 0.75]
         for (screen, process) in screens {
-            let panelState = try Self.state(screen, snapshot: full, process: process, language: .ko, width: 360)
-            let root = Self.root(panelState, process)
-            let vp = Size2D(width: Float(panelState.size.width), height: Float(panelState.size.height))
-            let baseScene = await SwiftalEngine(root: root, viewport: vp, scale: 2, clearColor: .clear).buildScene()
-            let drive = HistoryPlinthDrive()
-            let flights = drive.advance(baseScene, at: 0)
-            let streams = SwiftalPanelChartStreams(panelState.data.screen)
-            for (idx, t) in times.enumerated() {
-                var overrides: [String: Transform3D] = [:]
-                for flight in flights { overrides[flight.id] = flight.transform(at: t) }
-                let image = try await SwiftalSnapshot.render(
-                    root: SwiftalMainPanelView(state: panelState, streams: streams, processes: SwiftalProcessController(process)),
-                    viewport: vp, scale: 2, clearColor: Ink.ground.rgba,
-                    streams: [streams.cpu, streams.gpu], animationClock: t,
-                    spatialTransforms: overrides
-                ).image
-                let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
-                try png.write(to: directory.appendingPathComponent("\(screen.rawValue)_\(idx)_t\(Int(t * 100)).png"))
+            let index = await Self.scene(try Self.state(nil, snapshot: full, process: process, language: .ko, width: 360), process)
+            let plinth = HistoryPlinthDrive(), plate = HistoryPlateDrive()
+            _ = plate.advance(index, at: -10)
+            for (phase, start) in [(HistoryPlinthState.Phase.open, 0.0), (.closing, 5)] {
+                var panelState = try Self.state(screen, snapshot: full, process: process, language: .ko, width: 360)
+                panelState.historyPlinth = HistoryPlinthState(screen: screen, phase: phase)
+                let vp = Size2D(width: Float(panelState.size.width), height: Float(panelState.size.height))
+                let scene = await SwiftalEngine(root: Self.root(panelState, process), viewport: vp, scale: 2, clearColor: .clear).buildScene()
+                let flights = plinth.advance(scene, at: start) + plate.advance(scene, at: start)
+                let streams = SwiftalPanelChartStreams(panelState.data.screen)
+                for t in times {
+                    let image = try await SwiftalSnapshot.render(
+                        root: SwiftalMainPanelView(state: panelState, streams: streams, processes: SwiftalProcessController(process)),
+                        viewport: vp, scale: 2, clearColor: Ink.ground.rgba,
+                        streams: [streams.cpu, streams.gpu], animationClock: t,
+                        spatialTransforms: Dictionary(flights.map { ($0.id, $0.transform(at: start + t)) }) { $1 }
+                    ).image
+                    let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+                    try png.write(to: directory.appendingPathComponent("\(screen.rawValue)_\(phase.rawValue)_t\(Int(t * 100)).png"))
+                }
             }
         }
     }

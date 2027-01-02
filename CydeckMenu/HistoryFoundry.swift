@@ -385,6 +385,29 @@ enum HistoryFoundry {
                          color: contrast ? (focused ? verdigrisBright : ivory) : tone.ink, alignment: .center, lineLimit: 1))
     }
 
+    /// A number wheel has no point. `6.4%` becomes `64%`, and `tenths` is the place of the digit that gets a light face.
+    /// A version such as `1.27.0` keeps its points.
+    static func wheels(_ text: String) -> (text: String, tenths: Int?) {
+        let letters = Array(text), points = letters.indices.filter { letters[$0] == "." }
+        guard points.count == 1, let point = points.first, point > 0, point + 1 < letters.count, letters[point - 1].isNumber, letters[point + 1].isNumber,
+              point + 2 == letters.count || !letters[point + 2].isNumber else { return (text, nil) }
+        return (String(letters[..<point] + letters[(point + 1)...]), point)
+    }
+
+    /// The letters of a number window in its middle, with the tenths digit on its light face.
+    static func wheelText(_ out: inout PrimitiveEmitter, _ text: String, tenths: Int?, in win: Rect2D, font: FontSpec, ink: ColorRGBA, contrast: Bool) {
+        var letters = Array(text)
+        if let tenths {
+            let measured = min(win.width - 3.0, font.width(of: text)), cell = measured / Float(letters.count)
+            let wheel = Rect2D(x: win.midX - measured / 2 + cell * Float(tenths), y: win.y + 0.6, width: cell, height: win.height - 1.2)
+            tenthsFace(&out, wheel, contrast: contrast)
+            out.emit(TextRun(text: String(letters[tenths]), frame: wheel.expanded(0.6), font: font, color: tenthsInk, alignment: .center, lineLimit: 1))
+            letters[tenths] = " "
+        }
+        out.emit(TextRun(text: String(letters), frame: Rect2D(x: win.x + 1.5, y: win.y, width: win.width - 3.0, height: win.height),
+                         font: font, color: ink, alignment: .center, lineLimit: 1))
+    }
+
     /// Recessed mechanical odometer drum window matching upper DEM board registers & B2 bay rows.
     static func bayOdometerWindow(
         _ out: inout PrimitiveEmitter,
@@ -411,6 +434,7 @@ enum HistoryFoundry {
                 rivet(&out, at: Point2D(x: rx, y: rect.maxY - 3.4), radius: 0.7, cap: brassDark)
             }
         }
+        let (text, tenths) = wheels(text)
         let font = instrumentFont(7.0, weight: .bold).scaled(toFit: text, width: win.width - 3.5, minimumScaleFactor: 0.8)
         let measured = min(win.width - 3.0, font.width(of: text))
         let left = win.midX - measured / 2, cell = measured / Float(max(1, text.count))
@@ -419,8 +443,7 @@ enum HistoryFoundry {
             out.line(from: Point2D(x: dx, y: win.y + 1.2), to: Point2D(x: dx, y: win.maxY - 1.2),
                      color: brassDark.opacity(0.45), width: 0.45, glow: 0)
         }
-        out.emit(TextRun(text: text, frame: Rect2D(x: win.x + 1.5, y: win.y, width: win.width - 3.0, height: win.height),
-                         font: font, color: contrast ? ivory : ink, alignment: .center, lineLimit: 1))
+        wheelText(&out, text, tenths: tenths, in: win, font: font, ink: contrast ? ivory : ink, contrast: contrast)
         if focused && contrast {
             out.roundedRect(win.expanded(1.4), fill: .clear, cornerRadius: 2.0, border: amber, borderWidth: 0.9)
         }

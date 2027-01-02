@@ -218,7 +218,7 @@ struct HistoryDieTiles {
 
     /// Layer 3 (`z = HistoryRegister.bezelHeight`): cut-out opaque faceplate masks and engraved signs/units of one tile.
     func drawRegisterBezels(_ out: inout PrimitiveEmitter, _ id: MetricID) {
-        for register in registers(id) { register.drawBezel(&out, contrast: options.increaseContrast) }
+        for register in registers(id) { register.drawBezel(&out) }
     }
 
     /// The name of a tile and its number wheels on one iron plate.
@@ -302,7 +302,7 @@ struct HistoryDieTiles {
             let color = options.increaseContrast ? F.ivory : id == .network && row == 0 ? F.steamBright : F.parchment
             return HistoryRegister(key, figure.text, box, size: label.size, color: color, spec: registerSpec(id, row: row, text: figure.text),
                                    alignment: label.alignment == .center && id != .network ? .center : .trailing,
-                                   framed: false, turn: options.still ? nil : turns.turns[key])
+                                   framed: false, turn: options.still ? nil : turns.turns[key], contrast: options.increaseContrast)
         }
     }
 

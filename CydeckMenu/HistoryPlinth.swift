@@ -204,15 +204,9 @@ enum HistoryPlinth {
 
     static let body = HistoryPlinthLayer.body.id
     static let linkageStageHeight: Float = Float(HistoryBoard.watchHeight)
-    /// Horizontal stowed travel from the outer Gimbal Cradle pod (`PROC` left / `AGENT` right / `ALERT` upper-right).
-    static let stowedDropY: Float = 82
     static let openDuration: Float = 0.68, foldDuration: Float = 0.50, swapDuration: Float = 0.28
     /// A folded leaf points at the person, so an orthographic camera sees its edge only.
     static let folded: Float = 89.4 * .pi / 180
-
-    static func bayPose(open: Bool, stageHeight: Float = baseBayHeight) -> Transform3D {
-        HistoryPlinthLayer.body.transform(screen: .trace, open: open)
-    }
 
     static func unfoldWindow(for part: HistoryPlinthLayer, compressed: Bool = false) -> HistoryProcessBayGeometry.StageWindow {
         let scale: Float = compressed ? 0.82 : 1
@@ -221,7 +215,8 @@ enum HistoryPlinth {
         }
         switch part {
         case .link:            return w(0.08, 0.16, .easeOut)
-        case .body:            return w(0.12, 0.20, .easeOut)
+        // After a swap nothing stands in its place, so it does not wait.
+        case .body:            return compressed ? .init(start: 0, duration: 0.16, curve: .easeOut) : w(0.12, 0.20, .easeOut)
         case .headLeft:        return w(0.26, 0.18, .easeOut)
         case .headRight:       return w(0.28, 0.18, .easeOut)
         case .rowLeft(let i):  return w(0.30 + Float(i) * 0.026, 0.18, .easeOut)
@@ -243,20 +238,42 @@ enum HistoryPlinth {
         case .rowLeft(let i):  return w(0.04 + Float(maxIndex - i) * 0.014, 0.12, .easeInOut)
         case .headRight:       return w(0.10, 0.14, .easeInOut)
         case .headLeft:        return w(0.12, 0.14, .easeInOut)
-        case .body:            return w(0.18, 0.14, .easeInOut)
+        // The body of a swap stands until the next one can take its place.
+        case .body:            return compressed ? .init(start: swapDuration - 0.12, duration: 0.12, curve: .linear) : w(0.18, 0.14, .easeInOut)
         case .link:            return w(0.24, 0.12, .easeInOut)
         }
     }
 
+    /// The leaf that carries the controls at a point of the bay. `layers` are the leaves of the last scene: a strip or a
+    /// footer moves the last rows down, and then a point can lie below all of them.
+    static func leaf(at point: Point2D, in layers: Set<String>, footerTop: Float? = nil) -> HistoryPlinthLayer {
+        if let footerTop, point.y >= footerTop { return .footer }
+        guard point.x < leftWidth || point.x >= leftWidth + centerWidth else { return .body }
+        let isLeft = point.x < leftWidth, row = Int((point.y - firstRowY) / rowPitch)
+        guard point.y >= firstRowY else { return isLeft ? .headLeft : .headRight }
+        let rows = (0...min(row, HistoryPlinthLayer.maxRows - 1)).reversed().map { isLeft ? HistoryPlinthLayer.rowLeft($0) : .rowRight($0) }
+        return rows.first { layers.contains($0.id) } ?? .body
+    }
+
+    /// Nothing of the body is folded any longer.
+    static func stands(_ body: Transform3D?) -> Bool { body.map { abs($0.rotationEuler.x) < 0.01 } ?? false }
+
     private static let marker = "history.plinth.marker."
 
-    static func markerID(_ state: HistoryPlinthState) -> String { marker + state.screen.rawValue + "." + state.phase.rawValue }
+    /// `stands`: the screen was open before the panel was covered, so it does not come out again.
+    static func markerID(_ state: HistoryPlinthState, stands: Bool = false) -> String {
+        marker + state.screen.rawValue + "." + state.phase.rawValue + (stands ? ".stands" : "")
+    }
+
+    static func stoodBefore(in scene: RenderScene) -> Bool {
+        scene.accessibilityNodes.contains { $0.identifier.map { $0.hasPrefix(marker) && $0.hasSuffix(".stands") } ?? false }
+    }
 
     static func state(in scene: RenderScene) -> HistoryPlinthState? {
         for node in scene.accessibilityNodes {
             guard let id = node.identifier, id.hasPrefix(marker) else { continue }
             let parts = id.dropFirst(marker.count).split(separator: ".").map(String.init)
-            guard parts.count == 2, let screen = HistoryPlinthScreen(rawValue: parts[0]),
+            guard parts.count >= 2, let screen = HistoryPlinthScreen(rawValue: parts[0]),
                   let phase = HistoryPlinthState.Phase(rawValue: parts[1]) else { return nil }
             return HistoryPlinthState(screen: screen, phase: phase)
         }
@@ -308,9 +325,9 @@ enum HistoryPlinthLayer: Hashable, Sendable {
 
     /// Rigid-body settled (`open == true`) or stowed (`open == false`) pose.
     /// Stage 1 (`.link`) extends the horizontal brass coupling shaft out of the active anchored pod's side socket;
-    /// Stage 2 (`.body`) glides the `100 pt` center mechanism spine along that horizontal rail strictly INSIDE the
-    /// `240 pt` watch bezel (`±32 pt` on a `100 pt` core stays inside `[38, 202]`, zero overhang, zero dangling worm);
-    /// Stage 3 unfolds the left/right hinged wings sequentially from their brass hinge knuckles; Stage 4 seats the footer.
+    /// Stage 2 (`.body`) swings the `100 pt` center mechanism spine down on the edge where the index plate folds up;
+    /// Stage 3 unfolds the left/right hinged wings sequentially from their brass hinge knuckles; Stage 4 swings the footer down on its
+    /// own top edge, so nothing of it is left while the body is folded.
     func transform(screen: HistoryPlinthScreen, open: Bool) -> Transform3D {
         switch self {
         case .link:
@@ -321,11 +338,7 @@ enum HistoryPlinthLayer: Hashable, Sendable {
                 depthBrightness: open ? 1.0 : 0.45
             )
         case .body:
-            return Transform3D(
-                translation: open ? .zero : SIMD3(0, -18, -22),
-                anchor: SIMD3(0.5, 0.5, 0),
-                depthBrightness: open ? 1.0 : 0.40
-            )
+            return HistoryAssembly.platePose(stands: open)
         case .headLeft, .rowLeft:
             let anchor = SIMD3<Float>(HistoryPlinth.leftWidth / HistoryPlinth.bayWidth, 0.5, 0)
             return Transform3D(
@@ -341,11 +354,7 @@ enum HistoryPlinthLayer: Hashable, Sendable {
                 anchor: anchor
             )
         case .footer:
-            return Transform3D(
-                translation: open ? .zero : SIMD3(0, -14, -10),
-                anchor: SIMD3(0.5, 0, 0),
-                depthBrightness: open ? 1.0 : 0.45
-            )
+            return HistoryAssembly.platePose(stands: open)
         }
     }
 }
@@ -355,23 +364,44 @@ enum HistoryPlinthLayer: Hashable, Sendable {
 final class HistoryPlinthDrive: @unchecked Sendable {
     private var active: HistoryPlinthState?
     private var flights: [String: SpatialTransition] = [:]
+    private var known: Set<String> = []
+    private var opening: (start: Double, compressed: Bool)?
 
     func advance(_ scene: RenderScene, at now: Double) -> [SpatialTransition] {
         let layers = Dictionary(
             scene.spatialLayers.lazy.filter { $0.id.hasPrefix(HistoryPlinthLayer.prefix) }.map { ($0.id, $0.declared) }
         ) { $1 }
         guard let state = HistoryPlinth.state(in: scene), layers[HistoryPlinth.body] != nil else {
-            (active, flights) = (nil, [:])
+            // Without animation the screen stands there at once. It does not come out again when the animation is back.
+            (active, flights, known, opening) = (HistoryPlinth.state(in: scene), [:], [], nil)
             return []
         }
-        // Live telemetry updates while open or already transitioning keep existing GPU flights untouched.
-        guard state != active else { return [] }
+        if active == nil, HistoryPlinth.stoodBefore(in: scene) { active = state }
+        let late = Set(layers.keys).subtracting(known)
+        known = Set(layers.keys)
+        // Live telemetry updates while open or already transitioning keep existing GPU flights untouched. A row or a banner
+        // that only comes now still holds the stowed pose of `showPlinth`. It snaps to its place, or it waits for its turn if
+        // the screen is still opening.
+        guard state != active else {
+            return HistoryPlinthLayer.allCases.compactMap { part in
+                guard late.contains(part.id), let settled = layers[part.id] else { return nil }
+                let stowed = part.transform(screen: state.screen, open: false)
+                let window = HistoryPlinth.unfoldWindow(for: part, compressed: opening?.compressed ?? false)
+                let turn = opening.map { $0.start + Double(window.start) } ?? now, waits = state.phase == .open && now < turn
+                let flight = SpatialTransition(
+                    id: part.id, from: state.phase == .open && !waits ? settled : stowed, to: state.phase == .open ? settled : stowed,
+                    timeline: GPUTimeline(startTime: waits ? turn : now, duration: waits ? window.duration : 0, curve: window.curve))
+                flights[part.id] = flight
+                return flight
+            }
+        }
         let before = active
         active = state
+        opening = state.phase == .open ? (now, before != nil) : nil
 
         var changes: [SpatialTransition] = []
         switch (state.phase, before?.phase) {
-        case (.open, nil), (.open, .swapping), (.open, .open):
+        case (.open, nil), (.open, .swapping) where before?.screen != state.screen:
             let compressed = before?.phase == .swapping
             for part in HistoryPlinthLayer.allCases {
                 let id = part.id
@@ -387,19 +417,23 @@ final class HistoryPlinthDrive: @unchecked Sendable {
                 flights[id] = flight
                 changes.append(flight)
             }
-        case (.open, .closing):
-            // Re-tapped mid-close: smoothly reverse every part immediately from its exact live on-screen pose.
+        case (.open, _):
+            // Re-tapped mid-close or mid-swap: smoothly reverse every part immediately from its exact live on-screen pose.
+            // Another screen takes the same leaves over where they are. Only its linkage comes from the side of its own key.
+            // Wings that swing out of a body that is still tilted look torn, so they wait until it stands.
+            let bodyStands = HistoryPlinth.stands(flights[HistoryPlinth.body]?.transform(at: now))
             for part in HistoryPlinthLayer.allCases {
                 let id = part.id
                 guard let settled = layers[id] else { continue }
-                let from = (before?.screen == state.screen ? flights[id]?.transform(at: now) : nil)
+                let from = (part != .link || before?.screen == state.screen ? flights[id]?.transform(at: now) : nil)
                     ?? part.transform(screen: state.screen, open: false)
                 let window = HistoryPlinth.unfoldWindow(for: part, compressed: true)
+                let wait = bodyStands || part == .link ? 0 : Double(window.start)
                 let flight = SpatialTransition(
                     id: id,
                     from: from,
                     to: settled,
-                    timeline: GPUTimeline(startTime: now, duration: window.duration, curve: .easeOut)
+                    timeline: GPUTimeline(startTime: now + wait, duration: window.duration, curve: .easeOut)
                 )
                 flights[id] = flight
                 changes.append(flight)
@@ -1197,7 +1231,7 @@ struct HistoryPlinthView: SwiftalView {
             content(process, bayHeight: bayHeight)
             Canvas(size: Size2D(width: 60, height: 12)) { _, _ in }
                 .frame(width: 60, height: 12)
-                .accessibility(identifier: HistoryPlinth.markerID(state), label: state.screen.title, role: .header)
+                .accessibility(identifier: HistoryPlinth.markerID(state, stands: panel.plinthStood), label: state.screen.title, role: .header)
                 .padding(EdgeInsets(top: 6, leading: HistoryPlinth.leftWidth + 8))
         }.frame(width: size.width, height: size.height, alignment: .topLeading)
 
@@ -1259,6 +1293,9 @@ struct HistoryBay {
     var still: Bool { panel.theme.options.still }
     var contrast: Bool { panel.theme.options.increaseContrast }
     var lowPower: Bool { panel.theme.options.lowPower }
+    /// A screen that folds lets go of its controls at once. They do not swing with it, so they would lie over the plate that
+    /// comes back: a click on a figure there would connect an agent or turn the alerts off.
+    var takesInput: Bool { panel.historyPlinth.map { $0.phase == .open } ?? true }
 
     func place(_ view: some SwiftalView, _ x: Float, _ y: Float) -> AnySwiftalView {
         AnySwiftalView(view.padding(EdgeInsets(top: y, leading: x)))
@@ -1312,6 +1349,8 @@ struct HistoryBay {
             if let inlineRange, frame.midY >= inlineRange.lowerBound - 0.5 && frame.midY <= inlineRange.upperBound + 0.5 {
                 return .backplate
             }
+            // The rails of the rack run behind the strip, so they do not cross its text.
+            if let inlineRange, frame.y < inlineRange.lowerBound && frame.maxY > inlineRange.upperBound - 1 { return .backplate }
             if frame.width > 120 { return .backplate }
             let isLeft = frame.maxX <= leftHinge + 1.0 && frame.midX < leftHinge - 3.0
             let isRight = frame.x >= rightHinge - 1.0 && frame.midX > rightHinge + 3.0
@@ -1411,13 +1450,14 @@ struct HistoryBay {
                  onAdjust: (@MainActor @Sendable (Int) -> Void)? = nil,
                  onRightClick: (@MainActor @Sendable (Point2D, KeyModifiers) -> Void)? = nil,
                  action: @escaping @MainActor @Sendable () -> Void) -> AnySwiftalView {
+        let isEnabled = isEnabled && takesInput
         let base = Canvas(size: Size2D(width: rect.width, height: rect.height)) { _, _ in }
             .frame(width: rect.width, height: rect.height)
             .onTap { if isEnabled { action() } }
-            .focusable(id: id, action: { if isEnabled { action() } }, onAdjust: onAdjust)
+            .focusable(id: id, action: { if isEnabled { action() } }, onAdjust: takesInput ? onAdjust : nil)
             .cursor(isEnabled ? .pointingHand : .arrow)
             .accessibility(identifier: id, label: label, help: help, role: role, isSelected: isSelected, isEnabled: isEnabled)
-        if let onRightClick {
+        if takesInput, let onRightClick {
             return AnySwiftalView(base.onRightClick(onRightClick).padding(EdgeInsets(top: rect.y, leading: rect.x)))
         }
         return AnySwiftalView(base.padding(EdgeInsets(top: rect.y, leading: rect.x)))

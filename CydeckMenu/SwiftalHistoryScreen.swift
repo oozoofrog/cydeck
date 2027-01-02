@@ -51,17 +51,28 @@ extension SwiftalMainPanelView {
                                     onSelect: actions.onTogglePlinth).zIndex(above)
                 if let bay = state.historyBay {
                     HistoryZoneDetailPlateView(
-                        bay: bay,
-                        readings: state.readings,
+                        zone: bay.zone,
+                        rows: state.plateRows,
                         snapshot: state.data.screen.zoneProcesses,
+                        figures: state.figures,
+                        assembly: state.assembly,
                         options: state.theme.options,
                         focusedID: state.focusedID,
                         language: state.language,
                         onClose: actions.onCloseHistoryBay
                     )
-                    .padding(EdgeInsets(top: HistoryDetailBottomPlate.dockTop, leading: bayLeading))
+                    .padding(EdgeInsets(top: HistoryTopProcessPlate.dockTop, leading: bayLeading))
                     .zIndex(above)
                 } else if let plinth = state.historyPlinth {
+                    if state.assembly == nil {
+                        // The index plate folds up as the screen comes out, and falls again behind it.
+                        L10n.withLocale(state.language.rawValue) {
+                            HistoryPlateView(rows: state.plateRows, cover: HistoryPlateCover(), figures: state.figures, options: state.theme.options,
+                                             assembly: nil, plinth: plinth.phase)
+                        }
+                        .padding(EdgeInsets(top: HistoryTopProcessPlate.dockTop, leading: bayLeading))
+                        .zIndex(above)
+                    }
                     HistoryPlinthView(panel: state, state: plinth, actions: actions, processes: processes,
                                       collaboration: collaboration)
                         .padding(EdgeInsets(top: HistoryTopProcessPlate.dockTop, leading: bayLeading))
@@ -69,12 +80,11 @@ extension SwiftalMainPanelView {
                 } else {
                     HistoryTopProcessPlateView(
                         readings: state.readings,
+                        rows: state.plateRows,
                         snapshot: state.data.screen.zoneProcesses,
-                        activeZone: state.historyBay?.zone,
                         figures: state.figures,
                         assembly: state.assembly,
                         options: state.theme.options,
-                        focusedID: state.focusedID,
                         language: state.language,
                         onSelectZone: actions.onToggleHistoryZone
                     )

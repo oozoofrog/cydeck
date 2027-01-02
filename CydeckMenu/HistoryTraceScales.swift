@@ -1194,7 +1194,7 @@ struct HistoryLeftoverView: SwiftalView {
         let recordSwitch: (Float, Float) -> AnySwiftalView = { originY, _ in
             bay.place(HistorySwitch(id: "orphan.record", on: process.closedPanel, contrast: contrast,
                                 focused: panel.focusedID == "orphan.record", label: recordLabel) {
-                controller.update(focus: "orphan.record") { $0.closedPanel.toggle() }
+                if bay.takesInput { controller.update(focus: "orphan.record") { $0.closedPanel.toggle() } }
             }, HistoryPlinth.bayWidth - 38, footerY + 5 - originY)
         }
 

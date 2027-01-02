@@ -710,7 +710,7 @@ final class AppModel: PanelModel {
         var published = false
         let wantsZones = inspectedZone != nil || screen.panelAppearance == .dem
         if let zone = result.zoneProcesses, processGate.allows(request.generation), wantsZones {
-            screen.zoneProcesses = zone
+            screen.zoneProcesses = zone.keepingRows(of: screen.zoneProcesses)
             published = true
             // Right after a priming pass while DEM is exposed or a bay is unfolding, schedule one fast follow-up
             // so real deltas land promptly without waiting for the next slow tick.

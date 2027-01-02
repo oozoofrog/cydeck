@@ -483,11 +483,11 @@ struct HistoryStopBarView: SwiftalView {
             // Row 1 Center: Strictly disjoint hit zones (`[90, 102]` decrease | `[103, 173]` scrub track | `[174, 186]` increase).
             // Binds a unique per-capture `gestureID` on `.began` via `makeScrubHandler` so stale or overlapping captures never leak.
             let scrubRect = Rect2D(x: scaleLeft, y: tC.y + 4, width: scaleSpan, height: tC.height - 8)
-            let onScrub = controller.makeScrubHandler(metric: metric, fallbackWidth: scrubRect.width)
+            let takesInput = bay.takesInput, onScrub = controller.makeScrubHandler(metric: metric, fallbackWidth: scrubRect.width)
             Canvas(size: Size2D(width: scrubRect.width, height: scrubRect.height)) { _, _ in }
                 .frame(width: scrubRect.width, height: scrubRect.height)
-                .onDrag(onScrub)
-                .focusable(id: "process.threshold", onAdjust: { controller.adjust($0) })
+                .onDrag { if takesInput { onScrub($0) } }
+                .focusable(id: "process.threshold", onAdjust: { if takesInput { controller.adjust($0) } })
                 .cursor(.pointingHand)
                 .accessibility(identifier: "process.threshold", label: thresholdLabel,
                                value: numberText + " " + ThresholdStepper.spokenUnit(metric),

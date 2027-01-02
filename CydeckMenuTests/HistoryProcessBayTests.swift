@@ -179,43 +179,6 @@ struct HistoryProcessBayTests {
         }
     }
 
-    @Test func bayDriveSchedulesBottomPlateTransformReverseFoldAndNeverRestartsOnLiveTelemetry() async throws {
-        let drive = HistoryProcessBayDrive()
-        let opened = try bayState(zone: .memory, phase: .open)
-        let openScene = await scene(opened)
-
-        // Bounded fixed 6 mechanical louver row layer IDs (`history.bottom.row.0..5`) matching `HistoryTopProcessPlate`.
-        let bottomLayers = openScene.spatialLayers.filter { $0.id.hasPrefix(HistoryDetailBottomPlate.rowLayerPrefix) }
-        #expect(bottomLayers.count == HistoryDetailBottomPlate.slotCount)
-
-        let t0: Double = 100
-        let unfold = drive.advance(openScene, at: t0)
-        #expect(unfold.count == HistoryDetailBottomPlate.slotCount)
-        let byID = Dictionary(uniqueKeysWithValues: unfold.map { ($0.id, $0) })
-
-        // Top-to-bottom mechanical cascade on open (`row.0 < row.1 < ... < row.5`), rigid-body `scale == .one`, `opacity == 1`.
-        for slot in 0..<(HistoryDetailBottomPlate.slotCount - 1) {
-            let cur = try #require(byID[HistoryDetailBottomPlate.rowLayerID(slot)])
-            let next = try #require(byID[HistoryDetailBottomPlate.rowLayerID(slot + 1)])
-            #expect(cur.timeline.startTime < next.timeline.startTime)
-        }
-        #expect(unfold.allSatisfy { $0.from.scale == .one && $0.to.scale == .one && $0.from.opacity == 1 && $0.to.opacity == 1 })
-
-        // A live telemetry refresh on the same open zone must NOT restart the transform sequence.
-        #expect(drive.advance(openScene, at: t0 + 0.5).isEmpty)
-
-        // Closing reverses bottom-to-top (`row.5 < row.4 < ... < row.0`).
-        let closingScene = await scene(try bayState(zone: .memory, phase: .closing))
-        let fold = drive.advance(closingScene, at: t0 + 2.0)
-        #expect(fold.count == HistoryDetailBottomPlate.slotCount)
-        let fByID = Dictionary(uniqueKeysWithValues: fold.map { ($0.id, $0) })
-        for slot in 0..<(HistoryDetailBottomPlate.slotCount - 1) {
-            let upper = try #require(fByID[HistoryDetailBottomPlate.rowLayerID(slot)])
-            let lower = try #require(fByID[HistoryDetailBottomPlate.rowLayerID(slot + 1)])
-            #expect(lower.timeline.startTime < upper.timeline.startTime)
-        }
-    }
-
     /// A new sample carries the gauges of a row and leaves the unfold flights alone.
     @Test(arguments: [(MetricID.cpu, ["fill", "carriage"]), (.gpu, ["slit", "top", "bottom"]), (.network, ["capsule.0", "capsule.1"]), (.battery, ["column", "column.float"])])
     func aNewShareGlidesTheRowGauges(_ zone: MetricID, _ parts: [String]) async throws {
@@ -297,28 +260,25 @@ struct HistoryProcessBayTests {
         }
     }
 
-    @Test func b2DetailPlateDocksBelowUncoveredWatchBoardWithSixMatchingRowSlots() async throws {
-        let s = try bayState(zone: .cpu, formFactor: .macBookPro, language: .ko, width: 360)
-        let built = await scene(s)
+    @Test func b2DetailPlateDocksBelowTheUncoveredWatchBoard() async throws {
+        let built = await scene(try bayState(zone: .cpu, formFactor: .macBookPro, language: .ko, width: 360))
         let boardVP = try #require(built.viewports3D.first { $0.id == HistoryBoard.viewportID })
         #expect(abs(boardVP.frame.height - HistoryBoard.size.height) < 0.5, "board viewport must stay 248 pt tall")
-        let bottomVP = try #require(built.viewports3D.first { $0.id == HistoryDetailBottomPlate.viewportID })
-        #expect(abs(bottomVP.frame.y - HistoryDetailBottomPlate.dockTop) < 0.5)
-        #expect(abs(bottomVP.frame.height - HistoryDetailBottomPlate.height) < 0.5)
-        let rowLayers = built.spatialLayers.filter { $0.id.hasPrefix(HistoryDetailBottomPlate.rowLayerPrefix) }
-        #expect(rowLayers.count == HistoryDetailBottomPlate.slotCount)
-        #expect(rowLayers.allSatisfy { $0.viewportID == HistoryDetailBottomPlate.viewportID })
-        // Exact 6-row grid parity with `HistoryTopProcessPlate` (`slot 0..5`).
-        for (i, zone) in HistoryTopProcessPlate.zones.enumerated() {
-            #expect(HistoryDetailBottomPlate.slotRect(i) == HistoryTopProcessPlate.cellRect(for: zone))
-        }
+        let plateVP = try #require(built.viewports3D.first { $0.id == "history.plate" })
+        #expect(abs(plateVP.frame.y - HistoryTopProcessPlate.dockTop) < 0.5)
+        #expect(abs(plateVP.frame.height - HistoryTopProcessPlate.size.height) < 0.5)
+        // The cover lies on the first row, and the processes have the rows below it.
+        #expect((0..<HistoryDetailBottomPlate.rowCount).map(HistoryDetailBottomPlate.rowRect) == HistoryTopProcessPlate.zones.dropFirst().map { HistoryTopProcessPlate.cellRect(for: $0) })
+        let cover = HistoryPlateCover.frame, row = HistoryTopProcessPlate.rowRect(0), latch = HistoryPlateCover.latchFrame
+        #expect(cover.x > row.x && cover.maxX < row.maxX && cover.y > row.y && cover.maxY < row.maxY)
+        #expect(latch.x > cover.x && latch.maxX <= cover.maxX && latch.y >= cover.y && latch.maxY <= cover.maxY)
     }
 
     @Test func stillBoardEmitsZeroAnimatedBayLayersOrPrimitives() async throws {
         for options in [DisplayOptions(reduceMotion: true), DisplayOptions(lowPower: true)] {
             let s = try bayState(zone: .cpu, options: options)
             let built = await scene(s)
-            #expect(!built.spatialLayers.contains { $0.id.hasPrefix(HistoryDetailBottomPlate.rowLayerPrefix) })
+            #expect(!built.spatialLayers.contains { $0.id.hasPrefix(HistoryPlateDrive.turn) || $0.id.hasPrefix(HistoryPlateDrive.slide) })
             #expect(!built.spatialLayers.contains { $0.id.hasPrefix(HistoryProcessBayLayer.prefix) })
             #expect(!built.primitives.contains { $0.motion.isAnimated })
         }
@@ -562,7 +522,7 @@ struct HistoryProcessBayTests {
             let built = await scene(s)
             #expect(built.accessibilityNodes.contains { $0.identifier == "history.bay.bottom.stow" })
             #expect(built.accessibilityNodes.contains { $0.identifier == "history.bay.bottom.row.0" })
-            for run in built.textRuns where run.frame.y >= HistoryDetailBottomPlate.dockTop - 1 {
+            for run in built.textRuns where run.frame.y >= HistoryTopProcessPlate.dockTop - 1 {
                 // Single-character split-flap cells and drum wheels fit their apertures; header & label words stay whole.
                 let isCellGlyph = run.text.count == 1
                 #expect(run.isWhole || isCellGlyph, "\(zone) \(language): '\(run.text)' at \(run.font.size) in \(run.frame.width) × \(run.frame.height)")
@@ -690,14 +650,14 @@ struct HistoryProcessBayTests {
                 root: SwiftalMainPanelView(state: state, streams: .init(state.data.screen)),
                 viewport: vp, scale: 2, clearColor: .clear
             ).buildScene()
-            let bottomPrims = built.primitives.filter { $0.frame.y >= HistoryDetailBottomPlate.dockTop - 3 }
+            let bottomPrims = built.primitives.filter { $0.frame.y >= HistoryTopProcessPlate.dockTop - 3 }
             #expect(!bottomPrims.isEmpty, "\(zone): bottom detail plate must render in y >= 265")
             #expect(!bottomPrims.contains { $0.kind == .shadow || $0.glowRadius > 0 }, "\(zone): zero shadow/glow in lowPower")
             let stow = try #require(built.accessibilityNodes.first { $0.identifier == "history.bay.bottom.stow" })
-            #expect(stow.frame.y >= HistoryDetailBottomPlate.dockTop && stow.frame.maxY <= Float(HistoryBoard.panelHeight))
+            #expect(stow.frame.y >= HistoryTopProcessPlate.dockTop && stow.frame.maxY <= Float(HistoryBoard.panelHeight))
             for i in 0..<HistoryDetailBottomPlate.rowCount {
                 let row = try #require(built.accessibilityNodes.first { $0.identifier == "history.bay.bottom.row.\(i)" })
-                #expect(row.frame.y >= HistoryDetailBottomPlate.dockTop && row.frame.maxY <= Float(HistoryBoard.panelHeight))
+                #expect(row.frame.y >= HistoryTopProcessPlate.dockTop && row.frame.maxY <= Float(HistoryBoard.panelHeight))
             }
         }
 
@@ -741,14 +701,23 @@ struct HistoryProcessBayTests {
 
         func render(_ state: SwiftalPanelState, time: Double? = nil, to name: String) async throws {
             let streams = SwiftalPanelChartStreams(state.data.screen)
-            let root = SwiftalMainPanelView(state: state, streams: streams)
             let vp = Size2D(width: Float(state.size.width), height: Float(state.size.height))
-            var overrides: [String: Transform3D] = [:]
+            var overrides: [String: Transform3D] = [:], shown = state
             if let time {
-                let built = await SwiftalEngine(root: root, viewport: vp, scale: 2, clearColor: .clear).buildScene()
-                let flights = HistoryProcessBayDrive().advance(built, at: 0)
-                for f in flights { overrides[f.id] = f.transform(at: time) }
+                // The plate showed the index before, and every tag, flap and drum turns from its figure there.
+                let drive = HistoryPlateDrive()
+                for (bay, now) in [(nil, -10.0), (state.historyBay, 0)] {
+                    shown.historyBay = bay
+                    shown.figures.update(HistoryFigures.current(shown.readings, shown.data.screen.sample, plate: shown.plateRows))
+                    let scene = await SwiftalEngine(root: SwiftalMainPanelView(state: shown, streams: streams), viewport: vp, scale: 2, clearColor: .clear).buildScene()
+                    let flights = drive.advance(scene, at: now)
+                    if now == 0 {
+                        #expect(flights.contains { $0.id.hasPrefix(HistoryPlateDrive.turn) && $0.timeline.duration > 0 })
+                        for flight in flights { overrides[flight.id] = flight.transform(at: time) }
+                    }
+                }
             }
+            let root = SwiftalMainPanelView(state: shown, streams: streams)
             let image = try await SwiftalSnapshot.render(
                 root: root, viewport: vp, scale: 2, clearColor: Ink.ground.rgba,
                 streams: [streams.cpu, streams.gpu], animationClock: time ?? 0.4,
@@ -815,10 +784,11 @@ struct HistoryProcessBayTests {
         try await render(try bayState(zone: .battery, formFactor: .macMini, language: .ko), to: "bay-pwr.png")
         try await render(try bayState(zone: .network, formFactor: .macBookPro, language: .ko, socketsFallback: true), to: "bay-network-sockets.png")
 
-        // 2. 4-stage Transformer unfolding sequence from MEM (left tile) and CPU (center tile)!
-        for (tag, t) in [("s1-hatch", 0.16), ("s2-drop-slide", 0.36), ("s3-cascade-wings", 0.68), ("s4-open", 1.08)] {
-            try await render(try bayState(zone: .memory, formFactor: .macBookPro, language: .ko), time: t, to: "xf-mem-\(tag).png")
-            try await render(try bayState(zone: .cpu, formFactor: .macBookPro, language: .ko), time: t, to: "xf-cpu-\(tag).png")
+        // 2. The plate turns from the index to MEM (left tile) and CPU (center tile).
+        for time in [0.1, 0.2, 0.3, 0.6] {
+            for zone in [MetricID.memory, .cpu] {
+                try await render(try bayState(zone: zone, formFactor: .macBookPro, language: .ko), time: time, to: "turn-\(zone.rawValue)-\(Int(time * 1000)).png")
+            }
         }
     }
 }

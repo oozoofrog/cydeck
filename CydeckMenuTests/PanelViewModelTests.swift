@@ -35,4 +35,28 @@ struct PanelViewModelTests {
         #expect(source.screen.panelAppearance == .cydeck && next.data.screen.panelAppearance == .cydeck)
         #expect(panel.crumbs.isEmpty && !next.canGoBack)
     }
+
+    /// The model forgets the processes as soon as a person chooses CYDECK. The DEM screen still folds then, with its figures.
+    @Test func theThemeThatLeavesKeepsItsProcesses() throws {
+        let source = try source(), panel = PanelViewModel(model: source)
+        var screen = source.screen
+        screen.zoneProcesses = ZoneProcessSnapshot(observedAt: .now, rows: [.cpu: [ZoneProcessRow(pid: 1, name: "WindowServer", fraction: 0.4, primaryValue: 42)]], isPrimed: true)
+        panel.apply(screen)
+        panel.chooseAppearance(.cydeck)
+        #expect(source.screen.zoneProcesses == .empty)
+        #expect(panel.apply(source.screen).screen.zoneProcesses == screen.zoneProcesses)
+        // Back to DEM before any scan, and off again.
+        panel.chooseAppearance(.dem)
+        #expect(source.screen.zoneProcesses == .empty && panel.apply(source.screen).screen.zoneProcesses == screen.zoneProcesses)
+        panel.chooseAppearance(.cydeck)
+        // A scan that comes at once has the memory rows only.
+        var partial = source.screen
+        partial.zoneProcesses = ZoneProcessSnapshot(observedAt: .now, rows: [.memory: []], isPrimed: false, primedZones: [.memory])
+        let kept = panel.apply(partial).screen.zoneProcesses
+        #expect(kept.rows[.cpu] == screen.zoneProcesses.rows[.cpu] && kept.isPrimed(for: .cpu))
+        // The person changes their mind before the next whole scan.
+        partial.panelAppearance = .dem
+        #expect(panel.apply(partial).screen.zoneProcesses.rows[.cpu] == screen.zoneProcesses.rows[.cpu])
+        #expect(panel.adoptAppearance() && panel.apply(source.screen).screen.zoneProcesses == .empty)
+    }
 }

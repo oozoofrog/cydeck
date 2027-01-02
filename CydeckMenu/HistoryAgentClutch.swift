@@ -340,14 +340,16 @@ struct HistoryClutchView: SwiftalView {
             }
         }
         let collabBadge = state.collaboration?.badgeText()
-        let spoken = [state.status, collabBadge].compactMap { $0 }.joined(separator: " · ")
+        // The port of an agent that is not coupled shows a load too. The load of a coupled one is on its key.
+        let load = clutch.coupling == .engaged ? nil : state.share.map { "CPU " + SwiftalMainPanelView.agentTraceValue($0.cpu) }
+        let spoken = [state.operation ?? state.status, load, state.operation == nil ? collabBadge : nil].compactMap { $0 }.joined(separator: " · ")
         let hasCollab = state.collaboration.map { $0.peerCount > 0 || $0.hasDrift || $0.fault != nil } ?? false
         return RowModel(
             target: target,
             id: PanelFocus.row(target).id,
             name: target.displayName,
             compactStatus: compact,
-            spokenStatus: state.operation ?? spoken,
+            spokenStatus: spoken,
             help: state.help,
             statusInk: ink,
             clutch: clutch,
@@ -369,7 +371,7 @@ struct HistoryClutchView: SwiftalView {
         let bayOriginX = (Float(panel.size.width) - HistoryPlinth.width) / 2
         let bayTop = HistoryPlinth.inPlaceTop(bayHeight: bayHeight)
         let supportsContextMenu: Bool = {
-            guard !row.state.busy else { return false }
+            guard !row.state.busy, bay.takesInput else { return false }
             switch row.state.state {
             case .installed?, .pathUpdateNeeded?: return true
             default: return false
@@ -684,9 +686,8 @@ struct HistoryClutchView: SwiftalView {
         if let share = row.state.share, row.clutch.coupling != .engaged {
             out.roundedRect(lowerBox, fill: F.rivetShadow, cornerRadius: 0.8,
                             border: contrast ? F.ivory.opacity(0.5) : F.brassDark.opacity(0.7), borderWidth: 0.45)
-            out.emit(TextRun(text: SwiftalMainPanelView.agentTraceValue(share.cpu), frame: lowerBox,
-                             font: F.instrumentFont(5.1, weight: .bold), color: contrast ? F.ivory : F.amber,
-                             alignment: .center, lineLimit: 1))
+            let (text, tenths) = F.wheels(SwiftalMainPanelView.agentTraceValue(share.cpu))
+            F.wheelText(&out, text, tenths: tenths, in: lowerBox, font: F.instrumentFont(5.1, weight: .bold), ink: contrast ? F.ivory : F.amber, contrast: contrast)
         } else {
             // 4 turned brass circular jewel sockets
             for i in 0..<4 {

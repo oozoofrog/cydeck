@@ -48,8 +48,8 @@ struct HistoryFigures: Equatable, Sendable {
     static func key(_ id: MetricID, _ row: Int = 0) -> String { id.rawValue + (row == 0 ? "" : ".\(row)") }
     static func key(fan index: Int) -> String { "fan.\(index)" }
 
-    /// The two figures of a row of the plate under the board.
-    enum Plate: String { case name, reading }
+    /// The figures of a row of the plate under the board.
+    enum Plate: String { case tag, name, reading }
     /// A row is a place on the plate. So its flaps turn from one screen of the plate to the next one.
     static func key(plate row: Int, _ figure: Plate) -> String { "plate.\(row).\(figure.rawValue)" }
     /// The text on flaps without a name.
@@ -57,9 +57,10 @@ struct HistoryFigures: Equatable, Sendable {
     static func name(_ text: String) -> String? { text == "—" ? nil : text }
 
     /// `plate` holds the rows that the plate under the board shows, by their place from the top.
-    static func current(_ readings: CutawayReadings, _ sample: Snapshot?, plate: [HistoryPlateRow?] = []) -> [String: Figure] {
+    static func current(_ readings: CutawayReadings, _ sample: Snapshot?, plate: [HistoryPlateRow] = []) -> [String: Figure] {
         var figures: [String: Figure] = [:]
-        for case let (index, row?) in plate.enumerated() {
+        for (index, row) in plate.enumerated() {
+            figures[key(plate: index, .tag)] = Figure(text: row.tag, value: 0, flips: true, ink: row.metal)
             figures[key(plate: index, .name)] = Figure(text: text(row.name), value: 0, flips: true)
             figures[key(plate: index, .reading)] = Figure(text: row.reading, value: row.value, flips: true, ink: row.ink)
         }
@@ -88,8 +89,9 @@ struct HistoryFigures: Equatable, Sendable {
 
 /// A fixed-slot mechanical counter on number wheels.
 ///
-/// The apertures, dividers, engraved sign/unit, and decimal-point shutter are physically fixed by `spec` and never
-/// resize or shift with the reading. Each digit wheel sits on a 10-face decagonal drum behind an opaque cut-out bezel,
+/// The apertures, dividers, and engraved sign/unit are physically fixed by `spec` and never resize or shift with the
+/// reading. No point stands between the digits: a wheel that counts tenths has a light face and dark ink
+/// (`HistoryFoundry.tenthsFace`), as on an odometer. Each digit wheel sits on a 10-face decagonal drum behind an opaque cut-out bezel,
 /// so both resting and newly arrived digits lie on the same plane (`height`) and turning glyphs are physically masked
 /// outside their window rather than fading in front of the plate.
 struct HistoryRegister: Sendable {
@@ -97,8 +99,6 @@ struct HistoryRegister: Sendable {
     struct Spec: Equatable, Sendable {
         /// Fixed number of digit wheel apertures (`0` for a static engraved badge like `"AC"`).
         let digits: Int
-        /// Wheel index after which a fixed decimal-point shutter sits in a wider divider (`nil` when integer-only).
-        let decimalAfter: Int?
         /// Permanently engraved prefix left of the wheels (`"↓"`, `"↑"`, or `""`).
         let sign: String
         /// Permanently engraved fixed unit right of the wheels (`"%"`, `"W"`, or `""`).
@@ -106,20 +106,20 @@ struct HistoryRegister: Sendable {
         /// Prototype string defining the fixed width of a rotating unit drum (`"GB"`, `"MB/s"`, or `""`).
         let unitDrumPrototype: String
 
-        static let percent = Spec(digits: 3, decimalAfter: nil, sign: "", fixedUnit: "%", unitDrumPrototype: "")
-        static let storage = Spec(digits: 4, decimalAfter: 2, sign: "", fixedUnit: "", unitDrumPrototype: "GB")
-        static let badge = Spec(digits: 0, decimalAfter: nil, sign: "", fixedUnit: "", unitDrumPrototype: "")
+        static let percent = Spec(digits: 3, sign: "", fixedUnit: "%", unitDrumPrototype: "")
+        static let storage = Spec(digits: 4, sign: "", fixedUnit: "", unitDrumPrototype: "GB")
+        static let badge = Spec(digits: 0, sign: "", fixedUnit: "", unitDrumPrototype: "")
 
         static func watts(digits: Int = 3) -> Spec {
-            Spec(digits: max(3, digits), decimalAfter: nil, sign: "", fixedUnit: "W", unitDrumPrototype: "")
+            Spec(digits: max(3, digits), sign: "", fixedUnit: "W", unitDrumPrototype: "")
         }
 
         static func rate(sign: String) -> Spec {
-            Spec(digits: 4, decimalAfter: 2, sign: sign, fixedUnit: "", unitDrumPrototype: "MB/s")
+            Spec(digits: 4, sign: sign, fixedUnit: "", unitDrumPrototype: "MB/s")
         }
 
         static func fan(digits: Int = 4) -> Spec {
-            Spec(digits: max(4, digits), decimalAfter: nil, sign: "", fixedUnit: "", unitDrumPrototype: "")
+            Spec(digits: max(4, digits), sign: "", fixedUnit: "", unitDrumPrototype: "")
         }
     }
 
@@ -135,28 +135,29 @@ struct HistoryRegister: Sendable {
         }
     }
 
-    /// The physical wheel faces and decimal-shutter state for one reading in a fixed `Spec`.
+    /// The physical wheel faces for one reading in a fixed `Spec`.
     struct Slots: Equatable, Sendable {
         /// Right-aligned single-character wheel faces (`nil` = blank face on the wheel).
         let digits: [Character?]
-        /// Whether the mechanical decimal shutter after `spec.decimalAfter` is open.
-        let hasDecimal: Bool
+        /// Whether the last digit wheel counts tenths.
+        let hasTenths: Bool
         /// Face shown on the rotating unit drum (`""` if blank or absent).
         let unit: String
 
         init(_ text: String, spec: Spec) {
             guard spec.digits > 0 else {
-                (digits, hasDecimal, unit) = ([], false, "")
+                (digits, hasTenths, unit) = ([], false, "")
                 return
             }
             let parts = Parts(text)
-            let hasDot = spec.decimalAfter != nil && parts.digits.contains(".")
             let chars = Array(parts.digits.filter { $0 != "." })
             let shown = chars.count > spec.digits ? Array(chars.suffix(spec.digits)) : chars
             digits = Array(repeating: nil, count: max(0, spec.digits - shown.count)) + shown.map { Optional($0) }
-            hasDecimal = hasDot
+            hasTenths = parts.digits.contains(".")
             unit = spec.unitDrumPrototype.isEmpty ? "" : parts.unit
         }
+
+        func isTenths(_ index: Int) -> Bool { hasTenths && index == digits.count - 1 }
     }
 
     /// Fixed geometry computed strictly from `Spec` and `box` — invariant across all readings.
@@ -171,11 +172,9 @@ struct HistoryRegister: Sendable {
         let cells: [Rect2D]
         let signRect: Rect2D?
         let unitRect: Rect2D?
-        let decimalDot: Point2D?
 
         static let rim: Float = 0.9
         static let divider: Float = 0.45
-        static let decimalDivider: Float = 0.85
         static let unitBar: Float = 0.6
 
         init(spec: Spec, text: String, box: Rect2D, requestedSize: Float, alignment: TextAlignment) {
@@ -205,7 +204,6 @@ struct HistoryRegister: Sendable {
                 self.cells = []
                 self.signRect = nil
                 self.unitRect = nil
-                self.decimalDot = nil
                 return
             }
 
@@ -224,7 +222,6 @@ struct HistoryRegister: Sendable {
                     unitW = 0
                 }
                 let dividers = Float(max(0, spec.digits - 1)) * Self.divider
-                    + (spec.decimalAfter != nil ? Self.decimalDivider - Self.divider : 0)
                 let digitsTotal = Float(spec.digits) * cell + dividers
                 let unitPart = unitW > 0 ? Self.unitBar + unitW : 0
                 let total = 2 * Self.rim + signW + digitsTotal + unitPart
@@ -258,20 +255,12 @@ struct HistoryRegister: Sendable {
 
             let digitsX = cursor
             var builtCells: [Rect2D] = []
-            var dotPoint: Point2D?
             for i in 0..<spec.digits {
                 builtCells.append(Rect2D(x: cursor, y: winY, width: m.cell, height: winH))
                 cursor += m.cell
-                if i < spec.digits - 1 {
-                    let gap = (spec.decimalAfter == i) ? Self.decimalDivider : Self.divider
-                    if spec.decimalAfter == i {
-                        dotPoint = Point2D(x: cursor + gap / 2, y: winY + winH - 1.35)
-                    }
-                    cursor += gap
-                }
+                if i < spec.digits - 1 { cursor += Self.divider }
             }
             self.cells = builtCells
-            self.decimalDot = dotPoint
             self.digitArea = Rect2D(x: digitsX, y: winY, width: cursor - digitsX, height: winH)
 
             if m.unit > 0 {
@@ -290,6 +279,7 @@ struct HistoryRegister: Sendable {
     let color: ColorRGBA
     /// `false` when the wheels stand in the iron plate of a tile (`HistoryFoundry.ironPlate`).
     let framed: Bool
+    let contrast: Bool
     /// The change that the wheels show. `nil` holds every wheel still.
     let turn: HistoryFigures.Turn?
 
@@ -314,12 +304,13 @@ struct HistoryRegister: Sendable {
     }
 
     init(_ key: String, _ text: String, _ box: Rect2D, size: Float, color: ColorRGBA, spec: Spec,
-         alignment: TextAlignment = .center, framed: Bool = true, turn: HistoryFigures.Turn? = nil) {
+         alignment: TextAlignment = .center, framed: Bool = true, turn: HistoryFigures.Turn? = nil, contrast: Bool = false) {
         (self.key, self.text, self.spec, self.box, self.color, self.alignment) = (key, text, spec, box, color, alignment)
-        self.framed = framed
+        (self.framed, self.contrast) = (framed, contrast)
         self.slots = Slots(text, spec: spec)
         self.geometry = Geometry(spec: spec, text: text, box: box, requestedSize: size, alignment: alignment)
-        if spec.digits > 0, let turn, turn.previous != nil, turn.figure.text == text {
+        // `1000W` does not fit the three wheels of `999W`, so that change does not turn.
+        if spec.digits > 0, let turn, let old = turn.previous, turn.figure.text == text, Parts(old).digits.filter({ $0 != "." }).count <= spec.digits {
             self.turn = turn
         } else {
             self.turn = nil
@@ -338,19 +329,22 @@ struct HistoryRegister: Sendable {
     var engravedSignFrame: Rect2D? { geometry.signRect }
     /// Fixed rect of the permanently engraved unit (`%`/`W`).
     var engravedUnitFrame: Rect2D? { spec.fixedUnit.isEmpty ? nil : geometry.unitRect }
-    /// Fixed center of the mechanical decimal-point shutter (`nil` if this counter has none).
-    var decimalShutterPoint: Point2D? { geometry.decimalDot }
+
+    /// The wheels before the active `turn`.
+    private var old: Slots? { spec.digits > 0 ? turn?.previous.map { Slots($0, spec: spec) } : nil }
+
+    /// The last wheel turns from a dark face to a light one or back. Otherwise the face stands still behind the digits.
+    private var turnsFace: Bool { old.map { $0.hasTenths != slots.hasTenths } ?? false }
 
     /// The fixed wheels that turn for the active `turn`.
     private var turning: (digits: Set<Int>, unit: Bool) {
-        guard let previous = turn?.previous, spec.digits > 0 else { return ([], false) }
-        let old = Slots(previous, spec: spec)
+        guard let old else { return ([], false) }
         let unitTurns = !spec.unitDrumPrototype.isEmpty && old.unit != slots.unit
         var indices = Set<Int>()
         for i in 0..<spec.digits {
             if unitTurns {
                 if old.digits[i] != nil || slots.digits[i] != nil { indices.insert(i) }
-            } else if old.digits[i] != slots.digits[i] {
+            } else if old.digits[i] != slots.digits[i] || old.isTenths(i) != slots.isTenths(i) {
                 indices.insert(i)
             }
         }
@@ -372,16 +366,18 @@ struct HistoryRegister: Sendable {
     }
 
     /// Layer 2 (`z = height`): stationary wheel faces (resting on the exact same plane as arriving wheels).
+    /// The light face of the tenths belongs here: an old drawing of the wells fades behind the new figure.
     func drawDigits(_ out: inout PrimitiveEmitter) {
         guard spec.digits > 0 else { return }
         let turning = turning
-        emitDigits(&out, slots) { !turning.digits.contains($0) }
+        if slots.hasTenths, !turnsFace, let last = geometry.cells.last { F.tenthsFace(&out, last, contrast: contrast) }
+        emitDigits(&out, slots, face: false) { !turning.digits.contains($0) }
         if !turning.unit { emitUnitDrum(&out, slots) }
     }
 
     /// Layer 3 (`z = bezelHeight`, painted AFTER `parts`): opaque cut-out faceplate mask with fixed apertures,
-    /// dividers, mechanical decimal shutter, and permanently engraved sign / fixed unit / static badge.
-    func drawBezel(_ out: inout PrimitiveEmitter, contrast: Bool = false) {
+    /// dividers, and permanently engraved sign / fixed unit / static badge.
+    func drawBezel(_ out: inout PrimitiveEmitter) {
         let frame = geometry.frame
         if spec.digits == 0 {
             let plateFill = contrast ? F.rivetShadow : F.castIron
@@ -437,14 +433,6 @@ struct HistoryRegister: Sendable {
                      color: ColorRGBA.black.opacity(0.55), width: 0.55, glow: 0)
         }
 
-        // Mechanical decimal-point shutter seated inside the fixed divider wall.
-        if let dot = geometry.decimalDot {
-            out.circle(.disk(dot, 0.7), fill: F.rivetShadow)
-            if slots.hasDecimal {
-                out.circle(.disk(dot, 0.48), fill: contrast ? F.ivory : color)
-            }
-        }
-
         // Permanently engraved sign and fixed unit.
         let engravedInk = contrast ? F.ivory : (framed ? F.rivetShadow : F.parchment)
         if let signRect = engravedSignFrame {
@@ -456,10 +444,10 @@ struct HistoryRegister: Sendable {
     }
 
     /// Convenience all-in-one draw (used by standalone unit tests).
-    func draw(_ out: inout PrimitiveEmitter, contrast: Bool = false) {
+    func draw(_ out: inout PrimitiveEmitter) {
         drawWells(&out)
         drawDigits(&out)
-        drawBezel(&out, contrast: contrast)
+        drawBezel(&out)
     }
 
     /// Recessed dark cylindrical well behind one aperture.
@@ -476,10 +464,13 @@ struct HistoryRegister: Sendable {
                          font: font, color: color, alignment: .center, lineLimit: 1))
     }
 
-    private func emitDigits(_ out: inout PrimitiveEmitter, _ slots: Slots, _ shows: (Int) -> Bool) {
+    /// `face` draws the light face of the tenths with its digit.
+    private func emitDigits(_ out: inout PrimitiveEmitter, _ slots: Slots, face: Bool, _ shows: (Int) -> Bool) {
         for (i, ch) in slots.digits.enumerated() where shows(i) {
             guard let ch else { continue }
-            emitCentered(&out, String(ch), geometry.font, color, geometry.cells[i])
+            let isTenths = slots.isTenths(i)
+            if face, isTenths { F.tenthsFace(&out, geometry.cells[i], contrast: contrast) }
+            emitCentered(&out, String(ch), geometry.font, isTenths ? F.tenthsInk : color, geometry.cells[i])
         }
     }
 
@@ -490,10 +481,9 @@ struct HistoryRegister: Sendable {
 
     /// The wheels that come up and the wheels that leave on a 10-digit decagonal drum (`depth = drumRadius`).
     var parts: [HistoryPart] {
-        guard let turn, let previous = turn.previous, spec.digits > 0 else { return [] }
-        let turning = turning
+        guard let turn, let old else { return [] }
+        let turning = turning, turnsFace = turnsFace
         guard !turning.digits.isEmpty || turning.unit else { return [] }
-        let old = Slots(previous, spec: spec)
         let now = slots
         let win = geometry.digitArea
         let radius = Self.drumRadius(forWindowHeight: win.height)
@@ -502,11 +492,11 @@ struct HistoryRegister: Sendable {
         let angle: Float = turn.forward ? Self.stepAngle : -Self.stepAngle
         return [
             HistoryPart(name + HistoryGlideDrive.leaves, height: Self.height, tilt: angle, about: axle, depth: radius, opacity: 0, rolls: true) { out in
-                emitDigits(&out, old) { turning.digits.contains($0) }
+                emitDigits(&out, old, face: turnsFace) { turning.digits.contains($0) }
                 if turning.unit { emitUnitDrum(&out, old) }
             },
             HistoryPart(name + HistoryGlideDrive.comes, height: Self.height, about: axle, depth: radius, opacity: 1, rolls: true) { out in
-                emitDigits(&out, now) { turning.digits.contains($0) }
+                emitDigits(&out, now, face: turnsFace) { turning.digits.contains($0) }
                 if turning.unit { emitUnitDrum(&out, now) }
             }
         ]

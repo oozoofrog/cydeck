@@ -49,6 +49,8 @@ public struct ZoneProcessSnapshot: Equatable, Sendable {
     public var primedZones: Set<ZoneProcessMetric>
     /// True when the active NET scan fell back from kernel byte deltas to socket counts (even with zero matches).
     public let networkSocketFallback: Bool
+    /// When the rows that `keepingRows(of:)` took over were measured.
+    private var measuredAt: [ZoneProcessMetric: Date] = [:]
 
     public static let empty = Self(observedAt: .distantPast, rows: [:], isPrimed: false, primedZones: [], networkSocketFallback: false)
 
@@ -63,6 +65,19 @@ public struct ZoneProcessSnapshot: Equatable, Sendable {
 
     public func isPrimed(for metric: ZoneProcessMetric) -> Bool {
         primedZones.contains(metric)
+    }
+
+    /// A scan right after another one only primes some counters. The last rows of these zones stay until the next scan,
+    /// as long as they are recent.
+    public func keepingRows(of last: Self) -> Self {
+        var next = self
+        for metric in last.primedZones.subtracting(primedZones) {
+            let date = last.measuredAt[metric] ?? last.observedAt
+            guard observedAt.timeIntervalSince(date) <= SystemSampler.maxProcessInterval else { continue }
+            (next.rows[metric], next.measuredAt[metric]) = (last.rows[metric], date)
+            next.primedZones.insert(metric)
+        }
+        return next
     }
 
     public func rows(for metric: ZoneProcessMetric) -> [ZoneProcessRow] {

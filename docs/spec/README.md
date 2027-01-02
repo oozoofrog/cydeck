@@ -39,6 +39,7 @@
 - [ADR 0016 · One standard macOS settings window for both themes](../adr/0016-settings-window.md)
 - [ADR 0018 · Advice before a heavy job, without a queue](../adr/0018-load-advice.md)
 - [ADR 0019 · Agent onboarding and opt-in Claude Code hook registration](../adr/0019-agent-onboarding-and-claude-code-hooks.md)
+- [ADR 0020 · Single-writer 6-axis load alert evaluation and read-only MCP event tailing](../adr/0020-load-alerts-single-writer-and-event-tailing.md)
 
 ## Document conventions
 

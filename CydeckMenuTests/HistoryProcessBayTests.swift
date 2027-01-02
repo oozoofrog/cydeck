@@ -670,6 +670,64 @@ struct HistoryProcessBayTests {
         }
     }
 
+    @Test func b2AndPlinthDetailScreensMountBottomMechanicalDetailPlates() async throws {
+        // 1. Every B2 zone detail mounts `HistoryZoneDetailPlateView` in the bottom 143 pt slot with zero lowPower shadows/glow.
+        for zone in MetricID.allCases {
+            var state = try bayState(zone: zone, formFactor: .macBookPro, language: .en)
+            state.theme = Theme(options: DisplayOptions(lowPower: true))
+            let vp = Size2D(width: Float(state.size.width), height: Float(state.size.height))
+            let built = await SwiftalEngine(
+                root: SwiftalMainPanelView(state: state, streams: .init(state.data.screen)),
+                viewport: vp, scale: 2, clearColor: .clear
+            ).buildScene()
+            let bottomPrims = built.primitives.filter { $0.frame.y >= HistoryDetailBottomPlate.dockTop - 3 }
+            #expect(!bottomPrims.isEmpty, "\(zone): bottom detail plate must render in y >= 265")
+            #expect(!bottomPrims.contains { $0.kind == .shadow || $0.glowRadius > 0 }, "\(zone): zero shadow/glow in lowPower")
+            let stow = try #require(built.accessibilityNodes.first { $0.identifier == "history.bay.bottom.stow" })
+            #expect(stow.frame.y >= HistoryDetailBottomPlate.dockTop && stow.frame.maxY <= Float(HistoryBoard.panelHeight))
+            for i in 0..<HistoryDetailBottomPlate.rowCount {
+                let row = try #require(built.accessibilityNodes.first { $0.identifier == "history.bay.bottom.row.\(i)" })
+                #expect(row.frame.y >= HistoryDetailBottomPlate.dockTop && row.frame.maxY <= Float(HistoryBoard.panelHeight))
+            }
+        }
+
+        // 2. Every PROC / AGENT / ALERT plinth mounts `HistoryPlinthDetailPlateView` below the upper bay with zero overlap.
+        var screen = try PanelFixtures.processScreen()
+        screen.panelAppearance = .dem
+        screen.zoneProcesses = sampleZoneProcesses()
+        screen.loadAlertRules = [LoadAlertRule(metric: .gpu, threshold: 80, enabled: true, updatedBy: "claude-code")]
+        screen.recentLoadAlertEvents = [LoadAlertEvent(id: "ev-bottom-1", metric: .gpu, threshold: 80, value: 91.0, pid: 500, name: "MetalCompiler")]
+        let data = PanelData(screen)
+        let procState = SwiftalProcessPanelState()
+        for plinthScreen in HistoryPlinthScreen.allCases {
+            let h = HistoryPlinth.panelHeight(screen: plinthScreen, process: procState, data: data)
+            let bottomTop = HistoryPlinth.bottomDockTop(screen: plinthScreen, process: procState, data: data)
+            var state = SwiftalPanelState(
+                data: data,
+                theme: Theme(options: DisplayOptions(lowPower: true)),
+                size: CGSize(width: 360, height: h),
+                pinnedPhase: 0,
+                language: .en
+            )
+            state.historyPlinth = HistoryPlinthState(screen: plinthScreen, phase: .open)
+            let vp = Size2D(width: 360, height: Float(h))
+            let built = await SwiftalEngine(
+                root: SwiftalMainPanelView(state: state, streams: .init(screen)),
+                viewport: vp, scale: 2, clearColor: .clear
+            ).buildScene()
+            let bottomPrims = built.primitives.filter { $0.frame.y >= bottomTop - 3 }
+            #expect(!bottomPrims.isEmpty, "\(plinthScreen): companion bottom plate must render")
+            #expect(!bottomPrims.contains { $0.kind == .shadow || $0.glowRadius > 0 }, "\(plinthScreen): zero shadow/glow in lowPower")
+            let stow = try #require(built.accessibilityNodes.first { $0.identifier == "history.plinth.bottom.stow" })
+            #expect(stow.frame.y >= bottomTop && stow.frame.maxY <= Float(h))
+            let row0 = try #require(built.accessibilityNodes.first { $0.identifier == "history.plinth.bottom.row.0" })
+            #expect(row0.frame.y >= bottomTop && row0.frame.maxY <= Float(h))
+            if plinthScreen == .alerts {
+                #expect(row0.label?.contains("MetalCompiler") == true, "ALERT bottom plate should surface recent fired load alert")
+            }
+        }
+    }
+
     // MARK: - 5. Visual Snapshot Exporter (Gated by CYDECK_BAY_SNAPSHOTS)
 
     @Test func renderProcessBaySnapshots() async throws {
@@ -707,6 +765,32 @@ struct HistoryProcessBayTests {
             language: .ko
         )
         try await render(closedState, to: "dem-main-top-plate.png")
+
+        // 0b. Plinth detail screens (`PROC`, `AGENT`, `ALERT`) with companion bottom mechanical plates.
+        var plinthScreen = try PanelFixtures.processScreen()
+        plinthScreen.panelAppearance = .dem
+        plinthScreen.zoneProcesses = sampleZoneProcesses()
+        plinthScreen.loadAlertRules = [
+            LoadAlertRule(metric: .cpu, threshold: 85, enabled: true, updatedBy: "claude-code"),
+            LoadAlertRule(metric: .gpu, threshold: 80, enabled: true, updatedBy: "Settings"),
+            LoadAlertRule(metric: .memory, threshold: 4096, enabled: true, updatedBy: "codex"),
+        ]
+        plinthScreen.recentLoadAlertEvents = [
+            LoadAlertEvent(id: "snap-1", metric: .gpu, threshold: 80, value: 92.4, pid: 412, name: "MetalCompiler"),
+        ]
+        let plinthData = PanelData(plinthScreen)
+        let plinthProcess = SwiftalProcessPanelState()
+        for screen in HistoryPlinthScreen.allCases {
+            let h = HistoryPlinth.panelHeight(screen: screen, process: plinthProcess, data: plinthData)
+            var ps = SwiftalPanelState(
+                data: plinthData,
+                size: CGSize(width: 360, height: h),
+                pinnedPhase: 0,
+                language: .ko
+            )
+            ps.historyPlinth = HistoryPlinthState(screen: screen, phase: .open)
+            try await render(ps, to: "plinth-\(screen.rawValue).png")
+        }
 
         // 1. Settled snapshots of all 6 B2 zones (plus desktop PWR & NET socket fallback).
         for zone in MetricID.allCases {

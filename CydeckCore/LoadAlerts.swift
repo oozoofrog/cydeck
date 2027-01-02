@@ -249,6 +249,24 @@ public final class LoadAlertMonitor: @unchecked Sendable {
     }
 }
 
+/// Non-blocking single-writer POSIX `flock` lease for active 6-axis load alert rule evaluation (ADR 0020).
+/// Only the process holding this lease runs `SystemSampler` for MCP load-alert evaluation; all other connected MCP
+/// sessions tail `load-alert-events.jsonl` read-only with zero process scans.
+public final class LoadAlertEvaluatorLease: @unchecked Sendable {
+    private var fd: Int32
+
+    fileprivate init(fd: Int32) { self.fd = fd }
+
+    public func release() {
+        guard fd >= 0 else { return }
+        flock(fd, LOCK_UN)
+        close(fd)
+        fd = -1
+    }
+
+    deinit { release() }
+}
+
 /// File-backed store for `load-alerts.json` (rules) and `load-alert-events.jsonl` (fired events) under `$CYDECK_HOME`.
 public final class LoadAlertStore: Sendable {
     public static let maxStoredEvents = 100
@@ -257,6 +275,7 @@ public final class LoadAlertStore: Sendable {
     public let rulesURL: URL
     public let eventsURL: URL
     private let lockURL: URL
+    private let evaluatorLockURL: URL
 
     private struct RulesFile: Codable {
         var version: Int = 1
@@ -268,6 +287,34 @@ public final class LoadAlertStore: Sendable {
         self.rulesURL = directory.appendingPathComponent("load-alerts.json")
         self.eventsURL = directory.appendingPathComponent("load-alert-events.jsonl")
         self.lockURL = directory.appendingPathComponent(".load-alerts.lock")
+        self.evaluatorLockURL = directory.appendingPathComponent(".load-alerts-evaluator.lock")
+    }
+
+    /// Tries to acquire the non-blocking single-writer evaluator lease. Returns `nil` immediately when another
+    /// Cydeck process currently owns evaluation, avoiding `N×` duplicate process-table scans across `N` MCP sessions.
+    public func tryAcquireEvaluatorLease() -> LoadAlertEvaluatorLease? {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                 attributes: [.posixPermissions: 0o700])
+        let fd = open(evaluatorLockURL.path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { return nil }
+        if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+            return LoadAlertEvaluatorLease(fd: fd)
+        }
+        close(fd)
+        return nil
+    }
+
+    /// Lightweight `stat`-only signature of `load-alert-events.jsonl` so read-only tailers do zero file reads when idle.
+    public struct FileSignature: Equatable, Sendable {
+        public var mtimeSec: Int
+        public var mtimeNsec: Int
+        public var size: Int64
+    }
+
+    public func eventsFileSignature() -> FileSignature? {
+        var st = stat()
+        guard lstat(eventsURL.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return nil }
+        return FileSignature(mtimeSec: st.st_mtimespec.tv_sec, mtimeNsec: st.st_mtimespec.tv_nsec, size: Int64(st.st_size))
     }
 
     private func withFileLock<T>(_ body: () throws -> T) throws -> T {

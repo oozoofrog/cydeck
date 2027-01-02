@@ -44,9 +44,15 @@ public final class MCPServer: @unchecked Sendable {
     private var memoryReviewWatcher: Task<Void, Never>?
     var memoryReviewPollInterval: TimeInterval = 15
     private var loadAlertSubscribed = false
+    private var loadAlertTailMuted = false
+    /// Active single-writer-leased evaluator (only runs when explicitly subscribed and lease is acquired).
     private var loadAlertWatcher: Task<Void, Never>?
-    /// Poll cadence for subscribed load-alert push watchers (overridable in tests).
+    /// Read-only `load-alert-events.jsonl` tailer auto-started on `notifications/initialized` (zero process scans).
+    private var loadAlertEventTailer: Task<Void, Never>?
+    /// Poll cadence for active load-alert evaluator (overridable in tests).
     var loadAlertPollInterval: TimeInterval = 1.5
+    /// Poll cadence for read-only `load-alert-events.jsonl` tailer (overridable in tests).
+    var loadAlertTailInterval: TimeInterval = 1.5
 
     // Used only by the task that reads stdin (`dispatch`): the ticket of the handshake that stands, 0 when none
     // does. `session` gives out the tickets and keeps what belongs to each.
@@ -378,6 +384,9 @@ public final class MCPServer: @unchecked Sendable {
                 loadAlertWatcher?.cancel()
                 await loadAlertWatcher?.value
                 loadAlertWatcher = nil
+                loadAlertEventTailer?.cancel()
+                await loadAlertEventTailer?.value
+                loadAlertEventTailer = nil
             }
             // From here on no job writes the record: the cleanup of a wait that ends later finds the session closed.
             await session.close()
@@ -464,6 +473,7 @@ public final class MCPServer: @unchecked Sendable {
                     work.add { [self] in
                         if await session.ready(at: arrived, generation: generation) {
                             startMemoryReviewWatcher()
+                            startLoadAlertEventTailer()
                         }
                         await requests.releaseReady(generation)
                     }
@@ -1139,7 +1149,8 @@ public final class MCPServer: @unchecked Sendable {
                     stopLoadAlertWatcher()
                 }
             } else if enabled && !loadAlertSubscribed {
-                note = "Rule saved; call configure_load_alerts with action=subscribe (or subscribe=true) for live notifications/message pushes, or poll action=events."
+                if !loadAlertTailMuted { startLoadAlertEventTailer() }
+                note = "Rule saved; events from CydeckMenu or an active evaluator push automatically over notifications/message. Call action=subscribe (or subscribe=true) if this session should also run the evaluator."
             }
         case "remove":
             rules = try loadAlerts.removeRule(metric: metric)
@@ -1201,50 +1212,83 @@ public final class MCPServer: @unchecked Sendable {
         }
     }
 
+    /// Read-only tailer of `load-alert-events.jsonl` (ADR 0020): zero `SystemSampler` or process-table scans.
+    /// Auto-started on `notifications/initialized` so every connected MCP session receives crossings written by
+    /// CydeckMenu or the single leased evaluator without `N×` background scans.
+    private func startLoadAlertEventTailer() {
+        guard !loadAlertTailMuted, loadAlertEventTailer == nil else { return }
+        let store = loadAlerts
+        let output = self.output
+        let poll = max(0.05, loadAlertTailInterval)
+        loadAlertEventTailer = Task.detached(priority: .utility) {
+            var lastEventID = store.readEvents(limit: 1).last?.id
+            var lastSig = store.eventsFileSignature()
+            var delivered = Set<String>()
+            while !Task.isCancelled {
+                let sig = store.eventsFileSignature()
+                if sig != lastSig {
+                    lastSig = sig
+                    let incoming = store.readEvents(since: lastEventID, limit: 10)
+                    for event in incoming where !delivered.contains(event.id) {
+                        guard await output.sendWarning(event, logger: "cydeck.load_alerts") else { break }
+                        delivered.insert(event.id)
+                        lastEventID = event.id
+                    }
+                    if delivered.count > 256 { delivered = Set(delivered.suffix(128)) }
+                }
+                try? await Task.sleep(for: .seconds(poll), tolerance: .milliseconds(25), clock: .suspending)
+            }
+        }
+    }
+
+    /// Starts active rule evaluation gated by the non-blocking single-writer POSIX `flock` lease (ADR 0020),
+    /// while `loadAlertEventTailer` delivers persisted events over `notifications/message`.
     private func startLoadAlertWatcher() {
         loadAlertSubscribed = true
+        loadAlertTailMuted = false
+        startLoadAlertEventTailer()
         guard loadAlertWatcher == nil else { return }
         let store = loadAlerts
         let activity = self.activity
-        let output = self.output
         let poll = max(0.2, loadAlertPollInterval)
         loadAlertWatcher = Task.detached(priority: .utility) {
+            var lease: LoadAlertEvaluatorLease?
+            defer { lease?.release() }
             let sampler = SystemSampler(slowMetricsInterval: .greatestFiniteMagnitude, includeImportantDiskUsage: false)
             let monitor = LoadAlertMonitor()
-            var lastEventID = store.readEvents(limit: 1).last?.id
-            var delivered = Set<String>()
             var primed = false
             while !Task.isCancelled {
                 let rules = store.loadRules().filter(\.enabled)
                 if !rules.isEmpty {
-                    let needsGPU = rules.contains { $0.metric == .gpu }
-                    let needsNet = rules.contains { $0.metric == .network }
-                    let snapshot = sampler.sample(includeProcesses: true, includeGPU: needsGPU, includeNetwork: needsNet)
-                    if primed {
-                        let fired = monitor.evaluate(
-                            processes: snapshot.topProcesses ?? [],
-                            rules: rules,
-                            table: Proc.currentUserTable(),
-                            sessions: activity.connectedAgents(),
-                            at: snapshot.timestamp
-                        )
-                        if !fired.isEmpty { store.appendEvents(fired) }
+                    if lease == nil { lease = store.tryAcquireEvaluatorLease() }
+                    if lease != nil {
+                        let needsGPU = rules.contains { $0.metric == .gpu }
+                        let needsNet = rules.contains { $0.metric == .network }
+                        let snapshot = sampler.sample(includeProcesses: true, includeGPU: needsGPU, includeNetwork: needsNet)
+                        if primed {
+                            let fired = monitor.evaluate(
+                                processes: snapshot.topProcesses ?? [],
+                                rules: rules,
+                                table: Proc.currentUserTable(),
+                                sessions: activity.connectedAgents(),
+                                at: snapshot.timestamp
+                            )
+                            if !fired.isEmpty { store.appendEvents(fired) }
+                        } else {
+                            _ = monitor.evaluate(processes: snapshot.topProcesses ?? [], rules: rules, at: snapshot.timestamp)
+                            primed = true
+                        }
                     } else {
-                        // Seed below-threshold set on the first pass so crossings fire cleanly on subsequent ticks.
-                        _ = monitor.evaluate(processes: snapshot.topProcesses ?? [], rules: rules, at: snapshot.timestamp)
-                        primed = true
+                        // Another Cydeck process holds the single-writer evaluator lease; stay passive (zero scans).
+                        primed = false
+                        monitor.reset()
                     }
                 } else {
+                    lease?.release()
+                    lease = nil
                     primed = false
                     monitor.reset()
                 }
-                let incoming = store.readEvents(since: lastEventID, limit: 10)
-                for event in incoming where !delivered.contains(event.id) {
-                    guard await output.sendWarning(event, logger: "cydeck.load_alerts") else { break }
-                    delivered.insert(event.id)
-                    lastEventID = event.id
-                }
-                if delivered.count > 256 { delivered = Set(delivered.suffix(128)) }
                 try? await Task.sleep(for: .seconds(poll), tolerance: .milliseconds(50), clock: .suspending)
             }
         }
@@ -1252,8 +1296,11 @@ public final class MCPServer: @unchecked Sendable {
 
     private func stopLoadAlertWatcher() {
         loadAlertSubscribed = false
+        loadAlertTailMuted = true
         loadAlertWatcher?.cancel()
         loadAlertWatcher = nil
+        loadAlertEventTailer?.cancel()
+        loadAlertEventTailer = nil
     }
 
     func healthResponse(_ health: HealthReport, id: Any) throws -> [String: Any] {

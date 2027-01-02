@@ -221,4 +221,46 @@ struct LoadAlertsTests {
         h.close()
         #expect(await h.ended(within: 5))
     }
+
+    @Test func singleWriterLeaseAllowsOnlyOneActiveEvaluatorAtATime() throws {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let storeA = LoadAlertStore(directory: dir)
+        let storeB = LoadAlertStore(directory: dir)
+        let leaseA = try #require(storeA.tryAcquireEvaluatorLease())
+        #expect(storeB.tryAcquireEvaluatorLease() == nil, "second evaluator must not scan concurrently")
+        leaseA.release()
+        let leaseB = try #require(storeB.tryAcquireEvaluatorLease())
+        leaseB.release()
+    }
+
+    @Test func newMCPSessionAutoReceivesLoadAlertsViaReadOnlyEventTailer() async throws {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = LoadAlertStore(directory: dir)
+
+        let h = MCPHarness(home: dir)
+        h.server.loadAlertTailInterval = 0.05
+        await h.initialize()
+        await h.ready()
+        // Never call configure_load_alerts(action: "subscribe") — read-only tailer starts on notifications/initialized.
+        try await Task.sleep(for: .milliseconds(120))
+
+        store.appendEvents([LoadAlertEvent(id: "auto-tail-1", metric: .gpu, threshold: 80, value: 93.5, pid: 777, name: "MetalCompiler")])
+
+        let gotPush = await eventually(5) {
+            let msgs = await h.messages()
+            return msgs.contains { msg in
+                guard msg["method"] as? String == "notifications/message",
+                      let params = msg["params"] as? [String: Any],
+                      params["logger"] as? String == "cydeck.load_alerts",
+                      let data = params["data"] as? [String: Any] else { return false }
+                return data["id"] as? String == "auto-tail-1" && data["metric"] as? String == "gpu"
+            }
+        }
+        #expect(gotPush, "expected automatic notifications/message from read-only event tailer")
+
+        h.close()
+        #expect(await h.ended(within: 5))
+    }
 }

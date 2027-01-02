@@ -59,12 +59,16 @@ final class AlertWatch: @unchecked Sendable {
     private var release: (() -> Void)?
     private var checks = 0
     private var questions = 0
+    /// Optional closed-panel 6-axis load alert evaluator sharing the ADR 0009/0015 single-writer claim (ADR 0020).
+    private let checkLoadAlerts: @Sendable () -> Void
     /// The one open question. Answers to other questions are dropped.
     private var question: (id: Int, cancel: () -> Void)?
 
     init(timeline: LaneTimeline, monitor: AlertMonitor, claim: @escaping () -> Bool, read: @escaping () -> AlertReport, center: Center,
          holds: @escaping (@escaping @Sendable (SimulatorHolds) -> Void) -> () -> Void = { $0(.notInstalled); return {} },
-         log: AlertTrialLog? = nil, trial: Bool = false, keepTimely: @escaping () -> () -> Void = { {} }, publish: @escaping @Sendable (AlertList) -> Void) {
+         log: AlertTrialLog? = nil, trial: Bool = false, keepTimely: @escaping () -> () -> Void = { {} },
+         checkLoadAlerts: @escaping @Sendable () -> Void = {},
+         publish: @escaping @Sendable (AlertList) -> Void) {
         self.timeline = timeline
         self.monitor = monitor
         self.claim = claim
@@ -74,19 +78,39 @@ final class AlertWatch: @unchecked Sendable {
         self.log = log
         self.trial = trial
         self.keepTimely = keepTimely
+        self.checkLoadAlerts = checkLoadAlerts
         self.publish = publish
     }
 
     static func live(lineage: LineageController, home: URL = CydeckPaths.home, defaults: UserDefaults = .standard,
                      publish: @escaping @MainActor (AlertList) -> Void) -> AlertWatch {
-        AlertWatch(timeline: lineage.timeline, monitor: AlertMonitor(home: home), claim: lineage.claimWriter, read: { AlertReport.read(home: home) },
+        let loadStore = LoadAlertStore(directory: home)
+        let activity = ActivityStore(directory: home)
+        let loadSampler = SystemSampler(slowMetricsInterval: .greatestFiniteMagnitude, includeImportantDiskUsage: false)
+        let loadMonitor = LoadAlertMonitor()
+        let runLoadAlerts: @Sendable () -> Void = {
+            let rules = loadStore.loadRules().filter(\.enabled)
+            guard !rules.isEmpty else { loadMonitor.reset(); return }
+            let needsGPU = rules.contains { $0.metric == .gpu }
+            let needsNet = rules.contains { $0.metric == .network }
+            let snapshot = loadSampler.sample(includeProcesses: true, includeGPU: needsGPU, includeNetwork: needsNet)
+            let fired = loadMonitor.evaluate(
+                processes: snapshot.topProcesses ?? [],
+                rules: rules,
+                table: Proc.currentUserTable(),
+                sessions: activity.connectedAgents(),
+                at: snapshot.timestamp
+            )
+            if !fired.isEmpty { loadStore.appendEvents(fired) }
+        }
+        return AlertWatch(timeline: lineage.timeline, monitor: AlertMonitor(home: home), claim: lineage.claimWriter, read: { AlertReport.read(home: home) },
                    center: .live(dismissals: defaults.bool(forKey: Alerts.logKey)), holds: { answer in
                        let task = Task { answer(await SimulatorHolds.read()) }
                        return { task.cancel() }
                    }, log: AlertTrialLog.isOn(defaults) ? AlertTrialLog(home: home) : nil, trial: defaults.bool(forKey: Alerts.trialKey), keepTimely: {
                        let token = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Resource alerts")
                        return { ProcessInfo.processInfo.endActivity(token) }
-                   }, publish: { list in Task { @MainActor in publish(list) } })
+                   }, checkLoadAlerts: runLoadAlerts, publish: { list in Task { @MainActor in publish(list) } })
     }
 
     func setEnabled(_ on: Bool) {
@@ -171,6 +195,7 @@ final class AlertWatch: @unchecked Sendable {
             let events = monitor.check(delivery: delivery)
             log?.checked(monitor.state?.items ?? [], at: timeline.now(), awake: monitor.awake)
             handle(events)
+            checkLoadAlerts()
             checks += 1
             if checks % 60 == 0 { monitor.state?.items.forEach { log?.add("hourly", $0, at: timeline.now(), awake: monitor.awake) } }
         }

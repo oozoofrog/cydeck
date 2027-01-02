@@ -42,6 +42,8 @@ struct ScreenSnapshot {
     var crtEffectEnabled = true
     var debugZoneLabelsEnabled = false
     var iceShield = ICEShieldLevel.standard
+    var loadAlertRules: [LoadAlertRule] = []
+    var recentLoadAlertEvents: [LoadAlertEvent] = []
     var launchAtLogin = LaunchAtLoginState()
 
     var agentLayoutEntries: [AgentLayoutEntry] {
@@ -228,6 +230,8 @@ final class AppModel: PanelModel {
         var orphans: OrphanReport?
         var alerts: [AgentSessions.Busy] = []
         var loadAlertEvents: [LoadAlertEvent] = []
+        var loadAlertRules: [LoadAlertRule] = []
+        var recentLoadAlertEvents: [LoadAlertEvent] = []
         /// The scan's own work, without its waits for the main actor, and the system uptime of its process-table read.
         var work: (duration: TimeInterval, readAt: TimeInterval)?
     }
@@ -287,6 +291,8 @@ final class AppModel: PanelModel {
             let snapshot = sampler.sample(includeGPU: needsGPU, includeNetwork: needsNet) { _ in table?.map(\.pid) }
             let processes = snapshot.topProcesses ?? []
             var result = ProcessScanResult()
+            result.loadAlertRules = loadRules
+            result.recentLoadAlertEvents = LoadAlertStore(directory: request.home).readEvents(limit: 5)
             let work = (read?.1 ?? 0) + Proc.nowNs() - started
             let current = await gate.allows(generation)
             started = Proc.nowNs()
@@ -717,12 +723,19 @@ final class AppModel: PanelModel {
                 }
             }
         }
+        if screen.loadAlertRules != result.loadAlertRules || screen.recentLoadAlertEvents != result.recentLoadAlertEvents {
+            screen.loadAlertRules = result.loadAlertRules
+            screen.recentLoadAlertEvents = result.recentLoadAlertEvents
+            published = true
+        }
         if !result.loadAlertEvents.isEmpty {
             let events = result.loadAlertEvents
             let loadAlerts = self.loadAlerts
             Task(priority: .utility) { @concurrent [store] in
                 await store.run { loadAlerts.appendEvents(events) }
             }
+            screen.recentLoadAlertEvents = Array((screen.recentLoadAlertEvents + events).suffix(5))
+            published = true
             notifyLoadAlerts(events, uiRule: request.rule, alreadyNotifiedPIDs: Set(result.alerts.map(\.pid)), generation: request.generation)
         }
         // A screen that closed during the scan has no use for its list, and the next one must not start with it.

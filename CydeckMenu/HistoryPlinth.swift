@@ -171,11 +171,19 @@ enum HistoryPlinth {
             || !data.collaboration.detailBadges().isEmpty
     }
 
-    /// Exact panel height for an in-place transformed `PROC`, `AGENT`, or `ALERT` bay.
-    /// Stays locked at `HistoryBoard.panelHeight` (`418 pt`) across all standard states (zero window resize jump).
-    static func panelHeight(screen: HistoryPlinthScreen, process: SwiftalProcessPanelState, data: PanelData?) -> CGFloat {
+    /// Exact vertical top for the companion bottom detail plate below an open `PROC`, `AGENT`, or `ALERT` bay.
+    /// Aligns with `HistoryDetailBottomPlate.dockTop` (`265 pt`, `1 pt` below the `248 pt` watch stage) in all standard states and yields only when a tall banner expands past `264 pt`.
+    static func bottomDockTop(screen: HistoryPlinthScreen, process: SwiftalProcessPanelState, data: PanelData?) -> Float {
         let h = bayHeight(screen: screen, process: process, data: data)
-        return max(HistoryBoard.panelHeight, CGFloat(boardTop + h + boardTop))
+        let top = inPlaceTop(bayHeight: h)
+        return max(HistoryDetailBottomPlate.dockTop, top + h + 1.0)
+    }
+
+    /// Exact panel height for an in-place transformed `PROC`, `AGENT`, or `ALERT` bay plus its companion bottom detail plate.
+    /// Stays locked at `HistoryBoard.panelHeight` (`418 pt`) across standard states and expands cleanly when a tall banner shifts the bottom plate down.
+    static func panelHeight(screen: HistoryPlinthScreen, process: SwiftalProcessPanelState, data: PanelData?) -> CGFloat {
+        let bottomTop = bottomDockTop(screen: screen, process: process, data: data)
+        return max(HistoryBoard.panelHeight, CGFloat(bottomTop + HistoryDetailBottomPlate.height + HistoryTopProcessPlate.bottomMargin))
     }
 
     /// Top of the board in the panel. Locked to `16 pt` across closed, top-process plate, B2 tile bay, `PROC`/`AGENT`/`ALERT` bays, and the 6 o'Clock update bay.

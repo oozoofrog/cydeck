@@ -31,6 +31,7 @@ struct HistorySplitCaliberView: SwiftalView {
     let options: DisplayOptions
     let focusedID: String?
     let language: L10n.Language
+    let demRequests: HistoryRequestMarks
     let onClose: @Sendable () -> Void
 
     private var stage: Size2D { HistoryBoard.size }
@@ -252,6 +253,7 @@ struct HistorySplitCaliberView: SwiftalView {
                     .frame(width: 8, height: 8)
                     .accessibility(identifier: HistoryCaliberParting.markerID(target: .zone(zone), closing: closing),
                                    label: "", role: .group)
+                HistorySplitCaliberRequestOverlay(zone: zone, marks: demRequests, options: options)
             }.frame(width: size.width, height: size.height)
         }
     }

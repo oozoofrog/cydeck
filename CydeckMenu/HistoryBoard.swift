@@ -9,8 +9,10 @@ struct HistoryBoard: Equatable, Sendable {
     static let viewportID = "history.isometric"
     static let size = Size2D(width: 258, height: 248)
     static let bladeCount = 9
-    /// Panel height. The spare room holds the steam and the tilt (`maxTilt`).
-    static let panelHeight: CGFloat = 280
+    /// Watch cradle height around the `258 × 248 pt` movement stage (`boardTop == 16 pt` locked).
+    static let watchHeight: CGFloat = 280
+    /// Closed DEM panel height including the 6-zone mechanical Top-Load Index Plate below the 6 o'Clock PTO boss (`418 pt`).
+    static let panelHeight: CGFloat = HistoryTopProcessPlate.panelHeight
 
     let rotors: [CGRect]
     /// P first, then E. Empty when the Mac reports no cluster load.
@@ -197,6 +199,7 @@ struct HistoryBoardView: SwiftalView {
     let zoneProcesses: ZoneProcessSnapshot
     let focusedID: String?
     let language: L10n.Language
+    let demRequests: HistoryRequestMarks
     let onToggleZone: @Sendable (MetricID) -> Void
     let onCloseBay: @Sendable () -> Void
     /// The looks that the board leaves (`HistoryLook`), the last one first.
@@ -226,12 +229,13 @@ struct HistoryBoardView: SwiftalView {
         zoneProcesses = state.data.screen.zoneProcesses
         focusedID = state.focusedID
         language = state.language
+        demRequests = state.demRequestMarks
         onToggleZone = actions.onToggleHistoryZone
         onCloseBay = actions.onCloseHistoryBay
         ease.leads = state.trains.leads
         for look in state.looks {
             var past = state
-            (past.data, past.looks) = (look.data, [])
+            (past.data, past.looks, past.requests) = (look.data, [], .init())
             var old = HistoryBoardView(state: past)
             let next = olds.last ?? self
             // A tile prints a dash at once, so no old reading may fade under it. Parts that move cannot fade in place.
@@ -296,6 +300,7 @@ struct HistoryBoardView: SwiftalView {
                                 options: options,
                                 focusedID: focusedID,
                                 language: language,
+                                demRequests: demRequests,
                                 onClose: onCloseBay
                             ).frame(width: stage.width, height: stage.height)
                         } else if let target = morphTarget {
@@ -305,6 +310,8 @@ struct HistoryBoardView: SwiftalView {
                             }
                         } else {
                             layers(.whole(board))
+                            HistoryBoardRequestView(board: board, marks: demRequests, options: options,
+                                                    paintOrder: ease.isOver ? 0 : (Self.contacts + 50) << 16)
                         }
                     }.frame(width: stage.width, height: stage.height)
                 }

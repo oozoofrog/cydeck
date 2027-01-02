@@ -72,6 +72,8 @@
 "calls.history" = "趋势 %@";
 "calls.idle" = "等待 CPU 空闲";
 "calls.list" = "追踪的进程";
+"calls.loadAlerts" = "负载警报设置";
+"calls.loadAlertWait" = "等待负载警报";
 "calls.memory" = "等待内存压力恢复正常";
 "calls.preflight" = "任务前检查";
 "calls.start" = "开始追踪进程";
@@ -479,3 +481,8 @@
 "collab.exchange.fault" = "故障";
 "collab.railSummary" = "MCP 连接：%@";
 "collab.lastRequest" = "最近一次请求：%@";
+"update.releaseNotes" = "发行说明…";
+"alerts.loadRulesTitle" = "6 轴负载规则 (MCP / CLI)";
+"alerts.loadRulesEmpty" = "尚未设置 MCP 或 CLI 负载规则。代理和 CLI 可监控 CPU、GPU、内存、磁盘、网络与功耗。";
+"alerts.loadRulesHelp" = "与已连接的 MCP 代理和 CLI 共享。";
+"alerts.loadRulesRemove" = "移除";

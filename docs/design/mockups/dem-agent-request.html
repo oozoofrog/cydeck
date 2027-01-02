@@ -1,0 +1,1633 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DEM 에이전트 정보 요청 v2.0 — 완전 기계식 리피터 검침 기구 목업</title>
+<style>
+:root {
+  --bg: #0e0c0a;
+  --panel: #191512;
+  --panel2: #221c17;
+  --line: #3a3027;
+  --brass: #b08d57;
+  --brassB: #d4af37;
+  --verd: #3b7a57;
+  --verdB: #76c49a;
+  --blued: #4a6c9b;
+  --ivory: #efe6d5;
+  --parch: #d9c8ab;
+  --muted: #988874;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: radial-gradient(circle at 20% 8%, #251e18 0%, #0e0c0a 64%);
+  color: var(--ivory);
+  font: 13.5px/1.5 -apple-system, "Apple SD Gothic Neo", "Pretendard", sans-serif;
+}
+header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 11px 22px;
+  background: rgba(18, 15, 13, 0.94);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line);
+}
+header h1 {
+  margin: 0;
+  font: 700 15px/1.2 "New York", Georgia, "Apple SD Gothic Neo", serif;
+  color: var(--brassB);
+}
+header .sub { color: var(--muted); font-size: 11.8px; }
+.controls-inline {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+}
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--panel);
+}
+.seg button {
+  border: 0;
+  border-right: 1px solid var(--line);
+  background: transparent;
+  color: var(--parch);
+  padding: 4px 9px;
+  font: 600 11.8px/1.3 inherit;
+  cursor: pointer;
+}
+.seg button:last-child { border-right: 0; }
+.seg button.active { background: var(--brass); color: #120f0d; }
+label.chk {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.8px;
+  color: var(--parch);
+  cursor: pointer;
+  user-select: none;
+}
+label.chk input { accent-color: var(--brassB); }
+
+main {
+  max-width: 1340px;
+  margin: 0 auto;
+  padding: 18px 22px 42px;
+  display: grid;
+  grid-template-columns: minmax(440px, 1fr) 390px;
+  gap: 18px;
+  align-items: start;
+}
+@media (max-width: 1020px) { main { grid-template-columns: 1fr; } }
+
+.stage-card, .side-card, .strip-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 15px;
+}
+.stage-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 450px;
+  padding: 16px;
+  border-radius: 10px;
+  background:
+    radial-gradient(circle at 50% 44%, rgba(176, 141, 87, 0.08), transparent 65%),
+    repeating-linear-gradient(45deg, #13100e 0 12px, #16120f 12px 24px);
+  border: 1px solid #2b231d;
+  overflow: auto;
+  position: relative;
+}
+canvas#mainCanvas {
+  display: block;
+  border-radius: 10px;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.7);
+  cursor: crosshair;
+}
+.loupe-hint {
+  position: absolute;
+  bottom: 8px;
+  right: 12px;
+  font-size: 11px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.timeline-bar {
+  margin-top: 13px;
+  padding: 11px 13px;
+  border-radius: 9px;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+}
+.tl-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tl-btn {
+  border: 1px solid var(--brass);
+  background: #292119;
+  color: var(--ivory);
+  border-radius: 7px;
+  padding: 5px 10px;
+  font: 600 12px/1.2 inherit;
+  cursor: pointer;
+}
+.tl-btn:hover { background: #362b20; }
+.tl-btn.primary { background: var(--brassB); color: #120f0d; border-color: var(--brassB); }
+.tl-btn.verd { background: var(--verd); color: var(--ivory); border-color: var(--verdB); }
+.tl-slider { flex: 1; min-width: 160px; accent-color: var(--brassB); }
+.tl-time {
+  font: 700 12px/1 ui-monospace, Menlo, monospace;
+  color: var(--brassB);
+  min-width: 72px;
+  text-align: right;
+}
+.phases {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 5px;
+  margin-top: 9px;
+}
+.phase-pill {
+  padding: 5px 4px;
+  border-radius: 6px;
+  border: 1px solid #302720;
+  background: #171310;
+  color: var(--muted);
+  font-size: 10.6px;
+  line-height: 1.25;
+  text-align: center;
+}
+.phase-pill strong { display: block; font-size: 10.8px; }
+.phase-pill.on-brass { border-color: var(--brassB); background: rgba(212, 175, 55, 0.16); color: var(--ivory); }
+.phase-pill.on-verd { border-color: var(--verdB); background: rgba(118, 196, 154, 0.18); color: var(--ivory); }
+
+.side-card h2, .strip-card h2 {
+  margin: 0 0 8px;
+  font: 700 12.5px/1.3 "New York", Georgia, "Apple SD Gothic Neo", serif;
+  color: var(--brassB);
+  letter-spacing: 0.03em;
+}
+.loupe-panel {
+  display: grid;
+  grid-template-columns: 124px 1fr;
+  gap: 12px;
+  align-items: center;
+  padding: 10px;
+  border-radius: 9px;
+  background: #13100d;
+  border: 1px solid #362c22;
+  margin-bottom: 12px;
+}
+canvas#loupeCanvas {
+  width: 124px;
+  height: 124px;
+  border-radius: 50%;
+  border: 2.5px solid var(--brass);
+  box-shadow: inset 0 0 12px rgba(0,0,0,0.85), 0 6px 18px rgba(0,0,0,0.5);
+  display: block;
+}
+.loupe-meta { font-size: 11.5px; color: var(--parch); line-height: 1.45; }
+.loupe-meta .tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(212,175,55,0.16);
+  border: 1px solid var(--brass);
+  color: var(--brassB);
+  font: 700 10.5px/1.3 ui-monospace, Menlo, monospace;
+  margin-bottom: 4px;
+}
+.loupe-meta b { color: var(--ivory); display: block; margin-bottom: 3px; }
+
+.group-label { margin: 10px 0 5px; font-size: 11px; font-weight: 600; color: var(--muted); }
+.btn-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; }
+.sc-btn {
+  text-align: left;
+  border: 1px solid var(--line);
+  background: #201a16;
+  color: var(--ivory);
+  border-radius: 7px;
+  padding: 5.5px 8px;
+  font: 600 11.6px/1.25 inherit;
+  cursor: pointer;
+}
+.sc-btn small { display: block; font-weight: 400; font-size: 10.2px; color: var(--muted); margin-top: 1px; }
+.sc-btn:hover { border-color: var(--brass); background: #29211b; }
+.sc-btn.active { border-color: var(--brassB); background: rgba(212, 175, 55, 0.14); }
+
+.narrative {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: #14110e;
+  border: 1px solid #302720;
+  font-size: 11.8px;
+  color: var(--parch);
+  min-height: 68px;
+}
+.narrative b { color: var(--brassB); }
+
+.strip-card { grid-column: 1 / -1; }
+.strip-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
+@media (max-width: 1080px) { .strip-grid { grid-template-columns: repeat(3, 1fr); } }
+.frame-box {
+  background: #14110e;
+  border: 1px solid #2e261f;
+  border-radius: 8px;
+  padding: 7px;
+  text-align: center;
+  cursor: pointer;
+}
+.frame-box:hover { border-color: var(--brass); }
+.frame-box canvas { width: 100%; height: auto; display: block; border-radius: 6px; }
+.frame-box .cap { margin-top: 5px; font-size: 10.8px; color: var(--parch); }
+.frame-box .cap span { display: block; font: 600 10px/1.2 ui-monospace, Menlo, monospace; color: var(--brassB); }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>DEM 에이전트 정보 요청 v2.0 — 완전 기계식 리피터 검침 기구</h1>
+    <div class="sub">허공 광점·부유 브래킷 0건 · 용두 코일 스프링 → 90° 베벨·수직 캠축 → 새들 가이드 푸시로드·피벗 벨크랭크·복귀 스프링 → 경첩 필러 암·버니어 레일 · 쌍치형 랙-피니언 브리지</div>
+  </div>
+  <div class="controls-inline">
+    <div class="seg" id="boardModeSeg">
+      <button data-v="normal" class="active">기본 보드</button>
+      <button data-v="hot">고부하 85%</button>
+      <button data-v="agentBay">AGENT 베이</button>
+      <button data-v="updateBay">6시 업데이트</button>
+    </div>
+    <div class="seg" id="zoomSeg">
+      <button data-v="1">1× 실제</button>
+      <button data-v="1.5" class="active">1.5×</button>
+      <button data-v="2">2× 크게</button>
+    </div>
+    <label class="chk"><input type="checkbox" id="chkReduce"> 동작 줄이기</label>
+    <label class="chk"><input type="checkbox" id="chkContrast"> 대비 증가</label>
+  </div>
+</header>
+
+<main>
+  <section class="stage-card">
+    <div class="stage-wrap">
+      <canvas id="mainCanvas"></canvas>
+      <div class="loupe-hint">보드 위에 커서를 올리면 우측 3.2× 시계공 루페가 해당 관절을 확대합니다</div>
+    </div>
+    <div class="timeline-bar">
+      <div class="tl-row">
+        <button class="tl-btn primary" id="btnReplay">다시 재생</button>
+        <button class="tl-btn" id="btnPause">일시정지</button>
+        <button class="tl-btn verd" id="btnResolveWait" style="display:none;">응답 보내기 (wait_for 해제)</button>
+        <input class="tl-slider" id="scrubber" type="range" min="0" max="1.65" step="0.005" value="0">
+        <div class="tl-time" id="tlTime">0.00 s</div>
+        <div class="seg" id="speedSeg">
+          <button data-v="1" class="active">1×</button>
+          <button data-v="0.5">0.5×</button>
+          <button data-v="0.25">0.25×</button>
+        </div>
+      </div>
+      <div class="phases" id="phaseBar">
+        <div class="phase-pill" data-p="1"><strong>① 용두·스프링</strong>0.00–0.20s</div>
+        <div class="phase-pill" data-p="2"><strong>② 베벨·캠축</strong>0.20–0.36s</div>
+        <div class="phase-pill" data-p="3"><strong>③ 로드·벨크랭크</strong>0.36–0.56s</div>
+        <div class="phase-pill" data-p="4"><strong>④ 경첩 필러·레일</strong>0.56–0.91s</div>
+        <div class="phase-pill" data-p="5"><strong>⑤ 녹청 셔터·복귀</strong>0.91–1.25s</div>
+        <div class="phase-pill" data-p="6"><strong>⑥ 타각·기억 플래그</strong>1.25–1.60s</div>
+      </div>
+    </div>
+  </section>
+
+  <aside class="side-card">
+    <h2>3.2× 시계공 접사 루페 (실물 관절 확인)</h2>
+    <div class="loupe-panel">
+      <canvas id="loupeCanvas" width="248" height="248"></canvas>
+      <div class="loupe-meta" id="loupeMeta">
+        <span class="tag">AUTO TRACK</span>
+        <b>활성 기계 관절</b>
+        용두 압축 스프링, 90° 베벨 기어, 피벗 벨크랭크, 경첩 필러 암, 랙-피니언 치형 맞물림을 확대 관찰합니다.
+      </div>
+    </div>
+
+    <h2>요청 시나리오</h2>
+    <div class="group-label">단일 계기 검침 (푸시로드 + 벨크랭크 + 경첩 필러)</div>
+    <div class="btn-grid">
+      <button class="sc-btn active" data-sc="cpu">CPU 타일<small>벨크랭크 #1 + 우측 필러 암</small></button>
+      <button class="sc-btn" data-sc="mem">MEM 타일<small>중앙 관통 푸시로드 + 필러 암</small></button>
+      <button class="sc-btn" data-sc="gpu">GPU 타일<small>벨크랭크 #2 + 우측 필러 암</small></button>
+      <button class="sc-btn" data-sc="ssd">SSD 타일<small>3시 캠축 직결 짧은 로드</small></button>
+      <button class="sc-btn" data-sc="net">NET 타일<small>하단 로드 + 벨크랭크 #3</small></button>
+      <button class="sc-btn" data-sc="pwr">PWR/BAT 타일<small>하단 로드 + 벨크랭크 #4</small></button>
+    </div>
+
+    <div class="group-label">복수 · 랙-피니언 횡단 브리지 · 대기</div>
+    <div class="btn-grid">
+      <button class="sc-btn" data-sc="multi2">복수 2건<small>CPU + 9시 PROC 타이로드</small></button>
+      <button class="sc-btn" data-sc="multi3">복수 3건<small>CPU + GPU + MEM 동시 체결</small></button>
+      <button class="sc-btn" data-sc="sweep">전체 4+ 랙 브리지<small>상·하단 치형 랙 + 구름 피니언</small></button>
+      <button class="sc-btn" data-sc="wait">대기 wait_for<small>필러 잠금 + 버니어 레일 왕복</small></button>
+    </div>
+
+    <div class="group-label">외장 포드 · 연속 호출</div>
+    <div class="btn-grid">
+      <button class="sc-btn" data-sc="proc">9시 PROC 포드<small>하단 크래들 타이로드 + 벨크랭크</small></button>
+      <button class="sc-btn" data-sc="alert">2시 ALERT 포탑<small>우측 수직 캠축 상단 확장</small></button>
+      <button class="sc-btn" data-sc="agent">3시 AGENT 자체<small>용두 + 9톱니 클러치 + 타각</small></button>
+      <button class="sc-btn" data-sc="burst">연속 3연타<small>캠축 체결 유지 + 로드 교대</small></button>
+    </div>
+
+    <div style="margin-top:8px; display:flex; gap:6px;">
+      <button class="tl-btn" id="btnClearPins" style="flex:1;">60초 경첩 기억 플래그 수납</button>
+    </div>
+
+    <div class="narrative" id="narrativeBox"></div>
+  </aside>
+
+  <section class="strip-card">
+    <h2>6단계 기구학 프레임 비교 (클릭하면 해당 시각으로 정지 이동)</h2>
+    <div class="strip-grid" id="stripGrid"></div>
+  </section>
+</main>
+
+<script>
+// Exact HistoryFoundry palette & lightAngle (1.03 rad)
+const F = {
+  soot: "#1F1B17", iron: "#3A2F28", walnut: "#5C3A21", dark: "#120F0D",
+  parch: "#E8D5B5", ivory: "#EFE6D5",
+  brass: "#B08D57", bright: "#D4AF37", brassDark: "#6E532B", copper: "#B87333",
+  verd: "#3B7A57", verdB: "#76C49A",
+  amber: "#FFBF00", warm: "#E59A1A", rust: "#A8321C", rustB: "#F2795A",
+  blued: "#4A6C9B", steel: "#9C968A"
+};
+const TAU = Math.PI * 2;
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = t => { t = clamp(t); return t * t * (3 - 2 * t); };
+const hex = c => c[0] === "#" ? [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)) : c.match(/[\d.]+/g).slice(0, 3).map(Number);
+const mix = (a, b, t) => { a = hex(a); b = hex(b); return `rgb(${a.map((v, i) => Math.round(lerp(v, b[i], t))).join(",")})`; };
+const fade = (c, a) => `rgba(${hex(c).join(",")},${clamp(a, 0, 1)})`;
+const polar = (x, y, r, a) => [x + r * Math.cos(a), y + r * Math.sin(a)];
+const SERIF = `"New York", ui-serif, Georgia, "Apple SD Gothic Neo", serif`;
+const MONO = `"JetBrains Mono", ui-monospace, Menlo, monospace`;
+
+function temper(t) {
+  t = clamp(t);
+  if (t < 0.45) return mix("#39564E", "#C19B57", (t / 0.45) ** 2);
+  if (t < 0.68) return mix("#C19B57", "#D97538", (t - 0.45) / 0.23);
+  if (t < 0.88) return mix("#D97538", "#E13A23", (t - 0.68) / 0.2);
+  return mix("#E13A23", "#FF961C", (t - 0.88) / 0.12);
+}
+
+function makeKit(ctx, K) {
+  const g = ctx;
+  function grad(x, y, w, h, a, b) {
+    const c = Math.cos(1.03), s = Math.sin(1.03);
+    const L = Math.max(0.1, Math.abs(w * c) + Math.abs(h * s));
+    const mx = x + w / 2, my = y + h / 2;
+    const q = g.createLinearGradient(mx - c * L / 2, my - s * L / 2, mx + c * L / 2, my + s * L / 2);
+    q.addColorStop(0, a); q.addColorStop(1, b);
+    return q;
+  }
+  const lit = (x, y, w, h, c, up = 0.3, down = 0.55) => grad(x, y, w, h, mix(c, F.ivory, up), mix(c, F.dark, down));
+  const litR = (x, y, r, c, up = 0.3, down = 0.55) => lit(x - r, y - r, 2 * r, 2 * r, c, up, down);
+  const hollow = (x, y, w, h, c = F.dark, up = 0.25) => grad(x, y, w, h, mix(c, "#000000", 0.75), mix(c, F.iron, up));
+  function shade(h, fn, a = 0.62) {
+    g.save();
+    g.shadowColor = `rgba(0,0,0,${a})`;
+    g.shadowBlur = h * 1.2 * K;
+    g.shadowOffsetX = h * 0.42 * K;
+    g.shadowOffsetY = h * 0.72 * K;
+    fn();
+    g.restore();
+  }
+  function disk(x, y, r, fill) { g.beginPath(); g.arc(x, y, Math.max(0, r), 0, TAU); g.fillStyle = fill; g.fill(); }
+  function ring(x, y, r, w, c, a0 = 0, a1 = TAU) {
+    g.beginPath(); g.arc(x, y, Math.max(0.2, r - w / 2), a0, a1);
+    g.strokeStyle = c; g.lineWidth = w; g.lineCap = "butt"; g.stroke();
+  }
+  function line(pts, c, w, cap = "round") {
+    g.beginPath();
+    pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]));
+    g.strokeStyle = c; g.lineWidth = w; g.lineCap = cap; g.lineJoin = "round"; g.stroke();
+  }
+  function cham(x, y, w, h, cut, fill, rim, rw = 1) {
+    cut = Math.min(cut, Math.min(w, h) * 0.45);
+    g.beginPath();
+    g.moveTo(x + cut, y); g.lineTo(x + w - cut, y); g.lineTo(x + w, y + cut);
+    g.lineTo(x + w, y + h - cut); g.lineTo(x + w - cut, y + h); g.lineTo(x + cut, y + h);
+    g.lineTo(x, y + h - cut); g.lineTo(x, y + cut); g.closePath();
+    if (fill) { g.fillStyle = fill; g.fill(); }
+    if (rim) { g.strokeStyle = rim; g.lineWidth = rw; g.lineJoin = "miter"; g.stroke(); }
+  }
+  function round(x, y, w, h, r, fill, rim, rw = 0.6) {
+    g.beginPath(); g.roundRect(x, y, w, h, r);
+    if (fill) { g.fillStyle = fill; g.fill(); }
+    if (rim) { g.strokeStyle = rim; g.lineWidth = rw; g.stroke(); }
+  }
+  function rivet(x, y, r = 1.25, cap = F.copper) {
+    disk(x, y, r + 0.4, F.dark);
+    disk(x, y, r, litR(x, y, r, cap, 0.35, 0.4));
+    disk(x - r * 0.3, y - r * 0.3, r * 0.32, fade(F.ivory, 0.72));
+  }
+  function screw(x, y, r = 1.35, angle = 0.65) {
+    disk(x, y, r + 0.35, F.dark);
+    disk(x, y, r, litR(x, y, r, F.blued, 0.5, 0.35));
+    line([polar(x, y, r * 0.72, angle), polar(x, y, r * 0.72, angle + Math.PI)], F.dark, 0.55);
+  }
+  function jewel(x, y, r = 1.7, col = F.rust, hi = F.rustB) {
+    disk(x, y, r + 0.75, F.dark);
+    disk(x, y, r + 0.42, litR(x, y, r, F.bright, 0.45));
+    disk(x, y, r, col);
+    disk(x - r * 0.28, y - r * 0.28, r * 0.34, hi);
+  }
+  function text(s, x, y, o = {}) {
+    const { size = 7, color = F.parch, align = "left", mono = false, weight = 700 } = o;
+    g.font = `${weight} ${size}px ${mono ? MONO : SERIF}`;
+    g.textAlign = align; g.textBaseline = "middle"; g.fillStyle = color;
+    g.fillText(s, x, y + 0.2);
+  }
+  // Machined cylindrical metal rod (with dark edge & upper-left specular highlight)
+  function rod(a, b, w = 1.5, c = F.brass) {
+    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+    if (len < 0.2) return;
+    const nx = -dy / len, ny = dx / len;
+    line([a, b], F.dark, w + 0.9, "butt");
+    line([a, b], mix(c, F.dark, 0.35), w, "butt");
+    line([a, b], c, w * 0.62, "butt");
+    line([[a[0] + nx * w * 0.18, a[1] + ny * w * 0.18], [b[0] + nx * w * 0.18, b[1] + ny * w * 0.18]], mix(c, F.ivory, 0.65), w * 0.22, "butt");
+  }
+  // Real helical coil spring between points a and b (visibly compresses as |b-a| shrinks)
+  function coilSpring(a, b, radius = 1.8, coils = 5, c = F.steel, w = 0.72) {
+    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+    if (len < 0.8) return;
+    const ux = dx / len, uy = dy / len, nx = -uy, ny = ux;
+    const step = len / coils;
+    // Back turns
+    for (let i = 0; i < coils; i++) {
+      const p1 = [a[0] + ux * (i + 0.5) * step + nx * radius, a[1] + uy * (i + 0.5) * step + ny * radius];
+      const p2 = [a[0] + ux * (i + 1.0) * step - nx * radius, a[1] + uy * (i + 1.0) * step - ny * radius];
+      line([p1, p2], mix(c, F.dark, 0.55), w, "round");
+    }
+    // Front turns with specular
+    for (let i = 0; i < coils; i++) {
+      const p1 = [a[0] + ux * i * step - nx * radius, a[1] + uy * i * step - ny * radius];
+      const p2 = [a[0] + ux * (i + 0.5) * step + nx * radius, a[1] + uy * (i + 0.5) * step + ny * radius];
+      line([p1, p2], F.dark, w + 0.55, "round");
+      line([p1, p2], c, w, "round");
+      const pm = [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2];
+      line([p1, pm], mix(c, F.ivory, 0.6), w * 0.35, "round");
+    }
+  }
+  function gear(x, y, r, teeth, c, a = 0, o = {}) {
+    const { spokes = 5, h = 1.5, tooth = 1.7 } = o;
+    const well = Math.max(r * 0.44, r - tooth - 3.2);
+    if (h > 0) shade(h, () => disk(x, y, r + 0.25, F.dark), 0.48);
+    g.beginPath();
+    for (let i = 0; i < teeth; i++) {
+      const p = a + i * TAU / teeth, q = TAU / teeth;
+      for (const [k, rr] of [[-0.27, r - tooth], [-0.16, r], [0.16, r], [0.27, r - tooth]]) {
+        const [px, py] = polar(x, y, rr, p + k * q);
+        if (i === 0 && k === -0.27) g.moveTo(px, py); else g.lineTo(px, py);
+      }
+    }
+    g.closePath();
+    g.fillStyle = litR(x, y, r, c, 0.3, 0.5); g.fill();
+    g.strokeStyle = F.dark; g.lineWidth = 0.35; g.stroke();
+    disk(x, y, well, hollow(x - well, y - well, 2 * well, 2 * well, F.dark, 0.3));
+    for (let i = 0; i < spokes; i++) {
+      line([[x, y], polar(x, y, well + 0.2, a + i * TAU / spokes)], mix(c, F.ivory, 0.1), Math.max(0.8, r * 0.12));
+    }
+    disk(x, y, Math.max(1.2, r * 0.24), litR(x, y, r * 0.24, c, 0.45, 0.3));
+    disk(x, y, Math.max(0.55, r * 0.09), F.dark);
+  }
+  function ironPlate(x, y, w, h, contrast = false) {
+    round(x - 0.5, y - 0.5, w + 1, h + 1, 2.2, F.dark);
+    round(x, y, w, h, 1.8, contrast ? F.ivory : lit(x, y, w, h, F.brass, 0.35, 0.35));
+    round(x + 0.75, y + 0.75, w - 1.5, h - 1.5, 1.2, contrast ? "#0b0908" : lit(x, y, w, h, mix(F.iron, F.brass, 0.28), 0.12, 0.5));
+  }
+  function reg(val, unit, x, y, contrast = false) {
+    const chars = String(val).split(""), cw = 5.2, h = 8.2;
+    chars.forEach((ch, i) => {
+      const q = x + i * (cw + 0.65);
+      round(q - 0.35, y - h / 2 - 0.35, cw + 0.7, h + 0.7, 0.8, contrast ? F.ivory : F.brassDark);
+      round(q, y - h / 2, cw, h, 0.5, "#15110e");
+      text(ch, q + cw / 2, y, { size: 6.2, mono: true, align: "center", color: F.ivory });
+    });
+    if (unit) text(unit, x + chars.length * (cw + 0.65) + 1.4, y + 0.2, { size: 5.3, mono: true, color: F.parch });
+  }
+  return { g, lit, litR, hollow, shade, disk, ring, line, cham, round, rivet, screw, jewel, text, rod, coilSpring, gear, ironPlate, reg };
+}
+
+// Exact DEM panel, Gimbal Cradle, and Board geometry (from HistoryBoard.swift & HistoryPlinth.swift)
+const PANEL_W = 360, PANEL_H = 280;
+const BOARD_W = 258, BOARD_H = 248;
+const BX = (PANEL_W - BOARD_W) / 2; // 51
+const BY = (PANEL_H - BOARD_H) / 2; // 16
+
+function buildGeo() {
+  const b = { x: BX + 11, y: BY + 23, w: BOARD_W - 22, h: BOARD_H - 34 };
+  const place = (x, y, w, h) => ({ x: b.x + x * b.w, y: b.y + y * b.h, w: w * b.w, h: h * b.h });
+  const top = 0.37, bottom = 0.735;
+  const cpuH = (bottom - top) * 0.53, gpuH = (bottom - top) * 0.393;
+  const tiles = {
+    cpu: place(0.295, top, 0.41, cpuH),
+    gpu: place(0.295, bottom - gpuH, 0.41, gpuH),
+    mem: place(0.035, top, 0.21, bottom - top),
+    ssd: place(0.755, top, 0.21, bottom - top),
+    net: place(0.055, 0.771, 0.42, 0.182),
+    pwr: place(0.525, 0.771, 0.42, 0.182),
+  };
+  const rotors = [place(0.5 - 0.135 - 0.123, 0.026, 0.246, 0.293), place(0.5 + 0.135 - 0.123, 0.026, 0.246, 0.293)];
+  const clusters = [place(0.025, 0.09, 0.19, 0.16), place(1 - 0.025 - 0.19, 0.09, 0.19, 0.16)];
+  const clock = { x: BX + BOARD_W / 2, y: BY + 24, r: 15.5 };
+
+  // Stationary outer Marine Chronometer Gimbal Cradle (matches HistoryCasePodsView)
+  const leftSeamX = BX - 4;
+  const rightSeamX = BX + BOARD_W + 4;
+  const trunnionY = BY + 122;
+  const soleY = BY + BOARD_H - 6;
+  const ptoCenterX = BX + BOARD_W / 2;
+
+  const pods = {
+    proc: { x: 6, y: BY + 124, w: 36, h: 52 },
+    agent: { x: PANEL_W - 44, y: BY + 132, w: 36, h: 52 },
+    alert: { x: PANEL_W - 44, y: BY + 34, w: 36, h: 42 },
+  };
+
+  // Permanent mechanical channel axes (strictly inside inter-tile gaps — ZERO tile intersection)
+  const midCG = (tiles.cpu.y + tiles.cpu.h + tiles.gpu.y) / 2;     // horizontal gutter between CPU & GPU
+  const midLow = (tiles.gpu.y + tiles.gpu.h + tiles.net.y) / 2;    // horizontal gutter above NET & PWR
+  const gapSC = (tiles.cpu.x + tiles.cpu.w + tiles.ssd.x) / 2;     // vertical gutter between CPU/GPU & SSD
+  const gapMC = (tiles.mem.x + tiles.mem.w + tiles.cpu.x) / 2;     // vertical gutter between MEM & CPU/GPU
+  const camShaftX = BX + BOARD_W - 3.5;                             // vertical distribution camshaft inside right bezel
+  const agentStemY = pods.agent.y + pods.agent.h / 2;
+  const b2RackTopY = tiles.cpu.y - 4.2;
+  const b2RackBotY = tiles.pwr.y + tiles.pwr.h + 4.2;
+  const b2RackLeftX = tiles.mem.x - 1;
+  const b2RackRightX = tiles.ssd.x + tiles.ssd.w + 3;
+
+  return {
+    b, tiles, rotors, clusters, clock, pods,
+    leftSeamX, rightSeamX, trunnionY, soleY, ptoCenterX,
+    midCG, midLow, gapSC, gapMC, camShaftX, agentStemY,
+    b2RackTopY, b2RackBotY, b2RackLeftX, b2RackRightX
+  };
+}
+const GEO = buildGeo();
+
+// Scenarios
+const SCENARIOS = {
+  cpu:    { label: "CPU 타일 (계단 드럼)", targets: ["cpu"], sweep: false, wait: false, burst: false },
+  mem:    { label: "MEM 타일 (캠 더미)", targets: ["mem"], sweep: false, wait: false, burst: false },
+  gpu:    { label: "GPU 타일 (필름 영사기)", targets: ["gpu"], sweep: false, wait: false, burst: false },
+  ssd:    { label: "SSD 타일 (크로스바)", targets: ["ssd"], sweep: false, wait: false, burst: false },
+  net:    { label: "NET 타일 (공압관)", targets: ["net"], sweep: false, wait: false, burst: false },
+  pwr:    { label: "PWR/BAT (증기기관)", targets: ["pwr"], sweep: false, wait: false, burst: false },
+  multi2: { label: "복수 2건 (CPU + 9시 PROC)", targets: ["cpu", "proc"], sweep: false, wait: false, burst: false },
+  multi3: { label: "복수 3건 (CPU + GPU + MEM)", targets: ["cpu", "gpu", "mem"], sweep: false, wait: false, burst: false },
+  sweep:  { label: "전체 4+ 랙-피니언 횡단 브리지", targets: ["cpu", "gpu", "mem", "ssd", "net", "pwr"], sweep: true, wait: false, burst: false },
+  wait:   { label: "대기 wait_for (MEM 필러 고정)", targets: ["mem"], sweep: false, wait: true, burst: false },
+  proc:   { label: "9시 PROC 포드 (타이로드)", targets: ["proc"], sweep: false, wait: false, burst: false },
+  alert:  { label: "2시 ALERT 포탑 (상단 캠축)", targets: ["alert"], sweep: false, wait: false, burst: false },
+  agent:  { label: "3시 AGENT 자체 (용두·클러치)", targets: ["agent"], sweep: false, wait: false, burst: false },
+  burst:  { label: "연속 3연타 (SSD → CPU → NET)", targets: ["ssd", "cpu", "net"], sweep: false, wait: false, burst: true }
+};
+
+const state = {
+  scenario: "cpu",
+  boardMode: "normal",
+  zoom: 1.5,
+  reduceMotion: false,
+  contrast: false,
+  speed: 1,
+  paused: false,
+  t: 0,
+  waitResolvedAt: null,
+  wallT: 0,
+  flags: new Set(["cpu"]),
+  hoverBoardPt: null
+};
+
+function activeWindows(scKey, waitResolvedAt) {
+  const sc = SCENARIOS[scKey];
+  if (sc.burst) {
+    return [
+      { target: "ssd", start: 0.00, answer: 0.72, end: 1.38, hold: false, sweep: false },
+      { target: "cpu", start: 0.42, answer: 1.12, end: 1.78, hold: false, sweep: false },
+      { target: "net", start: 0.86, answer: 1.56, end: 2.24, hold: false, sweep: false },
+    ];
+  }
+  const ans = sc.wait ? (waitResolvedAt ?? 999) : 0.91;
+  const end = sc.wait ? (waitResolvedAt != null ? waitResolvedAt + 0.69 : 999) : 1.60;
+  if (sc.sweep) return [{ target: "sweep", targets: sc.targets, start: 0, answer: ans, end, hold: false, sweep: true }];
+  return sc.targets.map(tg => ({ target: tg, start: 0, answer: ans, end, hold: sc.wait, sweep: false }));
+}
+
+function maxDurationFor(scKey) {
+  const sc = SCENARIOS[scKey];
+  if (sc.burst) return 2.30;
+  if (sc.wait) return state.waitResolvedAt != null ? state.waitResolvedAt + 0.72 : 3.20;
+  return 1.65;
+}
+
+// Compute real kinematic state (stroke 0..1, returning boolean, vernier 0..1, caliper clamp 0..1) per target
+function kinematicsAt(windows, t, reduceMotion, contrast) {
+  const kin = {
+    crownPush: 0,      // 0..1 axial inward push on 3 o'clock crown stem
+    camEngage: 0,      // 0..1 camshaft rotation (0..45 deg)
+    camReturning: false,
+    podStampOut: 0,    // 0..1 verdigris escapement hammer stamp
+    clutchBoost: 0,    // extra 9-tooth gear angular offset
+    byTarget: {},      // target -> { rod: 0..1, clamp: 0..1, vernier: 0..1, returning: bool, tripped: bool }
+    bridge: { active: false, u: 0, returning: false, shutter: 0 } // 0 = parked at 3 o'clock, 1 = 9 o'clock
+  };
+  if (reduceMotion || contrast) return kin;
+
+  for (const w of windows) {
+    const dt = t - w.start;
+    if (dt < 0 || t > w.end + 0.14) continue;
+
+    // Stage 1: Crown push stem & coil spring compression (0.00-0.20s)
+    if (dt >= 0 && dt <= 0.22) {
+      kin.crownPush = Math.max(kin.crownPush, Math.sin((dt / 0.22) * Math.PI));
+      kin.clutchBoost += smooth(dt / 0.22) * 1.4;
+    }
+    // Stage 2..6: Bevel gearbox & vertical distribution camshaft (0.18 -> end)
+    if (dt >= 0.18 && t <= w.end) {
+      const enter = smooth((dt - 0.18) / 0.18);
+      const exit = t > w.answer + 0.34 ? 1 - smooth((t - (w.answer + 0.34)) / 0.26) : 1;
+      kin.camEngage = Math.max(kin.camEngage, enter * exit);
+      if (t >= w.answer) kin.camReturning = true;
+    }
+    // Stage 6: Escapement stamp in AGENT pod (answer + 0.30 -> end)
+    if (t >= w.answer + 0.30 && t <= w.end + 0.12) {
+      const p = clamp((t - (w.answer + 0.30)) / 0.30);
+      kin.podStampOut = Math.max(kin.podStampOut, 1 - p);
+    }
+
+    if (w.sweep) {
+      kin.bridge.active = true;
+      if (dt >= 0.34 && t < w.answer) {
+        kin.bridge.u = smooth((dt - 0.34) / 0.48);
+        kin.bridge.returning = false;
+        kin.bridge.shutter = 0;
+      } else if (t >= w.answer && t <= w.answer + 0.50) {
+        const p = smooth((t - w.answer) / 0.46);
+        kin.bridge.u = 1 - p;
+        kin.bridge.returning = true;
+        kin.bridge.shutter = Math.sin(clamp(p, 0, 1) * Math.PI);
+      } else if (dt >= 0.34 && t <= w.end) {
+        kin.bridge.u = 0;
+      }
+      // Mechanical trip: as bridge crosses each tile's right corner, flip its memory flag
+      const bx = lerp(GEO.b2RackRightX, GEO.b2RackLeftX, kin.bridge.u);
+      for (const tg of w.targets) {
+        const box = GEO.tiles[tg];
+        if (dt >= 0.34 && (bx <= box.x + box.w - 4 || t >= w.answer)) {
+          kin.byTarget[tg] = { rod: 0, clamp: 0, vernier: 0, returning: kin.bridge.returning, tripped: true };
+        }
+      }
+      continue;
+    }
+
+    // Direct pushrod + bellcrank + hinged feeler caliper + rail vernier
+    let rod = 0, clampVal = 0, vernier = 0, returning = false, tripped = false;
+    if (dt >= 0.34 && t < w.answer) {
+      rod = smooth((dt - 0.34) / 0.22);
+      clampVal = smooth((dt - 0.52) / 0.14);
+      if (w.hold) {
+        // Wait state: vernier slider oscillates smoothly on escapement 1.6s period
+        const wdt = Math.max(0, dt - 0.58);
+        vernier = 0.5 - 0.5 * Math.cos((wdt / 1.6) * TAU);
+      } else {
+        vernier = smooth((dt - 0.58) / 0.30);
+      }
+      tripped = dt >= 0.66;
+    } else if (t >= w.answer && t <= w.answer + 0.36) {
+      returning = true;
+      tripped = true;
+      const p = smooth((t - w.answer) / 0.32);
+      clampVal = clamp(1 - p * 2.2, 0, 1);
+      rod = 1 - p;
+      vernier = 1 - p;
+    } else if (t > w.answer + 0.36) {
+      tripped = true;
+    }
+    const prev = kin.byTarget[w.target];
+    if (!prev || rod >= prev.rod) {
+      kin.byTarget[w.target] = { rod, clamp: clampVal, vernier, returning, tripped };
+    }
+  }
+  return kin;
+}
+
+// Render the complete real mechanical DEM scene (into any target ctx + transform)
+function drawFullDEMScene(ctx, scaleK, opts) {
+  const { t, scKey, boardMode, reduceMotion, contrast, wallT, flags, waitResolvedAt } = opts;
+  const K = makeKit(ctx, scaleK);
+  const g = K.g;
+
+  g.fillStyle = "#0e0c0a";
+  g.fillRect(0, 0, PANEL_W, PANEL_H);
+
+  const isHot = boardMode === "hot";
+  const load = isHot ? 0.86 : 0.34;
+  const spin = reduceMotion ? 0 : wallT * (isHot ? 1.8 : 0.45);
+  const windows = activeWindows(scKey, waitResolvedAt);
+  const kin = kinematicsAt(windows, t, reduceMotion, contrast);
+
+  // 1) Stationary Outer Marine Chronometer Gimbal Cradle (exact HistoryCasePodsView geometry)
+  drawGimbalCradle(K, contrast);
+
+  // 2) Mainplate Caliber (258 x 248) + Co-planar Rear Gear Train
+  K.shade(4, () => K.cham(BX - 1, BY - 1, BOARD_W + 2, BOARD_H + 2, 11, F.dark), 0.72);
+  K.cham(BX, BY, BOARD_W, BOARD_H, 10, contrast ? "#14110f" : K.lit(BX, BY, BOARD_W, BOARD_H, F.iron, 0.28, 0.55), contrast ? F.ivory : F.brass, 1.25);
+  K.cham(BX + 3.5, BY + 3.5, BOARD_W - 7, BOARD_H - 7, 8, contrast ? "#0a0908" : F.soot, fade(F.brass, 0.35), 0.6);
+
+  // Co-planar meshed rear gear train inside mainplate
+  g.save();
+  K.cham(BX + 4.5, BY + 4.5, BOARD_W - 9, BOARD_H - 9, 7, null, null);
+  g.clip();
+  g.globalAlpha = contrast ? 0.2 : 0.48;
+  K.gear(BX + 90, BY + 92, 32, 26, F.brassDark, spin * 0.7, { spokes: 6, h: 0 });
+  K.gear(BX + 168, BY + 92, 32, 26, F.verd, -spin * 0.7, { spokes: 6, h: 0 });
+  K.gear(BX + 129, BY + 148, 25, 22, F.brassDark, spin * 0.85, { spokes: 5, h: 0 });
+  K.gear(BX + 62, BY + 178, 21, 18, F.brassDark, -spin * 1.05, { spokes: 5, h: 0 });
+  K.gear(BX + 196, BY + 178, 21, 18, F.verd, -spin * 1.05, { spokes: 5, h: 0 });
+  g.restore();
+
+  // 3) B1: Clock, 9-blade Fan Rotors w/ Tachometer, P/E Core Dials w/ Escapement & Barrel
+  drawB1(K, load, spin, contrast, isHot, wallT, reduceMotion);
+
+  // 4) Permanent Inter-Tile Mechanical Channels, Pushrods, Saddle Guides, Bellcranks, Return Springs (z = -1.2)
+  if (boardMode !== "agentBay" && boardMode !== "updateBay") {
+    drawMechanicalLinkageChannels(K, kin, contrast);
+  }
+
+  // 5) B2: Six Die Tiles + 8 Bus Pins + Authentic Machines
+  drawB2(K, load, spin, contrast, isHot);
+
+  // 6) Permanent 3 o'Clock Vertical Distribution Camshaft & 90-deg Bevel Gearbox (inside rightCaseSeamX)
+  drawVerticalCamshaft(K, kin, contrast);
+
+  // 7) Outer Pods (PROC plumb-scale, ALERT bell turret, AGENT winding crown + visible coil spring + 9-tooth clutch)
+  drawOuterPods(K, kin, spin, contrast, reduceMotion);
+
+  // 8) Target Hardware: Hinged Feeler Calipers + Rail-Guided Vernier Slider + Bi-Stable 60s Drop-Flag (z = +0.55)
+  if (boardMode !== "agentBay" && boardMode !== "updateBay") {
+    drawTargetCalipersAndFlags(K, kin, flags, contrast, reduceMotion);
+    // 9) Upper & Lower Toothed Brass Racks + Pinion-Driven Traversing Inspection Bridge (z = +6.8)
+    drawRackAndTraversingBridge(K, kin, contrast);
+  }
+
+  // 10) Board State Overlays (6 o'clock Update Bay or AGENT Bay)
+  if (boardMode === "updateBay") {
+    drawUpdateBayOverlay(K, contrast, wallT);
+  } else if (boardMode === "agentBay") {
+    drawAgentBayOverlay(K, windows, t, spin, contrast, reduceMotion);
+  }
+}
+
+function drawGimbalCradle(K, contrast) {
+  const { leftSeamX, rightSeamX, trunnionY, soleY, ptoCenterX, pods } = GEO;
+  const rim = contrast ? F.ivory : F.brassDark;
+  const alertTopY = pods.alert.y + 19.5;
+
+  // Left rail (9 o'clock trunnion -> soleY), Right rail (ALERT -> soleY), Lower cross-member (soleY)
+  for (const pts of [
+    [[leftSeamX, trunnionY], [leftSeamX, soleY]],
+    [[rightSeamX, alertTopY], [rightSeamX, soleY]],
+    [[leftSeamX, soleY], [rightSeamX, soleY]]
+  ]) {
+    K.line(pts, F.dark, 3.8, "square");
+    K.line(pts, contrast ? F.soot : F.iron, 2.3, "square");
+    K.line(pts, fade(rim, 0.85), 0.75, "square");
+  }
+
+  // 9 o'clock & 3 o'clock machined brass trunnion bearing sockets
+  for (const tx of [leftSeamX, rightSeamX]) {
+    K.cham(tx - 3.3, trunnionY - 5.2, 6.6, 10.4, 1.1, contrast ? F.dark : F.iron, contrast ? F.ivory : F.bright, 0.75);
+    K.disk(tx, trunnionY, 2.2, F.dark);
+    K.disk(tx, trunnionY, 1.45, contrast ? F.ivory : F.bright);
+    if (!contrast) K.disk(tx, trunnionY, 0.65, F.copper);
+  }
+
+  // 6 o'Clock PTO Docking Manifold
+  K.cham(ptoCenterX - 24, soleY - 3.2, 48, 6.8, 1.2, contrast ? F.dark : F.iron, contrast ? F.ivory : F.brass, 0.75);
+  for (const rx of [ptoCenterX - 18, ptoCenterX, ptoCenterX + 18]) K.rivet(rx, soleY + 0.2, 0.95, F.bright);
+}
+
+function drawVerticalCamshaft(K, kin, contrast) {
+  const { camShaftX, agentStemY, pods, midCG, midLow, b2RackTopY, b2RackBotY } = GEO;
+  const topY = pods.alert.y + pods.alert.h / 2;
+  const botY = GEO.soleY;
+  const engaged = kin.camEngage > 0.02;
+  const activeCol = kin.camReturning ? F.verdB : (engaged ? F.bright : F.steel);
+
+  // Vertical machined steel distribution shaft running along inside of right bezel
+  K.rod([camShaftX, topY], [camShaftX, botY], 1.7, activeCol);
+
+  // 3 Pillow-Block Bearing Bridges with Ruby Jewels supporting the shaft
+  for (const py of [topY + 12, agentStemY - 22, botY - 14]) {
+    K.round(camShaftX - 3.4, py - 2.6, 6.8, 5.2, 1.0, contrast ? F.dark : F.iron, contrast ? F.ivory : F.brass, 0.6);
+    K.jewel(camShaftX, py, 1.2, F.rust, F.rustB);
+  }
+
+  // 90-degree Bevel Gearbox at 3 o'clock (couples AGENT horizontal stem shaft -> vertical camshaft)
+  const gx = camShaftX, gy = agentStemY;
+  K.cham(gx - 5.2, gy - 5.6, 10.4, 11.2, 1.8, contrast ? F.dark : F.iron, engaged ? activeCol : F.brass, 0.85);
+  // Mitered bevel gear teeth lines (visibly shifting phase as camshaft rotates 45 deg)
+  const phase = kin.camEngage * 3.2;
+  for (let i = -2; i <= 2; i++) {
+    const ty = gy + ((i * 2.0 + phase + 5) % 8) - 4;
+    K.line([[gx - 3.6, ty], [gx + 1.2, ty]], engaged ? activeCol : F.brass, 0.85, "butt");
+  }
+  // Horizontal input bevel cone from AGENT collar
+  K.round(gx + 1.2, gy - 2.6, 3.6, 5.2, 0.8, K.lit(gx + 1.2, gy - 2.6, 3.6, 5.2, engaged ? activeCol : F.brass), F.dark, 0.5);
+  K.jewel(gx - 1.2, gy, 1.4, kin.camReturning ? F.verd : F.rust, kin.camReturning ? F.verdB : F.rustB);
+
+  // Eccentric Cam Lobes mounted on the camshaft at each distribution elevation (zero tile crossing)
+  for (const [cy, tgList] of [[topY, ["alert"]], [agentStemY, ["ssd"]], [midLow, ["cpu", "gpu", "mem", "net", "pwr", "proc"]]]) {
+    const hit = tgList.some(tg => kin.byTarget[tg]?.rod > 0.02);
+    const rot = hit ? kin.camEngage * 0.78 : 0;
+    const lobeLen = 3.2;
+    const [lx, ly] = polar(camShaftX, cy, lobeLen, Math.PI + rot);
+    K.line([[camShaftX, cy], [lx, ly]], F.dark, 3.0, "round");
+    K.line([[camShaftX, cy], [lx, ly]], hit ? activeCol : F.brassDark, 1.8, "round");
+    K.disk(camShaftX, cy, 1.3, F.blued);
+  }
+}
+
+// Permanent real mechanical pushrods, saddle guides, pivoted L-bellcranks, and helical return springs.
+// EVERY rod runs strictly inside open inter-tile gutters (`midLow`, `gapSC`, `gapMC`, `leftSeamX`) — 0 solid tile crossings!
+function drawMechanicalLinkageChannels(K, kin, contrast) {
+  const { tiles, midLow, gapSC, gapMC, camShaftX, leftSeamX, pods } = GEO;
+  const maxStroke = 3.2;
+
+  function saddleH(x, y) {
+    K.round(x - 2.2, y - 2.5, 4.4, 5.0, 0.8, contrast ? F.dark : F.iron, contrast ? F.ivory : F.brassDark, 0.6);
+    K.rivet(x, y - 1.7, 0.6, F.brass); K.rivet(x, y + 1.7, 0.6, F.brass);
+  }
+  function saddleV(x, y) {
+    K.round(x - 2.5, y - 2.2, 5.0, 4.4, 0.8, contrast ? F.dark : F.iron, contrast ? F.ivory : F.brassDark, 0.6);
+    K.rivet(x - 1.7, y, 0.6, F.brass); K.rivet(x + 1.7, y, 0.6, F.brass);
+  }
+  function bellcrank(px, py, a1, a2, len, stroke, returning) {
+    const rot = stroke * 0.28; // ~16 deg mechanical throw
+    const c = stroke > 0.02 ? (returning ? F.verdB : F.bright) : F.brassDark;
+    const p1 = polar(px, py, len, a1 + rot);
+    const p2 = polar(px, py, len, a2 + rot);
+    K.shade(1.2, () => K.line([p1, [px, py], p2], F.dark, 2.9, "round"), 0.55);
+    K.line([p1, [px, py], p2], c, 1.85, "round");
+    K.line([p1, [px, py], p2], fade(F.ivory, 0.45), 0.5, "round");
+    K.screw(px, py, 1.4, 0.7 + rot);
+    K.disk(p1[0], p1[1], 0.95, F.blued);
+    K.disk(p2[0], p2[1], 0.95, F.blued);
+  }
+  function returnShutter(x, y, horizontal, returning, active) {
+    if (!active) return;
+    const w = horizontal ? 7.5 : 3.2, h = horizontal ? 3.2 : 7.5;
+    K.round(x - w / 2, y - h / 2, w, h, 0.8, F.dark, returning ? F.verdB : F.bright, 0.65);
+    K.round(x - w / 2 + 0.8, y - h / 2 + 0.8, w - 1.6, h - 1.6, 0.4, returning ? F.verdB : F.bright);
+  }
+
+  const kCpu = kin.byTarget.cpu || { rod: 0, returning: false };
+  const kGpu = kin.byTarget.gpu || { rod: 0, returning: false };
+  const kMem = kin.byTarget.mem || { rod: 0, returning: false };
+  const kSsd = kin.byTarget.ssd || { rod: 0, returning: false };
+  const kPwr = kin.byTarget.pwr || { rod: 0, returning: false };
+  const kNet = kin.byTarget.net || { rod: 0, returning: false };
+  const kProc = kin.byTarget.proc || { rod: 0, returning: false };
+  const kAlert = kin.byTarget.alert || { rod: 0, returning: false };
+
+  // 1) MAIN HORIZONTAL BUS PUSHROD (`midLow`, completely unobstructed between upper 4 tiles & lower NET/PWR)
+  const busStroke = Math.max(kCpu.rod, kGpu.rod, kMem.rod, kPwr.rod, kNet.rod, kProc.rod);
+  const busRet = kCpu.returning || kGpu.returning || kMem.returning || kPwr.returning || kNet.returning || kProc.returning;
+  const busCol = busStroke > 0.02 ? (busRet ? F.verdB : F.bright) : F.brassDark;
+  const busShift = -busStroke * maxStroke;
+
+  K.rod([camShaftX - 2 + busShift, midLow], [BX + 9 + busShift, midLow], 1.45, busCol);
+  // Left end helical return spring anchored against cast-iron stop-block at BX+3.5
+  K.round(BX + 2.5, midLow - 2.5, 2.0, 5.0, 0.4, F.iron, F.brass, 0.5);
+  K.coilSpring([BX + 4.5, midLow], [BX + 9.2 + busShift, midLow], 1.45, 4, busStroke > 0.02 ? F.steel : F.brassDark, 0.65);
+  saddleH(tiles.ssd.x + 14, midLow);
+  saddleH(BX + BOARD_W / 2, midLow);
+  saddleH(tiles.mem.x + 14, midLow);
+  returnShutter(BX + BOARD_W / 2 + busShift, midLow, true, busRet, busStroke > 0.02);
+
+  // 2) RIGHT VERTICAL CORRIDOR (`gapSC`, completely clear between CPU/GPU and SSD) -> CPU & GPU
+  const scStroke = Math.max(kCpu.rod, kGpu.rod);
+  const scRet = kCpu.returning || kGpu.returning;
+  const scCol = scStroke > 0.02 ? (scRet ? F.verdB : F.bright) : F.brassDark;
+  const scShift = -scStroke * maxStroke;
+  const scTopY = tiles.cpu.y + 12;
+  K.rod([gapSC, midLow + scShift], [gapSC, scTopY + scShift], 1.35, scCol);
+  K.round(gapSC - 2.4, tiles.cpu.y + 4, 4.8, 2.0, 0.4, F.iron, F.brass, 0.5);
+  K.coilSpring([gapSC, tiles.cpu.y + 6], [gapSC, scTopY + scShift], 1.3, 4, scStroke > 0.02 ? F.steel : F.brassDark, 0.6);
+  saddleV(gapSC, GEO.midCG);
+  bellcrank(gapSC, midLow, 0, -Math.PI / 2, 4.6, scStroke, scRet);
+  returnShutter(gapSC, tiles.gpu.y + tiles.gpu.h * 0.5 + scShift, false, scRet, scStroke > 0.02);
+
+  // 3) LEFT VERTICAL CORRIDOR (`gapMC`, completely clear between MEM and CPU/GPU) -> MEM
+  const mcCol = kMem.rod > 0.02 ? (kMem.returning ? F.verdB : F.bright) : F.brassDark;
+  const mcShift = -kMem.rod * maxStroke;
+  const mcTopY = tiles.mem.y + 14;
+  K.rod([gapMC, midLow + mcShift], [gapMC, mcTopY + mcShift], 1.35, mcCol);
+  K.round(gapMC - 2.4, tiles.mem.y + 6, 4.8, 2.0, 0.4, F.iron, F.brass, 0.5);
+  K.coilSpring([gapMC, tiles.mem.y + 8], [gapMC, mcTopY + mcShift], 1.3, 4, kMem.rod > 0.02 ? F.steel : F.brassDark, 0.6);
+  saddleV(gapMC, GEO.midCG);
+  bellcrank(gapMC, midLow, 0, -Math.PI / 2, 4.6, kMem.rod, kMem.returning);
+  returnShutter(gapMC, tiles.mem.y + tiles.mem.h * 0.52 + mcShift, false, kMem.returning, kMem.rod > 0.02);
+
+  // 4) SHORT DIRECT 3 O'CLOCK PUSHROD -> SSD (strictly right of SSD tile, zero crossing)
+  const ssdShift = -kSsd.rod * 2.4;
+  const ssdEdgeX = tiles.ssd.x + tiles.ssd.w + 1.4;
+  K.rod([camShaftX - 1.4 + ssdShift, GEO.agentStemY], [ssdEdgeX + 2.4 + ssdShift, GEO.agentStemY], 1.4, kSsd.rod > 0.02 ? (kSsd.returning ? F.verdB : F.bright) : F.brassDark);
+  K.coilSpring([ssdEdgeX, GEO.agentStemY], [ssdEdgeX + 2.8 + ssdShift, GEO.agentStemY], 1.25, 3, kSsd.rod > 0.02 ? F.steel : F.brassDark, 0.6);
+
+  // 5) BELLCRANKS TAPPING PWR & NET DOWNWARD FROM `midLow`
+  bellcrank(tiles.pwr.x + tiles.pwr.w * 0.56, midLow, 0, Math.PI / 2, 4.2, kPwr.rod, kPwr.returning);
+  bellcrank(tiles.net.x + tiles.net.w * 0.52, midLow, 0, Math.PI / 2, 4.2, kNet.rod, kNet.returning);
+
+  // 6) 9 O'CLOCK PROC TIE-ROD ALONG LEFT CRADLE RAIL
+  const procY = pods.proc.y + pods.proc.h / 2;
+  const procCol = kProc.rod > 0.02 ? (kProc.returning ? F.verdB : F.bright) : F.brassDark;
+  const procShift = -kProc.rod * maxStroke;
+  K.rod([leftSeamX, midLow + procShift], [leftSeamX, procY + procShift], 1.45, procCol);
+  bellcrank(BX + 4, midLow, 0, -Math.PI / 2, 4.6, kProc.rod, kProc.returning);
+  bellcrank(leftSeamX, procY, Math.PI / 2, Math.PI, 4.5, kProc.rod, kProc.returning);
+
+  // 7) 2 O'CLOCK ALERT UPPER-RIGHT BELLCRANK ON VERTICAL CAMSHAFT TOP
+  const alertY = pods.alert.y + pods.alert.h / 2;
+  bellcrank(camShaftX, alertY, Math.PI / 2, 0, 4.8, kAlert.rod, kAlert.returning);
+}
+
+// Hinged Brass Feeler Caliper Jaws + Rail-Guided Vernier Slider + Bi-Stable 60s Drop-Flag
+function drawTargetCalipersAndFlags(K, kin, flags, contrast, reduceMotion) {
+  const allTargets = ["cpu", "gpu", "mem", "ssd", "net", "pwr", "proc", "alert"];
+  for (const tg of allTargets) {
+    const box = GEO.tiles[tg] || GEO.pods[tg];
+    const kt = kin.byTarget[tg];
+    const isFlagUp = flags.has(tg) || kt?.tripped;
+
+    // Permanent bi-stable hinged memory drop-flag on top-right bezel lug (60s trace)
+    drawHingedDropFlag(K, box, isFlagUp, contrast);
+
+    if (reduceMotion || contrast) continue;
+
+    // Permanent machined mini vernier guide rail on top bezel edge (outside nameplate & numbers)
+    if (GEO.tiles[tg]) {
+      const railX0 = box.x + 6, railX1 = box.x + box.w - 11, railY = box.y - 0.6;
+      K.line([[railX0, railY], [railX1, railY]], F.brassDark, 1.0, "butt");
+      K.rivet(railX0, railY, 0.7, F.brass);
+      K.rivet(railX1, railY, 0.7, F.brass);
+
+      if (kt && (kt.clamp > 0.02 || kt.vernier > 0.01)) {
+        // Real sliding vernier carriage riding the rail!
+        const vx = lerp(railX0 + 1.5, railX1 - 1.5, kt.vernier);
+        const vCol = kt.returning ? F.verdB : F.bright;
+        K.round(vx - 2.6, railY - 1.8, 5.2, 3.6, 0.8, F.blued, vCol, 0.7);
+        K.line([[vx, railY + 1.6], [vx, railY + 3.4]], vCol, 1.1, "butt");
+      }
+    }
+
+    // Hinged Brass Feeler Caliper Jaws (pivoting around fixed blued-steel corner hinge pins!)
+    if (kt && kt.clamp > 0.01) {
+      drawHingedFeelerJaws(K, box, kt.clamp, kt.returning);
+    }
+  }
+}
+
+function drawHingedFeelerJaws(K, box, clampVal, returning) {
+  // Two opposing hinged brass caliper jaws anchored on permanent blued-steel hinge pins on the right/left corners
+  const jawCol = returning ? F.verdB : F.bright;
+  const openAngle = (1 - clampVal) * 0.34; // 19.5 deg open -> 0 deg clamped flush onto bezel!
+  const armLen = Math.min(11, Math.min(box.w, box.h) * 0.30);
+
+  const pivots = [
+    // Top-right jaw (pivots inward onto top bezel)
+    { px: box.x + box.w + 1.4, py: box.y + 4.5, baseA: -Math.PI * 0.78, sign: -1 },
+    // Bottom-right jaw (pivots inward onto bottom bezel)
+    { px: box.x + box.w + 1.4, py: box.y + box.h - 4.5, baseA: Math.PI * 0.78, sign: 1 },
+    // Top-left counter-jaw
+    { px: box.x - 1.4, py: box.y + 4.5, baseA: -Math.PI * 0.22, sign: 1 },
+    // Bottom-left counter-jaw
+    { px: box.x - 1.4, py: box.y + box.h - 4.5, baseA: Math.PI * 0.22, sign: -1 },
+  ];
+
+  for (const pv of pivots) {
+    const a = pv.baseA + pv.sign * openAngle;
+    const tip = polar(pv.px, pv.py, armLen, a);
+    const elbow = polar(pv.px, pv.py, armLen * 0.58, a - pv.sign * 0.22);
+    K.shade(1.2, () => K.line([[pv.px, pv.py], elbow, tip], F.dark, 2.8, "round"), 0.6);
+    K.line([[pv.px, pv.py], elbow, tip], jawCol, 1.75, "round");
+    K.line([[pv.px, pv.py], elbow], fade(F.ivory, 0.55), 0.5, "round");
+    // Blued-steel feeler tip shoe
+    K.disk(tip[0], tip[1], 1.15, returning ? F.verd : F.blued);
+    // Fixed hinge pin screw anchored to tile corner lug
+    K.screw(pv.px, pv.py, 1.35, a);
+  }
+}
+
+function drawHingedDropFlag(K, box, isUp, contrast) {
+  // Real bi-stable hinged brass/blued-steel indicator vane pinned on top-right corner lug
+  const hx = box.x + box.w - 2.2, hy = box.y - 0.8;
+  // Fixed hinge lug & blued pin
+  K.screw(hx, hy, 1.1, 0.4);
+  if (isUp) {
+    // Flipped UP 90 degrees into standing read position
+    K.shade(1.2, () => K.round(hx - 6.8, hy - 3.6, 6.8, 3.0, 0.7, F.dark), 0.6);
+    K.round(hx - 6.6, hy - 3.4, 6.6, 2.8, 0.7, contrast ? F.ivory : F.bright, F.dark, 0.5);
+    K.round(hx - 6.2, hy - 2.9, 2.2, 1.8, 0.3, contrast ? F.verdB : F.blued);
+  } else {
+    // Folded flat flush along bezel edge
+    K.round(hx - 5.2, hy - 0.9, 4.6, 1.6, 0.5, F.brassDark);
+  }
+}
+
+// Permanent Upper & Lower Toothed Brass Racks + Pinion-Driven Traversing Inspection Bridge (4+ targets)
+function drawRackAndTraversingBridge(K, kin, contrast) {
+  const { b2RackTopY, b2RackBotY, b2RackLeftX, b2RackRightX } = GEO;
+  const rackW = b2RackRightX - b2RackLeftX;
+  const pitch = 3.2; // exact tooth pitch matching pinion circumference
+
+  // Draw permanent upper & lower machined toothed brass racks
+  for (const [ry, toothDir] of [[b2RackTopY, 1], [b2RackBotY, -1]]) {
+    K.round(b2RackLeftX, ry - 1.1, rackW, 2.2, 0.5, contrast ? F.dark : F.iron, contrast ? F.ivory : F.brassDark, 0.55);
+    for (let tx = b2RackLeftX + 2; tx < b2RackRightX - 2; tx += pitch) {
+      K.line([[tx, ry + toothDir * 0.6], [tx, ry + toothDir * 2.1]], contrast ? F.ivory : F.brass, 1.15, "butt");
+    }
+    K.screw(b2RackLeftX + 2, ry, 1.0, 0.3);
+    K.screw(b2RackRightX - 2, ry, 1.0, 0.3);
+  }
+
+  // Skeletonized Brass Traversing Inspection Bridge (parked at 3 o'clock when idle, rolls on racks when 4+ active)
+  const br = kin.bridge;
+  const x = br.active ? lerp(b2RackRightX - 2, b2RackLeftX + 2, br.u) : b2RackRightX - 2;
+  const travelDx = (b2RackRightX - 2) - x;
+  const pinionR = 3.9;
+  const pinionAngle = -travelDx / pinionR; // EXACT no-slip rolling kinematics: theta = -dx / r!
+  const mainCol = br.active ? (br.returning ? F.verdB : F.bright) : F.brassDark;
+
+  if (!br.active) {
+    // Parked flush at 3 o'clock seat (low profile, clearly present mechanical asset)
+    K.round(x - 1.2, b2RackTopY + 3, 2.4, b2RackBotY - b2RackTopY - 6, 0.8, F.brassDark, F.dark, 0.5);
+    K.gear(x, b2RackTopY + 4.4, pinionR, 8, F.blued, 0, { spokes: 4, h: 0.6, tooth: 1.0 });
+    K.gear(x, b2RackBotY - 4.4, pinionR, 8, F.blued, 0, { spokes: 4, h: 0.6, tooth: 1.0 });
+    return;
+  }
+
+  // Active traversing baroque skeletonized bridge
+  K.shade(2.8, () => K.line([[x, b2RackTopY + 3], [x, b2RackBotY - 3]], F.dark, 4.4, "butt"), 0.72);
+  // Twin side spars of skeletonized truss
+  K.line([[x - 1.4, b2RackTopY + 4], [x - 1.4, b2RackBotY - 4]], mainCol, 1.35, "butt");
+  K.line([[x + 1.4, b2RackTopY + 4], [x + 1.4, b2RackBotY - 4]], mainCol, 1.35, "butt");
+  for (let y = b2RackTopY + 10; y < b2RackBotY - 8; y += 9) {
+    K.line([[x - 1.4, y], [x + 1.4, y + 4.5]], F.brassDark, 0.8, "butt");
+  }
+  // Mechanical Verdigris Enamel Return Shutter Window in bridge mid-span
+  K.round(x - 2.2, (b2RackTopY + b2RackBotY) / 2 - 7, 4.4, 14, 1.0, F.dark, mainCol, 0.7);
+  if (br.returning) {
+    K.round(x - 1.4, (b2RackTopY + b2RackBotY) / 2 - 5.5, 2.8, 11, 0.5, F.verdB);
+  }
+  // Top & Bottom Blued-Steel Rolling Pinions meshing directly with toothed racks (no-slip!)
+  K.gear(x, b2RackTopY + 4.4, pinionR, 8, F.blued, pinionAngle, { spokes: 4, h: 1.0, tooth: 1.1 });
+  K.gear(x, b2RackBotY - 4.4, pinionR, 8, F.blued, -pinionAngle, { spokes: 4, h: 1.0, tooth: 1.1 });
+  K.jewel(x, b2RackTopY + 4.4, 1.1, F.rust, F.rustB);
+  K.jewel(x, b2RackBotY - 4.4, 1.1, F.rust, F.rustB);
+}
+
+function drawOuterPods(K, kin, spin, contrast, reduceMotion) {
+  const { pods, leftSeamX, rightSeamX } = GEO;
+
+  // 1) 9 o'clock PROC Cantilevered Plumb-Scale Pod (matches HistoryCasePodsView.drawProcPod)
+  const p = pods.proc;
+  for (const by of [p.y + 11, p.y + p.h - 16]) {
+    K.cham(p.x + p.w - 2, by, leftSeamX - (p.x + p.w - 2) + 1.5, 5.6, 0.9, F.iron, F.brassDark, 0.65);
+    K.rivet(leftSeamX - 1.5, by + 2.8, 0.85, F.brass);
+  }
+  K.gear(p.x + p.w + 1.0, p.y + p.h / 2, 4.8, 8, F.brass, spin * 1.1, { spokes: 4, h: 0.8, tooth: 1.0 });
+  K.shade(2.2, () => K.cham(p.x - 0.8, p.y - 0.8, p.w + 1.6, p.h + 1.6, 4, F.dark));
+  K.cham(p.x, p.y, p.w, p.h, 3.6, K.lit(p.x, p.y, p.w, p.h, F.soot, 0.15, 0.5), contrast ? F.ivory : F.brass, 1.1);
+  // Plumb sight-glass chamber + fulcrum rocker + copper plumb-bob
+  const gl = { x: p.x + 5.2, y: p.y + 6.5, w: p.w - 10.4, h: p.h - 21 };
+  K.round(gl.x, gl.y, gl.w, gl.h, 2, F.dark, F.brassDark, 0.7);
+  for (let i = 1; i <= 4; i++) {
+    const ty = gl.y + gl.h * i / 5;
+    K.line([[gl.x + 1.2, ty], [gl.x + 4.8, ty]], fade(F.brass, 0.75), 0.6);
+    K.line([[gl.x + gl.w - 4.8, ty], [gl.x + gl.w - 1.2, ty]], fade(F.brass, 0.75), 0.6);
+  }
+  const rockY = gl.y + 6.8;
+  K.rod([gl.x + 2.2, rockY - 1.4], [gl.x + gl.w - 2.2, rockY + 1.6], 1.6, F.brass);
+  K.disk(gl.x + gl.w / 2, rockY, 1.5, F.bright);
+  const plumbY = gl.y + gl.h * 0.48;
+  K.line([[gl.x + gl.w / 2, rockY + 1.6], [gl.x + gl.w / 2, plumbY]], F.bright, 0.9);
+  K.cham(gl.x + gl.w / 2 - 5.2, plumbY, 10.4, 9.2, 2.0, K.lit(gl.x + gl.w / 2 - 5.2, plumbY, 10.4, 9.2, F.copper), F.bright, 0.65);
+  K.line([[gl.x + gl.w / 2, plumbY + 9.2], [gl.x + gl.w / 2, plumbY + 12.6]], F.bright, 1.1);
+  K.ironPlate(p.x + 2.8, p.y + p.h - 11.5, p.w - 5.6, 8.8, contrast);
+  K.text("PROC", p.x + p.w / 2, p.y + p.h - 7.1, { size: 5.5, align: "center", color: F.ivory });
+
+  // 2) 2 o'clock ALERT Minute-Repeater Bell Turret (matches HistoryCasePodsView.drawAlertPod)
+  const al = pods.alert;
+  for (const by of [al.y + 18, al.y + al.h - 11]) {
+    K.cham(rightSeamX - 1, by - 2.2, al.x + 5 - (rightSeamX - 1), 4.4, 0.8, F.iron, F.brass, 0.65);
+    K.rivet(rightSeamX + 1.2, by, 0.8, F.bright);
+  }
+  const bcx = al.x + al.w / 2 + 0.5, bcy = al.y + 19.5;
+  K.shade(2.2, () => K.disk(bcx, bcy, 12.4, F.dark));
+  K.disk(bcx, bcy, 11.8, K.litR(bcx, bcy, 11.8, F.brass, 0.42, 0.48));
+  K.ring(bcx, bcy, 11.8, 1.1, F.bright);
+  K.disk(bcx, bcy, 2.2, F.dark); K.disk(bcx, bcy, 1.3, F.bright);
+  K.ironPlate(al.x + 3.2, al.y + al.h - 10.5, al.w - 6.4, 8.5, contrast);
+  K.text("ALERT", al.x + al.w / 2, al.y + al.h - 6.2, { size: 5.1, align: "center", color: F.ivory });
+
+  // 3) 3 o'clock AGENT Winding Crown & Clutch Coupler Pod (REAL sliding stem + compressing helical return spring!)
+  const ag = pods.agent;
+  // Permanent riveted stem collar bolted onto rightSeamX
+  const collarW = Math.max(5.2, ag.x + 2 - (rightSeamX - 1));
+  K.cham(rightSeamX - 1, ag.y + ag.h / 2 - 10.5, collarW, 21, 1.0, F.iron, F.brass, 0.7);
+  K.rivet(rightSeamX + 1.4, ag.y + ag.h / 2 - 6.5, 0.8, F.brass);
+  K.rivet(rightSeamX + 1.4, ag.y + ag.h / 2 + 6.5, 0.8, F.brass);
+
+  const bodyW = ag.w - 6.5;
+  const crownBaseX = ag.x + bodyW + 3.2;
+  const crownX = crownBaseX - kin.crownPush * 2.4; // REAL axial push stroke (-2.4 pt)!
+  const stemY = ag.y + ag.h / 2;
+
+  // Exposed stem shaft + VISIBLE HELICAL COIL SPRING between pod housing and winding crown!
+  K.rod([ag.x + bodyW - 1, stemY], [crownX + 1, stemY], 2.0, F.steel);
+  K.coilSpring([ag.x + bodyW, stemY], [crownX, stemY], 2.5, 4, kin.crownPush > 0.08 ? F.bright : F.brass, 0.75);
+
+  // Knurled watchmaker's winding crown
+  K.shade(1.8, () => K.cham(crownX - 0.5, stemY - 12.5, 6.2, 25, 1.4, F.dark));
+  K.cham(crownX, stemY - 12, 5.6, 24, 1.3, K.lit(crownX, stemY - 12, 5.6, 24, kin.crownPush > 0.08 ? F.bright : F.brass, 0.4, 0.35), F.bright, 0.65);
+  for (let i = 0; i < 6; i++) {
+    const ry = stemY - 9 + i * 3.6;
+    K.line([[crownX + 1, ry], [crownX + 4.7, ry]], F.brassDark, 0.85);
+  }
+
+  // Pod riveted housing
+  const rimCol = kin.podStampOut > 0.1 ? F.verdB : (kin.crownPush > 0.1 || kin.camEngage > 0.1 ? F.bright : (contrast ? F.ivory : F.brass));
+  K.shade(2.2, () => K.cham(ag.x - 0.8, ag.y - 0.8, bodyW + 1.6, ag.h + 1.6, 3.8, F.dark));
+  K.cham(ag.x, ag.y, bodyW, ag.h, 3.5, K.lit(ag.x, ag.y, bodyW, ag.h, F.soot, 0.14, 0.5), rimCol, 1.15);
+
+  // Cutaway chamber: 9-tooth dog-clutch gear + DEMCollaboration detent chamber
+  const ch = { x: ag.x + 3.5, y: ag.y + 6.2, w: bodyW - 7.0, h: ag.h - 20.5 };
+  K.round(ch.x, ch.y, ch.w, ch.h, 2.0, F.dark, F.brassDark, 0.65);
+  const gCx = ch.x + ch.w / 2, gCy = ch.y + 10.2;
+  K.gear(gCx, gCy, 6.8, 9, kin.podStampOut > 0.1 ? F.verdB : (kin.crownPush > 0.1 ? F.bright : F.verdB), spin * 0.9 + kin.clutchBoost, { spokes: 4, h: 0.6, tooth: 1.25 });
+
+  // Recessed DEMCollaboration horological detent below 9-tooth gear
+  const det = { x: ch.x + 2.0, y: ch.y + ch.h - 8.5, w: ch.w - 4.0, h: 6.8 };
+  K.round(det.x, det.y, det.w, det.h, 1.2, "#0c0a09", F.brassDark, 0.6);
+  K.round(det.x + 1.1, det.y + 1.2, det.w * 0.42, det.h - 2.4, 0.6, kin.crownPush > 0.08 ? F.bright : F.brass);
+  K.round(det.x + det.w * 0.52, det.y + 1.2, det.w * 0.42, det.h - 2.4, 0.6, kin.podStampOut > 0.08 ? F.verdB : F.verd);
+  if (kin.podStampOut > 0.08) {
+    // Escapement hammer strike highlight
+    K.round(det.x + det.w * 0.52, det.y + 1.2, det.w * 0.42, det.h - 2.4, 0.6, fade(F.ivory, 0.5 * kin.podStampOut));
+  }
+
+  K.ironPlate(ag.x + 2.2, ag.y + ag.h - 11.5, bodyW - 4.4, 8.8, contrast);
+  K.text("AGENT", ag.x + bodyW / 2, ag.y + ag.h - 7.1, { size: 5.1, align: "center", color: F.ivory });
+}
+
+function drawB1(K, load, spin, contrast, isHot, wallT, reduceMotion) {
+  const { rotors, clusters, clock } = GEO;
+  // 12 o'clock analog clock
+  K.shade(2.2, () => K.disk(clock.x, clock.y, clock.r + 1.1, F.dark));
+  K.disk(clock.x, clock.y, clock.r, contrast ? "#111" : K.litR(clock.x, clock.y, clock.r, F.brass, 0.35, 0.4));
+  K.disk(clock.x, clock.y, clock.r - 2.1, contrast ? "#0a0908" : F.ivory);
+  for (let i = 0; i < 12; i++) {
+    const a = i * TAU / 12;
+    K.line([polar(clock.x, clock.y, clock.r - 4.3, a), polar(clock.x, clock.y, clock.r - 2.5, a)], contrast ? F.ivory : F.dark, i % 3 === 0 ? 1.0 : 0.55);
+  }
+  K.line([[clock.x, clock.y], polar(clock.x, clock.y, 7.2, -1.1)], contrast ? F.ivory : F.dark, 1.25);
+  K.line([[clock.x, clock.y], polar(clock.x, clock.y, 10.2, 0.45)], contrast ? F.ivory : F.blued, 0.9);
+  if (!reduceMotion) K.line([[clock.x, clock.y], polar(clock.x, clock.y, 11.5, (wallT * TAU / 60) - Math.PI / 2)], F.rust, 0.55);
+  K.disk(clock.x, clock.y, 1.5, F.bright);
+
+  // Two 9-blade counterclockwise fan rotors with tachometer ring & RPM hub
+  rotors.forEach((r, idx) => {
+    const cx = r.x + r.w / 2, cy = r.y + r.h / 2, rad = Math.min(r.w, r.h) / 2 - 1;
+    const rimCol = isHot ? temper(0.86) : (contrast ? F.ivory : F.brass);
+    K.disk(cx, cy, rad + 1.1, F.dark);
+    K.disk(cx, cy, rad, K.hollow(cx - rad, cy - rad, rad * 2, rad * 2, F.dark, 0.3));
+    K.ring(cx, cy, rad, 2.5, rimCol);
+    for (let b = 0; b < 9; b++) {
+      const a = -spin * 1.45 + b * TAU / 9 + idx * 0.4;
+      K.line([polar(cx, cy, rad * 0.45, a), polar(cx, cy, rad - 3.0, a + 0.24)], contrast ? F.parch : F.brass, 2.3, "round");
+    }
+    K.disk(cx, cy, rad * 0.45, K.litR(cx, cy, rad * 0.45, F.iron, 0.2, 0.5));
+    K.ring(cx, cy, rad * 0.45, 1.0, F.brass);
+    K.text(isHot ? "4620" : "1850", cx, cy, { size: 5.5, mono: true, align: "center", color: F.ivory });
+  });
+
+  // P (brass) & E (verdigris) Core Dials + Escapement Balance Wheel & Barrel
+  clusters.forEach((c, idx) => {
+    const cx = c.x + c.w / 2, cy = c.y + c.h / 2, rad = Math.min(c.w, c.h) / 2 + 1.8;
+    const metal = idx === 0 ? F.brass : F.verd;
+    // Escapement balance wheel ticking above outer cheek
+    const bx = cx + (idx === 0 ? -12 : 12), by = cy - 16;
+    const beat = reduceMotion ? 0 : Math.sin(wallT * TAU / 0.75) * 0.5;
+    K.gear(bx, by, 5.2, 10, F.steel, beat, { spokes: 3, h: 0.5, tooth: 0.8 });
+    // Main core dial
+    K.shade(1.8, () => K.disk(cx, cy, rad + 1.0, F.dark));
+    K.disk(cx, cy, rad, contrast ? "#111" : K.litR(cx, cy, rad, metal, 0.35, 0.45));
+    K.disk(cx, cy, rad - 3.0, contrast ? "#0a0908" : F.parch);
+    K.ring(cx, cy, rad, 1.15, isHot ? F.rustB : metal);
+    K.round(cx - 7.8, cy - 4.8, 15.6, 9.6, 1.4, "#14100d", metal, 0.65);
+    K.text(idx === 0 ? (isHot ? "89" : "38") : (isHot ? "76" : "24"), cx, cy, { size: 6.5, mono: true, align: "center", color: F.ivory });
+    K.text(idx === 0 ? "P" : "E", cx, cy - rad + 4.5, { size: 5.2, align: "center", color: contrast ? F.ivory : F.dark });
+    K.jewel(cx + rad - 2.8, cy - 4.5, 1.2, isHot ? F.rustB : F.rust, F.ivory);
+  });
+}
+
+function drawB2(K, load, spin, contrast, isHot) {
+  const { tiles } = GEO;
+  const cpu = tiles.cpu, mem = tiles.mem, ssd = tiles.ssd;
+  // 8 copper/brass bus pins between MEM–CPU and CPU–SSD
+  for (let i = 0; i < 8; i++) {
+    const py = mem.y + (i + 0.5) * mem.h / 8;
+    const pinCol = i % 2 === 0 ? F.copper : F.brass;
+    K.round(mem.x + mem.w, py - 0.8, cpu.x - (mem.x + mem.w), 1.6, 0.35, pinCol);
+    K.round(cpu.x + cpu.w, py - 0.8, ssd.x - (cpu.x + cpu.w), 1.6, 0.35, pinCol);
+  }
+
+  const specs = [
+    { id: "cpu", title: "CPU", val: isHot ? "86" : "34", unit: "%", hot: isHot },
+    { id: "gpu", title: "GPU", val: isHot ? "79" : "22", unit: "%", hot: isHot },
+    { id: "mem", title: "MEM", val: isHot ? "84" : "58", unit: "%", hot: isHot },
+    { id: "ssd", title: "SSD", val: "412", unit: "G", hot: false },
+    { id: "net", title: "NET", val: "4.2", unit: "M", hot: false },
+    { id: "pwr", title: "PWR", val: isHot ? "68" : "19", unit: "W", hot: isHot },
+  ];
+
+  for (const s of specs) {
+    const r = tiles[s.id];
+    const rim = contrast ? F.ivory : (s.hot ? temper(0.86) : F.brass);
+    K.shade(2.0, () => K.cham(r.x - 0.9, r.y - 0.9, r.w + 1.8, r.h + 1.8, 3.8, F.dark), 0.62);
+    K.cham(r.x, r.y, r.w, r.h, 3.0, contrast ? "#0e0c0a" : K.lit(r.x, r.y, r.w, r.h, F.soot, 0.12, 0.5), rim, 1.1);
+    if (s.hot && !contrast) {
+      const q = K.g.createLinearGradient(0, r.y + r.h, 0, r.y);
+      q.addColorStop(0, "rgba(225,58,35,0.28)"); q.addColorStop(1, "rgba(225,58,35,0)");
+      K.cham(r.x + 1.4, r.y + 1.4, r.w - 2.8, r.h - 2.8, 2.2, q);
+    }
+
+    if (s.id === "cpu") {
+      // Leibniz 9-tooth stepped drum + square blued shaft + sliding pinion
+      K.round(r.x + 8, r.y + 17, r.w - 16, 13, 1.8, K.lit(r.x + 8, r.y + 17, r.w - 16, 13, F.brassDark, 0.3, 0.5), F.brass, 0.6);
+      for (let t = 0; t < 7; t++) {
+        const y = r.y + 18.5 + t * 1.65;
+        const len = (r.w - 20) * (0.22 + 0.78 * (t / 6));
+        K.line([[r.x + r.w - 10 - len, y], [r.x + r.w - 10, y]], t < (isHot ? 6 : 3) ? F.bright : F.brassDark, 0.85);
+      }
+      const px = r.x + 12 + (r.w - 24) * load;
+      K.rod([r.x + 8, r.y + 34], [r.x + r.w - 8, r.y + 34], 1.4, F.blued);
+      K.round(px - 3, r.y + 31.2, 6, 5.6, 0.9, F.bright, F.dark, 0.5);
+    } else if (s.id === "gpu") {
+      // 8-blade iris projector + twin film reels
+      const cx = r.x + r.w * 0.7, cy = r.y + r.h * 0.56, ir = 9.2;
+      K.disk(cx, cy, ir + 1.1, F.brassDark);
+      K.disk(cx, cy, ir, F.steel);
+      K.disk(cx, cy, 2.2 + load * 4.4, isHot ? F.warm : F.parch);
+      K.ring(cx, cy, ir, 1.0, rim);
+    } else if (s.id === "mem") {
+      // Cam stack + real coil pressure spring
+      const cx = r.x + r.w * 0.5;
+      for (let i = 0; i < 6; i++) {
+        const y = r.y + r.h - 9.5 - i * 4.4;
+        K.round(cx - 11.5, y, 23, 3.1, 1.1, i < (isHot ? 5 : 3) ? F.brass : F.iron, F.dark, 0.4);
+      }
+      K.coilSpring([cx, r.y + 21], [cx, r.y + r.h - 35], 2.2, 5, isHot ? F.rustB : F.steel, 0.7);
+    } else if (s.id === "ssd") {
+      // Crossbar lattice of standing brass & lying copper latches
+      for (let row = 0; row < 7; row++) {
+        const y = r.y + 23.5 + row * 6.4;
+        K.line([[r.x + 5.5, y], [r.x + r.w - 5.5, y]], F.iron, 0.65);
+        for (let col = 0; col < 5; col++) {
+          const x = r.x + 7.5 + col * 6.8;
+          K.round(x, y - 1.2, 3.4, 2.4, 0.45, row > 3 ? F.copper : F.brass, F.dark, 0.3);
+        }
+      }
+    } else if (s.id === "net") {
+      // Twin pneumatic tubes + sliding capsules
+      K.round(r.x + 8, r.y + 18, r.w - 16, 4.3, 1.8, "#151210", F.copper, 0.65);
+      K.round(r.x + 8, r.y + 25.5, r.w - 16, 4.3, 1.8, "#151210", F.copper, 0.65);
+      const cx1 = r.x + 12 + ((spin * 18) % (r.w - 28));
+      const cx2 = r.x + r.w - 14 - ((spin * 12) % (r.w - 28));
+      K.round(cx1, r.y + 19, 5.8, 2.3, 0.9, F.bright);
+      K.round(cx2, r.y + 26.5, 5.8, 2.3, 0.9, F.verdB);
+    } else if (s.id === "pwr") {
+      // Flywheel + Scotch yoke piston + Watt governor
+      const cx = r.x + r.w * 0.76, cy = r.y + r.h * 0.56;
+      K.gear(cx, cy, 10.2, 14, F.brass, spin * 1.3, { spokes: 5, h: 0.7, tooth: 1.25 });
+      const crankX = cx + Math.cos(spin * 1.3) * 4.2;
+      K.rod([r.x + 10, cy], [crankX, cy], 1.8, F.copper);
+    }
+
+    const pw = Math.min(r.w - 8, 52), ph = 12.2;
+    K.ironPlate(r.x + 4, r.y + 3.5, pw, ph, contrast);
+    K.text(s.title, r.x + 7.2, r.y + 9.6, { size: 5.6, color: contrast ? F.ivory : F.parch });
+    K.reg(s.val, s.unit, r.x + 25.0, r.y + 9.6, contrast);
+  }
+}
+
+function drawUpdateBayOverlay(K, contrast, wallT) {
+  const bx = BX + 9, by = BY + BOARD_H - 54, bw = 240, bh = 54;
+  K.shade(4, () => K.cham(bx - 1, by - 1, bw + 2, bh + 2, 5, F.dark));
+  K.cham(bx, by, bw, bh, 4, "#1a1512", F.bright, 1.25);
+  K.text("6시 업데이트 베이 전개 중 — 보드 기구 횡단 생략 (3시 AGENT 용두·클러치만 반응)", bx + bw / 2, by + 13, { size: 5.9, align: "center", color: F.parch });
+  K.disk(bx + 36, by + 36, 12, F.brassDark); K.ring(bx + 36, by + 36, 12, 2, F.bright); K.disk(bx + 36, by + 36, 5.5, F.verd);
+  K.round(bx + 66, by + 28, 114, 14, 3, "#120f0d", F.brass, 0.8);
+  K.round(bx + 68, by + 30, 110 * (0.62 + 0.04 * Math.sin(wallT * 2)), 10, 2, K.lit(bx + 68, by + 30, 110, 10, F.brass));
+  K.text("64 %", bx + 206, by + 35, { size: 7, mono: true, align: "center", color: F.ivory });
+}
+
+function drawAgentBayOverlay(K, windows, t, spin, contrast, reduceMotion) {
+  const bx = (PANEL_W - 240) / 2, by = 38, bw = 240, bh = 204;
+  K.shade(6, () => K.cham(bx - 1, by - 1, bw + 2, bh + 2, 6, F.dark), 0.8);
+  K.cham(bx, by, bw, bh, 5, "#191512", contrast ? F.ivory : F.brass, 1.25);
+  K.ironPlate(bx + 8, by + 8, bw - 16, 22, contrast);
+  K.text("AGENT 클러치 베이 — 해당 행 도그 클러치 일시 가속 + 전신 테이프 해머 타각", bx + bw / 2, by + 19, { size: 5.9, align: "center", color: F.parch });
+
+  const isReq = windows.some(w => t >= w.start && t <= w.end);
+  const isAns = windows.some(w => t >= w.answer && t <= w.end);
+  [{ name: "Claude Code", active: true, boosted: isReq }, { name: "Codex", active: true, boosted: false }, { name: "Cursor", active: false, boosted: false }]
+    .forEach((ag, idx) => {
+      const ry = by + 38 + idx * 36;
+      K.round(bx + 10, ry, bw - 20, 30, 3, "#13100d", ag.boosted ? (isAns ? F.verdB : F.bright) : F.brassDark, ag.boosted ? 1.25 : 0.7);
+      K.text(ag.name, bx + 20, ry + 15, { size: 7.1, color: F.ivory });
+      const rate = reduceMotion ? 0 : (ag.boosted ? spin * 3.8 : (ag.active ? spin * 0.7 : 0));
+      K.gear(bx + bw - 34, ry + 15, 10, 12, ag.boosted ? (isAns ? F.verdB : F.bright) : (ag.active ? F.brass : F.iron), rate, { spokes: 5, h: 0.6, tooth: 1.3 });
+      if (ag.boosted) K.text(isAns ? "응답 회수" : "클러치 체결", bx + bw - 56, ry + 15, { size: 5.9, align: "right", color: isAns ? F.verdB : F.bright });
+    });
+
+  const ty = by + bh - 34;
+  K.round(bx + 10, ty, bw - 20, 24, 2.5, contrast ? "#111" : "#d9c6a4", F.brass, 0.9);
+  K.text("TELEPRINTER · Claude Code → " + SCENARIOS[state.scenario].label, bx + 18, ty + 12, { size: 5.8, mono: true, color: contrast ? F.ivory : F.dark });
+  if (isReq) {
+    K.disk(bx + bw - 22, ty + 12, 4.2, isAns ? F.verd : F.brassDark);
+    K.disk(bx + bw - 22, ty + 12, 2.2, isAns ? F.verdB : F.bright);
+  }
+}
+
+// Determine auto-focus target point for the 3.2x Watchmaker's Loupe
+function autoLoupeFocus(scKey, t, waitResolvedAt) {
+  const sc = SCENARIOS[scKey];
+  const ans = sc.wait ? (waitResolvedAt ?? 999) : 0.91;
+  if (state.hoverBoardPt) {
+    return { x: state.hoverBoardPt.x, y: state.hoverBoardPt.y, tag: "MANUAL LOUPE", title: "커서 위치 3.2× 접사", desc: "보드 위 원하는 기계 관절에 마우스를 올리면 실시간으로 확대됩니다." };
+  }
+  if (t < 0.22 || t > ans + 0.32) {
+    return { x: GEO.pods.agent.x + GEO.pods.agent.w - 4, y: GEO.agentStemY, tag: "STAGE 1 · 6", title: "3시 용두 스템 · 코일 스프링", desc: "용두 목의 황동 압축 스프링이 -2.4 pt 눌리며 9톱니 도그 클러치를 체결합니다." };
+  }
+  if (t < 0.36) {
+    return { x: GEO.camShaftX, y: GEO.agentStemY, tag: "STAGE 2", title: "90° 베벨 기어 · 수직 캠축", desc: "스템 출력축이 90° 베벨 기어로 수직 분배 캠축을 45° 돌려 캠 로브를 겁니다." };
+  }
+  if (sc.sweep) {
+    const u = t < ans ? smooth((t - 0.34) / 0.48) : 1 - smooth((t - ans) / 0.46);
+    const bx = lerp(GEO.b2RackRightX - 2, GEO.b2RackLeftX + 2, clamp(u, 0, 1));
+    return { x: bx, y: GEO.b2RackTopY + 4, tag: "RACK & PINION", title: "상단 치형 랙 · 무미끄럼 피니언", desc: "청강 8톱니 피니언이 황동 랙 치형 위를 θ = -Δx/r로 미끄럼 없이 구릅니다." };
+  }
+  if (t < 0.56) {
+    const tg = sc.targets[0];
+    if (tg === "cpu" || tg === "gpu") return { x: GEO.gapSC, y: GEO.midLow, tag: "STAGE 3", title: "피벗 L-벨크랭크 (gapSC)", desc: "청강 피벗 나사를 축으로 벨크랭크가 16° 회전해 하단 주 푸시로드 변위를 CPU·GPU 수직 틈으로 전환합니다." };
+    if (tg === "mem") return { x: GEO.gapMC, y: GEO.midLow, tag: "STAGE 3", title: "피벗 L-벨크랭크 (gapMC)", desc: "하단 주 푸시로드가 벨크랭크를 통해 MEM–CPU 수직 틈 푸시로드를 밀어 고체 타일 관통 없이 전달합니다." };
+    if (tg === "net" || tg === "pwr") return { x: GEO.tiles[tg].x + GEO.tiles[tg].w * 0.54, y: GEO.midLow, tag: "STAGE 3", title: "하단 푸시로드 · 벨크랭크", desc: "하단 통로 푸시로드가 벨크랭크를 젖혀 NET/PWR 타일로 힘을 전달합니다." };
+    if (tg === "proc") return { x: GEO.leftSeamX, y: GEO.pods.proc.y + GEO.pods.proc.h / 2, tag: "STAGE 3", title: "9시 크래들 타이로드 · 벨크랭크", desc: "하단 크래들 타이로드가 9시 벨크랭크를 거쳐 PROC 포드에 전달됩니다." };
+  }
+  const tg = sc.targets[0];
+  const box = GEO.tiles[tg] || GEO.pods[tg] || GEO.tiles.cpu;
+  return {
+    x: box.x + box.w - 4, y: box.y + 4,
+    tag: t >= ans ? "STAGE 5" : "STAGE 4",
+    title: "경첩 필러 암 · 버니어 레일 · 기억 플래그",
+    desc: "청강 힌지 핀 주위로 필러 암이 18°→0°로 닫히고, 상단 버니어 슬라이더가 레일을 주행하며 우상단 기억 플래그를 세웁니다."
+  };
+}
+
+function renderMainAndLoupe() {
+  const mainCanvas = document.getElementById("mainCanvas");
+  const dpr = Math.max(2, window.devicePixelRatio || 2);
+  const w = Math.round(PANEL_W * state.zoom), h = Math.round(PANEL_H * state.zoom);
+  if (mainCanvas.width !== w * dpr || mainCanvas.height !== h * dpr) {
+    mainCanvas.width = w * dpr; mainCanvas.height = h * dpr;
+    mainCanvas.style.width = w + "px"; mainCanvas.style.height = h + "px";
+  }
+  const ctx = mainCanvas.getContext("2d");
+  const opts = {
+    t: state.t, scKey: state.scenario, boardMode: state.boardMode,
+    reduceMotion: state.reduceMotion, contrast: state.contrast,
+    wallT: state.wallT, flags: state.flags, waitResolvedAt: state.waitResolvedAt
+  };
+  ctx.save();
+  ctx.scale(state.zoom * dpr, state.zoom * dpr);
+  drawFullDEMScene(ctx, state.zoom * dpr, opts);
+
+  // Subtle brass crosshair reticle showing current Loupe focus on main board
+  const lf = autoLoupeFocus(state.scenario, state.t, state.waitResolvedAt);
+  if (state.boardMode !== "agentBay" && state.boardMode !== "updateBay") {
+    ctx.strokeStyle = "rgba(212,175,55,0.45)";
+    ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.arc(lf.x, lf.y, 14, 0, TAU); ctx.stroke();
+  }
+  ctx.restore();
+
+  // Render 3.2x Watchmaker's Loupe
+  const lc = document.getElementById("loupeCanvas");
+  const lctx = lc.getContext("2d");
+  const L = 248, mag = 3.2 * 2; // 248px backing store (~124 CSS px * 2)
+  lctx.save();
+  lctx.clearRect(0, 0, L, L);
+  lctx.beginPath(); lctx.arc(L / 2, L / 2, L / 2, 0, TAU); lctx.clip();
+  lctx.translate(L / 2 - lf.x * mag, L / 2 - lf.y * mag);
+  lctx.scale(mag, mag);
+  drawFullDEMScene(lctx, mag, opts);
+  lctx.restore();
+
+  document.getElementById("loupeMeta").innerHTML = `<span class="tag">${lf.tag}</span><b>${lf.title}</b>${lf.desc}`;
+}
+
+function updateHUD() {
+  const sc = SCENARIOS[state.scenario];
+  const t = state.t;
+  document.getElementById("tlTime").textContent = t.toFixed(2) + " s";
+  document.getElementById("scrubber").max = maxDurationFor(state.scenario).toFixed(2);
+  document.getElementById("scrubber").value = t;
+  document.getElementById("btnResolveWait").style.display = (sc.wait && state.waitResolvedAt == null) ? "inline-block" : "none";
+
+  let activeP = 0, cls = "on-brass";
+  const ans = sc.wait ? (state.waitResolvedAt ?? 999) : 0.91;
+  if (t < 0.20) activeP = 1;
+  else if (t < 0.36) activeP = 2;
+  else if (t < 0.56) activeP = 3;
+  else if (t < ans) activeP = 4;
+  else if (t < ans + 0.34) { activeP = 5; cls = "on-verd"; }
+  else if (t <= ans + 0.69) { activeP = 6; cls = "on-verd"; }
+
+  document.querySelectorAll("#phaseBar .phase-pill").forEach(el => {
+    el.classList.remove("on-brass", "on-verd");
+    if (Number(el.dataset.p) === activeP) el.classList.add(cls);
+  });
+
+  const texts = {
+    0: `<b>파킹 · 60초 기억 플래그</b> — 푸시로드와 횡단 브리지는 원위치로 수납되고, 최근 조회된 계기 우상단에는 경첩 드롭 플래그가 90° 세워진 채 60초간 유지됩니다.`,
+    1: `<b>① 용두 푸시 스템 · 코일 스프링 압축 (0.00–0.20s)</b> — 3시 AGENT 포드 우측 용두가 -2.4 pt 눌리며 목의 황동 코일 스프링을 압축하고 9톱니 도그 클러치를 스템 축에 물립니다.`,
+    2: `<b>② 90° 베벨 기어 · 수직 분배 캠축 (0.20–0.36s)</b> — 3시 베벨 기어박스가 루비 필로우 블록에 지지된 수직 캠축을 45° 돌려, 해당 통로 푸시로드의 캠 로브를 겁니다.`,
+    3: sc.sweep
+      ? `<b>③ 쌍치형 랙 · 피니언 횡단 브리지 (0.36–0.56s)</b> — 상·하단 8톱니 청강 피니언이 황동 치형 랙 위를 무미끄럼 구름(θ = -Δx/r)하며 3시→9시로 B2 전체를 주행합니다.`
+      : `<b>③ 새들 가이드 푸시로드 · 피벗 벨크랭크 (0.36–0.56s)</b> — 황동 푸시로드가 새들 가이드 안을 +3.4 pt 활주하고, 90° 굴절점의 L자 벨크랭크가 청강 나사 주위로 16° 회전하며 복귀 스프링을 압축합니다.`,
+    4: sc.wait
+      ? `<b>④ 대기 체결 wait_for</b> — 캠축·푸시로드·경첩 필러 암이 잠긴 채 고정되고, 상단 가이드 레일의 버니어 슬라이더가 1.6초 탈진기 박자로 왕복합니다.`
+      : `<b>④ 경첩 필러 암 체결 · 버니어 레일 주행 (0.56–0.91s)</b> — 고정 청강 힌지 핀 주위로 필러 암이 18°→0° 오므라들어 베젤을 물고, 버니어 슬라이더가 레일을 주행하며 우상단 기억 플래그를 90° 세웁니다.`,
+    5: `<b>⑤ 녹청 셔터 개방 · 코일 스프링 복귀 (0.91–1.25s)</b> — 녹청 에나멜 회수 셔터가 열리고, 필러 암이 풀리며 압축됐던 코일 스프링의 복원력으로 푸시로드와 벨크랭크가 원위치로 복귀합니다.`,
+    6: `<b>⑥ 3시 이스케이프먼트 타각 · 60초 플래그 (1.25–1.60s)</b> — 복귀 행정이 3시 AGENT 포드 내부 녹청 이스케이프먼트를 1회 타각하며 완료됩니다.`
+  };
+  let note = texts[activeP];
+  if (state.boardMode === "hot") note += ` <br><span style="color:#F2795A;">[고부하 85% 분리 확인]</span> 화덕의 붉은 열광과 황동·청강·녹청 검침 기구가 물리적 재료와 색으로 완전히 분리됩니다.`;
+  if (state.boardMode === "agentBay") note = `<b>AGENT 클러치 베이 열림</b> — 보드 기구 횡단 대신 열린 베이 내부 요청 에이전트 행의 도그 클러치가 가속하고 전신 테이프 해머가 타각합니다.`;
+  if (state.boardMode === "updateBay") note = `<b>6시 업데이트 베이 전개 중</b> — 6시 조리개·리드스크류와 간섭하지 않도록 보드 횡단을 생략하고 3시 AGENT 용두·클러치만 반응합니다.`;
+  if (state.reduceMotion || state.contrast) note = `<b>정적 접근성 모드</b> — 모든 기계 변위를 멈추고, 우상단 경첩 기억 플래그(60초)와 3시 AGENT 포드의 정적 마지막 교환 표식만 유지합니다.`;
+  document.getElementById("narrativeBox").innerHTML = note;
+}
+
+function renderStrip() {
+  const grid = document.getElementById("stripGrid");
+  const sc = SCENARIOS[state.scenario];
+  const samples = sc.wait
+    ? [
+        { t: 0.10, title: "① 용두·스프링", ts: "0.10 s" },
+        { t: 0.28, title: "② 베벨·캠축", ts: "0.28 s" },
+        { t: 0.46, title: "③ 로드 전진", ts: "0.46 s" },
+        { t: 1.05, title: "④ 필러 잠금", ts: "1.05 s" },
+        { t: 1.80, title: "④ 버니어 왕복", ts: "1.80 s" },
+        { t: 2.35, title: "⑤ 녹청 복귀", ts: "응답 후" },
+      ]
+    : [
+        { t: 0.10, title: "① 용두·스프링", ts: "0.10 s" },
+        { t: 0.28, title: "② 베벨·캠축", ts: "0.28 s" },
+        { t: 0.46, title: "③ 로드·브리지", ts: "0.46 s" },
+        { t: 0.72, title: "④ 필러·레일", ts: "0.72 s" },
+        { t: 1.06, title: "⑤ 녹청 복귀", ts: "1.06 s" },
+        { t: 1.44, title: "⑥ 타각·플래그", ts: "1.44 s" },
+      ];
+  grid.innerHTML = "";
+  const dpr = Math.max(2, window.devicePixelRatio || 2);
+  samples.forEach((s, idx) => {
+    const box = document.createElement("div");
+    box.className = "frame-box";
+    const cv = document.createElement("canvas");
+    const zoom = 0.52;
+    cv.width = Math.round(PANEL_W * zoom * dpr);
+    cv.height = Math.round(PANEL_H * zoom * dpr);
+    const cap = document.createElement("div");
+    cap.className = "cap";
+    cap.innerHTML = `<span>${s.ts}</span>${s.title}`;
+    box.appendChild(cv); box.appendChild(cap); grid.appendChild(box);
+    const resolved = sc.wait && idx === 5 ? 2.15 : null;
+    const ctx = cv.getContext("2d");
+    ctx.save();
+    ctx.scale(zoom * dpr, zoom * dpr);
+    drawFullDEMScene(ctx, zoom * dpr, {
+      t: s.t, scKey: state.scenario, boardMode: state.boardMode,
+      reduceMotion: state.reduceMotion, contrast: state.contrast,
+      wallT: s.t * 1.4, flags: s.t >= 0.66 ? new Set(sc.targets) : new Set(),
+      waitResolvedAt: resolved
+    });
+    ctx.restore();
+    box.onclick = () => {
+      state.paused = true;
+      document.getElementById("btnPause").textContent = "재생";
+      state.waitResolvedAt = resolved;
+      state.t = s.t;
+      updateHUD();
+    };
+  });
+}
+
+// Controls wiring
+function selectScenario(key) {
+  state.scenario = key;
+  state.t = 0;
+  state.waitResolvedAt = null;
+  state.paused = false;
+  document.getElementById("btnPause").textContent = "일시정지";
+  document.querySelectorAll(".sc-btn").forEach(b => b.classList.toggle("active", b.dataset.sc === key));
+  SCENARIOS[key].targets.forEach(tg => state.flags.add(tg));
+  updateHUD();
+  renderStrip();
+}
+document.querySelectorAll(".sc-btn").forEach(btn => { btn.onclick = () => selectScenario(btn.dataset.sc); });
+
+function wireSeg(id, key, onChange) {
+  document.querySelectorAll(`#${id} button`).forEach(btn => {
+    btn.onclick = () => {
+      document.querySelectorAll(`#${id} button`).forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      const v = btn.dataset.v;
+      state[key] = isNaN(Number(v)) ? v : Number(v);
+      onChange?.();
+    };
+  });
+}
+wireSeg("boardModeSeg", "boardMode", () => { updateHUD(); renderStrip(); });
+wireSeg("zoomSeg", "zoom", () => {});
+wireSeg("speedSeg", "speed", () => {});
+
+document.getElementById("chkReduce").onchange = e => { state.reduceMotion = e.target.checked; updateHUD(); renderStrip(); };
+document.getElementById("chkContrast").onchange = e => { state.contrast = e.target.checked; updateHUD(); renderStrip(); };
+document.getElementById("btnReplay").onclick = () => { state.t = 0; state.waitResolvedAt = null; state.paused = false; document.getElementById("btnPause").textContent = "일시정지"; updateHUD(); };
+document.getElementById("btnPause").onclick = () => { state.paused = !state.paused; document.getElementById("btnPause").textContent = state.paused ? "재생" : "일시정지"; };
+document.getElementById("btnResolveWait").onclick = () => { state.waitResolvedAt = Math.max(0.95, state.t); updateHUD(); };
+document.getElementById("btnClearPins").onclick = () => { state.flags.clear(); renderStrip(); };
+document.getElementById("scrubber").oninput = e => { state.paused = true; document.getElementById("btnPause").textContent = "재생"; state.t = Number(e.target.value); updateHUD(); };
+
+// Manual Loupe hover over main canvas
+const mainCanvasEl = document.getElementById("mainCanvas");
+mainCanvasEl.onmousemove = e => {
+  const rect = mainCanvasEl.getBoundingClientRect();
+  state.hoverBoardPt = {
+    x: (e.clientX - rect.left) / rect.width * PANEL_W,
+    y: (e.clientY - rect.top) / rect.height * PANEL_H
+  };
+};
+mainCanvasEl.onmouseleave = () => { state.hoverBoardPt = null; };
+
+let lastTs = performance.now();
+function tick(now) {
+  const dt = Math.min(0.05, (now - lastTs) / 1000);
+  lastTs = now;
+  state.wallT += dt;
+  if (!state.paused) {
+    state.t += dt * state.speed;
+    const maxT = maxDurationFor(state.scenario);
+    if (SCENARIOS[state.scenario].wait && state.waitResolvedAt == null) {
+      if (state.t > 2.8) state.t = 1.2;
+    } else if (state.t > maxT + 0.55) {
+      state.t = 0;
+      state.waitResolvedAt = null;
+    }
+    updateHUD();
+  }
+  renderMainAndLoupe();
+  requestAnimationFrame(tick);
+}
+
+selectScenario("cpu");
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

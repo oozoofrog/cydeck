@@ -234,10 +234,20 @@ enum HistoryCaliberMachines {
         let badgeW: Float = 36.0
         let badge = Rect2D(x: box.x + 3.2, y: box.y + 3.0, width: badgeW, height: box.height - 6.0)
         out.plinthPlate(title, badge, alignment: .center, metal: accent, contrast: contrast, lowPower: lowPower)
-        let subBox = Rect2D(x: badge.maxX + 4.5, y: box.y + 3.0, width: max(30, box.width - badgeW - 68.0), height: box.height - 6.0)
-        out.plinthText(subtitle, subBox, size: 6.6, least: 5.0, contrast ? F.ivory : F.parchment, alignment: .leading, bold: true)
+        let subPlaque = Rect2D(x: badge.maxX + 3.5, y: box.y + 3.2, width: max(30, box.width - badgeW - 67.0), height: box.height - 6.4)
+        out.chamferRect(subPlaque.expanded(0.35), cut: 1.3, fill: F.rivetShadow)
+        out.chamferRect(subPlaque, cut: 1.1, fill: contrast ? F.rivetShadow : F.sootCharcoal,
+                        border: contrast ? F.ivory.opacity(0.7) : F.brassDark, borderWidth: 0.55,
+                        gradient: contrast ? nil : F.hollow(F.sootCharcoal, 0.22))
+        if !contrast {
+            for rx in [subPlaque.x + 2.2, subPlaque.maxX - 2.2] {
+                out.circle(.disk(Point2D(x: rx, y: subPlaque.midY), 0.55), fill: F.brass)
+            }
+        }
+        let subBox = Rect2D(x: subPlaque.x + 4.5, y: subPlaque.y, width: max(20, subPlaque.width - 9.0), height: subPlaque.height)
+        out.plinthText(subtitle, subBox, size: 6.4, least: 4.8, contrast ? F.ivory : F.parchment, alignment: .leading, bold: true)
         let valBox = Rect2D(x: box.maxX - 58.0, y: box.y + 3.5, width: 44.0, height: box.height - 7.0)
-        out.plinthCounter(liveValue, valBox, contrast ? F.ivory : accent, alignment: .trailing, fills: true, contrast: contrast)
+        F.drumCounter(&out, text: liveValue, in: valBox, ink: contrast ? F.ivory : accent, contrast: contrast, axleCaps: false)
         let pip = Rect2D(x: box.maxX - 11.0, y: box.midY - 3.0, width: 7.0, height: 6.0)
         out.roundedRect(pip, fill: F.sootCharcoal, cornerRadius: 1.0,
                         border: contrast ? F.ivory : accent.opacity(0.85), borderWidth: 0.65)
@@ -635,13 +645,13 @@ enum HistoryCaliberMachines {
                 out.line(from: Point2D(x: bed.x + 5, y: y), to: Point2D(x: bed.maxX - 5, y: y),
                          color: contrast ? F.ivory.opacity(0.25) : F.brassDark.opacity(0.45), width: 0.65, glow: 0)
             }
-            let nameBox = Rect2D(x: bed.x + 6, y: y + 2.2, width: 73, height: 11.5)
-            let pidBox = Rect2D(x: bed.x + 6, y: y + 13.8, width: 73, height: 9.0)
+            let nameBox = Rect2D(x: bed.x + 5.5, y: y + 2.0, width: 74, height: 11.5)
+            let pidBox = Rect2D(x: bed.x + 5.5, y: y + 14.2, width: 74, height: 8.4)
+            F.splitFlapBank(&out, text: row?.name, in: nameBox, cells: 9,
+                            ink: idx == 0 ? F.ivory : F.parchment,
+                            rim: idx == 0 && row != nil ? rowColor : F.brass, contrast: contrast, axleCaps: true)
             if let row {
-                out.plinthText("\(idx + 1). \(row.name)", nameBox, size: 6.6, least: 5.0, F.ivory, bold: idx == 0)
-                out.plinthText("PID \(row.pid)", pidBox, size: 5.2, least: 4.8, contrast ? F.ivory.opacity(0.75) : F.parchment)
-            } else {
-                out.plinthText("\(idx + 1). —", nameBox, size: 6.1, least: 5.0, F.parchment.opacity(0.5))
+                F.stampedSerialPlate(&out, number: row.pid, in: pidBox, contrast: contrast)
             }
 
             // Left brass journal collar on baluster + right bevel takeoff gearbox on vertical spline arbor
@@ -666,11 +676,11 @@ enum HistoryCaliberMachines {
                          width: engagedTooth ? 0.95 : 0.65, glow: 0)
             }
 
-            // Recessed mechanical odometer drum for process CPU %
+            // Recessed multi-wheel mechanical odometer drum for process CPU %
             let valBox = Rect2D(x: splineX + 6.5, y: midY - 6.2, width: bed.maxX - (splineX + 10.0), height: 12.4)
             let reading = row.map { M.formattedReading($0, for: .cpu) } ?? (isPrimed ? "—" : "…")
-            out.plinthCounter(reading, valBox, row == nil ? F.parchment.opacity(0.5) : rowColor,
-                              alignment: .trailing, fills: true, contrast: contrast)
+            F.drumCounter(&out, text: reading, in: valBox, ink: row == nil ? F.parchment.opacity(0.5) : rowColor,
+                          contrast: contrast, axleCaps: true)
         }
     }
 
@@ -1014,17 +1024,20 @@ enum HistoryCaliberMachines {
             F.jewel(&out, at: fulcrumPt, radius: 1.35)
             out.circle(.disk(pointerPt, 1.5), fill: contrast ? F.ivory : (idx == 0 && row != nil ? springCol : F.brassBright))
 
-            // Ledger process row + recessed `plinthCounter` memory drum
-            let nameBox = Rect2D(x: ledger.x + 7, y: sy + 2.5, width: ledger.width - 12, height: 11.5)
-            let metaBox = Rect2D(x: ledger.x + 7, y: sy + 16.0, width: ledger.width - 57, height: 10.0)
-            let valBox = Rect2D(x: ledger.maxX - 49, y: sy + 14.5, width: 44, height: 12.2)
+            // Ledger process row: split-flap character bank + stamped PID plate + multi-wheel memory drum
+            let nameBox = Rect2D(x: ledger.x + 6.5, y: sy + 2.2, width: ledger.width - 11.5, height: 11.5)
+            let metaBox = Rect2D(x: ledger.x + 6.5, y: sy + 15.8, width: ledger.width - 57, height: 8.8)
+            let valBox = Rect2D(x: ledger.maxX - 49.5, y: sy + 14.5, width: 44.5, height: 12.0)
+            F.splitFlapBank(&out, text: row?.name, in: nameBox, cells: 11,
+                            ink: idx == 0 ? F.ivory : F.parchment,
+                            rim: idx == 0 && row != nil ? springCol : F.brass, contrast: contrast, axleCaps: true)
             if let row {
-                out.plinthText("\(idx + 1). \(row.name)", nameBox, size: 6.6, least: 5.0, F.ivory, bold: idx == 0)
-                out.plinthText("PID \(row.pid)", metaBox, size: 5.2, least: 4.8, contrast ? F.ivory.opacity(0.75) : F.parchment)
-                out.plinthCounter(M.formattedReading(row, for: .memory), valBox,
-                                  idx == 0 ? springCol : F.brassBright, alignment: .trailing, fills: true, contrast: contrast)
+                F.stampedSerialPlate(&out, number: row.pid, in: metaBox, contrast: contrast)
+                F.drumCounter(&out, text: M.formattedReading(row, for: .memory), in: valBox,
+                              ink: idx == 0 ? springCol : F.brassBright, contrast: contrast, axleCaps: false)
             } else {
-                out.plinthText("\(idx + 1). \(isPrimed ? "—" : "…")", nameBox, size: 6.1, least: 5.0, F.parchment.opacity(0.5))
+                F.drumCounter(&out, text: isPrimed ? "—" : "…", in: valBox,
+                              ink: F.parchment.opacity(0.55), contrast: contrast, axleCaps: false)
             }
         }
     }
@@ -1298,14 +1311,13 @@ enum HistoryCaliberMachines {
             let win = gpuWindow(idx)
             out.roundedRect(win, fill: F.sootCharcoal, cornerRadius: 1.0,
                             border: contrast ? F.ivory.opacity(0.45) : F.brassDark, borderWidth: 0.6)
-            out.plinthText("#\(idx + 1)", Rect2D(x: fr.x + 1, y: fr.y + 1.0, width: fr.width - 2, height: 9.0),
-                           size: 5.5, least: 4.8, contrast ? F.ivory : F.parchment, alignment: .center, bold: true)
-            let name = row?.name ?? (isPrimed ? "—" : "…")
-            out.plinthText(name, Rect2D(x: fr.x + 1, y: fr.maxY - 22.5, width: fr.width - 2, height: 9.5),
-                           size: 5.3, least: 4.6, F.ivory, alignment: .center)
-            let val = row.map { M.formattedReading($0, for: .gpu) } ?? "—"
-            out.plinthCounter(val, Rect2D(x: fr.x + 1.5, y: fr.maxY - 12.0, width: fr.width - 3.0, height: 10.8),
-                              col, alignment: .center, fills: true, contrast: contrast)
+            F.nameplate(&out, "#\(idx + 1)", Rect2D(x: fr.x + 6, y: fr.y + 1.4, width: fr.width - 12, height: 8.6),
+                        alignment: .center, metal: idx == 0 && row != nil ? col : F.brass, contrast: contrast, shadows: false)
+            F.splitFlapBank(&out, text: row?.name, in: Rect2D(x: fr.x + 1.2, y: fr.maxY - 23.0, width: fr.width - 2.4, height: 10.0),
+                            cells: 5, ink: F.ivory, rim: idx == 0 && row != nil ? col : F.brass, contrast: contrast, axleCaps: false)
+            let val = row.map { M.formattedReading($0, for: .gpu) } ?? (isPrimed ? "—" : "…")
+            F.drumCounter(&out, text: val, in: Rect2D(x: fr.x + 1.2, y: fr.maxY - 12.0, width: fr.width - 2.4, height: 10.8),
+                          ink: col, contrast: contrast, axleCaps: false)
         }
     }
 
@@ -1538,13 +1550,12 @@ enum HistoryCaliberMachines {
                 out.line(from: Point2D(x: matrix.x + 3, y: ty), to: Point2D(x: matrix.maxX - 3, y: ty),
                          color: contrast ? F.ivory.opacity(0.22) : F.brassDark.opacity(0.45), width: 0.6, glow: 0)
             }
-            let nameBox = Rect2D(x: matrix.x + 4, y: ty + 2.5, width: 61, height: 11.0)
-            let pidBox = Rect2D(x: matrix.x + 4, y: ty + 14.0, width: 61, height: 9.0)
+            let nameBox = Rect2D(x: matrix.x + 3.5, y: ty + 2.2, width: 62, height: 11.2)
+            let pidBox = Rect2D(x: matrix.x + 3.5, y: ty + 14.2, width: 62, height: 8.4)
+            F.splitFlapBank(&out, text: row?.name, in: nameBox, cells: 8,
+                            ink: idx == 0 ? F.ivory : F.parchment, rim: F.brass, contrast: contrast, axleCaps: true)
             if let row {
-                out.plinthText("\(idx + 1). \(row.name)", nameBox, size: 6.3, least: 5.0, F.ivory, bold: idx == 0)
-                out.plinthText("PID \(row.pid)", pidBox, size: 5.1, least: 4.7, contrast ? F.ivory.opacity(0.75) : F.parchment)
-            } else {
-                out.plinthText("\(idx + 1). —", nameBox, size: 6.0, least: 5.0, F.parchment.opacity(0.5))
+                F.stampedSerialPlate(&out, number: row.pid, in: pidBox, contrast: contrast)
             }
 
             let maxPrimary = max(1.0, rows.prefix(5).map(\.primaryValue).max() ?? 1.0)
@@ -1631,7 +1642,7 @@ enum HistoryCaliberMachines {
             } else {
                 F.ivory
             }
-            out.plinthCounter(reading, valBox, valInk, alignment: .trailing, fills: true, contrast: contrast)
+            F.drumCounter(&out, text: reading, in: valBox, ink: valInk, contrast: contrast, axleCaps: false)
         }
     }
 
@@ -1889,15 +1900,14 @@ enum HistoryCaliberMachines {
             out.circle(.disk(Point2D(x: tank.maxX + 1.0, y: branchY), 1.7),
                        fill: contrast ? F.ivory : (row != nil ? F.verdigrisBright : F.castIron))
 
-            let nameBox = Rect2D(x: slot.x + 3, y: slot.y + 1.0, width: slot.width - 49, height: 10.0)
-            let valBox = Rect2D(x: slot.maxX - 45, y: slot.y + 0.8, width: 43, height: 10.2)
-            if let row {
-                out.plinthText("\(idx + 1). \(row.name)", nameBox, size: 6.2, least: 4.9, F.ivory, bold: idx == 0)
-                out.plinthCounter(M.formattedReading(row, for: .network), valBox, accent,
-                                  alignment: .trailing, fills: true, contrast: contrast)
-            } else {
-                out.plinthText("\(idx + 1). \(isPrimed ? "—" : "…")", nameBox, size: 6.0, least: 4.9, F.parchment.opacity(0.5))
-            }
+            let nameBox = Rect2D(x: slot.x + 3, y: slot.y + 0.8, width: slot.width - 50, height: 10.4)
+            let valBox = Rect2D(x: slot.maxX - 45.5, y: slot.y + 0.8, width: 43.5, height: 10.4)
+            F.splitFlapBank(&out, text: row?.name, in: nameBox, cells: 9,
+                            ink: idx == 0 ? F.ivory : F.parchment,
+                            rim: idx == 0 && row != nil ? accent : F.brass, contrast: contrast, axleCaps: true)
+            let netVal = row.map { M.formattedReading($0, for: .network) } ?? (isPrimed ? "—" : "…")
+            F.drumCounter(&out, text: netVal, in: valBox, ink: row == nil ? F.parchment.opacity(0.55) : accent,
+                          contrast: contrast, axleCaps: false)
 
             let instRect = Rect2D(x: slot.x + 3, y: slot.y + 11.8, width: slot.width - 6, height: slot.height - 13.8)
             if socketsFallback {
@@ -2368,12 +2378,12 @@ enum HistoryCaliberMachines {
                          color: contrast ? F.ivory.opacity(0.5) : HistoryMovement.steel, width: 1.0, glow: 0)
             }
 
-            let name = row?.name ?? (isPrimed ? "—" : "…")
-            out.plinthText(name, Rect2D(x: cx + 1.0, y: bottomRailY + 4.2, width: colSpan - 2.0, height: 9.5),
-                           size: 5.3, least: 4.6, F.ivory, alignment: .center, bold: idx == 0)
-            let val = row.map { M.formattedReading($0, for: .battery) } ?? "—"
-            out.plinthCounter(val, Rect2D(x: cx + 1.2, y: bottomRailY + 14.5, width: colSpan - 2.4, height: 11.2),
-                              col, alignment: .center, fills: true, contrast: contrast)
+            F.splitFlapBank(&out, text: row?.name, in: Rect2D(x: cx + 1.0, y: bottomRailY + 3.8, width: colSpan - 2.0, height: 10.0),
+                            cells: 5, ink: idx == 0 ? F.ivory : F.parchment,
+                            rim: idx == 0 && row != nil ? col : F.brass, contrast: contrast, axleCaps: false)
+            let val = row.map { M.formattedReading($0, for: .battery) } ?? (isPrimed ? "—" : "…")
+            F.drumCounter(&out, text: val, in: Rect2D(x: cx + 1.0, y: bottomRailY + 14.5, width: colSpan - 2.0, height: 11.2),
+                          ink: col, contrast: contrast, axleCaps: false)
         }
     }
 }

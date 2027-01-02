@@ -95,6 +95,11 @@ import Testing
         s.thermalState = "nominal"
         s.disk?.availableBytes = 500 << 30
         s.disk?.availableForImportantUsageBytes = 500 << 30
+        s.disk?.readBytesPerSecond = 0
+        s.disk?.writeBytesPerSecond = 0
+        s.gpu?.usagePercent = 0
+        s.network.receivedBytesPerSecond = 0
+        s.network.sentBytesPerSecond = 0
         s.battery = nil
         s.unavailable = nil
         return s

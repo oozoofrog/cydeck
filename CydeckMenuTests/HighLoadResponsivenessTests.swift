@@ -133,30 +133,32 @@ private func inertLease() -> ActivityLease {
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let sample = try #require(try PanelFixtures.screen().sample)
-    let top = Array((sample.topProcesses ?? []).prefix(2)), scans = Box(0)
-    let lanes = AppModel.SamplingLanes(fast: { sample }, processes: { _ in
-        await scans.change { $0 += 1 }
+    let top = Array((sample.topProcesses ?? []).prefix(2)), treeScans = Box(0), zoneScans = Box(0)
+    let lanes = AppModel.SamplingLanes(fast: { sample }, processes: { request in
+        if request.buildsTree { await treeScans.change { $0 += 1 } }
+        else { await zoneScans.change { $0 += 1 } }
         var result = AppModel.ProcessScanResult()
         result.fresh = true
-        result.top = top
+        if request.buildsTree { result.top = top }
         return result
     })
     let model = AppModel(directory: directory, registration: fixtureRegistration(directory), defaults: defaults,
                          lanes: lanes, activityLease: inertLease(), ticks: false)
     model.setPanelAppearance(.dem)
     #expect(model.setExposed("window", exposed: true))
-    try await Task.sleep(for: .milliseconds(100))
-    #expect(await scans.value == 0, "nothing on the board shows a process")
+    try await waitUntil(seconds: 5) { await zoneScans.value >= 1 }
+    #expect(await treeScans.value == 0, "bare DEM runs lightweight 6-zone sampling without building the process tree")
+    #expect(model.screen.tree == nil && model.screen.topProcesses.isEmpty)
 
     model.setPanelAppearance(.cydeck)
     try await waitUntil(seconds: 5) { model.screen.topProcesses.count == 2 }
-    #expect(await scans.value == 1, "the other theme scans at once")
+    #expect(await treeScans.value == 1, "the other theme builds the process tree at once")
 
     model.setPanelAppearance(.dem)
     defaults.set(true, forKey: "originAlerts")
     model.setExposed("window", exposed: false)
     #expect(model.setExposed("window", exposed: true))
-    try await waitUntil(seconds: 5) { await scans.value == 2 }
+    try await waitUntil(seconds: 5) { await treeScans.value == 2 }
 }
 
 /// The backoff follows the scan's own work. A scan that only waits for a busy main actor does not slow the next one.

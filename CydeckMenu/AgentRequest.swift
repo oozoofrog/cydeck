@@ -22,7 +22,15 @@ enum AgentRequestTarget: Hashable, Sendable {
         let detail = detail ?? ""
         switch tool {
         case "get_system_stats", "diagnose_system": return MetricID.allCases.map(Self.metric)
-        case "get_top_processes": return [.processes, .metric(detail.hasPrefix("memory") ? .memory : .cpu)]
+        case "get_top_processes":
+            let metric: MetricID
+            if detail.hasPrefix("memory") { metric = .memory }
+            else if detail.hasPrefix("gpu") { metric = .gpu }
+            else if detail.hasPrefix("disk") { metric = .disk }
+            else if detail.hasPrefix("network") { metric = .network }
+            else if detail.hasPrefix("power") { metric = .battery }
+            else { metric = .cpu }
+            return [.processes, .metric(metric)]
         case "find_processes", "track_processes", "get_process_tree", "get_simulator_usage", "get_orphan_processes":
             return [.processes]
         case "wait_for":
@@ -31,10 +39,11 @@ enum AgentRequestTarget: Hashable, Sendable {
             if detail.hasPrefix("memory_pressure_normal") { return [.metric(.memory)] }
             if detail.hasPrefix("disk_free_above") { return [.metric(.disk)] }
             if detail.hasPrefix("port_listening") { return [.metric(.network)] }
+            if detail.hasPrefix("load_alert") { return [.alerts] }
             return [.processes]
         case "get_developer_storage": return [.metric(.disk)]
         case "get_stats_history": return [.overview]
-        case "get_alerts": return [.alerts]
+        case "get_alerts", "configure_load_alerts": return [.alerts]
         case "get_environment": return [.hardware]
         case "get_external_devices": return [.implants]
         // `get_health` is not in the call log. The health trace on the link glyph of the same tab shows it.

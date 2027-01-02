@@ -73,7 +73,7 @@ struct HistoryTachometerTests {
         let state = try state(rpm), fan = state.readings.fans[0]
         #expect(!fan.isKnown && fan.rpm == 0 && fan.fraction == 0)
         let scene = await scene(state), tacho = try dial(state)
-        let originX = (360 - HistoryBoard.size.width) / 2, originY = (Float(HistoryBoard.panelHeight) - HistoryBoard.size.height) / 2
+        let originX = (360 - HistoryBoard.size.width) / 2, originY = HistoryPlinth.boardTop
         let shifted = Rect2D(x: tacho.register.frame.x + originX - 1, y: tacho.register.frame.y + originY - 1,
                              width: tacho.register.frame.width + 2, height: tacho.register.frame.height + 2)
         let fanRuns = scene.textRuns.filter { shifted.contains(Point2D(x: $0.frame.midX, y: $0.frame.midY)) }

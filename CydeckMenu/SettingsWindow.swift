@@ -209,7 +209,10 @@ struct SettingsPaneView: View {
         }
         Section {
             toggle("update.autoCheck", settings.automaticUpdates, .automaticUpdates)
-            button("update.check", .checkForUpdates)
+            HStack(spacing: 12) {
+                button("update.check", .checkForUpdates)
+                button("update.releaseNotes", .openReleaseNotes)
+            }
         }
     }
 
@@ -286,6 +289,42 @@ struct SettingsPaneView: View {
                     .labelsHidden()
             }
         }
+        Section {
+            if settings.loadAlertRules.isEmpty {
+                Text(L10n.text("alerts.loadRulesEmpty"))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                ForEach(settings.loadAlertRules) { rule in
+                    HStack(spacing: 8) {
+                        Toggle(isOn: binding(rule.enabled, .toggleLoadAlert(rule.metric))) {
+                            Text("\(rule.metric.rawValue.uppercased()) ≥ \(Self.formatThreshold(rule.threshold)) \(rule.unit)")
+                            if let by = rule.updatedBy, !by.isEmpty {
+                                Text(by).foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityIdentifier("settings.loadAlert." + rule.metric.rawValue)
+                        Button(L10n.text("alerts.loadRulesRemove")) {
+                            model.send(.removeLoadAlert(rule.metric))
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("settings.loadAlert.remove." + rule.metric.rawValue)
+                    }
+                }
+            }
+        } header: {
+            Text(L10n.text("alerts.loadRulesTitle"))
+        } footer: {
+            if !settings.loadAlertRules.isEmpty {
+                Text(L10n.text("alerts.loadRulesHelp"))
+            }
+        }
+    }
+
+    private static func formatThreshold(_ value: Double) -> String {
+        value.rounded() == value ? String(Int(value)) : String(format: "%.1f", value)
     }
 
     // MARK: - Rows

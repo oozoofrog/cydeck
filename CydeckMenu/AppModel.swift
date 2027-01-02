@@ -112,13 +112,16 @@ final class AppModel: PanelModel {
     override func setPanelAppearance(_ appearance: PanelAppearance) {
         guard screen.panelAppearance != appearance else { return }
         defaults.set(appearance.rawValue, forKey: "panelAppearance")
-        let scanned = needsProcesses
+        let hadTree = needsProcessTree
         screen.panelAppearance = appearance
-        if needsProcesses, !scanned {
-            // The lists stood still while no scan ran.
+        if needsProcessTree, !hadTree {
+            // The lists stood still while no tree scan ran.
             forgetProcesses()
             scanPolicy.reset()
-            refreshProcesses()
+            if processInFlight { processRescan = true } else { refreshProcesses() }
+        } else if appearance == .dem, screen.zoneProcesses == .empty {
+            scanPolicy.reset()
+            if processInFlight { processRescan = true } else { refreshProcesses() }
         }
         publishScreen()
         statusUpdates.send()
@@ -208,8 +211,12 @@ final class AppModel: PanelModel {
         let home: URL
         /// True at most once in 10 s while a Host is exposed.
         let readsOrphans: Bool
-        /// Active DEM B2 zone being inspected; nil when closed (zero supplementary GPU/NET work).
+        /// Active DEM B2 zone or CYDECK metric being inspected; nil when closed.
         let inspectedZone: ZoneProcessMetric?
+        /// True on DEM main panel so all 6 zones (CPU/GPU/MEM/SSD/NET/PWR) report their #1 load process natively.
+        let sampleAllZones: Bool
+        /// True when the full process tree and orphan list are needed (CYDECK, alert rule, or open PROC/AGENT/ALERT plinth).
+        let buildsTree: Bool
     }
 
     struct ProcessScanResult: Sendable {
@@ -220,6 +227,7 @@ final class AppModel: PanelModel {
         var tree: ProcessTree?
         var orphans: OrphanReport?
         var alerts: [AgentSessions.Busy] = []
+        var loadAlertEvents: [LoadAlertEvent] = []
         /// The scan's own work, without its waits for the main actor, and the system uptime of its process-table read.
         var work: (duration: TimeInterval, readAt: TimeInterval)?
     }
@@ -258,6 +266,7 @@ final class AppModel: PanelModel {
         private let sampler = SystemSampler(slowMetricsInterval: .greatestFiniteMagnitude, includeImportantDiskUsage: false)
         private let zoneSampler = ZoneProcessSampler()
         private let crossings = OriginCrossings()
+        private let loadMonitor = LoadAlertMonitor()
         private let gate: ProcessGeneration
 
         init(gate: ProcessGeneration) { self.gate = gate }
@@ -272,7 +281,10 @@ final class AppModel: PanelModel {
             var started = Proc.nowNs()
             let table = read?.0, entries = table ?? []
             let pids = table?.map(\.pid) ?? []
-            let snapshot = sampler.sample { _ in table?.map(\.pid) }
+            let loadRules = LoadAlertStore(directory: request.home).loadRules().filter(\.enabled)
+            let needsGPU = loadRules.contains { $0.metric == .gpu }
+            let needsNet = loadRules.contains { $0.metric == .network }
+            let snapshot = sampler.sample(includeGPU: needsGPU, includeNetwork: needsNet) { _ in table?.map(\.pid) }
             let processes = snapshot.topProcesses ?? []
             var result = ProcessScanResult()
             let work = (read?.1 ?? 0) + Proc.nowNs() - started
@@ -283,15 +295,32 @@ final class AppModel: PanelModel {
                 return result
             }
             result.fresh = sampler.processCPUIsFresh && current
-            if current, let zone = request.inspectedZone {
-                result.zoneProcesses = await zoneSampler.sample(
-                    active: zone, processes: processes, pids: pids,
-                    logicalCores: snapshot.cpu.logicalCores, memoryTotal: snapshot.memory.totalBytes,
-                    cpuFresh: result.fresh, at: snapshot.timestamp
+            if current {
+                if request.sampleAllZones {
+                    result.zoneProcesses = zoneSampler.sampleAll(
+                        processes: processes, pids: pids,
+                        logicalCores: snapshot.cpu.logicalCores, memoryTotal: snapshot.memory.totalBytes,
+                        cpuFresh: result.fresh, at: snapshot.timestamp
+                    )
+                } else if let zone = request.inspectedZone {
+                    result.zoneProcesses = await zoneSampler.sample(
+                        active: zone, processes: processes, pids: pids,
+                        logicalCores: snapshot.cpu.logicalCores, memoryTotal: snapshot.memory.totalBytes,
+                        cpuFresh: result.fresh, at: snapshot.timestamp
+                    )
+                }
+            }
+            if result.fresh, !loadRules.isEmpty {
+                result.loadAlertEvents = loadMonitor.evaluate(
+                    processes: processes, rules: loadRules,
+                    table: entries.isEmpty ? nil : entries, sessions: request.sessions,
+                    at: snapshot.timestamp
                 )
+            } else if loadRules.isEmpty {
+                loadMonitor.reset()
             }
             let crossed = crossings.crossed(processes: result.fresh ? processes : [], rule: request.rule, generation: generation)
-            guard result.fresh else { return timed() }
+            guard result.fresh, request.buildsTree else { return timed() }
             result.top = sampler.topProcesses(sortedBy: .cpu, limit: 3, from: processes, includeParent: false)
             result.tree = ProcessTree(entries: entries, processes: processes, sessions: request.sessions, at: snapshot.timestamp)
             if !entries.isEmpty, request.readsOrphans {
@@ -312,6 +341,7 @@ final class AppModel: PanelModel {
     private let homeDirectory: URL
     private let history: HistoryStore
     private let activity: ActivityStore
+    private let loadAlerts: LoadAlertStore
     /// History and agent activity files.
     private let store = TaskLane(priority: .utility)
     private let loginItem = TaskLane(priority: .userInitiated)
@@ -390,27 +420,29 @@ final class AppModel: PanelModel {
         return false
     }
 
-    /// The Deus Ex board shows no process while collapsed, so only an alert rule, an open B2 bay or an open screen needs the scan.
-    private var needsProcesses: Bool {
-        screen.panelAppearance != .dem || OriginAlertRule.current(defaults) != nil || inspectedZone != nil
-            || processScreenOpen
+    /// Full `ProcessTree` and `OrphanReport` are only needed on CYDECK, with an active alert rule, or when a DEM plinth screen is open.
+    private var needsProcessTree: Bool {
+        screen.panelAppearance != .dem || OriginAlertRule.current(defaults) != nil || processScreenOpen
     }
+
+    /// Both CYDECK and DEM main panels scan processes while exposed (bare DEM runs lightweight 6-zone culprit sampling only).
+    private var needsProcesses: Bool { true }
 
     override func setProcessScreen(_ open: Bool) {
         guard processScreenOpen != open else { return }
-        let scanned = needsProcesses
+        let hadTree = needsProcessTree
         processScreenOpen = open
         if open {
-            // The lists stood still while no scan ran.
-            if !scanned, screen.tree != nil {
-                forgetProcesses()
+            // The lists stood still while no tree scan ran.
+            if !hadTree, screen.tree != nil {
+                forgetProcessTree()
                 publishScreen()
             }
             guard screen.tree == nil else { return }
             scanPolicy.reset()
             if processInFlight { processRescan = true } else { refreshProcesses() }
-        } else if !needsProcesses {
-            forgetProcesses()
+        } else if !needsProcessTree {
+            forgetProcessTree()
             publishScreen()
         }
     }
@@ -432,13 +464,17 @@ final class AppModel: PanelModel {
         }
     }
 
-    private func forgetProcesses() {
-        primeFollowUp?.cancel()
-        primeFollowUp = nil
+    private func forgetProcessTree() {
         lastOrphanRead = -.infinity
         screen.tree = nil
         screen.orphans = nil
         screen.topProcesses = []
+    }
+
+    private func forgetProcesses() {
+        primeFollowUp?.cancel()
+        primeFollowUp = nil
+        forgetProcessTree()
         screen.zoneProcesses = .empty
     }
 
@@ -482,8 +518,20 @@ final class AppModel: PanelModel {
         self.termination = termination ?? .live(home: directory)
         self.launchAtLogin = launchAtLogin
         activity = ActivityStore(directory: directory)
+        loadAlerts = LoadAlertStore(directory: directory)
         self.processGate = processGate
         super.init()
+        if defaults === UserDefaults.standard, let uiRule = OriginAlertRule.current(defaults) {
+            let metric = LoadAlertMetric(uiRule.metric)
+            let unitDiv = uiRule.metric == .cpu ? 1.0 : 1_048_576.0
+            let threshold = uiRule.threshold / unitDiv
+            let store = loadAlerts
+            Task(priority: .utility) {
+                if !store.loadRules().contains(where: { $0.metric == metric }) {
+                    _ = try? store.upsertRule(metric: metric, threshold: threshold, enabled: true, updatedBy: "CydeckMenu")
+                }
+            }
+        }
         screen.menuBarOptions = .load(from: defaults)
         screen.overlayOptions = .load(from: defaults)
         screen.panelAppearance = .stored(in: defaults)
@@ -629,11 +677,14 @@ final class AppModel: PanelModel {
         guard scanPolicy.isDue(at: now, cpuPercent: currentCPUPercent) else { return }
         scanPolicy.began(at: now)
         processInFlight = true
-        let readsOrphans = now - lastOrphanRead >= 10
+        let buildsTree = needsProcessTree
+        let readsOrphans = buildsTree && (now - lastOrphanRead >= 10)
         if readsOrphans { lastOrphanRead = now }
         let request = ProcessScanRequest(generation: generation, sessions: screen.agents,
-                                         rule: OriginAlertRule.current(), home: history.directory,
-                                         readsOrphans: readsOrphans, inspectedZone: inspectedZone)
+                                         rule: OriginAlertRule.current(defaults), home: history.directory,
+                                         readsOrphans: readsOrphans, inspectedZone: inspectedZone,
+                                         sampleAllZones: screen.panelAppearance == .dem,
+                                         buildsTree: buildsTree)
         Task(priority: .utility) { @concurrent [weak self, lanes] in
             let started = Proc.nowNs()
             let result = await lanes.processes(request)
@@ -649,24 +700,33 @@ final class AppModel: PanelModel {
         // The first scan only primes the counters: the next one reads the orphans.
         if request.readsOrphans, result.orphans == nil { lastOrphanRead = -.infinity }
         var published = false
-        if let zone = result.zoneProcesses, processGate.allows(request.generation), inspectedZone != nil {
+        let wantsZones = inspectedZone != nil || screen.panelAppearance == .dem
+        if let zone = result.zoneProcesses, processGate.allows(request.generation), wantsZones {
             screen.zoneProcesses = zone
             published = true
-            // Right after a priming pass while a DEM bay is unfolding, schedule one fast follow-up so real deltas
-            // land right as the mechanical shutters open.
+            // Right after a priming pass while DEM is exposed or a bay is unfolding, schedule one fast follow-up
+            // so real deltas land promptly without waiting for the next slow tick.
             if !zone.isPrimed, primeFollowUp == nil {
                 primeFollowUp = Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .milliseconds(400))
                     guard let self, !Task.isCancelled else { return }
                     self.primeFollowUp = nil
-                    guard self.inspectedZone != nil else { return }
+                    guard self.inspectedZone != nil || self.screen.panelAppearance == .dem else { return }
                     self.scanPolicy.reset()
                     self.refreshProcesses()
                 }
             }
         }
+        if !result.loadAlertEvents.isEmpty {
+            let events = result.loadAlertEvents
+            let loadAlerts = self.loadAlerts
+            Task(priority: .utility) { @concurrent [store] in
+                await store.run { loadAlerts.appendEvents(events) }
+            }
+            notifyLoadAlerts(events, uiRule: request.rule, alreadyNotifiedPIDs: Set(result.alerts.map(\.pid)), generation: request.generation)
+        }
         // A screen that closed during the scan has no use for its list, and the next one must not start with it.
-        if result.fresh, processGate.allows(request.generation), needsProcesses {
+        if result.fresh, request.buildsTree, processGate.allows(request.generation), needsProcessTree {
             screen.tree = result.tree
             if let orphans = result.orphans { screen.orphans = orphans }
             if !result.top.isEmpty { screen.topProcesses = result.top }
@@ -791,11 +851,36 @@ final class AppModel: PanelModel {
             let settings = await center.notificationSettings()
             guard settings.authorizationStatus == .authorized else { return }
             for row in rows {
-                guard processGate.allows(generation), OriginAlertRule.current() == rule else { return }
+                guard processGate.allows(generation), OriginAlertRule.current(defaults) == rule else { return }
                 let content = UNMutableNotificationContent()
                 content.title = "\(row.name) · \(rule.metric.label) \(rule.metric.reading(row))"
                 content.body = row.originLabel
                 try? await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+            }
+        }
+    }
+
+    private func notifyLoadAlerts(_ events: [LoadAlertEvent], uiRule: OriginAlertRule?,
+                                  alreadyNotifiedPIDs: Set<Int32>, generation: UInt64?) {
+        guard OriginAlertRule.supportsNotifications else { return }
+        let uiMetric = uiRule.map { LoadAlertMetric($0.metric) }
+        let distinct = events.filter { !(uiMetric == $0.metric && alreadyNotifiedPIDs.contains($0.pid)) }
+        guard !distinct.isEmpty else { return }
+        Task { @MainActor in
+            let center = UNUserNotificationCenter.current()
+            let settings = await center.notificationSettings()
+            guard settings.authorizationStatus == .authorized else { return }
+            for event in distinct {
+                guard processGate.allows(generation) else { return }
+                let content = UNMutableNotificationContent()
+                content.categoryIdentifier = "cydeck.load"
+                content.title = "\(event.name) · \(event.metric.rawValue.uppercased()) \(String(format: "%.1f", event.value)) \(event.unit)"
+                if let agentPid = event.agentPid {
+                    content.body = "\(event.agentName ?? L10n.text("agent.name")) (PID \(agentPid))"
+                } else {
+                    content.body = originReasonText(event.unattributed)
+                }
+                try? await center.add(UNNotificationRequest(identifier: event.id, content: content, trigger: nil))
             }
         }
     }

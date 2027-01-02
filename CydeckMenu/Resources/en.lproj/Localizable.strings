@@ -72,6 +72,8 @@
 "calls.history" = "History %@";
 "calls.idle" = "Wait for CPU idle";
 "calls.list" = "Tracked processes";
+"calls.loadAlerts" = "Load alerts";
+"calls.loadAlertWait" = "Wait for load alert";
 "calls.memory" = "Wait for normal memory pressure";
 "calls.preflight" = "Preflight check";
 "calls.start" = "Start tracking";
@@ -479,3 +481,8 @@
 "collab.exchange.fault" = "Fault";
 "collab.railSummary" = "MCP link: %@";
 "collab.lastRequest" = "Last request: %@";
+"update.releaseNotes" = "Release Notes…";
+"alerts.loadRulesTitle" = "6-Axis Load Rules (MCP / CLI)";
+"alerts.loadRulesEmpty" = "No MCP or CLI load rules yet. Agents and CLI can watch CPU, GPU, memory, disk, network, and power.";
+"alerts.loadRulesHelp" = "Shared with connected MCP agents and CLI.";
+"alerts.loadRulesRemove" = "Remove";

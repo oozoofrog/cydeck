@@ -257,6 +257,9 @@ struct PanelData {
             row(temperature(h?.cpuTempCelsius), power(h?.cpuWatts))
         case .gpu:
             row(temperature(h?.gpuTempCelsius), power(h?.gpuWatts), power(h?.aneWatts, "ANE"))
+            if screen.zoneProcesses.isPrimed, let top = screen.zoneProcesses.rows(for: .gpu).first, top.primaryValue > 0 {
+                row(String(format: "▸ %@ %.1f%%", top.name, top.primaryValue))
+            }
         case .memory:
             if s.isAvailable("memory") {
                 row(L10n.text("memory.wired", Format.bytes(s.memory.wiredBytes)), L10n.text("memory.compressed", Format.bytes(s.memory.compressedBytes)))
@@ -270,6 +273,13 @@ struct PanelData {
             row(temperature(h?.ssdTempCelsius))
         case .network:
             row(h?.activeExternalPorts.map { L10n.text("network.ports", $0) })
+            if screen.zoneProcesses.isPrimed, let top = screen.zoneProcesses.rows(for: .network).first, top.primaryValue > 0 {
+                if top.isSocketFallback {
+                    row("▸ \(top.name) \(Int(top.primaryValue))")
+                } else {
+                    row("▸ \(top.name) ↓ \(Format.rate(top.secondaryValue)) ↑ \(Format.rate(top.tertiaryValue))")
+                }
+            }
         case .battery:
             let rpmFormat = FloatingPointFormatStyle<Double>.number.locale(L10n.locale)
                 .precision(.fractionLength(0))
@@ -277,6 +287,9 @@ struct PanelData {
             row(h?.systemWatts.map { String(format: L10n.text("power.system"), $0) },
                 speeds.isEmpty ? nil : L10n.text("power.fan") + speeds.joined(separator: " / ") + " RPM")
             if s.battery != nil { row(Self.thermalLabel(s)) }
+            if screen.zoneProcesses.isPrimed, let top = screen.zoneProcesses.rows(for: .battery).first, top.primaryValue >= 0.1 {
+                row(String(format: "▸ %@ %.1fW", top.name, top.primaryValue))
+            }
         }
         return lines
     }

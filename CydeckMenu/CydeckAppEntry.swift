@@ -35,7 +35,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         openSettings: { [weak self] in self?.openSettings() },
         toggleResourceAlerts: { [weak self] in self?.toggleAlerts() },
         toggleAutomaticUpdates: { [weak self] in self?.toggleUpdateChecks() },
-        checkForUpdates: { [weak self] in self?.checkForUpdates() })
+        checkForUpdates: { [weak self] in self?.checkForUpdates() },
+        openReleaseNotes: { [weak self] in self?.openReleaseNotes() },
+        toggleLoadAlert: { [weak self] in self?.toggleLoadAlert($0) },
+        removeLoadAlert: { [weak self] in self?.removeLoadAlert($0) })
     private lazy var settings = SettingsModel(commands: commands, perform: { [deck, commands, updates] command in
         guard !updates.updateOwnsInput else { return }
         deck.withoutKey { commands.perform(command) }
@@ -45,11 +48,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         $0.notificationsAllowed = alertList.allowed
         $0.automaticUpdates = updates.automaticChecks
         $0.updating = updates.updateOwnsInput
+        $0.loadAlertRules = LoadAlertStore().loadRules()
     }
     private lazy var settingsWindow = SettingsWindow(settings)
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        if notification.request.content.categoryIdentifier.hasPrefix(AlertWatch.Center.categoryPrefix) { return [.banner, .list] }
+        let category = notification.request.content.categoryIdentifier
+        if category.hasPrefix(AlertWatch.Center.categoryPrefix) || category == "cydeck.load" { return [.banner, .list] }
         return UserDefaults.standard.bool(forKey: "originAlerts") ? [.banner, .list] : []
     }
 
@@ -247,6 +252,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if !deck.panel.chosenAppearance.usesAltUpdates, let notice = updates.notice {
             menu.addItem(Self.updateItem(notice, target: self, action: #selector(installUpdate(_:))))
         }
+        if updates.notice?.release != nil {
+            menu.addItem(withTitle: L10n.text("update.releaseNotes"), action: #selector(openReleaseNotes), keyEquivalent: "").target = self
+        }
         menu.addItem(withTitle: L10n.text("update.check"), action: #selector(checkForUpdates), keyEquivalent: "").target = self
         menu.addItem(withTitle: L10n.text("action.starLabel"), action: #selector(openGitHubRepository), keyEquivalent: "").target = self
         menu.addItem(withTitle: L10n.text("action.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
@@ -321,6 +329,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     @objc private func checkForUpdates() {
         if deck.panel.chosenAppearance.hasPanelUpdates { deck.presentUpdate() }
         Task { await updates.check(manual: true) }
+    }
+
+    @objc private func openReleaseNotes() {
+        let version = updates.notice?.release?.version ?? CydeckVersion.current
+        if let url = URL(string: "https://github.com/oozoofrog/cydeck/releases/tag/v\(version)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func toggleLoadAlert(_ metric: LoadAlertMetric) {
+        let store = LoadAlertStore()
+        guard let existing = store.loadRules().first(where: { $0.metric == metric }) else { return }
+        _ = try? store.upsertRule(metric: metric, threshold: existing.threshold, enabled: !existing.enabled, updatedBy: "Settings")
+    }
+
+    private func removeLoadAlert(_ metric: LoadAlertMetric) {
+        let store = LoadAlertStore()
+        _ = try? store.removeRule(metric: metric)
     }
 
     @objc private func performMenuCommand(_ sender: NSMenuItem) {

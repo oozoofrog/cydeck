@@ -23,7 +23,7 @@ brew install --cask oozoofrog/tap/cydeck && open -a Cydeck
 
 | Get it | Link |
 |---|---|
-| Apple-notarized Universal DMG (Developer ID signed + double-notarized + stapled) | [Cydeck-1.25.0-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v1.25.0/Cydeck-1.25.0-universal.dmg) |
+| Apple-notarized Universal DMG (Developer ID signed + double-notarized + stapled) | [Cydeck-1.26.0-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v1.26.0/Cydeck-1.26.0-universal.dmg) |
 | Landing page | [oozoofrog.dev/cydeck](https://oozoofrog.dev/cydeck/) |
 | Swiftal, the open-source background-layout Metal UI DSL that draws the HUD and charts | [github.com/oozoofrog/Swiftal](https://github.com/oozoofrog/Swiftal) |
 
@@ -35,7 +35,7 @@ If you downloaded the DMG, drag Cydeck into Applications and open it there. Clic
 
 ### Deus Ex Machina theme
 
-Right-click the menu bar icon and choose **Theme** › **Deus Ex Machina** to see the fans, the P and E cores and six gauges (CPU, GPU, memory, SSD, network and power) as one mechanical board. Through Cydeck 1.19.x, the theme has a HUD. From Cydeck 1.20, it opens from the menu bar and has no HUD. From Cydeck 1.21, three keys under the board open its own screens for processes, agents and alerts (⌘2 to ⌘4; ⌘1 closes them). To go back, choose **CYDECK** in the same menu. Your HUD settings return with the CYDECK theme.
+Right-click the menu bar icon and choose **Theme** › **Deus Ex Machina** to see the fans, the P and E cores and six gauges (CPU, GPU, memory, SSD, network and power) as one mechanical board. Through Cydeck 1.19.x, the theme has a HUD. From Cydeck 1.20, it opens from the menu bar and has no HUD. From Cydeck 1.21, three keys under the board open its own screens for processes, agents and alerts (⌘2 to ⌘4; ⌘1 closes them). From Cydeck 1.26, a mechanical Top-Load Index Plate below the board displays the `#1` process across all six axes using split-flap banks and rotating drum counters, clicking any tile unfolds a full mechanical top-5 bay, and a minute-repeater calliper animates live agent MCP queries. To go back, choose **CYDECK** in the same menu. Your HUD settings return with the CYDECK theme.
 
 ### Updating Cydeck
 
@@ -165,7 +165,7 @@ Hardware readings, process names and agent activity stay on the Mac. To disable 
 Choose one connection method per client. Your client can read local hardware metrics and information about your processes.
 
 - **VS Code** — Install Cydeck in `/Applications`, then select **Add to VS Code** on the [setup page](https://oozoofrog.dev/cydeck/#connect). Review the local command before accepting.
-- **Claude Desktop without the menu bar app** — Open the [Universal MCP bundle for macOS 26 or later](https://github.com/oozoofrog/cydeck/releases/download/v1.25.0/Cydeck-1.25.0-universal.mcpb) in Claude Desktop. The bundle contains the same Developer ID signed CLI as the DMG. The extension archive itself is unsigned. Install a new bundle to update this standalone copy. History requires the menu bar app.
+- **Claude Desktop without the menu bar app** — Open the [Universal MCP bundle for macOS 26 or later](https://github.com/oozoofrog/cydeck/releases/download/v1.26.0/Cydeck-1.26.0-universal.mcpb) in Claude Desktop. The bundle contains the same Developer ID signed CLI as the DMG. The extension archive itself is unsigned. Install a new bundle to update this standalone copy. History requires the menu bar app.
 - **Other stdio clients** — Set the command to `/Applications/Cydeck.app/Contents/MacOS/cydeck` and the arguments to `["mcp"]`. Adjust the path if you moved the app.
 
 Homebrew also installs the CLI on your PATH. To register it from Terminal, run one of the following commands.
@@ -203,26 +203,29 @@ Restart your client if needed and ask which process is using the most CPU. See t
 
 | Tool | Parameters | Goal → output |
 |---|---|---|
-| `diagnose_system` | `purpose` (`slowdown`, `heavy_work`) | The Mac feels slow → likely cause (CPU, load average, memory pressure, thermal throttling, low disk, battery) and the busiest processes. Before a build/test/heavy job, `heavy_work` adds how many parallel jobs fit now, from the last recorded minute, and who makes the load: apps, builds, simulators or agents' jobs. It only advises: Cydeck never holds or slows a job |
+| `diagnose_system` | `purpose` (`slowdown`, `heavy_work`) | The Mac feels slow → likely causes across all 6 axes (CPU, GPU, memory pressure, disk, network, power/thermal) with native per-process attribution (`causes`) and no external tools. Before a build/test/heavy job, `heavy_work` adds how many parallel jobs fit now, from the last recorded minute, and who makes the load: apps, builds, simulators or agents' jobs. It only advises: Cydeck never holds or slows a job |
 | `get_system_stats` | `since` | Current readings → CPU, GPU (utilization, renderer, tiler, GPU memory), memory with pressure and swap, disk, network, battery, thermal state; with `since`, delta changes |
-| `get_top_processes` | `sort` (`cpu`, `memory`), `limit` | Rank processes → top processes by CPU or memory footprint, with PID, start token and readable parent PID |
+| `get_top_processes` | `sort` (`cpu`, `memory`, `gpu`, `disk`, `network`, `power`), `limit` | Rank processes → top processes across any of the 6 hardware axes natively (IOAccelerator GPU, kernel network sockets, power/energy, disk I/O, CPU, memory footprint), with PID, start token and readable parent PID |
 | `find_processes` | `port`, `pid`, `name`, `path`, `match` (`exact`, `glob`), `argsContain`, `includeBaseline`, `probeFree`, `limit` | Look up by TCP listening port, pid, executable name or path → matches with a `startToken` that guards against pid reuse; `includeBaseline: true` adds the duration baseline of each row's job (up to 3) |
 | `track_processes` | `action` (`start`, `status`, `stop`, `list`), `trackId`, `since`, `includeChildren`, `durationSeconds`, `intervalSeconds`, `spikeCpuPercent`, `sampleOnSpike` | Watch in the background for up to 2 hours → CPU and memory min/avg/max/last, lifetime peak footprint, restarts, child spawns per minute and per executable, CPU spikes with busiest threads and an optional `sample` capture; `baseline` gives the median, p90 and suggested timeout of past runs of the same job |
-| `wait_for` | `condition`, `timeoutSeconds`, plus condition fields (`port`, `aboveGiB`, `belowPercent`, `trackId`, ...) | Wait (up to 55 s per call) for `cpu_idle`, `process_exit`, `memory_pressure_normal`, `process_started`, `disk_free_above` or `port_listening` instead of sleeping → on timeout, what is still busy |
+| `wait_for` | `condition`, `timeoutSeconds`, plus condition fields (`port`, `aboveGiB`, `belowPercent`, `metric`, `threshold`, `trackId`, ...) | Wait (up to 55 s per call) for `cpu_idle`, `process_exit`, `memory_pressure_normal`, `process_started`, `disk_free_above`, `port_listening` or `load_alert` instead of sleeping → on timeout, what is still busy |
 | `get_environment` | `includeToolchain` | Describe the machine → macOS version, chip, RAM, cores, Xcode and Swift versions |
 | `get_process_tree` | `sort` (`cpu`, `mem`, `disk`), `limit`, `format` | Rank agent subtrees, shared hosts and unattributed processes by CPU, footprint or disk I/O → ranked tree. Terminal equivalent: `cydeck tree --sort mem` |
 | `get_simulator_usage` | none | Per booted simulator device → CPU (percent of one core), summed footprint and process count, keyed by its `launchd_sim` root PID, start token and boot time |
 | `get_developer_storage` | none | Disk headroom → capacity and free space of the boot data volume and Finder-visible volumes, recent disk drain rate and cached developer folder sizes on qualified volumes |
 | `get_agent_sessions` | `origin`, `sort` (`cpu`, `memory`, `disk`), `calls`, `attribute`, `limit` | Live sessions → recent calls and CPU leaders by nearest agent process; `origin: true` adds CPU, memory or disk rankings and launch chains |
 | `get_orphan_processes` | none | Leftovers → live processes an ended agent session left behind, such as a dev server started by a tool call. Never signals; terminate from the app UI after explicit confirmation |
-| `get_alerts` | none | Open resource reviews of the menu bar app → simulators with low CPU for two hours, processes left by ended sessions, high memory pressure and large individual process footprints, or `unavailable` with the reason. Needs **Resource Alerts** in the status item menu. Never signals |
+| `get_alerts` | none | Open resource reviews of the menu bar app (idle simulators, orphaned processes, memory pressure, large individual process footprints) plus active 6-axis load alert rules and recent fired load alert events. Never signals |
+| `configure_load_alerts` | `action` (`get`, `set`, `remove`, `events`), `metric` (`cpu`, `memory`, `disk`, `gpu`, `network`, `power`), `threshold`, `enabled`, `since`, `limit` | Configure shared 6-axis process load alert rules or read fired events (`load-alerts.json`). Connected MCP clients receive threshold crossings via `notifications/message` (or `wait_for(condition: "load_alert")`), and the menu bar app mirrors alerts as macOS notifications |
 | `get_stats_history` | `minutes`, `maxPoints` | Recent trend → last hour, recording state and recovery hints (recorded by the menu bar app) |
 | `get_external_devices` | none | Connected hardware → 6 canonical implant slots (`dock`, `optics`, `audio`, `storage`, `link`, `uplink`) via zero-TCC IOKit, CoreGraphics, CoreAudio, and FileManager APIs. An iPhone or iPad on a cable has its battery `percent` and `state`; `unknown` means that it gave no answer. `fillFraction` is absent where nothing is measured |
 | `get_health` | none | Recorded MCP link health → state of this MCP link, running and installed Cydeck versions, menu app presence, history freshness and resource review counts (no live sample taken) |
 
 With **Resource Alerts** on, Cydeck checks each current-user process once a minute, even with the panel closed. A memory footprint of at least half the Mac’s physical memory opens a review. It closes when the footprint falls below 40% or the process exits. The footprint can include compressed or swapped pages. It does not measure resident RAM or prove a leak.
 
-Cydeck lists the process in the status menu and sends a macOS notification when permitted. Connected MCP clients receive a warning through `notifications/message` once per episode, including one already open at connection. Clients that hide these messages can use `get_alerts` for the process name, PID, start token and byte counts. `diagnose_system` also checks the live footprint without requiring the menu app.
+Cydeck lists the process in the status menu and sends a macOS notification when permitted. Connected MCP clients receive a warning through `notifications/message` once per episode, including one already open at connection. Clients that hide these messages can use `get_alerts` for the process name, PID, start token and byte counts, or attach `cydeck alerts --hook claude-code` to a `SessionStart` hook (printed by `cydeck setup`). `diagnose_system` also checks the live footprint without requiring the menu app.
+
+For custom per-process load thresholds across all 6 hardware axes (`cpu`, `memory`, `disk`, `gpu`, `network`, `power`), configure rules via `configure_load_alerts`, `cydeck load-alerts set`, or **Settings › Alerts**. Rules persist in `$CYDECK_HOME/load-alerts.json` and trigger both macOS notifications and MCP `notifications/message` warnings.
 
 On macOS 26, Cydeck reports volume capacity and free space. It skips cached Xcode, SwiftPM and simulator folder sizes on the boot volume (`volume_unqualified`) until directory accounting is qualified for that system.
 
@@ -231,17 +234,20 @@ On macOS 26, Cydeck reports volume capacity and free space. It skips cached Xcod
 ```sh
 cydeck stats                     # one-shot CPU, GPU, memory, disk, network, battery summary
 cydeck devices --json            # connected external hardware across 6 implant slots (0 TCC)
-cydeck top --sort memory --limit 10
+cydeck top --sort gpu --limit 10 # sort by cpu, memory, gpu, disk, network, or power
 cydeck find --name Xcode --json
 cydeck diagnose --purpose heavy_work   # how many parallel jobs fit now, and who makes the load
 cydeck env --no-toolchain
-cydeck wait disk_free_above --above-gib 10
+cydeck wait load_alert --metric cpu --threshold 85
+cydeck alerts --json             # open resource reviews and recent 6-axis load alerts
+cydeck load-alerts set --metric gpu --threshold 80
 cydeck preflight --json          # fast readiness check before heavy work
 cydeck tree --sort mem           # process tree and agent subtree totals
 cydeck sims --json               # CPU and memory per booted simulator device
 cydeck storage --json            # volume free space, drain rate, eligible cached sizes
 cydeck orphans --json            # live processes left by ended agent sessions (read-only)
 cydeck track --name Xcode --children --duration 60 --spike-cpu 200
+cydeck setup                     # print MCP registration and Claude Code hook snippets
 cydeck --help
 ```
 

@@ -72,6 +72,8 @@
 "calls.history" = "推移 %@";
 "calls.idle" = "CPU のアイドルを待機";
 "calls.list" = "追跡中のプロセス";
+"calls.loadAlerts" = "負荷アラート設定";
+"calls.loadAlertWait" = "負荷アラートを待機";
 "calls.memory" = "メモリプレッシャーの正常化を待機";
 "calls.preflight" = "事前チェック";
 "calls.start" = "プロセスの追跡を開始";
@@ -479,3 +481,8 @@
 "collab.exchange.fault" = "異常";
 "collab.railSummary" = "MCP接続: %@";
 "collab.lastRequest" = "最後のリクエスト: %@";
+"update.releaseNotes" = "リリースノート…";
+"alerts.loadRulesTitle" = "6軸負荷ルール (MCP / CLI)";
+"alerts.loadRulesEmpty" = "MCP・CLIの負荷ルールはまだありません。エージェントやCLIからCPU・GPU・メモリ・ディスク・ネットワーク・電力の通知を設定できます。";
+"alerts.loadRulesHelp" = "接続中のMCPエージェントおよびCLIと共有されます。";
+"alerts.loadRulesRemove" = "削除";

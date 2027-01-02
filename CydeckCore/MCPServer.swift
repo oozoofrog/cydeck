@@ -28,6 +28,7 @@ public final class MCPServer: @unchecked Sendable {
     // From `sampler` to `waitDeadlines`: used only by jobs on `work`.
     private let history: HistoryStore
     private let activity: ActivityStore
+    private let loadAlerts: LoadAlertStore
     private let tracks: TrackManager
     private let snapshotDelta = SnapshotDelta()
     private let sampler = SystemSampler()
@@ -42,6 +43,10 @@ public final class MCPServer: @unchecked Sendable {
     private var waitDeadlines: [Int: Date] = [:]
     private var memoryReviewWatcher: Task<Void, Never>?
     var memoryReviewPollInterval: TimeInterval = 15
+    private var loadAlertSubscribed = false
+    private var loadAlertWatcher: Task<Void, Never>?
+    /// Poll cadence for subscribed load-alert push watchers (overridable in tests).
+    var loadAlertPollInterval: TimeInterval = 1.5
 
     // Used only by the task that reads stdin (`dispatch`): the ticket of the handshake that stands, 0 when none
     // does. `session` gives out the tickets and keeps what belongs to each.
@@ -292,6 +297,7 @@ public final class MCPServer: @unchecked Sendable {
          stamped: (@Sendable () async -> Void)? = nil, write: @escaping @Sendable (Data) async -> Bool) {
         self.history = history
         self.activity = activity
+        self.loadAlerts = LoadAlertStore(directory: activity.directory)
         self.tracks = tracks
         self.fixedName = name.map { Self.cleanName($0) }
         self.agentName = self.fixedName ?? "agent"
@@ -368,6 +374,10 @@ public final class MCPServer: @unchecked Sendable {
                 memoryReviewWatcher?.cancel()
                 await memoryReviewWatcher?.value
                 memoryReviewWatcher = nil
+                loadAlertSubscribed = false
+                loadAlertWatcher?.cancel()
+                await loadAlertWatcher?.value
+                loadAlertWatcher = nil
             }
             // From here on no job writes the record: the cleanup of a wait that ends later finds the session closed.
             await session.close()
@@ -608,20 +618,21 @@ public final class MCPServer: @unchecked Sendable {
     /// Codex shows its model only the first line, up to 194 characters (SDD 0011).
     static let instructions = """
     Before a build, tests or heavy job, or on a slow Mac: diagnose_system (purpose heavy_work says how many parallel jobs fit now). Current user only.
-    Now: get_system_stats
-    CPU/mem: get_top_processes
-    PID, port: find_processes
-    Watch: track_processes
+    S: get_system_stats
+    T: get_top_processes
+    F: find_processes
+    W: track_processes
     Wait: wait_for
-    Xcode: get_environment
+    Env: get_environment
     Past: get_stats_history
-    Agents: get_agent_sessions
+    Agt: get_agent_sessions
     Tree: get_process_tree
-    Sims: get_simulator_usage
+    Sim: get_simulator_usage
     Disk: get_developer_storage
-    Orphans: get_orphan_processes
-    Devices: get_external_devices
-    Leftovers: get_alerts
+    Orp: get_orphan_processes
+    Dev: get_external_devices
+    Alerts: get_alerts
+    LoadAlerts: configure_load_alerts
     Health: get_health
     History needs the menu app. A wait lasts at most 55 seconds. Keep a startToken to guard against PID reuse. Structured content fits 4096 bytes. Omission counts mark trimmed lists.
     """
@@ -662,11 +673,11 @@ public final class MCPServer: @unchecked Sendable {
         [
             "name": "get_top_processes",
             "title": "Top processes",
-            "description": "Rank processes by CPU (percent of one core) or footprint. For one PID, name, path or listening port use find_processes.",
+            "description": "Rank processes by CPU (percent of one core), memory footprint, GPU %, disk I/O, network traffic or power watts — natively in-process without external tools. For one PID, name, path or listening port use find_processes.",
             "inputSchema": [
                 "type": "object",
                 "properties": [
-                    "sort": ["type": "string", "enum": ["cpu", "memory"], "default": "cpu"],
+                    "sort": ["type": "string", "enum": ["cpu", "memory", "gpu", "disk", "network", "power"], "default": "cpu"],
                     "limit": ["type": "integer", "minimum": 1, "maximum": 50, "default": 10],
                 ],
             ],
@@ -688,7 +699,7 @@ public final class MCPServer: @unchecked Sendable {
         [
             "name": "diagnose_system",
             "title": "Diagnose system",
-            "description": "Explain a slowdown. Or, before a build, test suite or other heavy job (heavy_work), say how many parallel jobs fit now and who uses the cores and memory: apps, builds, simulators or agents' jobs. One-second sample, three CPU leaders and up to four findings, severe first: CPU >=85%, load >=2x cores, memory pressure, thermal state, free disk <10 GiB, battery <20%, and for heavy_work a one-minute average of CPU or memory >=90%.",
+            "description": "Explain load across all 6 axes (CPU, GPU, memory, disk I/O & free, network, power/thermal) with per-axis process culprits, natively without external tools. With purpose heavy_work, also says how many parallel jobs fit and who uses cores and memory.",
             "inputSchema": [
                 "type": "object",
                 "properties": ["purpose": ["type": "string", "enum": ["slowdown", "heavy_work"], "default": "slowdown"]],
@@ -731,16 +742,18 @@ public final class MCPServer: @unchecked Sendable {
         [
             "name": "wait_for",
             "title": "Wait for",
-            "description": "Wait for a condition. cpu_idle needs two readings and a 2.5 s timeout (system CPU percent of all cores, process CPU percent of one core). Normal pressure needs 1.5 s. Only live matches count. No match or a lost target returns unavailable. On CPU timeout see the three busiest culprits. Short-lived processes can fall between polls.",
+            "description": "Wait for a condition including load_alert (triggers when a process crosses a configured or ad-hoc load threshold). cpu_idle needs 2.5 s; load_alert needs 2 s; normal pressure needs 1.5 s. On CPU timeout see the three busiest culprits.",
             "inputSchema": [
                 "type": "object",
                 "properties": compactSelectorProperties.merging([
-                    "condition": ["type": "string", "enum": ["cpu_idle", "process_exit", "memory_pressure_normal", "port_listening", "process_started", "disk_free_above"]],
+                    "condition": ["type": "string", "enum": ["cpu_idle", "process_exit", "memory_pressure_normal", "port_listening", "process_started", "disk_free_above", "load_alert"]],
                     "newInstancesOnly": ["type": "boolean", "default": false],
                     "aboveGiB": ["type": "number", "exclusiveMinimum": 0],
                     "volumePath": ["type": "string", "default": "/"],
                     "port": portProperty,
                     "belowPercent": ["type": "number", "minimum": 0, "maximum": 10000, "default": 20],
+                    "metric": ["type": "string", "enum": ["cpu", "memory", "disk", "gpu", "network", "power"]],
+                    "threshold": ["type": "number", "exclusiveMinimum": 0],
                     "trackId": ["type": "string", "description": "cpu_idle for the members of a running track."],
                     "timeoutSeconds": ["type": "number", "minimum": 1, "maximum": 55, "default": 20],
                 ]) { a, _ in a },
@@ -809,9 +822,26 @@ public final class MCPServer: @unchecked Sendable {
         ],
         [
             "name": "get_alerts", "title": "Resource reviews",
-            "description": "List open resource reviews from the Cydeck app: idle simulators, leftovers, memory pressure and large process footprints. Report them to the user. Never stop, release or signal anything because of this list.",
+            "description": "List open resource reviews from the Cydeck app (simulators, leftovers, pressure, process footprints) plus recent load-threshold alert events. Report them to the user. Never stop, release or signal anything because of this list.",
             "inputSchema": ["type": "object", "properties": [String: Any]()],
             "annotations": ["readOnlyHint": true, "openWorldHint": false]
+        ],
+        [
+            "name": "configure_load_alerts", "title": "Configure load alerts",
+            "description": "Read or configure per-axis load alert rules (cpu %, memory MiB, disk MiB/s, gpu %, network MiB/s, power W), pull fired alert events, or subscribe to real-time MCP notifications/message pushes.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "action": ["type": "string", "enum": ["get", "set", "remove", "events", "subscribe", "unsubscribe"], "default": "get"],
+                    "metric": ["type": "string", "enum": ["cpu", "memory", "disk", "gpu", "network", "power"]],
+                    "threshold": ["type": "number", "exclusiveMinimum": 0],
+                    "enabled": ["type": "boolean", "default": true],
+                    "subscribe": ["type": "boolean"],
+                    "since": ["type": "string"],
+                    "limit": ["type": "integer", "minimum": 1, "maximum": 20, "default": 10],
+                ],
+            ],
+            "annotations": ["readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false]
         ],
         [
             "name": "get_health", "title": "Health",
@@ -878,7 +908,14 @@ public final class MCPServer: @unchecked Sendable {
             case "get_alerts":
                 guard args.isEmpty else { throw ToolError("get_alerts takes no arguments") }
                 record(name)
-                return try alertsResponse(AlertReport.read(home: activity.directory), id: id)
+                var report = AlertReport.read(home: activity.directory)
+                let activeRules = loadAlerts.loadRules().filter(\.enabled)
+                if !activeRules.isEmpty { report.activeLoadRules = activeRules.count }
+                let recentLoadEvents = loadAlerts.readEvents(limit: 5)
+                if !recentLoadEvents.isEmpty { report.loadAlerts = recentLoadEvents }
+                return try alertsResponse(report, id: id)
+            case "configure_load_alerts":
+                return try configureLoadAlertsTool(args, id: id)
             case "get_agent_sessions":
                 for key in ["calls", "limit"] where args[key] != nil && !(args[key] is NSNumber) {
                     throw ToolError("\(key) requires an integer")
@@ -900,12 +937,15 @@ public final class MCPServer: @unchecked Sendable {
                 return try snapshotResponse(snapshot, since: Args.optionalString(args, "since"), id: id)
 
             case "get_top_processes":
-                let sort = try ProcessSort(rawValue: Args.string(args, "sort") ?? "cpu").orThrow("sort must be cpu or memory")
+                let sort = try ProcessSort(rawValue: Args.string(args, "sort") ?? "cpu")
+                    .orThrow("sort must be cpu, memory, gpu, disk, network or power")
                 let limit = try Args.int(args, "limit", default: 10, in: 1...50)
                 record(name, "\(sort.rawValue) \(limit)")
-                let snapshot = await sampler.measure(interval: 1.0, includeProcesses: true)
+                let snapshot = await sampler.measure(interval: 1.0, includeProcesses: true,
+                                                     includeGPU: sort == .gpu, includeNetwork: sort == .network)
                 let top = sampler.topProcesses(sortedBy: sort, limit: limit, from: snapshot.topProcesses ?? [])
-                return try topResponse(top, sort: sort, id: id)
+                return try topResponse(top, sort: sort,
+                                       networkSource: sort == .network ? sampler.lastNetworkSource : nil, id: id)
 
             case "get_stats_history":
                 let minutes = try Args.int(args, "minutes", default: 10, in: 1...60)
@@ -944,7 +984,7 @@ public final class MCPServer: @unchecked Sendable {
                 guard ["slowdown", "heavy_work"].contains(purpose) else { throw ToolError("purpose must be slowdown or heavy_work") }
                 record(name, purpose)
                 let d = await Diagnosis.run(purpose: purpose, sampler: sampler, history: history, activity: activity)
-                return result(id: id, try leanResult(d.summaryLine, d))
+                return try diagnosisResponse(d, id: id)
 
             case "find_processes":
                 let r = try await Args.find(args, directory: directory, durations: tracks.durations)
@@ -990,14 +1030,23 @@ public final class MCPServer: @unchecked Sendable {
         return result(id: id, body(projected))
     }
 
-    func topResponse(_ top: [ProcessUsage], sort: ProcessSort, id: Any) throws -> [String: Any] {
-        var list = ProcessList(sort: sort.rawValue, processes: top.map { row in
+    func diagnosisResponse(_ diagnosis: Diagnosis, id: Any) throws -> [String: Any] {
+        var report = diagnosis
+        while true {
+            let body = try leanResult(report.summaryLine, report)
+            if fits(body, id: id) || !report.trimCauses() { return result(id: id, body) }
+        }
+    }
+
+    func topResponse(_ top: [ProcessUsage], sort: ProcessSort, networkSource: String? = nil, id: Any) throws -> [String: Any] {
+        var list = ProcessList(sort: sort.rawValue, networkSource: networkSource, processes: top.map { row in
             var row = row
+            row.encodedSort = sort
             row.name = TrackReport.clip(row.name, 48)
             return row
         })
         while true {
-            let summary = ProcessTable.text(list.processes)
+            let summary = ProcessTable.text(list.processes, sort: sort)
             let body = try toolResult(text: summary, json: list)
             if fits(body, id: id) || list.processes.isEmpty { return result(id: id, body) }
             list.processes.removeLast()
@@ -1033,6 +1082,97 @@ public final class MCPServer: @unchecked Sendable {
         throw ToolError("Orphan report exceeds response budget")
     }
 
+    func alertsResponse(_ alerts: AlertReport, id: Any) throws -> [String: Any] {
+        var report = alerts
+        repeat {
+            let body = try toolResult(text: report.summaryLine, json: report)
+            if fits(body, id: id) { return result(id: id, body) }
+        } while report.trim()
+        throw ToolError("Resource reviews exceed response budget")
+    }
+
+    private func configureLoadAlertsTool(_ args: [String: Any], id: Any) throws -> [String: Any] {
+        let action = try Args.optionalString(args, "action") ?? "get"
+        guard ["get", "set", "remove", "events", "subscribe", "unsubscribe"].contains(action) else {
+            throw ToolError("action must be get, set, remove, events, subscribe or unsubscribe")
+        }
+        let metric: LoadAlertMetric?
+        if let raw = try Args.optionalString(args, "metric") {
+            guard let m = LoadAlertMetric(rawValue: raw) else {
+                throw ToolError("metric must be cpu, memory, disk, gpu, network or power")
+            }
+            metric = m
+        } else {
+            metric = nil
+        }
+        record("configure_load_alerts", metric.map { "\(action) \($0.rawValue)" } ?? action)
+
+        var rules: [LoadAlertRule]
+        var events: [LoadAlertEvent]?
+        var cursor: String?
+        var note: String?
+
+        switch action {
+        case "get":
+            rules = loadAlerts.loadRules()
+            let recent = loadAlerts.readEvents(metric: metric, limit: 5)
+            if !recent.isEmpty {
+                events = recent
+                cursor = recent.last?.id
+            }
+        case "set":
+            guard let metric else { throw ToolError("metric is required for set") }
+            let threshold: Double?
+            if args["threshold"] != nil && !(args["threshold"] is NSNull) {
+                let raw = try Args.double(args, "threshold", default: metric.defaultThreshold,
+                                          in: 0.0001...Double.greatestFiniteMagnitude)
+                threshold = metric.clamp(raw)
+            } else {
+                threshold = nil
+            }
+            let enabled = try Args.bool(args, "enabled", default: true)
+            rules = try loadAlerts.upsertRule(metric: metric, threshold: threshold, enabled: enabled, updatedBy: agentName)
+            if args["subscribe"] != nil && !(args["subscribe"] is NSNull) {
+                if try Args.bool(args, "subscribe", default: false) {
+                    startLoadAlertWatcher()
+                } else {
+                    stopLoadAlertWatcher()
+                }
+            }
+        case "remove":
+            rules = try loadAlerts.removeRule(metric: metric)
+            if rules.filter(\.enabled).isEmpty && loadAlertSubscribed {
+                note = "Subscription stays active and will fire once a rule is enabled."
+            }
+        case "events":
+            rules = loadAlerts.loadRules()
+            let since = try Args.optionalString(args, "since")
+            let limit = try Args.int(args, "limit", default: 10, in: 1...20)
+            let read = loadAlerts.readEvents(since: since, metric: metric, limit: limit)
+            events = read
+            cursor = read.last?.id ?? since
+        case "subscribe":
+            rules = loadAlerts.loadRules()
+            startLoadAlertWatcher()
+            if rules.filter(\.enabled).isEmpty {
+                note = "Subscribed to notifications/message; enable a rule with action=set to receive load alerts."
+            }
+        case "unsubscribe":
+            rules = loadAlerts.loadRules()
+            stopLoadAlertWatcher()
+        default:
+            throw ToolError("invalid action")
+        }
+
+        var report = LoadAlertReport(action: action, rules: rules, subscribed: loadAlertSubscribed,
+                                     events: events, cursor: cursor, note: note)
+        repeat {
+            let body = try toolResult(text: report.summaryLine, json: report)
+            if fits(body, id: id) { return result(id: id, body) }
+        } while report.trim()
+        throw ToolError("Load alert report exceeds response budget")
+    }
+
     /// Only the menu app scans. Connected agents read its validated reviews, including an episode already in progress.
     private func startMemoryReviewWatcher() {
         guard memoryReviewWatcher == nil else { return }
@@ -1059,13 +1199,59 @@ public final class MCPServer: @unchecked Sendable {
         }
     }
 
-    func alertsResponse(_ alerts: AlertReport, id: Any) throws -> [String: Any] {
-        var report = alerts
-        repeat {
-            let body = try toolResult(text: report.summaryLine, json: report)
-            if fits(body, id: id) { return result(id: id, body) }
-        } while report.trim()
-        throw ToolError("Resource reviews exceed response budget")
+    private func startLoadAlertWatcher() {
+        loadAlertSubscribed = true
+        guard loadAlertWatcher == nil else { return }
+        let store = loadAlerts
+        let activity = self.activity
+        let output = self.output
+        let poll = max(0.2, loadAlertPollInterval)
+        loadAlertWatcher = Task.detached(priority: .utility) {
+            let sampler = SystemSampler(slowMetricsInterval: .greatestFiniteMagnitude, includeImportantDiskUsage: false)
+            let monitor = LoadAlertMonitor()
+            var lastEventID = store.readEvents(limit: 1).last?.id
+            var delivered = Set<String>()
+            var primed = false
+            while !Task.isCancelled {
+                let rules = store.loadRules().filter(\.enabled)
+                if !rules.isEmpty {
+                    let needsGPU = rules.contains { $0.metric == .gpu }
+                    let needsNet = rules.contains { $0.metric == .network }
+                    let snapshot = sampler.sample(includeProcesses: true, includeGPU: needsGPU, includeNetwork: needsNet)
+                    if primed {
+                        let fired = monitor.evaluate(
+                            processes: snapshot.topProcesses ?? [],
+                            rules: rules,
+                            table: Proc.currentUserTable(),
+                            sessions: activity.connectedAgents(),
+                            at: snapshot.timestamp
+                        )
+                        if !fired.isEmpty { store.appendEvents(fired) }
+                    } else {
+                        // Seed below-threshold set on the first pass so crossings fire cleanly on subsequent ticks.
+                        _ = monitor.evaluate(processes: snapshot.topProcesses ?? [], rules: rules, at: snapshot.timestamp)
+                        primed = true
+                    }
+                } else {
+                    primed = false
+                    monitor.reset()
+                }
+                let incoming = store.readEvents(since: lastEventID, limit: 10)
+                for event in incoming where !delivered.contains(event.id) {
+                    guard await output.sendWarning(event, logger: "cydeck.load_alerts") else { break }
+                    delivered.insert(event.id)
+                    lastEventID = event.id
+                }
+                if delivered.count > 256 { delivered = Set(delivered.suffix(128)) }
+                try? await Task.sleep(for: .seconds(poll), tolerance: .milliseconds(50), clock: .suspending)
+            }
+        }
+    }
+
+    private func stopLoadAlertWatcher() {
+        loadAlertSubscribed = false
+        loadAlertWatcher?.cancel()
+        loadAlertWatcher = nil
     }
 
     func healthResponse(_ health: HealthReport, id: Any) throws -> [String: Any] {
@@ -1222,7 +1408,8 @@ public final class MCPServer: @unchecked Sendable {
                 }
             }
             guard !Task.isCancelled else { return }
-            let waiter = Waiter(condition: condition, timeout: timeout, tracks: tracks, durations: tracks.durations)
+            let waiter = Waiter(condition: condition, timeout: timeout, tracks: tracks, durations: tracks.durations,
+                                loadAlerts: loadAlerts, activity: activity)
             guard var r = try? await waiter.run() else { return }
             while let count = r.processes?.count, count > 0,
                   (try? fittedSize(id: id, r.summaryLine, r)) ?? Int.max > Self.maxResponseBytes {
@@ -1245,6 +1432,7 @@ public final class MCPServer: @unchecked Sendable {
 
     private struct ProcessList: Encodable {
         var sort: String
+        var networkSource: String?
         var processes: [ProcessUsage]
         var processesOmitted: Int?
     }
@@ -1486,13 +1674,13 @@ package enum Args {
 
     package static func waitCondition(_ args: [String: Any]) throws -> WaitCondition {
         guard let condition = string(args, "condition") else {
-            throw ToolError("condition is required: cpu_idle, process_exit, memory_pressure_normal, process_started, disk_free_above or port_listening")
+            throw ToolError("condition is required: cpu_idle, process_exit, memory_pressure_normal, process_started, disk_free_above, port_listening or load_alert")
         }
         let allowed: [String: Set<String>] = [
             "cpu_idle": ["pid", "startToken", "name", "path", "argsContain", "trackId"],
             "process_exit": ["pid", "startToken"], "memory_pressure_normal": [],
             "process_started": ["name", "path", "argsContain"], "disk_free_above": ["aboveGiB"],
-            "port_listening": ["port"]
+            "port_listening": ["port"], "load_alert": ["metric", "threshold"]
         ]
         guard let keys = allowed[condition] else { throw ToolError("unknown wait condition") }
         let defaults: Set<String> = ["condition", "timeoutSeconds", "belowPercent", "match", "newInstancesOnly", "volumePath"]
@@ -1542,6 +1730,26 @@ package enum Args {
             return .processExit(pid: Int32(pid), startToken: token)
         case "memory_pressure_normal":
             return .memoryPressureNormal
+        case "load_alert":
+            let metric: LoadAlertMetric?
+            if let raw = try optionalString(args, "metric") {
+                guard let m = LoadAlertMetric(rawValue: raw) else {
+                    throw ToolError("metric must be cpu, memory, disk, gpu, network or power")
+                }
+                metric = m
+            } else {
+                metric = nil
+            }
+            let threshold: Double?
+            if args["threshold"] != nil && !(args["threshold"] is NSNull) {
+                guard let metric else { throw ToolError("threshold requires metric") }
+                let raw = try double(args, "threshold", default: metric.defaultThreshold,
+                                     in: 0.0001...Double.greatestFiniteMagnitude)
+                threshold = metric.clamp(raw)
+            } else {
+                threshold = nil
+            }
+            return .loadAlert(metric: metric, threshold: threshold)
         default:
             throw ToolError("unknown wait condition")
         }
@@ -1550,19 +1758,60 @@ package enum Args {
 
 public enum ProcessTable {
     public static func text(_ processes: [ProcessUsage]) -> String {
+        text(processes, sort: .cpu)
+    }
+
+    public static func text(_ processes: [ProcessUsage], sort: ProcessSort) -> String {
         func pad(_ s: String, _ width: Int) -> String { String(repeating: " ", count: max(0, width - s.count)) + s }
-        var lines = ["\(pad("PID", 7))  \(pad("CPU", 6))  \(pad("MEMORY", 9))  NAME"]
-        for p in processes {
-            lines.append("\(pad(String(p.pid), 7))  \(pad(String(format: "%.1f%%", p.cpuPercent), 6))  \(pad(Format.bytes(p.memoryBytes), 9))  \(p.name)")
+        switch sort {
+        case .cpu, .memory:
+            var lines = ["\(pad("PID", 7))  \(pad("CPU", 6))  \(pad("MEMORY", 9))  NAME"]
+            for p in processes {
+                lines.append("\(pad(String(p.pid), 7))  \(pad(String(format: "%.1f%%", p.cpuPercent), 6))  \(pad(Format.bytes(p.memoryBytes), 9))  \(p.name)")
+            }
+            return lines.joined(separator: "\n")
+        case .gpu:
+            var lines = ["\(pad("PID", 7))  \(pad("GPU", 6))  \(pad("CPU", 6))  NAME"]
+            for p in processes {
+                lines.append("\(pad(String(p.pid), 7))  \(pad(String(format: "%.1f%%", p.gpuPercent ?? 0), 6))  \(pad(String(format: "%.1f%%", p.cpuPercent), 6))  \(p.name)")
+            }
+            return lines.joined(separator: "\n")
+        case .disk:
+            var lines = ["\(pad("PID", 7))  \(pad("READ", 10))  \(pad("WRITE", 10))  NAME"]
+            for p in processes {
+                lines.append("\(pad(String(p.pid), 7))  \(pad(Format.rate(p.readBytesPerSecond ?? 0), 10))  \(pad(Format.rate(p.writeBytesPerSecond ?? 0), 10))  \(p.name)")
+            }
+            return lines.joined(separator: "\n")
+        case .network:
+            let hasRates = processes.contains { $0.networkRxBytesPerSecond != nil || $0.networkTxBytesPerSecond != nil }
+            if hasRates {
+                var lines = ["\(pad("PID", 7))  \(pad("RX", 10))  \(pad("TX", 10))  NAME"]
+                for p in processes {
+                    lines.append("\(pad(String(p.pid), 7))  \(pad(Format.rate(p.networkRxBytesPerSecond ?? 0), 10))  \(pad(Format.rate(p.networkTxBytesPerSecond ?? 0), 10))  \(p.name)")
+                }
+                return lines.joined(separator: "\n")
+            }
+            var lines = ["\(pad("PID", 7))  \(pad("SOCKS", 6))  \(pad("CPU", 6))  NAME"]
+            for p in processes {
+                lines.append("\(pad(String(p.pid), 7))  \(pad(String(p.networkSockets ?? 0), 6))  \(pad(String(format: "%.1f%%", p.cpuPercent), 6))  \(p.name)")
+            }
+            return lines.joined(separator: "\n")
+        case .power:
+            var lines = ["\(pad("PID", 7))  \(pad("POWER", 7))  \(pad("WKUPS/S", 8))  NAME"]
+            for p in processes {
+                let w = String(format: "%.2fW", p.energyWatts ?? 0)
+                let wk = String(format: "%.0f", p.wakeupsPerSecond ?? 0)
+                lines.append("\(pad(String(p.pid), 7))  \(pad(w, 7))  \(pad(wk, 8))  \(p.name)")
+            }
+            return lines.joined(separator: "\n")
         }
-        return lines.joined(separator: "\n")
     }
 }
 
 /// Already-encoded JSON (from JSONEncoder) embedded as-is in a response.
 struct RawJSON { let data: Data }
 
-public enum CydeckVersion { public static let current = "1.25.0" }
+public enum CydeckVersion { public static let current = "1.26.0" }
 
 /// Serializes JSON-RPC messages. Unlike JSONSerialization it writes doubles in shortest form
 /// (34.7, not 34.700000000000003) and can embed `RawJSON`, which keeps responses small.

@@ -14,6 +14,7 @@ public enum WaitCondition: Sendable {
     case diskFree(path: String, bytes: UInt64)
     case portListening(UInt16)
     case memoryPressureNormal
+    case loadAlert(metric: LoadAlertMetric?, threshold: Double?)
 
     public var name: String {
         switch self {
@@ -23,11 +24,13 @@ public enum WaitCondition: Sendable {
         case .diskFree: return "disk_free_above"
         case .portListening: return "port_listening"
         case .memoryPressureNormal: return "memory_pressure_normal"
+        case .loadAlert: return "load_alert"
         }
     }
     public var minimumTimeout: Double {
         switch self {
         case .cpuIdle: return 2.5
+        case .loadAlert: return 2.0
         case .memoryPressureNormal: return 1.5
         default: return 1
         }
@@ -71,6 +74,7 @@ public struct WaitResult: Codable, Sendable {
     public var processesOmitted: Int?
     public var matched: Int?
     public var culprits: [Culprit]?
+    public var loadAlerts: [LoadAlertEvent]?
     public var reason: String?
     /// cpu_idle with argsContain: processes that matched by name/path but whose arguments couldn't be read
     /// (not counted as matches).
@@ -82,6 +86,9 @@ public struct WaitResult: Codable, Sendable {
             if let c = o.cpuPercent { s += String(format: ", last CPU %.1f%%", c) }
             if let p = o.memoryPressure { s += ", pressure \(p)" }
             if let a = o.processAlive { s += a ? ", process still running" : ", process exited" }
+        }
+        if let alerts = loadAlerts, !alerts.isEmpty {
+            s += "; " + alerts.prefix(2).map(\.summaryLine).joined(separator: "; ")
         }
         if let c = culprits, !c.isEmpty {
             s += "; busiest: " + c.map { String(format: "%@ (pid %d) %.0f%%", $0.name, $0.pid, $0.cpuPercent) }.joined(separator: ", ")
@@ -131,6 +138,13 @@ public final class Waiter: @unchecked Sendable {
     private var exitKey: Proc.Key?
     /// process_exit: what the target runs, when it was last seen alive and when its exit was seen (a Run on `met`).
     private let durations: DurationStore?
+    private let loadAlertStore: LoadAlertStore
+    private let activity: ActivityStore?
+    private var loadSampler: SystemSampler?
+    private var loadMonitor = LoadAlertMonitor()
+    private var loadRules: [LoadAlertRule] = []
+    private var loadCursor: String?
+    private var triggeredLoadAlerts: [LoadAlertEvent]?
     var commandReader = CommandReader.live
     private var exitCommand = ObservedCommand()
     private var exitLastAliveNs: UInt64 = 0
@@ -138,17 +152,21 @@ public final class Waiter: @unchecked Sendable {
     private var exitSeenNs: UInt64?
     static let exitPollSeconds = 0.25
 
-    public init(condition: WaitCondition, timeout: TimeInterval, tracks: TrackManager? = nil, durations: DurationStore? = nil) {
+    public init(condition: WaitCondition, timeout: TimeInterval, tracks: TrackManager? = nil, durations: DurationStore? = nil,
+                loadAlerts: LoadAlertStore = LoadAlertStore(), activity: ActivityStore? = nil) {
         self.condition = condition
         self.timeout = min(Self.timeoutRange.upperBound, max(Self.timeoutRange.lowerBound, timeout))
         self.tracks = tracks
         self.durations = durations
+        self.loadAlertStore = loadAlerts
+        self.activity = activity
     }
 
     /// Waits for the condition or the timeout. The result never waits for a sampling tick after the timeout.
     /// Throws only `CancellationError`, when the calling task is cancelled.
     public func run() async throws -> WaitResult {
-        let attempt = Waiter(condition: condition, timeout: timeout, tracks: tracks, durations: durations)
+        let attempt = Waiter(condition: condition, timeout: timeout, tracks: tracks, durations: durations,
+                             loadAlerts: loadAlertStore, activity: activity)
         attempt.tickPeriod = tickPeriod
         attempt.readObservation = readObservation
         attempt.diskMounts = diskMounts
@@ -219,6 +237,22 @@ public final class Waiter: @unchecked Sendable {
             return nil
         case .memoryPressureNormal, .processStarted, .diskFree, .portListening:
             return nil
+        case .loadAlert(let metric, let threshold):
+            if let metric {
+                loadRules = [LoadAlertRule(metric: metric, threshold: threshold ?? metric.defaultThreshold)]
+            } else {
+                loadRules = loadAlertStore.loadRules().filter(\.enabled)
+            }
+            guard !loadRules.isEmpty else {
+                return "no load alert rules enabled; configure one with configure_load_alerts or pass metric"
+            }
+            loadCursor = loadAlertStore.readEvents(limit: 1).last?.id
+            let sampler = SystemSampler(slowMetricsInterval: .greatestFiniteMagnitude, includeImportantDiskUsage: false)
+            let needsGPU = loadRules.contains { $0.metric == .gpu }
+            let needsNet = loadRules.contains { $0.metric == .network }
+            _ = sampler.sample(includeProcesses: true, includeGPU: needsGPU, includeNetwork: needsNet)
+            loadSampler = sampler
+            return nil
         case .cpuIdle(let scope, _):
             switch scope {
             case .system:
@@ -254,7 +288,7 @@ public final class Waiter: @unchecked Sendable {
         if obs.satisfied && obs.observation.valid { consecutive += 1 } else { consecutive = 0 }
         let needed: Int
         switch condition {
-        case .processExit, .processStarted, .diskFree, .portListening: needed = 1
+        case .processExit, .processStarted, .diskFree, .portListening, .loadAlert: needed = 1
         default: needed = Self.requiredConsecutive
         }
         if consecutive >= needed { return finish("met") }
@@ -334,6 +368,40 @@ public final class Waiter: @unchecked Sendable {
             processResult = result
             let listening = result.matched > 0
             return Observed(observation: .init(at: Date(), portListening: listening, valid: result.scanAvailable == true), satisfied: listening)
+        case .loadAlert(let metric, _):
+            let activeRules: [LoadAlertRule]
+            if metric != nil {
+                activeRules = loadRules
+            } else {
+                activeRules = loadAlertStore.loadRules().filter(\.enabled)
+                guard !activeRules.isEmpty else {
+                    return Observed(observation: .init(at: Date(), valid: false), satisfied: false,
+                                    ended: "all load alert rules were disabled")
+                }
+            }
+            // Check persisted events fired by CydeckMenu or another watcher first.
+            let stored = loadAlertStore.readEvents(since: loadCursor, metric: metric, limit: 5)
+            if !stored.isEmpty {
+                triggeredLoadAlerts = stored
+                return Observed(observation: .init(at: Date(), valid: true), satisfied: true)
+            }
+            guard let sampler = loadSampler else {
+                return Observed(observation: .init(at: Date(), valid: false), satisfied: false, ended: "sampler unavailable")
+            }
+            let needsGPU = activeRules.contains { $0.metric == .gpu }
+            let needsNet = activeRules.contains { $0.metric == .network }
+            let snapshot = sampler.sample(includeProcesses: true, includeGPU: needsGPU, includeNetwork: needsNet)
+            let table = Proc.currentUserTable()
+            let sessions = activity?.connectedAgents() ?? []
+            let fired = loadMonitor.evaluate(processes: snapshot.topProcesses ?? [], rules: activeRules,
+                                             table: table, sessions: sessions,
+                                             fireImmediatelyOnFirstSample: true, at: snapshot.timestamp)
+            if !fired.isEmpty {
+                loadAlertStore.appendEvents(fired)
+                triggeredLoadAlerts = Array(fired.prefix(5))
+                return Observed(observation: .init(at: Date(), valid: true), satisfied: true)
+            }
+            return Observed(observation: .init(at: Date(), valid: true), satisfied: false)
         case .processExit:
             let before = Proc.nowNs()
             let alive = exitKey.map(Proc.isAlive) ?? false
@@ -474,6 +542,9 @@ public final class Waiter: @unchecked Sendable {
         if state == "met", let processResult {
             result.processes = processResult.processes
             result.matched = processResult.matched
+        }
+        if state == "met", let triggeredLoadAlerts, !triggeredLoadAlerts.isEmpty {
+            result.loadAlerts = triggeredLoadAlerts
         }
         if state == "met", case .processExit = condition, let key = exitKey, let seen = exitSeenNs, let durations,
            let run = PendingRun.make(command: exitCommand, key: key, startNs: Proc.ns(key.start), exitNs: seen, lastAliveNs: exitLastAliveNs,

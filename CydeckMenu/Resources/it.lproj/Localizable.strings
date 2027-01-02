@@ -72,6 +72,8 @@
 "calls.history" = "Cronologia %@";
 "calls.idle" = "Attendi CPU inattiva";
 "calls.list" = "Processi tracciati";
+"calls.loadAlerts" = "Avvisi di carico";
+"calls.loadAlertWait" = "Attendi avviso di carico";
 "calls.memory" = "Attendi pressione memoria normale";
 "calls.preflight" = "Controllo preliminare";
 "calls.start" = "Avvia tracciamento";
@@ -479,3 +481,8 @@
 "collab.exchange.fault" = "Guasto";
 "collab.railSummary" = "Link MCP: %@";
 "collab.lastRequest" = "Ultima richiesta: %@";
+"update.releaseNotes" = "Note di rilascio…";
+"alerts.loadRulesTitle" = "Regole di carico a 6 assi (MCP / CLI)";
+"alerts.loadRulesEmpty" = "Nessuna regola MCP o CLI. Agenti e CLI possono monitorare CPU, GPU, memoria, disco, rete ed energia.";
+"alerts.loadRulesHelp" = "Condiviso con gli agenti MCP connessi e la CLI.";
+"alerts.loadRulesRemove" = "Rimuovi";

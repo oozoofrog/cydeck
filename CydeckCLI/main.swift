@@ -11,11 +11,11 @@ USAGE
   cydeck env [--no-toolchain] [--json]
   cydeck wait CONDITION [--pid N] [--start-token T] [--name NAME | --path PATH] [--match exact|glob]
               [--args-contain TEXT] [--port N] [--new-instances-only] [--volume-path PATH] [--above-gib N]
-              [--below P] [--timeout S] [--json]
-              cpu_idle | process_exit | process_started | memory_pressure_normal | disk_free_above | port_listening
+              [--below P] [--metric M] [--threshold N] [--timeout S] [--json]
+              cpu_idle | process_exit | process_started | memory_pressure_normal | disk_free_above | port_listening | load_alert
   cydeck preflight [--agent claude-code|codex] [--json]
   cydeck stats [--json]                          CPU, memory, disk, network, battery
-  cydeck top [--sort cpu|memory] [--limit N] [--json]
+  cydeck top [--sort cpu|memory|gpu|disk|network|power] [--limit N] [--json]
   cydeck history [--minutes N] [--json]          trend recorded by the Cydeck app (1–60 min)
   cydeck tree [--sort cpu|mem|disk]               process tree and subtree totals
   cydeck sims [--json]                           CPU and memory per booted simulator device
@@ -24,6 +24,9 @@ USAGE
   cydeck alerts [--json]                         open resource reviews of the menu app (read-only)
   cydeck alerts --hook AGENT                     one line for the SessionStart hook of claude-code, codex or antigravity;
                                                   silent when nothing is open
+  cydeck load-alerts [get|set|remove|events] [--metric cpu|memory|disk|gpu|network|power]
+                     [--threshold N] [--disabled] [--since ID] [--limit N] [--json]
+                                                 configure 6-axis load alert rules or read fired events
   cydeck devices [--json]                        connected external hardware grouped into six implant slots
   cydeck agents [--json] [--calls N] [--no-attribute]  connected agents and their recent calls
   cydeck mcp [--name NAME]                       run the MCP server on stdio
@@ -121,6 +124,10 @@ func run() async throws {
         try alerts(Array(all.dropFirst(2)))
         return
     }
+    if command == "load-alerts" {
+        try loadAlertsCLI(Array(all.dropFirst(2)))
+        return
+    }
     if command == "baselines" {
         guard all.dropFirst(2) == ["clear"] else { throw CLIError("usage: cydeck baselines clear") }
         try await DurationStore.clear(home: CydeckPaths.home)
@@ -142,12 +149,15 @@ func run() async throws {
         if args.flags.contains("json") { try printJSON(snapshot) } else { print(snapshot.summary) }
 
     case "top":
-        guard let sort = ProcessSort(rawValue: args.options["sort"] ?? "cpu") else { throw CLIError("--sort must be cpu or memory") }
+        guard let sort = ProcessSort(rawValue: args.options["sort"] ?? "cpu") else {
+            throw CLIError("--sort must be cpu, memory, gpu, disk, network or power")
+        }
         let limit = try args.int("limit", default: 10, in: 1...200)
         let sampler = SystemSampler()
-        let snapshot = await sampler.measure(interval: 1.0, includeProcesses: true)
+        let snapshot = await sampler.measure(interval: 1.0, includeProcesses: true,
+                                             includeGPU: sort == .gpu, includeNetwork: sort == .network)
         let top = sampler.topProcesses(sortedBy: sort, limit: limit, from: snapshot.topProcesses ?? [])
-        if args.flags.contains("json") { try printJSON(top) } else { print(ProcessTable.text(top)) }
+        if args.flags.contains("json") { try printJSON(top) } else { print(ProcessTable.text(top, sort: sort)) }
 
     case "history":
         let minutes = try args.int("minutes", default: 10, in: 1...60)
@@ -239,8 +249,12 @@ func run() async throws {
     case "setup":
         let path = executablePath()
         let quoted = "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        let handler = ["type": "command", "if": "Bash(xcodebuild *)", "command": quoted + " preflight --agent claude-code"]
-        let hooks = ["hooks": ["PreToolUse": [["matcher": "Bash", "hooks": [handler]] as [String: Any]]]]
+        let preflightHandler = ["type": "command", "if": "Bash(xcodebuild *)", "command": quoted + " preflight --agent claude-code"]
+        let alertsHandler = ["type": "command", "command": quoted + " alerts --hook claude-code"]
+        let hooks: [String: Any] = ["hooks": [
+            "PreToolUse": [["matcher": "Bash", "hooks": [preflightHandler]] as [String: Any]],
+            "SessionStart": [["hooks": [alertsHandler]] as [String: Any]],
+        ]]
         let snippet = try JSONSerialization.data(withJSONObject: hooks, options: [.sortedKeys, .withoutEscapingSlashes])
         print("""
         Claude Code:
@@ -252,7 +266,7 @@ func run() async throws {
         Antigravity (~/.gemini/config/mcp_config.json) and other JSON MCP clients:
           { "mcpServers": { "cydeck": { "command": "\(path)", "args": ["mcp"], "env": { "CYDECK_MANAGED": "1" } } } }
 
-        Claude Code preflight hook:
+        Claude Code hooks (PreToolUse preflight + SessionStart resource/load alerts):
           \(String(decoding: snippet, as: UTF8.self))
 
         CYDECK_MANAGED=1 marks the entry as Cydeck's own, so 'cydeck install' can update it later.
@@ -459,4 +473,79 @@ func track(_ args: Arguments) async throws {
     withExtendedLifetime(signals) {}
     // A stalled writer may outlive the bounded drain. Its last FileHandle reference closes the file.
     if let final { try printJSON(final) }
+}
+
+// MARK: - Load alerts
+
+func loadAlertsCLI(_ rest: [String]) throws {
+    var input = rest[...]
+    let action: String
+    if let first = input.first, !first.hasPrefix("-") {
+        action = first
+        input = input.dropFirst()
+    } else {
+        action = "get"
+    }
+    guard ["get", "set", "remove", "events"].contains(action) else {
+        throw CLIError("usage: cydeck load-alerts [get|set|remove|events] [--metric M] [--threshold N] [--disabled] [--since ID] [--limit N] [--json]")
+    }
+    let args = try Arguments(input, valueOptions: ["metric", "threshold", "since", "limit"])
+    let allowedFlags: Set<String> = ["json", "disabled"]
+    if let unknown = args.flags.subtracting(allowedFlags).sorted().first {
+        throw CLIError("unknown option --\(unknown)")
+    }
+    let metric: LoadAlertMetric?
+    if let raw = args.options["metric"] {
+        guard let m = LoadAlertMetric(rawValue: raw) else {
+            throw CLIError("--metric must be cpu, memory, disk, gpu, network or power")
+        }
+        metric = m
+    } else {
+        metric = nil
+    }
+    let store = LoadAlertStore()
+    let json = args.flags.contains("json")
+    var events: [LoadAlertEvent]?
+    var cursor: String?
+    let rules: [LoadAlertRule]
+
+    switch action {
+    case "get":
+        rules = store.loadRules()
+        let recent = store.readEvents(metric: metric, limit: 5)
+        if !recent.isEmpty { events = recent; cursor = recent.last?.id }
+    case "set":
+        guard let metric else { throw CLIError("set requires --metric (cpu|memory|disk|gpu|network|power)") }
+        let threshold: Double?
+        if let raw = args.options["threshold"] {
+            guard let v = Double(raw), v.isFinite, v > 0 else { throw CLIError("--threshold must be a positive number") }
+            threshold = metric.clamp(v)
+        } else {
+            threshold = nil
+        }
+        rules = try store.upsertRule(metric: metric, threshold: threshold, enabled: !args.flags.contains("disabled"), updatedBy: "cli")
+    case "remove":
+        rules = try store.removeRule(metric: metric)
+    case "events":
+        rules = store.loadRules()
+        let limit = try args.int("limit", default: 10, in: 1...50)
+        let read = store.readEvents(since: args.options["since"], metric: metric, limit: limit)
+        events = read
+        cursor = read.last?.id ?? args.options["since"]
+    default:
+        throw CLIError("unknown action '\(action)'")
+    }
+
+    let report = LoadAlertReport(action: action, rules: rules, subscribed: false, events: events, cursor: cursor)
+    if json {
+        try printJSON(report)
+        return
+    }
+    print(report.summaryLine)
+    for r in rules {
+        print("  \(r.metric.rawValue.padding(toLength: 8, withPad: " ", startingAt: 0)) \(r.enabled ? "on " : "off")  >= \(String(format: "%.1f", r.threshold)) \(r.unit)")
+    }
+    for e in events ?? [] {
+        print("  [\(e.id.prefix(8))] \(e.summaryLine)")
+    }
 }

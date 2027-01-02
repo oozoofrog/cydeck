@@ -49,12 +49,14 @@ public final class SystemSampler: @unchecked Sendable {
 
     private lazy var perCore = PerCoreCPUSampler()
     private lazy var hardware = HardwareSampler()
+    private lazy var gpuProcesses = GPUProcessSampler()
+    private lazy var networkStats = KernelNetworkStats()
     private var externalDevices: (at: UInt64, count: Int)?
     private var lastCPU: CPUTicks?
     private var lastNet: (rx: UInt64, tx: UInt64)?
     private var netBuffer: [UInt8] = []
-    /// Per pid: process start time (detects pid reuse), CPU time at the last sample, cached name, disk I/O and energy.
-    private var procCache: [Int32: (start: UInt64, cpuNs: UInt64, name: String, read: UInt64, written: UInt64, energy: UInt64)] = [:]
+    /// Per pid: process start time (detects pid reuse), CPU time at the last sample, cached name, disk I/O, energy, wakeups and page-ins.
+    private var procCache: [Int32: (start: UInt64, cpuNs: UInt64, name: String, read: UInt64, written: UInt64, energy: UInt64, wakeups: UInt64, pageIns: UInt64)] = [:]
     var readParent: (Int32) -> Int32? = Proc.parent
     private var lastProcTime: UInt64?
     /// Process CPU percentages are only meaningful when the previous process sample is recent.
@@ -63,6 +65,8 @@ public final class SystemSampler: @unchecked Sendable {
     /// False when the last `sample(includeProcesses: true)` only primed per-process CPU counters
     /// (first call, or the previous one was more than `maxProcessInterval` seconds ago).
     public private(set) var processCPUIsFresh = false
+    /// `"ntstat"` when per-process network bytes came from XNU `com.apple.network.statistics`, `"sockets"` on libproc fallback, nil when not sampled.
+    public private(set) var lastNetworkSource: String?
     private var lastSampleTime: UInt64?
 
     public let diskPath: String
@@ -87,27 +91,37 @@ public final class SystemSampler: @unchecked Sendable {
     }
 
     /// Takes a priming reading, waits `interval`, and returns the second reading.
-    public func measure(interval: TimeInterval = 0.5, includeProcesses: Bool = false) async -> Snapshot {
-        _ = sample(includeProcesses: includeProcesses)
+    /// Pass `includeGPU` / `includeNetwork` (or `includeAllAxes: true`) to also prime and measure per-process GPU and network counters natively.
+    public func measure(interval: TimeInterval = 0.5, includeProcesses: Bool = false,
+                        includeGPU: Bool = false, includeNetwork: Bool = false,
+                        includeAllAxes: Bool = false) async -> Snapshot {
+        let gpu = includeGPU || includeAllAxes
+        let net = includeNetwork || includeAllAxes
+        _ = sample(includeProcesses: includeProcesses, includeGPU: gpu, includeNetwork: net)
         try? await Task.sleep(for: .seconds(interval), tolerance: .milliseconds(5), clock: .suspending)
-        return sample(includeProcesses: includeProcesses)
+        return sample(includeProcesses: includeProcesses, includeGPU: gpu, includeNetwork: net)
     }
 
     /// Reads the slow hardware sensors now, so that a `sample()` that follows shortly does not have to.
     package func prepare() { hardware.prepare() }
 
-    public func sample(includeProcesses: Bool = false) -> Snapshot {
-        sample { enumerate in includeProcesses ? enumerate() : nil }
+    public func sample(includeProcesses: Bool = false, includeGPU: Bool = false, includeNetwork: Bool = false) -> Snapshot {
+        sample(includeGPU: includeGPU, includeNetwork: includeNetwork) { enumerate in includeProcesses ? enumerate() : nil }
     }
 
-    package func sample(enumerateProcesses: (() -> [pid_t]) -> [pid_t]?) -> Snapshot {
+    package func sample(includeGPU: Bool = false, includeNetwork: Bool = false,
+                        enumerateProcesses: (() -> [pid_t]) -> [pid_t]?) -> Snapshot {
         let now = Proc.nowNs()
         let elapsed = lastSampleTime.map { Double(now &- $0) / 1e9 } ?? 0
         lastSampleTime = now
 
         failed = []
         processCPUIsFresh = false
-        let processes = enumerateProcesses(Proc.allPids).map { sampleProcesses($0, now: now) }
+        var processes = enumerateProcesses(Proc.allPids).map { sampleProcesses($0, now: now) }
+        if var rows = processes, (includeGPU || includeNetwork) {
+            enrichProcesses(&rows, now: now, includeGPU: includeGPU, includeNetwork: includeNetwork)
+            processes = rows
+        }
 
         var disk: Snapshot.Disk?
         let battery: Snapshot.Battery?
@@ -158,17 +172,38 @@ public final class SystemSampler: @unchecked Sendable {
         )
     }
 
-    /// Processes owned by the current user (others need root), sorted.
+    /// Processes owned by the current user (others need root), sorted across any of the 6 load axes.
     public func topProcesses(sortedBy sort: ProcessSort, limit: Int, from list: [ProcessUsage], includeParent: Bool = true) -> [ProcessUsage] {
         let sorted: [ProcessUsage]
         switch sort {
-        case .cpu: sorted = list.sorted { ($0.cpuPercent, $0.memoryBytes) > ($1.cpuPercent, $1.memoryBytes) }
-        case .memory: sorted = list.sorted { $0.memoryBytes > $1.memoryBytes }
+        case .cpu:
+            sorted = list.sorted { ($0.cpuPercent, $0.memoryBytes, -$0.pid) > ($1.cpuPercent, $1.memoryBytes, -$1.pid) }
+        case .memory:
+            sorted = list.sorted { ($0.memoryBytes, $0.pageInsPerSecond ?? 0, $0.cpuPercent) > ($1.memoryBytes, $1.pageInsPerSecond ?? 0, $1.cpuPercent) }
+        case .gpu:
+            sorted = list.sorted { ($0.gpuPercent ?? 0, $0.cpuPercent, $0.memoryBytes) > ($1.gpuPercent ?? 0, $1.cpuPercent, $1.memoryBytes) }
+        case .disk:
+            sorted = list.sorted {
+                let a = ($0.readBytesPerSecond ?? 0) + ($0.writeBytesPerSecond ?? 0)
+                let b = ($1.readBytesPerSecond ?? 0) + ($1.writeBytesPerSecond ?? 0)
+                return (a, $0.cpuPercent, -$0.pid) > (b, $1.cpuPercent, -$1.pid)
+            }
+        case .network:
+            sorted = list.sorted {
+                let a = ($0.networkRxBytesPerSecond ?? 0) + ($0.networkTxBytesPerSecond ?? 0)
+                let b = ($1.networkRxBytesPerSecond ?? 0) + ($1.networkTxBytesPerSecond ?? 0)
+                return (a, Double($0.networkSockets ?? 0), $0.cpuPercent) > (b, Double($1.networkSockets ?? 0), $1.cpuPercent)
+            }
+        case .power:
+            sorted = list.sorted {
+                ($0.energyWatts ?? 0, $0.wakeupsPerSecond ?? 0, $0.cpuPercent) > ($1.energyWatts ?? 0, $1.wakeupsPerSecond ?? 0, $1.cpuPercent)
+            }
         }
         // Names are cached per process; re-read them for the few we return, since exec() keeps the
         // pid and start time but changes the program.
         return sorted.prefix(max(0, limit)).compactMap { p in
             var p = p
+            p.encodedSort = sort
             let name = Self.processName(p.pid)
             let parent = includeParent ? readParent(p.pid) : nil
             guard let token = p.startToken else { return p }
@@ -176,6 +211,44 @@ public final class SystemSampler: @unchecked Sendable {
             p.name = name
             p.ppid = parent.flatMap { $0 > 0 ? $0 : nil }
             return p
+        }
+    }
+
+    private func enrichProcesses(_ rows: inout [ProcessUsage], now: UInt64, includeGPU: Bool, includeNetwork: Bool) {
+        var indexByPid: [Int32: Int] = [:]
+        indexByPid.reserveCapacity(rows.count)
+        for (i, row) in rows.enumerated() { indexByPid[row.pid] = i }
+
+        if includeGPU {
+            let gpu = gpuProcesses.sample(now: now)
+            if gpu.primed {
+                for (pid, reading) in gpu.readings {
+                    if let idx = indexByPid[pid] {
+                        rows[idx].gpuPercent = reading.percent
+                    } else if reading.percent > 0 {
+                        // System GPU clients (e.g., WindowServer owned by _windowserver) are visible in IOKit even without rusage access.
+                        var extra = ProcessUsage(startToken: nil, ppid: nil, pid: pid, name: reading.name, cpuPercent: 0, memoryBytes: 0)
+                        extra.gpuPercent = reading.percent
+                        indexByPid[pid] = rows.count
+                        rows.append(extra)
+                    }
+                }
+            }
+        }
+        if includeNetwork {
+            let net = networkStats.sample(pids: rows.map(\.pid), now: now)
+            lastNetworkSource = net.socketFallback ? "sockets" : "ntstat"
+            if net.primed {
+                for (pid, rate) in net.rates {
+                    if let idx = indexByPid[pid] {
+                        if !rate.isSocketFallback {
+                            rows[idx].networkRxBytesPerSecond = rate.rxBytesPerSecond
+                            rows[idx].networkTxBytesPerSecond = rate.txBytesPerSecond
+                        }
+                        if rate.socketCount > 0 { rows[idx].networkSockets = rate.socketCount }
+                    }
+                }
+            }
         }
     }
 
@@ -446,7 +519,7 @@ public final class SystemSampler: @unchecked Sendable {
         // Over a very short window (e.g. a refresh right after the timer fired) a few
         // milliseconds of CPU read as huge percentages, so such readings are not "fresh".
         processCPUIsFresh = wall >= Self.minProcessInterval * 1e9 && wall <= Self.maxProcessInterval * 1e9
-        var next: [Int32: (start: UInt64, cpuNs: UInt64, name: String, read: UInt64, written: UInt64, energy: UInt64)] = [:]
+        var next: [Int32: (start: UInt64, cpuNs: UInt64, name: String, read: UInt64, written: UInt64, energy: UInt64, wakeups: UInt64, pageIns: UInt64)] = [:]
         next.reserveCapacity(procCache.count)
         var result: [ProcessUsage] = []
         for pid in pids {
@@ -461,9 +534,11 @@ public final class SystemSampler: @unchecked Sendable {
             let cpuNs = (info.ri_user_time &+ info.ri_system_time) &* Self.timebase.numer / Self.timebase.denom
             let start = info.ri_proc_start_abstime
             let energy = info.ri_billed_energy &+ info.ri_serviced_energy
+            let wakeups = info.ri_pkg_idle_wkups &+ info.ri_interrupt_wkups
+            let pageIns = info.ri_pageins
             let cached = procCache[pid].flatMap { $0.start == start ? $0 : nil } // nil if the pid was reused
             let name = cached?.name ?? Self.processName(pid)
-            next[pid] = (start, cpuNs, name, info.ri_diskio_bytesread, info.ri_diskio_byteswritten, energy)
+            next[pid] = (start, cpuNs, name, info.ri_diskio_bytesread, info.ri_diskio_byteswritten, energy, wakeups, pageIns)
             var percent = 0.0
             if processCPUIsFresh, let prev = cached?.cpuNs, cpuNs >= prev {
                 percent = Double(cpuNs - prev) / wall * 100
@@ -484,6 +559,12 @@ public final class SystemSampler: @unchecked Sendable {
                 }
                 if energy >= cached.energy {
                     row.energyWatts = Double(energy - cached.energy) / 1e9 / wallSec
+                }
+                if wakeups >= cached.wakeups {
+                    row.wakeupsPerSecond = Double(wakeups - cached.wakeups) / wallSec
+                }
+                if pageIns >= cached.pageIns {
+                    row.pageInsPerSecond = Double(pageIns - cached.pageIns) / wallSec
                 }
             }
             result.append(row)

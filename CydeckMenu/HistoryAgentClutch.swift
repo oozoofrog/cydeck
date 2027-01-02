@@ -79,6 +79,7 @@ struct HistoryClutchView: SwiftalView {
         let heat: Double
         let state: PanelAgentPresentation
         let hasCollabGauge: Bool
+        let boostedByRequest: Bool
         let y: Float
     }
 
@@ -96,8 +97,10 @@ struct HistoryClutchView: SwiftalView {
         let collabCtx = CollaborationDrawContext(
             contrast: contrast, lowPower: lowPower, reduceMotion: panel.theme.options.reduceMotion, still: collab.isStatic
         )
+        let activeRequestTargets = panel.demRequestMarks.activeAgentTargets
         let rows = AgentTarget.allCases.enumerated().map { idx, target in
-            buildRow(target, y: HistoryPlinth.firstRowY + Float(idx) * HistoryPlinth.rowPitch)
+            buildRow(target, y: HistoryPlinth.firstRowY + Float(idx) * HistoryPlinth.rowPitch,
+                     boostedByRequest: activeRequestTargets.contains(target))
         }
         let still = panel.theme.options.reduceMotion || lowPower
         let wormX: Float = hC.x + 11.0
@@ -303,7 +306,7 @@ struct HistoryClutchView: SwiftalView {
 
     // MARK: - Row Building & Compact Status Codes
 
-    private func buildRow(_ target: AgentTarget, y: Float) -> RowModel {
+    private func buildRow(_ target: AgentTarget, y: Float, boostedByRequest: Bool = false) -> RowModel {
         let state = panel.data.agentPresentation(target)
         let clutch = HistoryClutch(state.state, busy: state.busy)
         var ink: ColorRGBA = switch clutch.coupling {
@@ -352,6 +355,7 @@ struct HistoryClutchView: SwiftalView {
             heat: HistoryPlinthLoad.heat(state.share?.cpu, .cpu),
             state: state,
             hasCollabGauge: hasCollab,
+            boostedByRequest: boostedByRequest,
             y: y
         )
     }
@@ -490,11 +494,14 @@ struct HistoryClutchView: SwiftalView {
 
     /// Per-agent client gear speed (rev/s): proportional to active sessions and CPU share; gentle idle when connected
     /// with 0 sessions and 0% CPU; stopped when disconnected or in `still` mode (ADR 0017 §5.3.4).
-    static func clientWheelRate(turns: Bool, sessions: Int, cpuPercent: Double?, still: Bool) -> Float {
+    static func clientWheelRate(turns: Bool, sessions: Int, cpuPercent: Double?, still: Bool,
+                                boosted: Bool = false) -> Float {
         guard turns, !still else { return 0 }
         let cpu = max(0, cpuPercent ?? 0)
-        guard sessions > 0 || cpu > 0.05 else { return 0.15 }
-        return min(1.85, Float(0.22 + Double(min(sessions, 6)) * 0.14 + cpu * 0.0085))
+        let base: Float = (sessions > 0 || cpu > 0.05)
+            ? min(1.85, Float(0.22 + Double(min(sessions, 6)) * 0.14 + cpu * 0.0085))
+            : 0.15
+        return boosted ? min(2.8, max(0.85, base * 2.4)) : base
     }
 
     private static func drawVerticalWormShaft(_ out: inout PrimitiveEmitter, x: Float, top: Float, bottom: Float,
@@ -653,7 +660,8 @@ struct HistoryClutchView: SwiftalView {
         } else {
             let wheelCol = row.clutch.turns ? (row.sessions > 0 ? HistoryPlinthLoad.metal(row.heat, contrast: contrast) : F.verdigris) : F.mix(F.verdigris, F.castIron, 0.58)
             let wheelRate = Self.clientWheelRate(turns: row.clutch.turns, sessions: row.sessions,
-                                                 cpuPercent: row.state.share?.cpu, still: still)
+                                                 cpuPercent: row.state.share?.cpu, still: still,
+                                                 boosted: row.boostedByRequest)
             F.wheel(&out, HistoryCaliber.Wheel(x: wheelCenter.x, y: wheelCenter.y, r: 7.4, color: wheelCol, forward: true, spokes: 4),
                     rotor: wheelRate > 0 ? GPURotor(rate: wheelRate) : GPURotor(),
                     blurred: false, gloss: row.clutch.turns ? 0.35 : 0, shadows: !contrast && !lowPower)

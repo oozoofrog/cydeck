@@ -54,6 +54,19 @@ extension SwiftalMainPanelView {
             if state.data.screen.sample != nil {
                 HistoryCasePodsView(panel: state, process: processes.state.value, collaboration: collaboration,
                                     onSelect: actions.onTogglePlinth).zIndex(above)
+                if state.historyPlinth == nil && state.historyBay == nil {
+                    HistoryTopProcessPlateView(
+                        readings: state.readings,
+                        snapshot: state.data.screen.zoneProcesses,
+                        activeZone: state.historyBay?.zone,
+                        options: state.theme.options,
+                        focusedID: state.focusedID,
+                        language: state.language,
+                        onSelectZone: actions.onToggleHistoryZone
+                    )
+                    .padding(EdgeInsets(top: HistoryTopProcessPlate.dockTop, leading: bayLeading))
+                    .zIndex(above)
+                }
             }
             if let plinth = state.historyPlinth {
                 HistoryPlinthView(panel: state, state: plinth, actions: actions, processes: processes,

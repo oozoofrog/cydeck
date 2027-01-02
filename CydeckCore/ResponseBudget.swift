@@ -22,7 +22,7 @@ enum ResponseBudget {
         // The tools size their answers with these exact bytes. A second encoding can be longer: 34.7 becomes 34.700000000000003.
         if let result = shortLine(payload) { return result }
         if let result = fittedLine() { return result }
-        for key in ["tracks", "topProcesses", "culprits", "processes"] {
+        for key in ["tracks", "causes", "loadAlerts", "events", "topProcesses", "culprits", "processes"] {
             guard var rows = fields[key] as? [Any] else { continue }
             while !rows.isEmpty {
                 rows.removeLast()

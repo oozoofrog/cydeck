@@ -72,6 +72,8 @@
 "calls.history" = "Historique %@";
 "calls.idle" = "Attendre l’inactivité CPU";
 "calls.list" = "Processus suivis";
+"calls.loadAlerts" = "Alertes de charge";
+"calls.loadAlertWait" = "Attendre une alerte de charge";
 "calls.memory" = "Attendre une pression mémoire normale";
 "calls.preflight" = "Vérification préalable";
 "calls.start" = "Démarrer le suivi";
@@ -479,3 +481,8 @@
 "collab.exchange.fault" = "Défaut";
 "collab.railSummary" = "Liaison MCP : %@";
 "collab.lastRequest" = "Dernière demande : %@";
+"update.releaseNotes" = "Notes de version…";
+"alerts.loadRulesTitle" = "Règles de charge 6 axes (MCP / CLI)";
+"alerts.loadRulesEmpty" = "Aucune règle MCP ou CLI. Les agents et la CLI peuvent surveiller CPU, GPU, mémoire, disque, réseau et énergie.";
+"alerts.loadRulesHelp" = "Partagé avec les agents MCP connectés et la CLI.";
+"alerts.loadRulesRemove" = "Supprimer";

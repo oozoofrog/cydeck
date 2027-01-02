@@ -103,20 +103,26 @@ struct HistoryProcessBayTests {
 
     // MARK: - 1. Pure Telemetry Builder & Parsers
 
-    @Test func zoneSamplerParsesNettopCSVAndGPUCreatorsCleanly() {
-        let csv = """
-        ,bytes_in,bytes_out,
-        com.apple.WebKi.1234,90484809,36960649,
-        cloudflared.838,428920,740906,
-        badline
-        launchd.0,10,20,
-        """
-        let parsed = ZoneProcessSampler.parseNettop(csv)
-        #expect(parsed.count == 2)
-        #expect(parsed[1234]?.name == "com.apple.WebKi")
-        #expect(parsed[1234]?.rx == 90_484_809)
-        #expect(parsed[1234]?.tx == 36_960_649)
-        #expect(parsed[838]?.name == "cloudflared")
+    @Test func zoneSamplerDecodesKernelNetworkPacketsAndGPUCreatorsCleanly() {
+        // Synthetic XNU NSTAT_MSG_TYPE_SRC_UPDATE (10006) TCP packet (512 bytes)
+        var tcp = [UInt8](repeating: 0, count: 512)
+        tcp.withUnsafeMutableBytes { buf in
+            buf.storeBytes(of: UInt64(1).littleEndian, toByteOffset: 0, as: UInt64.self)
+            buf.storeBytes(of: UInt32(10006).littleEndian, toByteOffset: 8, as: UInt32.self)
+            buf.storeBytes(of: UInt16(512).littleEndian, toByteOffset: 12, as: UInt16.self)
+            buf.storeBytes(of: UInt64(42).littleEndian, toByteOffset: 16, as: UInt64.self)
+            buf.storeBytes(of: UInt64(90_484_809).littleEndian, toByteOffset: 40, as: UInt64.self)
+            buf.storeBytes(of: UInt64(36_960_649).littleEndian, toByteOffset: 56, as: UInt64.self)
+            buf.storeBytes(of: UInt32(2).littleEndian, toByteOffset: 144, as: UInt32.self) // TCP_KERNEL
+            buf.storeBytes(of: Int32(1234).littleEndian, toByteOffset: 268, as: Int32.self)
+            buf.storeBytes(of: Int32(1234).littleEndian, toByteOffset: 272, as: Int32.self)
+            for (i, b) in Array("cloudflared".utf8).enumerated() { buf[348 + i] = b }
+        }
+        let parsed = tcp.withUnsafeBytes { KernelNetworkStats.parseSourceUpdate($0) }
+        #expect(parsed?.pid == 1234)
+        #expect(parsed?.name == "cloudflared")
+        #expect(parsed?.rxBytes == 90_484_809)
+        #expect(parsed?.txBytes == 36_960_649)
 
         let creator = ZoneProcessSampler.parseGPUCreator("pid 173, WindowServer")
         #expect(creator?.pid == 173 && creator?.name == "WindowServer")
@@ -602,19 +608,17 @@ struct HistoryProcessBayTests {
         deck.open(statusItemFrame: CGRect(x: screen.visibleFrame.midX, y: screen.visibleFrame.maxY, width: 24, height: 24), screen: screen)
         try #require(deck.mode == .expanded)
 
-        // Closed board: compact height, zero process scans!
+        // Closed DEM board: includes the 6-zone Top-Load Index Plate (`348 pt`) and immediately runs native all-zone sampling.
         let closedFrame = window.frame
         #expect(closedFrame.height == HistoryBoard.panelHeight)
-        try await Task.sleep(for: .milliseconds(80))
-        #expect(await counter.count == 0)
+        try await waitUntil { await counter.count >= 1 }
 
-        // Touch GPU B2 tile -> unfolds downward from fixed top-left, triggers on-demand GPU scan!
+        // Touch GPU B2 tile -> unfolds in-place at the exact same panel height, triggers GPU scan!
         deck.panel.toggleHistoryZone(.gpu)
         let openFrame = window.frame
         #expect(openFrame.height == S.fit(CGSize(width: S.panelWidth, height: HistoryProcessBayGeometry.expandedPanelHeight), on: screen).height)
         #expect(openFrame.minX == closedFrame.minX && abs(openFrame.maxY - closedFrame.maxY) < 0.5)
-        try await waitUntil { await counter.count >= 1 }
-        #expect(await counter.zones.contains(.gpu))
+        try await waitUntil { await counter.zones.contains(.gpu) }
 
         // Switch to SSD tile directly under Reduce Motion -> updates active zone & triggers SSD scan.
         deck.panel.toggleHistoryZone(.disk)
@@ -625,6 +629,45 @@ struct HistoryProcessBayTests {
         deck.panel.handleEscape()
         #expect(deck.panel.activeHistoryZone == nil && deck.panel.isExposed)
         #expect(window.frame == closedFrame)
+    }
+
+    @Test(arguments: [CGFloat(320), CGFloat(380)], [L10n.Language.ko, .en])
+    func demMainPanelDisplaysTopProcessForAllSixZonesWithoutClippingOrGlow(width: CGFloat, language: L10n.Language) async throws {
+        for formFactor in [MacFormFactor.macBookPro, .macMini] {
+            var screen = try PanelFixtures.screen(formFactor: formFactor)
+            screen.panelAppearance = .dem
+            if formFactor == .macMini { screen.sample?.battery = nil }
+            screen.zoneProcesses = sampleZoneProcesses()
+            let options = DisplayOptions(increaseContrast: true, lowPower: true)
+            let state = SwiftalPanelState(
+                data: PanelData(screen),
+                theme: Theme(options: options),
+                size: CGSize(width: width, height: HistoryBoard.panelHeight),
+                pinnedPhase: 0,
+                language: language
+            )
+            let built = await scene(state)
+            let platePrims = built.primitives.filter { $0.frame.y >= HistoryTopProcessPlate.dockTop - 3 }
+            #expect(!platePrims.isEmpty, "top-process manifest plate must render beneath the 6 o'clock PTO boss")
+            #expect(!platePrims.contains { $0.kind == .shadow || $0.glowRadius > 0 }, "DEM manifest plate must emit zero shadow or glow")
+            let plateRuns = built.textRuns.filter { $0.frame.y >= HistoryTopProcessPlate.dockTop - 3 }
+            #expect(!plateRuns.isEmpty)
+            #expect(plateRuns.allSatisfy { $0.font.design == .serif || $0.font.monospaced },
+                    "DEM manifest plate must use only horological serif or odometer monospace, never digital sans-serif")
+
+            let expectedLeaders: [MetricID: String] = [
+                .cpu: "swift-frontend", .gpu: "CydeckMenu", .memory: "Google Chrome",
+                .disk: "swift-frontend", .network: "Google Chrome", .battery: "swift-frontend"
+            ]
+            for zone in HistoryTopProcessPlate.zones {
+                let id = HistoryTopProcessPlate.accessibilityID(for: zone)
+                let node = try #require(built.accessibilityNodes.first { $0.identifier == id }, "missing \(id)")
+                #expect(node.frame.y >= HistoryTopProcessPlate.dockTop - 0.5)
+                #expect(node.frame.maxY <= Float(HistoryBoard.panelHeight) + 0.5)
+                let leader = try #require(expectedLeaders[zone])
+                #expect(node.label?.contains(leader) == true, "\(zone) spoken label '\(node.label ?? "")' missing \(leader)")
+            }
+        }
     }
 
     // MARK: - 5. Visual Snapshot Exporter (Gated by CYDECK_BAY_SNAPSHOTS)
@@ -652,6 +695,18 @@ struct HistoryProcessBayTests {
             let rep = NSBitmapImageRep(cgImage: image)
             try #require(rep.representation(using: .png, properties: [:])).write(to: directory.appendingPathComponent(name))
         }
+
+        // 0. Closed DEM main panel with 6-zone mechanical Top-Load Index Plate.
+        var closedScreen = try PanelFixtures.screen(formFactor: .macBookPro)
+        closedScreen.panelAppearance = .dem
+        closedScreen.zoneProcesses = sampleZoneProcesses()
+        let closedState = SwiftalPanelState(
+            data: PanelData(closedScreen),
+            size: CGSize(width: 360, height: HistoryBoard.panelHeight),
+            pinnedPhase: 0,
+            language: .ko
+        )
+        try await render(closedState, to: "dem-main-top-plate.png")
 
         // 1. Settled snapshots of all 6 B2 zones (plus desktop PWR & NET socket fallback).
         for zone in MetricID.allCases {

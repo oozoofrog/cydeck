@@ -13,9 +13,10 @@ private final class ExposedDeckPanel: CydeckDeckPanel {
 /// The closed DEM panel shows `B1`, `B2` and the three keys of its screens. It has no HUD, no strata and no update art.
 @MainActor
 struct DeusExBoardTests {
-    /// `B1`, the six `B2` tiles, then the keys under the board. The panel has no other element.
+    /// `B1`, the six `B2` tiles, the three outer keys, and the six top-process index plaques beneath the 6 o'clock PTO boss.
     nonisolated static let identifiers = ["history.b1"] + MetricID.allCases.map { "history.b2." + $0.rawValue }
         + HistoryPlinthScreen.allCases.map { "history.key." + $0.rawValue }
+        + HistoryTopProcessPlate.zones.map(HistoryTopProcessPlate.accessibilityID(for:))
     nonisolated static let meshes = ["history.b1", "history.b2"]
 
     private func key(_ characters: String, keyCode: UInt16 = 0, _ flags: NSEvent.ModifierFlags = .command) throws -> NSEvent {
@@ -59,7 +60,7 @@ struct DeusExBoardTests {
         let scene = await scene(state)
         #expect(identifiers(scene) == Self.identifiers)
         #expect(scene.meshes3D.map(\.id) == Self.meshes)
-        #expect(scene.hitRegions.count == MetricID.allCases.count + HistoryPlinthScreen.allCases.count && scene.scrollRegions.isEmpty)
+        #expect(scene.hitRegions.count == MetricID.allCases.count * 2 + HistoryPlinthScreen.allCases.count && scene.scrollRegions.isEmpty)
         #expect(!scene.primitives.isEmpty && scene.textRuns.contains { $0.text.contains("RPM") })
         expectUntruncated(scene, width: width)
     }
@@ -110,7 +111,7 @@ struct DeusExBoardTests {
             // The solids cover flat text, so a title over a tile or rotor would vanish.
             let board = HistoryBoard(onState.data.screen.sample)
             let origin = Point2D(x: (Float(width) - HistoryBoard.size.width) / 2,
-                                 y: (Float(HistoryBoard.panelHeight) - HistoryBoard.size.height) / 2)
+                                 y: HistoryPlinth.boardTop)
             for part in board.rotors + board.clusters + Array(board.packages.values) {
                 var solid = Rect2D(part)
                 solid.x += origin.x
@@ -144,7 +145,7 @@ struct DeusExBoardTests {
         let rpmRuns = runs.filter { $0.text == "RPM" }
         #expect(rpmRuns.count == count)
         let originX = (320 - HistoryBoard.size.width) / 2
-        let originY = (Float(HistoryBoard.panelHeight) - HistoryBoard.size.height) / 2
+        let originY = HistoryPlinth.boardTop
         var fanFrames: [Rect2D] = []
         for (i, slot) in board.rotors.enumerated() {
             let tacho = HistoryTachometer(index: i, fan: state.readings.fans[i], slot: slot, turn: nil, contrast: false)

@@ -379,9 +379,9 @@ enum AlertMenu {
         let main = NSMenuItem(title: L10n.text("review.switch"), action: toggle, keyEquivalent: "")
         main.target = target
         main.state = on ? .on : .off
+        main.subtitle = L10n.text("review.checks")
         guard on else { return [main] }
         guard list.source != .off else {
-            main.subtitle = L10n.text("review.checks")
             return [main]
         }
         main.subtitle = switch list.source {

@@ -111,10 +111,10 @@ struct HistoryCaliberMorphTests {
             let bayVP = try #require(rendered.viewports3D.first { $0.id == HistoryBoard.viewportID })
             #expect(abs(bayVP.frame.height - HistoryBoard.size.height) < 0.5)
         }
-        // Standard PROC / AGENT / ALERT states also fit cleanly inside 280 pt.
+        // Standard PROC / AGENT / ALERT states also stay locked at `HistoryBoard.panelHeight` (zero window resize jump).
         for screen in HistoryPlinthScreen.allCases {
             let s = try Self.makeState(plinth: screen)
-            #expect(s.size.height == HistoryBoard.panelHeight, "\(screen) standard state should stay at 280 pt")
+            #expect(s.size.height == HistoryBoard.panelHeight, "\(screen) standard state should stay at panelHeight")
             let rendered = await Self.scene(s)
             #expect(HistoryCaliberParting.parseMarker(from: rendered)?.target == .pod(screen))
             #expect(HistoryPlinth.state(in: rendered)?.screen == screen)

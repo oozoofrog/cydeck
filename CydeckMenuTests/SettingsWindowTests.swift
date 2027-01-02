@@ -157,6 +157,32 @@ struct SettingsWindowTests {
         view.subviews + view.subviews.flatMap(descendants)
     }
 
+    /// Populated 6-axis load alert rules render cleanly inside the 500pt Alerts pane across all 11 languages.
+    @Test(arguments: L10n.Language.allCases) func loadAlertRulesFitInAlertsPane(_ language: L10n.Language) throws {
+        try L10n.withLocale(language.rawValue) {
+            let fixture = try ThemeHostFixture(.cydeck, hud: true)
+            defer { fixture.tearDown() }
+            let settings = model(panel(fixture), fixture) {
+                $0.loadAlertRules = [
+                    LoadAlertRule(metric: .gpu, threshold: 85, enabled: true, updatedBy: "claude-code"),
+                    LoadAlertRule(metric: .power, threshold: 25, enabled: false, updatedBy: "Settings"),
+                ]
+            }
+            let view = NSHostingView(rootView: SettingsPaneView(pane: .alerts, model: settings))
+            let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = view
+            window.setContentSize(view.fittingSize)
+            view.layoutSubtreeIfNeeded()
+            #expect(view.fittingSize.width == 500 && view.fittingSize.height > 100)
+            for control in descendants(view).compactMap({ $0 as? NSControl }) where !(control is NSTextField) {
+                #expect(control.frame.width >= control.intrinsicContentSize.width - 0.5)
+                let frame = control.convert(control.bounds, to: view)
+                #expect(frame.minX >= 0 && frame.maxX <= 500)
+            }
+        }
+    }
+
     /// The app has no main menu of its own, so the settings window gets the standard keys from this one.
     @Test func theStandardKeysReachTheWindow() throws {
         let items = try #require(SettingsWindow.keys().items.first?.submenu).items

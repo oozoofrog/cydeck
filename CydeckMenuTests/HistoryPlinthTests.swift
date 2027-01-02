@@ -561,6 +561,7 @@ struct HistoryPlinthTests {
 
     /// The bay is higher with two notices, and the menu still opens on the row that was pressed.
     @Test func theMenuOfAnAgentOpensOnItsRow() async throws {
+        var heights: [Bool: Float] = [:]
         for hasNotices in [false, true] {
             var snapshot = try PanelFixtures.processScreen()
             if hasNotices {
@@ -568,7 +569,9 @@ struct HistoryPlinthTests {
                 snapshot.registrations[.cursor] = .init(state: .installed, resultID: 1, message: "Registered")
             }
             let state = try Self.state(.agents, snapshot: snapshot), opened = Signal<[Point2D]>([])
-            #expect((state.size.height > HistoryBoard.panelHeight) == hasNotices)
+            let bayHeight = HistoryPlinth.bayHeight(screen: .agents, process: .init(), data: state.data)
+            heights[hasNotices] = bayHeight
+            #expect(state.size.height >= CGFloat(HistoryPlinth.boardTop + bayHeight + HistoryPlinth.boardTop))
             let actions = SwiftalPanelActions(onShowAgentContextMenu: { _, point in MainActor.assumeIsolated { opened.update { $0.append(point) } } })
             let host = try SwiftalMainPanelView(state: state, actions: actions, streams: .init(snapshot), processes: SwiftalProcessController(.init()))
                 .makeHost(context: SwiftalMetalContext.shared())
@@ -581,6 +584,7 @@ struct HistoryPlinthTests {
             let point = try #require(opened.value.first)
             #expect(row.contains(point) && abs(point.y - row.midY) < 1, "\(point) for a row at \(row)")
         }
+        #expect((heights[true] ?? 0) > (heights[false] ?? 0))
     }
 
     /// A notice says what happened or what to do next, so all of it must be readable. The names in the fixtures are short enough too.
@@ -1181,10 +1185,12 @@ struct HistoryPlinthTests {
                 status: { await recorder.status(for: $0) },
                 perform: { await recorder.perform($0, $1) }
             )
-            let model = AppModel(directory: directory, registration: regOps, defaults: defaults, lanes: .init(fast: { sample }, processes: { _ in
-                await scans.add()
+            let model = AppModel(directory: directory, registration: regOps, defaults: defaults, lanes: .init(fast: { sample }, processes: { req in
+                if req.buildsTree { await scans.add() }
                 var result = AppModel.ProcessScanResult()
-                (result.fresh, result.tree, result.orphans, result.top) = (true, fixtureTree, screen.orphans, screen.topProcesses)
+                (result.fresh, result.tree, result.orphans, result.top) = (true, req.buildsTree ? fixtureTree : nil,
+                                                                            req.buildsTree ? screen.orphans : nil,
+                                                                            req.buildsTree ? screen.topProcesses : [])
                 return result
             }), ticks: false)
             self.model = model

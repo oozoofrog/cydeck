@@ -1436,8 +1436,8 @@ struct CollaborationThemeTests {
         #expect(HistoryPlinth.top == 40)
         #expect(HistoryPlinth.width == 240)
         #expect(HistoryProcessBayGeometry.bayTop == 24)
-        #expect(HistoryProcessBayGeometry.expandedPanelHeight == 280)
-        #expect(HistoryUpdateBay.dockTop == 263)
+        #expect(HistoryProcessBayGeometry.expandedPanelHeight == HistoryBoard.panelHeight)
+        #expect(HistoryUpdateBay.dockTop == HistoryTopProcessPlate.dockTop + HistoryTopProcessPlate.height + 6)
 
         for panelW: Float in [320, 360, 380] {
             let layout = HistoryCasePodsLayout(panelWidth: panelW, boardTop: HistoryPlinth.boardTop)

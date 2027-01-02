@@ -76,7 +76,7 @@ struct HistoryPlinthState: Equatable, Sendable {
 /// Unified `240 pt` bay geometry shared by `PROC`, `AGENT`, and `ALERT` under Option 2.
 /// Matches `HistoryProcessBayGeometry` (`240 pt` wide, `88 + 100 + 52 pt` columns, `30 pt` header, `31 pt` row height, `34 pt` pitch).
 enum HistoryPlinth {
-    static let boardTop: Float = (Float(HistoryBoard.panelHeight) - HistoryBoard.size.height) / 2 // 16 pt
+    static let boardTop: Float = (Float(HistoryBoard.watchHeight) - HistoryBoard.size.height) / 2 // 16 pt
     /// Exact bay width (`240 pt`, `±0 px` parity with `HistoryProcessBayGeometry.bayWidth`).
     static let bayWidth: Float = BayGeo.bayWidth
     static let width: Float = bayWidth
@@ -172,18 +172,15 @@ enum HistoryPlinth {
     }
 
     /// Exact panel height for an in-place transformed `PROC`, `AGENT`, or `ALERT` bay.
-    /// Stays locked at `280 pt` (`HistoryBoard.panelHeight`) across all standard states (only expanding slightly
-    /// when `ALERT`'s optional permission banner, or a recording error and an agent result together, exceed `248 pt`).
+    /// Stays locked at `HistoryBoard.panelHeight` (`418 pt`) across all standard states (zero window resize jump).
     static func panelHeight(screen: HistoryPlinthScreen, process: SwiftalProcessPanelState, data: PanelData?) -> CGFloat {
         let h = bayHeight(screen: screen, process: process, data: data)
         return max(HistoryBoard.panelHeight, CGFloat(boardTop + h + boardTop))
     }
 
-    /// Top of the board in the panel. Locked to `16 pt` across closed, B2 tile bay, `PROC`/`AGENT`/`ALERT` bays, and the 6 o'Clock update bay.
+    /// Top of the board in the panel. Locked to `16 pt` across closed, top-process plate, B2 tile bay, `PROC`/`AGENT`/`ALERT` bays, and the 6 o'Clock update bay.
     static func boardTop(_ state: SwiftalPanelState) -> Float {
-        guard state.historyPlinth == nil && state.demUpdate == nil else { return boardTop }
-        let stage = state.historyBay == nil ? HistoryBoard.size : HistoryProcessBayGeometry.expandedStageSize
-        return (Float(state.size.height) - stage.height) / 2
+        boardTop
     }
 
     // MARK: - 3-Column Bay Rects (Bay-Local Coordinates `0...240`)
@@ -208,7 +205,7 @@ enum HistoryPlinth {
     // MARK: - Motion (4-Stage Horological Deployment: Linkage -> Core Spine Drop -> Cascading Hinged Wings -> Footer)
 
     static let body = HistoryPlinthLayer.body.id
-    static let linkageStageHeight: Float = Float(HistoryBoard.panelHeight)
+    static let linkageStageHeight: Float = Float(HistoryBoard.watchHeight)
     /// Horizontal stowed travel from the outer Gimbal Cradle pod (`PROC` left / `AGENT` right / `ALERT` upper-right).
     static let stowedDropY: Float = 82
     static let openDuration: Float = 0.68, foldDuration: Float = 0.50, swapDuration: Float = 0.28
@@ -466,7 +463,7 @@ struct HistoryCasePodsLayout: Equatable, Sendable {
     /// Recessed `DEMCollaboration` horological link detent slot inside `agentPod`'s cutaway chamber.
     let agentCollabBox: Rect2D
 
-    init(panelWidth: Float, panelHeight: Float = Float(HistoryBoard.panelHeight), boardTop: Float = HistoryPlinth.boardTop) {
+    init(panelWidth: Float, panelHeight: Float = Float(HistoryBoard.watchHeight), boardTop: Float = HistoryPlinth.boardTop) {
         self.panelWidth = panelWidth
         self.panelHeight = panelHeight
         self.boardTop = boardTop
@@ -567,7 +564,7 @@ struct HistoryCasePodsView: SwiftalView {
         let width = Float(panel.size.width)
         let fullHeight = Float(panel.size.height)
         let railHeight = panel.historyPlinth == nil
-            ? min(fullHeight, Float(HistoryBoard.panelHeight))
+            ? min(fullHeight, Float(HistoryBoard.watchHeight))
             : min(fullHeight, HistoryPlinth.linkageStageHeight)
         let size = Size2D(width: width, height: railHeight)
         let stands = panel.assembly?.stands ?? true
@@ -592,6 +589,8 @@ struct HistoryCasePodsView: SwiftalView {
         let stopBar = HistoryStopBar(panel.data.screen.tree, process)
         let activeSessions = collab.summary.activePeerCount
         let hasDrift = collab.summary.hasDrift
+        let demRequests = panel.demRequestMarks
+        let animateAgentCrown = panel.assembly == nil && !still && !contrast && demRequests.hasActiveRequests
 
         let alertMode: AlertPodMode = {
             if stopBar.isRinging { return .ringing }
@@ -677,12 +676,18 @@ struct HistoryCasePodsView: SwiftalView {
                                               signal: agentSignal, activeSessions: activeSessions,
                                               hasDrift: hasDrift, collaboration: collab, collabCtx: collabCtx,
                                               trains: trains, still: still,
-                                              contrast: contrast, lowPower: lowPower)
+                                              contrast: contrast, lowPower: lowPower,
+                                              hideCrown: animateAgentCrown)
                         }
                         podSurface(.alerts) { local in
                             Self.drawAlertPod(&local, layout: layout, selected: open == .alerts,
                                               focused: panel.focusedID == "history.key.alerts",
                                               mode: alertMode, contrast: contrast, lowPower: lowPower)
+                        }
+
+                        if panel.assembly == nil {
+                            HistoryPodsRequestOverlay(marks: demRequests, layout: layout, size: size,
+                                                      contrast: contrast, still: still)
                         }
 
                         if !still, let linkedScreen, alertLink {
@@ -926,7 +931,7 @@ struct HistoryCasePodsView: SwiftalView {
                                      activeSessions: Int, hasDrift: Bool,
                                      collaboration: CollaborationPresentation, collabCtx: CollaborationDrawContext,
                                      trains: HistoryTrains, still: Bool,
-                                     contrast: Bool, lowPower: Bool) {
+                                     contrast: Bool, lowPower: Bool, hideCrown: Bool = false) {
         let rect = layout.agentPod
         let compact = layout.compact
         let crownW = layout.agentCrownWidth
@@ -954,17 +959,26 @@ struct HistoryCasePodsView: SwiftalView {
         if !contrast && !lowPower {
             F.cast(&out, body, cornerRadius: 4.0, height: selected ? 2.6 : 1.9, selected ? 0.8 : 0.65)
         }
-        // Exposed knurled watchmaker's winding crown protruding cleanly on the outer right edge.
-        let crownH: Float = compact ? 24.0 : 28.0
-        let crown = Rect2D(x: body.maxX - 1.5, y: body.y + 13.0, width: crownW + 1.5, height: crownH)
-        out.chamferRect(crown.expanded(0.45), cut: 1.5, fill: F.rivetShadow)
-        out.chamferRect(crown, cut: 1.3, fill: contrast ? F.ivory : F.brass,
-                        border: contrast ? F.rivetShadow : F.brassBright, borderWidth: 0.65)
-        let ridges = compact ? 5 : 6
-        for ridge in 0..<ridges {
-            let ry = crown.y + 3.2 + Float(ridge) * (crownH - 6.4) / Float(max(1, ridges - 1))
-            out.line(from: Point2D(x: crown.x + 1.1, y: ry), to: Point2D(x: crown.maxX - 1.0, y: ry),
-                     color: contrast ? F.rivetShadow : F.brassDark, width: 0.95, glow: 0)
+        // Exposed knurled watchmaker's winding crown + permanent neck helical return spring on the outer right edge
+        // (hidden when `HistoryPodsRequestOverlay` drives the animated sliding crown + compressing coil spring).
+        if !hideCrown {
+            let crownH: Float = compact ? 24.0 : 28.0
+            let crown = Rect2D(x: body.maxX - 1.5, y: body.y + 13.0, width: crownW + 1.5, height: crownH)
+            if !contrast {
+                HistoryRequestDrawing.coilSpring(&out,
+                                                 from: Point2D(x: body.maxX - 0.5, y: body.midY),
+                                                 to: Point2D(x: crown.maxX - 2.0, y: body.midY),
+                                                 radius: 2.0, coils: 4, color: F.brassDark, width: 0.65)
+            }
+            out.chamferRect(crown.expanded(0.45), cut: 1.5, fill: F.rivetShadow)
+            out.chamferRect(crown, cut: 1.3, fill: contrast ? F.ivory : F.brass,
+                            border: contrast ? F.rivetShadow : F.brassBright, borderWidth: 0.65)
+            let ridges = compact ? 5 : 6
+            for ridge in 0..<ridges {
+                let ry = crown.y + 3.2 + Float(ridge) * (crownH - 6.4) / Float(max(1, ridges - 1))
+                out.line(from: Point2D(x: crown.x + 1.1, y: ry), to: Point2D(x: crown.maxX - 1.0, y: ry),
+                         color: contrast ? F.rivetShadow : F.brassDark, width: 0.95, glow: 0)
+            }
         }
 
         F.rivetedPlate(&out, body, cut: 3.8, fill: F.sootCharcoal, bevel: contrast ? F.rivetShadow : F.castIron,

@@ -72,6 +72,8 @@
 "calls.history" = "Verlauf %@";
 "calls.idle" = "Auf CPU-Leerlauf warten";
 "calls.list" = "Verfolgte Prozesse";
+"calls.loadAlerts" = "Lastwarnungen";
+"calls.loadAlertWait" = "Auf Lastwarnung warten";
 "calls.memory" = "Auf normalen Speicherdruck warten";
 "calls.preflight" = "Vorabprüfung";
 "calls.start" = "Verfolgung starten";
@@ -479,3 +481,8 @@
 "collab.exchange.fault" = "Fehler";
 "collab.railSummary" = "MCP-Link: %@";
 "collab.lastRequest" = "Letzte Anfrage: %@";
+"update.releaseNotes" = "Versionshinweise…";
+"alerts.loadRulesTitle" = "6-Achsen-Lastregeln (MCP / CLI)";
+"alerts.loadRulesEmpty" = "Noch keine MCP- oder CLI-Lastregeln. Agenten und CLI können CPU, GPU, Speicher, Datenträger, Netzwerk und Leistung überwachen.";
+"alerts.loadRulesHelp" = "Wird mit verbundenen MCP-Agenten und der CLI geteilt.";
+"alerts.loadRulesRemove" = "Entfernen";

@@ -16,6 +16,8 @@ struct AppSettings: Equatable {
     var automaticUpdates = true
     /// A running update owns all input. A theme change now would take the update screen away.
     var updating = false
+    /// Shared 6-axis load alert rules (`load-alerts.json`) configured by MCP agents, CLI, or CydeckMenu.
+    var loadAlertRules: [LoadAlertRule] = []
 }
 
 extension AppSettings {
@@ -59,7 +61,9 @@ enum AppCommand: Equatable {
     case originMetric(OriginMetric)
     case originThreshold(Double)
     case closedPanelRecording
-    case resourceAlerts, automaticUpdates, checkForUpdates
+    case resourceAlerts, automaticUpdates, checkForUpdates, openReleaseNotes
+    case toggleLoadAlert(LoadAlertMetric)
+    case removeLoadAlert(LoadAlertMetric)
 }
 
 /// The one place that carries out an `AppCommand`.
@@ -72,6 +76,9 @@ enum AppCommand: Equatable {
     var toggleResourceAlerts: () -> Void = {}
     var toggleAutomaticUpdates: () -> Void = {}
     var checkForUpdates: () -> Void = {}
+    var openReleaseNotes: () -> Void = {}
+    var toggleLoadAlert: (LoadAlertMetric) -> Void = { _ in }
+    var removeLoadAlert: (LoadAlertMetric) -> Void = { _ in }
 
     func perform(_ command: AppCommand) {
         var overlay = model.overlayOptions
@@ -108,6 +115,9 @@ enum AppCommand: Equatable {
         case .resourceAlerts: toggleResourceAlerts()
         case .automaticUpdates: toggleAutomaticUpdates()
         case .checkForUpdates: checkForUpdates()
+        case .openReleaseNotes: openReleaseNotes()
+        case let .toggleLoadAlert(metric): toggleLoadAlert(metric)
+        case let .removeLoadAlert(metric): removeLoadAlert(metric)
         }
     }
 }

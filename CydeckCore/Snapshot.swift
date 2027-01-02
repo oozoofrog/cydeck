@@ -170,8 +170,7 @@ public struct Snapshot: Codable, Sendable {
     public func isAvailable(_ metric: String) -> Bool { !(unavailable ?? []).contains(metric) }
 }
 
-public struct ProcessUsage: Codable, Sendable, Hashable {
-    enum CodingKeys: String, CodingKey { case startToken, ppid, pid, name, cpuPercent, memoryBytes }
+public struct ProcessUsage: Sendable, Hashable {
     var cpuPaired = false
     var readBytes: UInt64?
     var writtenBytes: UInt64?
@@ -187,10 +186,85 @@ public struct ProcessUsage: Codable, Sendable, Hashable {
     public var cpuPercent: Double
     /// Physical footprint, the "Memory" column in Activity Monitor.
     public var memoryBytes: UInt64
+    /// Share of GPU execution time over the measured interval (`0...100`), from IOKit `IOAccelerator`.
+    public var gpuPercent: Double? = nil
+    /// Network receive rate in bytes/s from XNU `com.apple.network.statistics`.
+    public var networkRxBytesPerSecond: Double? = nil
+    /// Network transmit rate in bytes/s from XNU `com.apple.network.statistics`.
+    public var networkTxBytesPerSecond: Double? = nil
+    /// Active IPv4/IPv6 sockets (populated for network attribution and socket fallback).
+    public var networkSockets: Int? = nil
+    /// Package-idle + interrupt wakeups per second from `rusage_info_v6`.
+    public var wakeupsPerSecond: Double? = nil
+    /// Page-ins per second from `rusage_info_v6` (memory/swap pressure indicator).
+    public var pageInsPerSecond: Double? = nil
+    /// Controls which optional axis-specific metrics are serialized on the wire so default CPU/snapshot
+    /// payloads stay within the 4096-byte MCP budget.
+    var encodedSort: ProcessSort? = nil
+}
+
+extension ProcessUsage: Codable {
+    enum CodingKeys: String, CodingKey {
+        case startToken, ppid, pid, name, cpuPercent, memoryBytes
+        case gpuPercent, readBytesPerSecond, writeBytesPerSecond
+        case networkRxBytesPerSecond, networkTxBytesPerSecond, networkSockets
+        case energyWatts, wakeupsPerSecond, pageInsPerSecond
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            readBytesPerSecond: try c.decodeIfPresent(Double.self, forKey: .readBytesPerSecond),
+            writeBytesPerSecond: try c.decodeIfPresent(Double.self, forKey: .writeBytesPerSecond),
+            energyWatts: try c.decodeIfPresent(Double.self, forKey: .energyWatts),
+            startToken: try c.decodeIfPresent(String.self, forKey: .startToken),
+            ppid: try c.decodeIfPresent(Int32.self, forKey: .ppid),
+            pid: try c.decode(Int32.self, forKey: .pid),
+            name: try c.decode(String.self, forKey: .name),
+            cpuPercent: try c.decode(Double.self, forKey: .cpuPercent),
+            memoryBytes: try c.decode(UInt64.self, forKey: .memoryBytes),
+            gpuPercent: try c.decodeIfPresent(Double.self, forKey: .gpuPercent),
+            networkRxBytesPerSecond: try c.decodeIfPresent(Double.self, forKey: .networkRxBytesPerSecond),
+            networkTxBytesPerSecond: try c.decodeIfPresent(Double.self, forKey: .networkTxBytesPerSecond),
+            networkSockets: try c.decodeIfPresent(Int.self, forKey: .networkSockets),
+            wakeupsPerSecond: try c.decodeIfPresent(Double.self, forKey: .wakeupsPerSecond),
+            pageInsPerSecond: try c.decodeIfPresent(Double.self, forKey: .pageInsPerSecond)
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(startToken, forKey: .startToken)
+        try c.encodeIfPresent(ppid, forKey: .ppid)
+        try c.encode(pid, forKey: .pid)
+        try c.encode(name, forKey: .name)
+        try c.encode(cpuPercent, forKey: .cpuPercent)
+        try c.encode(memoryBytes, forKey: .memoryBytes)
+        switch encodedSort {
+        case .gpu:
+            try c.encodeIfPresent(gpuPercent, forKey: .gpuPercent)
+        case .disk:
+            try c.encodeIfPresent(readBytesPerSecond.map { $0.rounded() }, forKey: .readBytesPerSecond)
+            try c.encodeIfPresent(writeBytesPerSecond.map { $0.rounded() }, forKey: .writeBytesPerSecond)
+        case .network:
+            try c.encodeIfPresent(networkRxBytesPerSecond.map { $0.rounded() }, forKey: .networkRxBytesPerSecond)
+            try c.encodeIfPresent(networkTxBytesPerSecond.map { $0.rounded() }, forKey: .networkTxBytesPerSecond)
+            try c.encodeIfPresent(networkSockets, forKey: .networkSockets)
+        case .power:
+            try c.encodeIfPresent(energyWatts.map { ($0 * 100).rounded() / 100 }, forKey: .energyWatts)
+            try c.encodeIfPresent(wakeupsPerSecond.map { ($0 * 10).rounded() / 10 }, forKey: .wakeupsPerSecond)
+        case .memory:
+            if let pageIns = pageInsPerSecond, pageIns >= 1 {
+                try c.encode((pageIns * 10).rounded() / 10, forKey: .pageInsPerSecond)
+            }
+        case .cpu, nil:
+            break
+        }
+    }
 }
 
 public enum ProcessSort: String, Sendable, CaseIterable {
-    case cpu, memory
+    case cpu, memory, gpu, disk, network, power
 }
 
 public enum Format {

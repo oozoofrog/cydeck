@@ -63,7 +63,14 @@ enum PanelView {
         case "get_system_stats": return L10n.text("calls.stats")
         case "get_top_processes":
             let parts = detail.split(separator: " ")
-            let by = parts.first == "memory" ? L10n.text("metric.memory") : "CPU"
+            let by: String = switch parts.first {
+            case "memory": L10n.text("metric.memory")
+            case "gpu": "GPU"
+            case "disk": L10n.text("metric.diskIO")
+            case "network": L10n.text("metric.network")
+            case "power": L10n.text("metric.power")
+            default: "CPU"
+            }
             guard parts.count > 1 else { return L10n.text("calls.topDefault", by) }
             return L10n.text("calls.top", parts[1], by)
         case "get_stats_history":
@@ -84,11 +91,13 @@ enum PanelView {
             case "cpu_idle": return L10n.text("calls.idle")
             case "process_exit": return L10n.text("calls.exit")
             case "memory_pressure_normal": return L10n.text("calls.memory")
+            case "load_alert": return L10n.text("calls.loadAlertWait")
             default: return L10n.text("calls.wait")
             }
         case "get_environment": return L10n.text("calls.environment")
         case "get_external_devices": return L10n.text("calls.externalDevices")
         case "get_alerts": return L10n.text("calls.alerts")
+        case "configure_load_alerts": return L10n.text("calls.loadAlerts")
         case "get_process_tree": return L10n.text("calls.processTree")
         case "get_simulator_usage": return L10n.text("calls.simulatorUsage")
         case "get_developer_storage": return L10n.text("calls.developerStorage")

@@ -51,7 +51,7 @@ struct AgentRequestTests {
 
     @Test func everyToolOfTheServerHasAnInstrument() {
         let tools = MCPServer.toolNames
-        #expect(tools.count == 16)
+        #expect(tools.count == 17)
         for tool in tools {
             let targets = AgentRequestTarget.targets(tool: tool, detail: nil)
             #expect(targets?.isEmpty == false, "\(tool) has no instrument on the deck")
@@ -63,11 +63,16 @@ struct AgentRequestTests {
         func targets(_ tool: String, _ detail: String) -> [AgentRequestTarget]? { AgentRequestTarget.targets(tool: tool, detail: detail) }
         #expect(targets("get_top_processes", "memory 10") == [.processes, .metric(.memory)])
         #expect(targets("get_top_processes", "cpu 5") == [.processes, .metric(.cpu)])
+        #expect(targets("get_top_processes", "gpu 5") == [.processes, .metric(.gpu)])
+        #expect(targets("get_top_processes", "disk 5") == [.processes, .metric(.disk)])
+        #expect(targets("get_top_processes", "network 5") == [.processes, .metric(.network)])
+        #expect(targets("get_top_processes", "power 5") == [.processes, .metric(.battery)])
         let waits: [(String, AgentRequestTarget)] = [
             ("cpu_idle", .metric(.cpu)), ("memory_pressure_normal", .metric(.memory)), ("disk_free_above", .metric(.disk)),
-            ("port_listening", .metric(.network)), ("process_exit", .processes), ("process_started with args filter", .processes),
+            ("port_listening", .metric(.network)), ("load_alert", .alerts), ("process_exit", .processes), ("process_started with args filter", .processes),
         ]
         for (detail, target) in waits { #expect(targets("wait_for", detail) == [target], "\(detail)") }
+        #expect(targets("configure_load_alerts", "set gpu") == [.alerts])
     }
 
     @Test func aRequestAndItsAnswerInOneLookBothPlay() throws {
@@ -731,7 +736,11 @@ struct AgentRequestTests {
         #expect(model.activityWatch != nil)
         model.setPanelAppearance(.dem)
         try await waitUntil { host.appearance == .dem }
-        #expect(model.activityWatch == nil, "Deus Ex shows no requests")
+        #expect(model.activityWatch != nil, "Deus Ex plays repeater inspection requests when animated")
+        host.lowPower = true
+        model.setCRTEffectEnabled(!model.crtEffectEnabled)
+        #expect(model.activityWatch == nil, "Deus Ex stops watching activity in Low Power mode")
+        host.lowPower = false
         model.setPanelAppearance(.cydeck)
         try await waitUntil { host.appearance == .cydeck && model.activityWatch != nil }
 

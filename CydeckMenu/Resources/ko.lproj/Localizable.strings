@@ -72,6 +72,8 @@
 "calls.history" = "추이 %@";
 "calls.idle" = "CPU 유휴 상태 대기";
 "calls.list" = "추적 목록";
+"calls.loadAlerts" = "부하 알림 설정";
+"calls.loadAlertWait" = "부하 알림 대기";
 "calls.memory" = "메모리 압박 해소 대기";
 "calls.preflight" = "작업 전 점검";
 "calls.start" = "프로세스 추적 시작";
@@ -479,3 +481,8 @@
 "collab.exchange.fault" = "오류";
 "collab.railSummary" = "MCP 연결: %@";
 "collab.lastRequest" = "마지막 요청: %@";
+"update.releaseNotes" = "릴리스 노트…";
+"alerts.loadRulesTitle" = "6축 부하 규칙 (MCP / CLI)";
+"alerts.loadRulesEmpty" = "설정된 MCP·CLI 부하 규칙이 없습니다. 에이전트와 CLI에서 CPU, GPU, 메모리, 디스크, 네트워크, 전력 알림을 추가할 수 있습니다.";
+"alerts.loadRulesHelp" = "연결된 MCP 에이전트 및 CLI와 공유됩니다.";
+"alerts.loadRulesRemove" = "제거";

@@ -1,6 +1,5 @@
 import Darwin
 import Foundation
-import IOKit
 
 /// Resource zone represented by each B2 die tile on the Deus Ex board.
 public enum ZoneProcessMetric: String, CaseIterable, Codable, Sendable, Hashable {
@@ -8,7 +7,8 @@ public enum ZoneProcessMetric: String, CaseIterable, Codable, Sendable, Hashable
 }
 
 /// One live per-process reading scaled for a B2 zone mechanism.
-/// All values come from non-root macOS APIs (`rusage_info_v6`, `IOAccelerator`, `nettop`, `proc_pidfdinfo`).
+/// All values come from pure in-process non-root macOS APIs (`rusage_info_v6`, `IOAccelerator`,
+/// `com.apple.network.statistics` kernel control socket, and `proc_pidfdinfo`). Zero external CLI tools.
 public struct ZoneProcessRow: Equatable, Sendable, Hashable {
     public var pid: Int32
     public var name: String
@@ -22,7 +22,7 @@ public struct ZoneProcessRow: Equatable, Sendable, Hashable {
     public var secondaryValue: Double
     /// Tertiary measured value (Disk write B/s, Net tx B/s).
     public var tertiaryValue: Double
-    /// True when NET fell back from `nettop` byte throughput to active IPv4/IPv6 socket counts.
+    /// True when NET fell back from `com.apple.network.statistics` byte throughput to active IPv4/IPv6 socket counts.
     public var isSocketFallback: Bool
 
     public init(pid: Int32, name: String, fraction: Double, secondaryFraction: Double = 0,
@@ -45,17 +45,24 @@ public struct ZoneProcessSnapshot: Equatable, Sendable {
     public var rows: [ZoneProcessMetric: [ZoneProcessRow]]
     /// True once delta-based rates (CPU, GPU, Disk, Net, Energy) have completed at least one paired interval.
     public var isPrimed: Bool
-    /// True when the active NET scan fell back from `nettop` byte deltas to socket counts (even with zero matches).
+    /// Zones whose rates have completed at least one paired interval (allows memory/CPU/disk/power to show before GPU/NET finish priming).
+    public var primedZones: Set<ZoneProcessMetric>
+    /// True when the active NET scan fell back from kernel byte deltas to socket counts (even with zero matches).
     public let networkSocketFallback: Bool
 
-    public static let empty = Self(observedAt: .distantPast, rows: [:], isPrimed: false, networkSocketFallback: false)
+    public static let empty = Self(observedAt: .distantPast, rows: [:], isPrimed: false, primedZones: [], networkSocketFallback: false)
 
     public init(observedAt: Date, rows: [ZoneProcessMetric: [ZoneProcessRow]], isPrimed: Bool,
-                networkSocketFallback: Bool = false) {
+                primedZones: Set<ZoneProcessMetric>? = nil, networkSocketFallback: Bool = false) {
         self.observedAt = observedAt
         self.rows = rows
         self.isPrimed = isPrimed
+        self.primedZones = primedZones ?? (isPrimed ? Set(ZoneProcessMetric.allCases) : [])
         self.networkSocketFallback = networkSocketFallback
+    }
+
+    public func isPrimed(for metric: ZoneProcessMetric) -> Bool {
+        primedZones.contains(metric)
     }
 
     public func rows(for metric: ZoneProcessMetric) -> [ZoneProcessRow] {
@@ -64,24 +71,26 @@ public struct ZoneProcessSnapshot: Equatable, Sendable {
 }
 
 /// Non-root per-zone process telemetry sampler (confined to one actor, never shared across threads).
+/// Uses zero external CLI tools: GPU via IOKit `IOAccelerator`, NET via XNU `com.apple.network.statistics`
+/// with native `proc_pidfdinfo` socket fallback, and CPU/MEM/SSD/PWR via `rusage_info_v6`.
 public final class ZoneProcessSampler: @unchecked Sendable {
     public static let rowLimit = 5
     public static let minInterval: Double = 0.25
     public static let maxInterval: Double = 15
 
-    private var lastGPUSample: (at: UInt64, clients: [Int32: (name: String, ns: UInt64)])?
-    private var lastNetSample: (at: UInt64, counters: [Int32: (name: String, rx: UInt64, tx: UInt64)])?
+    private let gpuSampler = GPUProcessSampler()
+    private let networkStats = KernelNetworkStats()
 
     public init() {}
 
     /// Resets delta caches when the panel hides or switches away from DEM inspection.
     public func reset() {
-        lastGPUSample = nil
-        lastNetSample = nil
+        gpuSampler.reset()
+        networkStats.reset()
     }
 
-    /// Samples the active zone's supplementary non-root sources (GPU via IOKit, NET via `nettop` with socket fallback)
-    /// and builds rankings for all 6 B2 zones. `nettop` runs strictly when `active == .network`.
+    /// Samples the active zone's supplementary non-root sources (GPU via IOKit, NET via `com.apple.network.statistics`
+    /// with socket fallback) and builds rankings for all 6 B2 zones.
     public func sample(active: ZoneProcessMetric, processes: [ProcessUsage], pids: [Int32],
                        logicalCores: Int, memoryTotal: UInt64, cpuFresh: Bool,
                        at date: Date = Date()) async -> ZoneProcessSnapshot {
@@ -97,7 +106,7 @@ public final class ZoneProcessSampler: @unchecked Sendable {
         var netPrimed = false
         var netSocketFallback = false
         if active == .network {
-            let net = await sampleNetwork(now: now, pids: pids)
+            let net = sampleNetwork(now: now, pids: pids)
             netRows = net.rows
             netPrimed = net.primed
             netSocketFallback = net.socketFallback
@@ -110,8 +119,31 @@ public final class ZoneProcessSampler: @unchecked Sendable {
         case .network: netPrimed
         case .cpu, .disk, .battery: cpuFresh
         }
+        var primedZones: Set<ZoneProcessMetric> = [.memory]
+        if cpuFresh { primedZones.formUnion([.cpu, .disk, .battery]) }
+        if gpuPrimed { primedZones.insert(.gpu) }
+        if netPrimed { primedZones.insert(.network) }
         return ZoneProcessSnapshot(observedAt: date, rows: rows, isPrimed: primed,
-                                   networkSocketFallback: netSocketFallback)
+                                   primedZones: primedZones, networkSocketFallback: netSocketFallback)
+    }
+
+    /// Samples all 6 zones natively in-process (rusage_info_v6 + IOKit GPU + XNU ntstat) for the DEM main panel manifest.
+    public func sampleAll(processes: [ProcessUsage], pids: [Int32],
+                          logicalCores: Int, memoryTotal: UInt64, cpuFresh: Bool,
+                          at date: Date = Date()) -> ZoneProcessSnapshot {
+        let now = Proc.nowNs()
+        let gpu = sampleGPU(now: now)
+        let net = sampleNetwork(now: now, pids: pids)
+        let rows = Self.build(from: processes, logicalCores: logicalCores, memoryTotal: memoryTotal,
+                              gpu: gpu.rows, network: net.rows, limit: Self.rowLimit)
+        var primedZones: Set<ZoneProcessMetric> = [.memory]
+        if cpuFresh { primedZones.formUnion([.cpu, .disk, .battery]) }
+        if gpu.primed { primedZones.insert(.gpu) }
+        if net.primed { primedZones.insert(.network) }
+        return ZoneProcessSnapshot(observedAt: date, rows: rows,
+                                   isPrimed: cpuFresh && gpu.primed && net.primed,
+                                   primedZones: primedZones,
+                                   networkSocketFallback: net.socketFallback)
     }
 
     // MARK: - Pure ranking builder
@@ -160,7 +192,7 @@ public final class ZoneProcessSampler: @unchecked Sendable {
                                   primaryValue: r + w, secondaryValue: r, tertiaryValue: w)
         }
 
-        // NET: measured from nettop byte deltas (or active socket fallback).
+        // NET: measured from XNU com.apple.network.statistics byte deltas (or native socket fallback).
         out[.network] = Array(network.prefix(cap))
 
         // PWR / BAT: real rusage_info_v6 billed + serviced energy delta in Watts.
@@ -191,158 +223,49 @@ public final class ZoneProcessSampler: @unchecked Sendable {
     // MARK: - GPU (IOAccelerator IOUserClient AppUsage)
 
     private func sampleGPU(now: UInt64) -> (rows: [ZoneProcessRow], primed: Bool) {
-        let current = Self.readGPUClients()
-        defer { lastGPUSample = (now, current) }
-        guard let prev = lastGPUSample else {
-            let idle = current.sorted { ($0.value.ns, -$0.key) > ($1.value.ns, -$1.key) }
-                .prefix(Self.rowLimit)
-                .map { ZoneProcessRow(pid: $0.key, name: $0.value.name, fraction: 0, primaryValue: 0) }
-            return (Array(idle), false)
+        let result = gpuSampler.sample(now: now)
+        let sorted = result.readings.values.sorted {
+            ($0.percent, $0.totalNs, -$0.pid) > ($1.percent, $1.totalNs, -$1.pid)
         }
-        let wallSec = Double(now &- prev.at) / 1e9
-        guard wallSec >= Self.minInterval, wallSec <= Self.maxInterval else {
-            return ([], false)
+        let rows = sorted.prefix(Self.rowLimit).map {
+            ZoneProcessRow(pid: $0.pid, name: $0.name, fraction: $0.percent / 100, primaryValue: $0.percent)
         }
-        var rows: [(row: ZoneProcessRow, totalNs: UInt64)] = []
-        for (pid, entry) in current {
-            let prevNs = prev.clients[pid]?.ns
-            let deltaNs: UInt64 = if let prevNs, entry.ns >= prevNs { entry.ns - prevNs } else { 0 }
-            let pct = min(100, (Double(deltaNs) / 1e9 / wallSec) * 100)
-            let rounded = (pct * 10).rounded() / 10
-            let name = Proc.name(pid) ?? entry.name
-            rows.append((ZoneProcessRow(pid: pid, name: name, fraction: rounded / 100, primaryValue: rounded), entry.ns))
-        }
-        let sorted = rows.sorted { ($0.row.primaryValue, $0.totalNs, -$0.row.pid) > ($1.row.primaryValue, $1.totalNs, -$1.row.pid) }
-        return (sorted.prefix(Self.rowLimit).map(\.row), true)
+        return (Array(rows), result.primed)
     }
 
     static func parseGPUCreator(_ creator: String) -> (pid: Int32, name: String)? {
-        guard creator.hasPrefix("pid ") else { return nil }
-        let rest = creator.dropFirst(4)
-        guard let comma = rest.firstIndex(of: ","), let pid = Int32(rest[..<comma]), pid > 0 else { return nil }
-        let name = String(rest[rest.index(after: comma)...]).trimmingCharacters(in: .whitespaces)
-        return (pid, name.isEmpty ? "pid \(pid)" : name)
+        GPUProcessSampler.parseCreator(creator)
     }
 
-    private static func readGPUClients() -> [Int32: (name: String, ns: UInt64)] {
-        var out: [Int32: (name: String, ns: UInt64)] = [:]
-        var iterator: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"),
-                                           &iterator) == KERN_SUCCESS else { return out }
-        defer { IOObjectRelease(iterator) }
-        while case let service = IOIteratorNext(iterator), service != IO_OBJECT_NULL {
-            defer { IOObjectRelease(service) }
-            var childIter: io_iterator_t = 0
-            guard IORegistryEntryGetChildIterator(service, kIOServicePlane, &childIter) == KERN_SUCCESS else { continue }
-            defer { IOObjectRelease(childIter) }
-            while case let child = IOIteratorNext(childIter), child != IO_OBJECT_NULL {
-                defer { IOObjectRelease(child) }
-                guard let creator = IORegistryEntryCreateCFProperty(child, "IOUserClientCreator" as CFString, nil, 0)?
-                    .takeRetainedValue() as? String,
-                      let parsed = parseGPUCreator(creator),
-                      let usage = IORegistryEntryCreateCFProperty(child, "AppUsage" as CFString, nil, 0)?
-                    .takeRetainedValue() as? [[String: Any]] else { continue }
-                var sum: UInt64 = 0
-                for entry in usage {
-                    if let t = (entry["accumulatedGPUTime"] as? NSNumber)?.uint64Value { sum &+= t }
-                }
-                guard sum > 0 else { continue }
-                let existing = out[parsed.pid]
-                out[parsed.pid] = (existing?.name ?? parsed.name, (existing?.ns ?? 0) &+ sum)
-            }
-        }
-        return out
-    }
+    // MARK: - Network (XNU com.apple.network.statistics + native libproc socket fallback)
 
-    // MARK: - Network (nettop non-root CSV delta + socket count fallback)
-
-    private func sampleNetwork(now: UInt64, pids: [Int32]) async -> (rows: [ZoneProcessRow], primed: Bool, socketFallback: Bool) {
-        if let result = try? await Subprocess.run("/usr/bin/nettop",
-                                                  ["-P", "-L", "1", "-n", "-x", "-J", "bytes_in,bytes_out"],
-                                                  timeout: 1.5),
-           result.succeeded {
-            let current = Self.parseNettop(result.stdout)
-            if !current.isEmpty {
-                defer { lastNetSample = (now, current) }
-                guard let prev = lastNetSample else {
-                    let initial = current.sorted { ($0.value.rx &+ $0.value.tx, -$0.key) > ($1.value.rx &+ $1.value.tx, -$1.key) }
-                        .prefix(Self.rowLimit)
-                        .map { ZoneProcessRow(pid: $0.key, name: Proc.name($0.key) ?? $0.value.name, fraction: 0, primaryValue: 0) }
-                    return (Array(initial), false, false)
-                }
-                let wallSec = Double(now &- prev.at) / 1e9
-                guard wallSec >= Self.minInterval, wallSec <= Self.maxInterval else {
-                    return ([], false, false)
-                }
-                var rows: [(row: ZoneProcessRow, lifetime: UInt64)] = []
-                for (pid, entry) in current {
-                    let old = prev.counters[pid]
-                    let rxDelta: Double = if let old, entry.rx >= old.rx { Double(entry.rx - old.rx) / wallSec } else { 0 }
-                    let txDelta: Double = if let old, entry.tx >= old.tx { Double(entry.tx - old.tx) / wallSec } else { 0 }
-                    let name = Proc.name(pid) ?? entry.name
-                    let row = ZoneProcessRow(
-                        pid: pid,
-                        name: name,
-                        fraction: Self.logRateLevel(rxDelta, floor: 512, ceiling: 64 * 1024 * 1024),
-                        secondaryFraction: Self.logRateLevel(txDelta, floor: 512, ceiling: 64 * 1024 * 1024),
-                        primaryValue: rxDelta + txDelta,
-                        secondaryValue: rxDelta,
-                        tertiaryValue: txDelta
-                    )
-                    rows.append((row, entry.rx &+ entry.tx))
-                }
-                let sorted = rows.sorted { ($0.row.primaryValue, $0.lifetime, -$0.row.pid) > ($1.row.primaryValue, $1.lifetime, -$1.row.pid) }
-                return (sorted.prefix(Self.rowLimit).map(\.row), true, false)
+    private func sampleNetwork(now: UInt64, pids: [Int32]) -> (rows: [ZoneProcessRow], primed: Bool, socketFallback: Bool) {
+        let result = networkStats.sample(pids: pids, now: now)
+        if result.socketFallback {
+            let sorted = result.rates.values.sorted { ($0.socketCount, -$0.pid) > ($1.socketCount, -$1.pid) }
+            let ceiling = Double(max(16, sorted.first?.socketCount ?? 16))
+            let rows = sorted.prefix(Self.rowLimit).map { r in
+                ZoneProcessRow(pid: r.pid, name: r.name, fraction: Double(r.socketCount) / ceiling,
+                               primaryValue: Double(r.socketCount), isSocketFallback: true)
             }
+            return (Array(rows), true, true)
         }
-        return (Self.sampleNetworkSockets(pids: pids, limit: Self.rowLimit), true, true)
-    }
-
-    /// Parses `nettop -P -L 1 -n -x -J bytes_in,bytes_out` CSV output (`Name.PID,bytes_in,bytes_out,`).
-    public static func parseNettop(_ output: String) -> [Int32: (name: String, rx: UInt64, tx: UInt64)] {
-        var out: [Int32: (name: String, rx: UInt64, tx: UInt64)] = [:]
-        for line in output.split(whereSeparator: \.isNewline) {
-            let parts = line.split(separator: ",", omittingEmptySubsequences: false)
-            guard parts.count >= 3 else { continue }
-            let token = parts[0].trimmingCharacters(in: .whitespaces)
-            guard !token.isEmpty, let dot = token.lastIndex(of: "."),
-                  let pid = Int32(token[token.index(after: dot)...]), pid > 0,
-                  let rx = UInt64(parts[1].trimmingCharacters(in: .whitespaces)),
-                  let tx = UInt64(parts[2].trimmingCharacters(in: .whitespaces)) else { continue }
-            let name = String(token[..<dot])
-            guard !name.isEmpty else { continue }
-            out[pid] = (name, rx, tx)
+        let sorted = result.rates.values.sorted {
+            let a = $0.rxBytesPerSecond + $0.txBytesPerSecond
+            let b = $1.rxBytesPerSecond + $1.txBytesPerSecond
+            return (a, $0.lifetimeBytes, -$0.pid) > (b, $1.lifetimeBytes, -$1.pid)
         }
-        return out
-    }
-
-    private static func sampleNetworkSockets(pids: [Int32], limit: Int) -> [ZoneProcessRow] {
-        let stride = MemoryLayout<proc_fdinfo>.stride
-        var hits: [(pid: Int32, name: String, sockets: Int)] = []
-        for pid in pids where pid > 0 {
-            let estimate = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
-            guard estimate > 0 else { continue }
-            var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(estimate) / stride + 16)
-            let bytes = fds.withUnsafeMutableBytes {
-                proc_pidinfo(pid, PROC_PIDLISTFDS, 0, $0.baseAddress, Int32($0.count))
-            }
-            guard bytes > 0 else { continue }
-            var count = 0
-            for fd in fds.prefix(Int(bytes) / stride) where fd.proc_fdtype == PROX_FDTYPE_SOCKET {
-                var info = socket_fdinfo()
-                let size = Int32(MemoryLayout<socket_fdinfo>.size)
-                if proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, &info, size) == size,
-                   info.psi.soi_family == AF_INET || info.psi.soi_family == AF_INET6 {
-                    count += 1
-                }
-            }
-            if count > 0 { hits.append((pid, Proc.name(pid) ?? "pid \(pid)", count)) }
+        let rows = sorted.prefix(Self.rowLimit).map { r in
+            ZoneProcessRow(
+                pid: r.pid,
+                name: r.name,
+                fraction: Self.logRateLevel(r.rxBytesPerSecond, floor: 512, ceiling: 64 * 1024 * 1024),
+                secondaryFraction: Self.logRateLevel(r.txBytesPerSecond, floor: 512, ceiling: 64 * 1024 * 1024),
+                primaryValue: r.rxBytesPerSecond + r.txBytesPerSecond,
+                secondaryValue: r.rxBytesPerSecond,
+                tertiaryValue: r.txBytesPerSecond
+            )
         }
-        let sorted = hits.sorted { ($0.sockets, -$0.pid) > ($1.sockets, -$1.pid) }
-        let ceiling = Double(max(16, sorted.first?.sockets ?? 16))
-        return sorted.prefix(limit).map { hit in
-            ZoneProcessRow(pid: hit.pid, name: hit.name, fraction: Double(hit.sockets) / ceiling,
-                           primaryValue: Double(hit.sockets), isSocketFallback: true)
-        }
+        return (Array(rows), result.primed, false)
     }
 }

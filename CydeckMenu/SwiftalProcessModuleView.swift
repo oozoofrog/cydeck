@@ -42,6 +42,10 @@ final class SwiftalProcessController: @unchecked Sendable {
                 if old.alerts != next.alerts { defaults.set(next.alerts, forKey: "originAlerts") }
                 if old.closedPanel != next.closedPanel { defaults.set(next.closedPanel, forKey: Lineage.closedPanelKey) }
                 if old.thresholds != next.thresholds { defaults.set(next.threshold, forKey: ThresholdStepper.key(next.metric)) }
+                if defaults === UserDefaults.standard,
+                   old.alerts != next.alerts || old.metric != next.metric || old.thresholds != next.thresholds {
+                    syncLoadAlertStore(old: old, next: next)
+                }
             }
             state.value = next
             changed(next)
@@ -174,6 +178,9 @@ final class SwiftalProcessController: @unchecked Sendable {
             didCommitEnd = true
             if let defaults {
                 defaults.set(mapped, forKey: ThresholdStepper.key(metric))
+                if defaults === UserDefaults.standard {
+                    syncLoadAlertStore(old: old, next: next)
+                }
             }
         case .cancelled:
             guard let tx = next.scrubTransaction, tx.metric == metric, tx.gestureID == gestureID else {
@@ -194,6 +201,22 @@ final class SwiftalProcessController: @unchecked Sendable {
                 await host.engine.waitUntilIdle()
                 host.setFocus(id: "process.threshold")
             }
+        }
+    }
+
+    private func syncLoadAlertStore(old: SwiftalProcessPanelState, next: SwiftalProcessPanelState) {
+        let oldMetric = LoadAlertMetric(old.metric)
+        let nextMetric = LoadAlertMetric(next.metric)
+        let threshold = next.threshold
+        let enabled = next.alerts
+        let switchedMetric = old.metric != next.metric
+        Task(priority: .utility) {
+            let store = LoadAlertStore()
+            if switchedMetric,
+               let prior = store.loadRules().first(where: { $0.metric == oldMetric && $0.updatedBy == "CydeckMenu" && $0.enabled }) {
+                _ = try? store.upsertRule(metric: oldMetric, threshold: prior.threshold, enabled: false, updatedBy: "CydeckMenu")
+            }
+            _ = try? store.upsertRule(metric: nextMetric, threshold: threshold, enabled: enabled, updatedBy: "CydeckMenu")
         }
     }
 

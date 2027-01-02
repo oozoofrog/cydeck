@@ -895,10 +895,16 @@ public struct AlertReport: Encodable, Sendable {
     public var matched = 0
     public var omitted = 0
     public var alerts: [Alert] = []
+    /// Recent threshold-crossing load alerts configured via Cydeck or `configure_load_alerts`.
+    public var loadAlerts: [LoadAlertEvent]?
+    public var loadAlertsOmitted: Int?
+    public var activeLoadRules: Int?
     /// The items of the file, for the app's own list. Not reported.
     public var items: [AlertItem] = []
 
-    enum CodingKeys: String, CodingKey { case observedAt, state, reason, matched, omitted, alerts }
+    enum CodingKeys: String, CodingKey {
+        case observedAt, state, reason, matched, omitted, alerts, loadAlerts, loadAlertsOmitted, activeLoadRules
+    }
 
     public init(_ state: AlertState) {
         observedAt = state.checkedAt
@@ -935,8 +941,14 @@ public struct AlertReport: Encodable, Sendable {
     /// Open items that are not muted and not only listed.
     public var reviewCount: Int { items.count(where: \.needsReview) }
 
-    /// Drops the last item. False when none is left.
+    /// Drops the last item (oldest load alert first, then resource review alerts). False when none is left.
     mutating func trim() -> Bool {
+        if var load = loadAlerts, !load.isEmpty {
+            load.removeFirst()
+            loadAlerts = load.isEmpty ? nil : load
+            loadAlertsOmitted = (loadAlertsOmitted ?? 0) + 1
+            return true
+        }
         guard !alerts.isEmpty else { return false }
         alerts.removeLast()
         omitted += 1
@@ -956,10 +968,22 @@ public struct AlertReport: Encodable, Sendable {
     }
 
     public var summaryLine: String {
-        if let reason, matched == 0 { return "Resource reviews are unavailable (\(reason.rawValue)). This does not mean that nothing is left over." }
-        guard matched > 0 else { return "No open resource reviews at \(observedAt.map { $0.ISO8601Format() } ?? "?")." }
-        let head = "\(matched) open resource review\(matched == 1 ? "" : "s"). Report them to the user. Do not stop, release or signal anything."
-        return [head, reason == nil ? nil : Self.more, pressureLine].compactMap { $0 }.joined(separator: " ")
+        var parts: [String] = []
+        if let reason, matched == 0 {
+            parts.append("Resource reviews are unavailable (\(reason.rawValue)). This does not mean that nothing is left over.")
+        } else if matched == 0 {
+            parts.append("No open resource reviews at \(observedAt.map { $0.ISO8601Format() } ?? "?").")
+        } else {
+            parts.append("\(matched) open resource review\(matched == 1 ? "" : "s"). Report them to the user. Do not stop, release or signal anything.")
+            if reason != nil { parts.append(Self.more) }
+            if let pressureLine { parts.append(pressureLine) }
+        }
+        if let loadAlerts, !loadAlerts.isEmpty {
+            parts.append("\(loadAlerts.count) recent load alert event\(loadAlerts.count == 1 ? "" : "s").")
+        } else if let activeLoadRules, activeLoadRules > 0 {
+            parts.append("\(activeLoadRules) active load alert rule\(activeLoadRules == 1 ? "" : "s").")
+        }
+        return parts.joined(separator: " ")
     }
 
     private static let more = "The last check was not complete, so there may be more."

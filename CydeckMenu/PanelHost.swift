@@ -356,6 +356,9 @@ final class PanelHost {
     private(set) var requestTracker: AgentRequestTracker?
     /// When Alt was put on the panel for a request, and when she comes and goes there. All on the GPU clock.
     private(set) var altPresence: (first: Double, since: Double, until: Double)?
+    /// Last applied DEM mechanical repeater transition signature (`history.req.*`) to avoid redundant GPU plays.
+    private var lastHistoryRequestSignature: String = ""
+    private(set) var lastPlayedHistoryRequestTransitions: [SpatialTransition] = []
     private(set) var handsReady = false
     private var handsLoad: Task<Void, Never>?
     /// Union of every `collab.*` GPU layer ID played since the last clear so priority upgrades (e.g. inbound -> fault)
@@ -994,8 +997,12 @@ final class PanelHost {
         let staticCollab = CollaborationPresentation.usesStatic(effectiveDisplayOptions)
         loadHands(for: snapshot)
         var pendingCollaborationTransitions: [SpatialTransition] = []
-        let gpuNow = GPUMotionClock.now(), carried = makeState(next).altCarrier != .none
-        let showsRequests = !staticCollab && next.screen.panelAppearance == .cydeck
+        let gpuNow = GPUMotionClock.now()
+        let previewState = makeState(next)
+        let carried = next.screen.panelAppearance == .cydeck
+            ? previewState.altCarrier != .none
+            : previewState.historyRequestMode == .bareBoard
+        let showsRequests = !staticCollab
         viewModel.watchActivity(showsRequests)
         requestTracker?.ingest(snapshot, now: Date(), uptimeNS: Proc.nowNs(), gpuNow: gpuNow, animated: showsRequests, carried: carried)
         let requests = requestTracker?.requests.active ?? []
@@ -1014,8 +1021,11 @@ final class PanelHost {
             } else {
                 // Live animated impulses drive mounted GPU spatial opacity layers directly without replacing root state.
                 collaborationCues.lastExchange = result.batch.lastExchange
-                // On CYDECK the signal of a request leaves and returns on its own. The rail trace would show it twice.
-                let shown = !requests.isEmpty && (result.batch.railCue?.exchange.priority ?? 0) <= 1
+                // On CYDECK and DEM bare board the request mechanism drives its own arrival and return.
+                // Avoid double-pulsing low-priority inbound/outbound cues on the rail/pod while keeping AGENT bay intact.
+                let shown = !requests.isEmpty
+                    && (result.batch.railCue?.exchange.priority ?? 0) <= 1
+                    && (next.screen.panelAppearance == .cydeck || historyPlinth?.screen != .agents)
                 if result.acceptedNewCue && !shown {
                     pendingCollaborationTransitions = CollaborationMotionSlot.transitions(
                         for: result.batch,
@@ -1095,6 +1105,8 @@ final class PanelHost {
         overloadDynamicsPrimed = false
         lastAltGhostTransitionKey = nil
         altPresence = nil
+        lastHistoryRequestSignature = ""
+        lastPlayedHistoryRequestTransitions = []
         impactLimiter = CRTImpactLimiter()
 
         layoutFocusTask?.cancel()
@@ -1124,7 +1136,7 @@ final class PanelHost {
         state.assembly = assembly
         state.transitions = transitions
         state.collaborationCues = collaborationCues
-        if appearance == .cydeck { state.requests = requestTracker?.requests ?? .init() }
+        state.requests = requestTracker?.requests ?? .init()
         state.handsReady = handsReady
         state.overloadDynamics = overloadDynamicsSnapshot
         return state
@@ -1217,7 +1229,36 @@ final class PanelHost {
         }
         syncAltGhostTransition(for: state)
         syncAltRequest(for: state)
+        syncHistoryRequest(for: state)
         updateEffect()
+    }
+
+    /// Drives DEM's real mechanical repeater inspection layers (`history.req.*`) purely on the GPU.
+    private func syncHistoryRequest(for state: SwiftalPanelState) {
+        guard let host = swiftalHostView, state.isHistoryScreen else {
+            lastHistoryRequestSignature = ""
+            return
+        }
+        let marks = state.demRequestMarks
+        let signature = marks.transitionSignature
+        guard !signature.isEmpty else {
+            lastHistoryRequestSignature = ""
+            return
+        }
+        guard signature != lastHistoryRequestSignature else { return }
+        lastHistoryRequestSignature = signature
+        let width = Float(state.size.width)
+        let fullHeight = Float(state.size.height)
+        let railHeight = state.historyPlinth == nil
+            ? min(fullHeight, Float(HistoryBoard.watchHeight))
+            : min(fullHeight, HistoryPlinth.linkageStageHeight)
+        let podLayout = HistoryCasePodsLayout(panelWidth: width, panelHeight: railHeight,
+                                              boardTop: HistoryPlinth.boardTop(state))
+        let board = HistoryBoard(state.data.screen.sample)
+        let moves = HistoryRequestDrive.transitions(for: marks, board: board, podLayout: podLayout,
+                                                    podStageSize: Size2D(width: width, height: railHeight))
+        for move in moves { host.playSpatialTransition(move) }
+        lastPlayedHistoryRequestTransitions = moves
     }
 
     /// Brings Alt in for a request and takes her out after the last answer, on the GPU clock.
@@ -1840,6 +1881,7 @@ final class PanelHost {
         }
         animate(.implantBlend, from: implantBlend, to: target, animated: animated)
         startInspectorMorph(from: fromInk, animated: animated)
+        syncCydeckInspectedZone()
         render()
     }
 
@@ -1854,7 +1896,19 @@ final class PanelHost {
             animate(.selectionPulse, from: 0, to: 1)
             startInspectorMorph(from: fromInk)
         }
+        syncCydeckInspectedZone()
         render()
+    }
+
+    private func syncCydeckInspectedZone() {
+        guard appearance != .dem else { return }
+        let zone: MetricID? = if isExposed && viewModel.stratum == .system && viewModel.anatomyMode == .internal
+            && [.gpu, .network, .battery].contains(viewModel.metric) {
+            viewModel.metric
+        } else {
+            nil
+        }
+        viewModel.send(.inspectedZone(zone))
     }
 
     func selectImplant(_ slot: ImplantSlotID) {
@@ -2279,10 +2333,10 @@ final class PanelHost {
             applyParallax(.zero, animated: point == nil && !theme.options.reduceMotion)
             return
         }
-        // DEM's upper watch board stays locked at `HistoryBoard.panelHeight` when bays expand below it,
-        // so normalizing against `HistoryBoard.panelHeight` prevents a parallax snap on click/resize.
+        // DEM's upper watch board stays locked at `HistoryBoard.watchHeight` (`280 pt`) while bays and the top-process plate sit below it,
+        // so normalizing against `HistoryBoard.watchHeight` prevents a parallax snap on click/resize.
         let parallaxSize = appearance == .dem
-            ? CGSize(width: dimensions.width, height: HistoryBoard.panelHeight)
+            ? CGSize(width: dimensions.width, height: HistoryBoard.watchHeight)
             : dimensions
         applyParallax(PanelSpatial.parallaxOffset(pointer: point, in: parallaxSize), animated: false)
     }
@@ -2587,8 +2641,8 @@ final class PanelHost {
 
     /// The shaft of the DEM machine, as the distance from the top of the window in both themes.
     private var shaft: CGFloat {
-        // The board keeps its distance from the top edge when a process bay opens below it.
-        CGFloat(HistoryBoard(appliedData?.screen.sample).shaft.y) + (HistoryBoard.panelHeight - CGFloat(HistoryBoard.size.height)) / 2
+        // The board keeps its distance from the top edge (`16 pt`) across closed, top-process plate, and bay states.
+        CGFloat(HistoryBoard(appliedData?.screen.sample).shaft.y) + CGFloat(HistoryPlinth.boardTop)
     }
 
     private func endPhase() {
@@ -3095,6 +3149,8 @@ final class PanelHost {
         overloadDynamicsPrimed = false
         lastAltGhostTransitionKey = nil
         altPresence = nil
+        lastHistoryRequestSignature = ""
+        lastPlayedHistoryRequestTransitions = []
         viewModel.releaseData()
         appliedFocusRequest = nil
         resultEpochs.removeAll()

@@ -14,8 +14,8 @@ struct DEMBayUnificationPreviewTests {
 
     @Test(arguments: [CGFloat(320), 360, 380])
     func productionOption2PodsAndUnified240PtBaysStayInBounds(_ width: CGFloat) async throws {
-        let expectedBayX = (Float(width) - HistoryProcessBayGeometry.bayWidth) / 2
-        let expectedBayMaxX = expectedBayX + HistoryProcessBayGeometry.bayWidth
+        let expectedBayX = (Float(width) - HistoryPlinth.bayWidth) / 2
+        let expectedBayMaxX = expectedBayX + HistoryPlinth.bayWidth
 
         // Closed state: pure 280 pt watch height, 3 clickable outer case pods strictly inside [0, width].
         var closed = DEMBayUnificationState()
@@ -32,7 +32,7 @@ struct DEMBayUnificationPreviewTests {
             #expect(node.frame.width >= 28 && node.frame.height >= 36, "pod \(id) hit area too small at \(width)")
         }
 
-        // Open 240 pt bays (PROC, AGENT, ALERT): exact 240 pt alignment matching HistoryProcessBayView (±0.5 pt).
+        // Open 240 pt bays (PROC, AGENT, ALERT): exact 240 pt alignment (±0.5 pt).
         for mode in [DEMBayUnificationState.Mode.proc, .agent, .alert] {
             var state = DEMBayUnificationState()
             state.mode = mode
@@ -61,7 +61,7 @@ struct DEMBayUnificationPreviewTests {
             #expect(bayTextRuns.contains { $0.text == "수납" }, "\(mode) @ \(width): missing localized Korean 수납 button")
             for run in bayTextRuns {
                 #expect(run.frame.x >= -0.5, "\(mode) '\(run.text)' left overflow at \(width)")
-                #expect(run.frame.maxX <= HistoryProcessBayGeometry.bayWidth + 0.5, "\(mode) '\(run.text)' right overflow at \(width)")
+                #expect(run.frame.maxX <= HistoryPlinth.bayWidth + 0.5, "\(mode) '\(run.text)' right overflow at \(width)")
                 #expect(run.isWhole, "\(mode) @ \(width): '\(run.text)' at \(run.font.size) in \(run.frame.width) × \(run.frame.height)")
             }
         }
@@ -112,11 +112,11 @@ struct DEMBayUnificationPreviewTests {
                                                  scale: 2, clearColor: .clear).buildScene().primitives
                     case .refCPU, .refMEM:
                         let zone: MetricID = mode == .refCPU ? .cpu : .memory
-                        let v = HistoryProcessBayView(bay: HistoryBayState(zone: zone, phase: .open, generation: 1),
-                                                      board: HistoryBoard(snap.sample), readings: panelState.readings,
-                                                      snapshot: snap.zoneProcesses, pressure: nil, options: opts,
-                                                      focusedID: nil, language: state.language, onClose: {})
-                        bayPrims = await SwiftalEngine(root: v, viewport: HistoryProcessBayGeometry.expandedStageSize,
+                        let rows = HistoryDetailBottomPlate.rows(zone, in: snap.zoneProcesses, hasBattery: panelState.readings.hasBattery)
+                        let v = HistoryZoneDetailPlateView(zone: zone, rows: rows, snapshot: snap.zoneProcesses,
+                                                           figures: panelState.figures, assembly: nil, options: opts,
+                                                           focusedID: nil, language: state.language, onClose: {})
+                        bayPrims = await SwiftalEngine(root: v, viewport: HistoryTopProcessPlate.size,
                                                  scale: 2, clearColor: .clear).buildScene().primitives
                     case .closed:
                         bayPrims = []

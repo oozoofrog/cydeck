@@ -258,21 +258,8 @@ struct HistoryBoardView: SwiftalView {
         return (fans + cores + [clock.spoken]).joined(separator: ", ")
     }
 
-    private var morphTarget: HistoryMorphTarget? {
-        if let bay { return .zone(bay.zone) }
-        if let plinth { return .pod(plinth.screen) }
-        return nil
-    }
-
-    private var morphClosing: Bool {
-        if let bay { return bay.phase != .open }
-        if let plinth { return plinth.phase != .open }
-        return false
-    }
-
     var body: some SwiftalView {
-        // The movement caliber stays at its fixed 258×248 stage inside the stationary Gimbal Cradle;
-        // when any B2 tile or outer pod is selected, the caliber parts on GPU and the selected panel transforms in-place.
+        // The movement caliber stays at its fixed 258×248 stage inside the stationary Gimbal Cradle.
         let stage = HistoryBoard.size
         var camera = PanelSpatial.nestedCamera(stage, distance: PanelSpatial.distance(panelHeight: Float(S.panelHeight)))
         // Parallel edges keep near and far labels the same size.
@@ -293,53 +280,6 @@ struct HistoryBoardView: SwiftalView {
             }
             .frame(width: stage.width, height: stage.height)
         }
-    }
-
-    /// In-place full-caliber B2 machine sharing `HistoryBoard.viewportID`'s hardware depth buffer so the parting
-    /// watch dial shutters (`z >= 0.0`) physically occlude the recessed caliber cavity (`z in [-27.5, -0.5]`) with
-    /// zero cross-viewport popping or solid-through-solid Z-interpenetration.
-    private func processBay(_ bay: HistoryBayState, stage: Size2D) -> some SwiftalView {
-        let pressure: Double? = switch data.screen.sample?.memory.pressure {
-        case "critical": 0.9
-        case "warn": 0.5
-        case "normal": 0.1
-        default: nil
-        }
-        return HistoryProcessBayView(
-            bay: bay,
-            board: board,
-            readings: readings,
-            snapshot: zoneProcesses,
-            pressure: pressure,
-            options: options,
-            focusedID: focusedID,
-            language: language,
-            onClose: onCloseBay
-        ).frame(width: stage.width, height: stage.height)
-    }
-
-    /// Physically parts the watch into `rear`, `B1`, and 6 independent `B2` tile rigid bodies on GPU
-    /// so the selected panel transforms in-place inside the central caliber workbench.
-    private func partedLayers(target: HistoryMorphTarget, closing: Bool, stage: Size2D) -> some SwiftalView {
-        let still = options.still
-        func partSurface(_ part: HistoryPartingLayer, _ section: HistorySection) -> some SwiftalView {
-            let pose = HistoryCaliberParting.boardTransform(for: part, target: target, board: board, closing: closing)
-            let id = still ? ("history.height.part." + part.id.dropFirst(HistoryPartingLayer.prefix.count)) : part.id
-            return Surface3D(id: id, transform: pose) {
-                layers(section).frame(width: stage.width, height: stage.height, alignment: .topLeading)
-            }.frame(width: stage.width, height: stage.height)
-        }
-        return ZStack(alignment: .topLeading) {
-            partSurface(.rear, HistorySection(id: "rear", train: true))
-            partSurface(.b1, HistorySection(id: "b1", rotors: Array(board.rotors.indices), dials: true))
-            ForEach(MetricID.allCases, id: \.self) { id in
-                partSurface(.tile(id), HistorySection(id: id.rawValue, tiles: [id]))
-            }
-            Canvas(size: Size2D(width: 8, height: 8)) { _, _ in }
-                .frame(width: 8, height: 8)
-                .accessibility(identifier: HistoryCaliberParting.markerID(target: target, closing: closing),
-                               label: "", role: .group)
-        }.frame(width: stage.width, height: stage.height)
     }
 
     /// The same board in the sections that a theme change moves.
@@ -421,10 +361,8 @@ struct HistoryBoardView: SwiftalView {
         return ZStack(alignment: .topLeading) {
             // The rear train lies in two planes behind the faces of the tiles, so they stand over it when the board tilts.
             if s.train { raised("rear.large" + tail, -34, order: -3, brightness: 0.82, turns: .train(.rear)) { $0.rearPlate(&$1) } }
-            if s.train || morphTarget == nil {
-                raised("rear.small" + tail, -18, order: -2) { view in
-                    [HistoryPicture(turns: .train(.rear)) { view.rearTrain(&$0, s) }] + (s.train ? [view.rearSparks] : [])
-                }
+            raised("rear.small" + tail, -18, order: -2) { view in
+                [HistoryPicture(turns: .train(.rear)) { view.rearTrain(&$0, s) }] + (s.train ? [view.rearSparks] : [])
             }
             if !ease.isOver { HistoryPictures(name: "board", looks: [flat] + olds.map { $0.flat(s, over: tiles) }, ease: ease) }
             pictures(0..<Self.faces)

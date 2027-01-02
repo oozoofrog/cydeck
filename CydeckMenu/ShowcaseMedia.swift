@@ -40,7 +40,6 @@ final class ShowcaseMedia {
     private var scene: RenderScene?
 
     private let glides = HistoryGlideDrive(), movements = HistoryMovementDrive(epoch: origin - 4), clock = HistoryClockDrive(),
-                parting = HistoryPartingDrive(), splitCaliber = HistorySplitCaliberDrive(), bayDrive = HistoryProcessBayDrive(),
                 plinth = HistoryPlinthDrive(), updateBay = HistoryUpdateBayDrive(), plate = HistoryPlateDrive()
 
     /// Flights and the places they leave behind, by the rules of Swiftal: a new declared place drops both.
@@ -231,7 +230,6 @@ final class ShowcaseMedia {
         flights = flights.filter { $0.value.timeline.repeats || $0.value.timeline.startTime + Double($0.value.timeline.duration) > now }
         let changes = glides.advance(next, at: now) + HistoryChange.flights(next, at: now) + movements.advance(next, at: now)
             + clock.advance(next, at: now, seconds: (now - Self.origin + 68).truncatingRemainder(dividingBy: 60))
-            + parting.advance(next, at: now) + splitCaliber.advance(next, at: now) + bayDrive.advance(next, at: now)
             + plinth.advance(next, at: now) + updateBay.advance(next, at: now) + plate.advance(next, at: now)
         for change in changes { play(change) }
     }

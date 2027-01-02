@@ -4,7 +4,6 @@ import Swiftal
 import simd
 
 private typealias F = HistoryFoundry
-private typealias BayGeo = HistoryProcessBayGeometry
 
 /// The three `240 pt` mechanical bay screens opened by DEM's outer watch-case appendages.
 enum HistoryPlinthScreen: String, CaseIterable, Sendable {
@@ -73,12 +72,19 @@ struct HistoryPlinthState: Equatable, Sendable {
     var phase = Phase.open
 }
 
-/// Unified `240 pt` bay geometry shared by `PROC`, `AGENT`, and `ALERT` under Option 2.
-/// Matches `HistoryProcessBayGeometry` (`240 pt` wide, `88 + 100 + 52 pt` columns, `30 pt` header, `31 pt` row height, `34 pt` pitch).
+/// Unified `240 pt` bay geometry shared by `PROC`, `AGENT`, and `ALERT` (`240 pt` wide, `88 + 100 + 52 pt` columns,
+/// `30 pt` header, `31 pt` row height, `34 pt` pitch).
 enum HistoryPlinth {
+    struct StageWindow: Equatable, Sendable {
+        let start: Float
+        let duration: Float
+        let curve: GPUTimingCurve
+        var end: Float { start + duration }
+    }
+
     static let boardTop: Float = (Float(HistoryBoard.watchHeight) - HistoryBoard.size.height) / 2 // 16 pt
-    /// Exact bay width (`240 pt`, `±0 px` parity with `HistoryProcessBayGeometry.bayWidth`).
-    static let bayWidth: Float = BayGeo.bayWidth
+    static let rowCount = 5
+    static let bayWidth: Float = 240
     static let width: Float = bayWidth
     /// Docked top of the transformed `240 pt` bay strictly below the uncovered watch board (`265 pt`).
     static let top: Float = HistoryTopProcessPlate.dockTop
@@ -87,14 +93,16 @@ enum HistoryPlinth {
     static func inPlaceTop(bayHeight: Float) -> Float {
         HistoryTopProcessPlate.dockTop
     }
-    static let headerHeight: Float = BayGeo.headerHeight // 30 pt
-    static let headerGap: Float = BayGeo.headerGap       // 4 pt
-    static let rowHeight: Float = BayGeo.rowHeight       // 31 pt
-    static let rowGap: Float = BayGeo.rowGap             // 3 pt
-    static let rowPitch: Float = BayGeo.rowPitch         // 34 pt
-    static let leftWidth: Float = BayGeo.leftWingWidth   // 88 pt
-    static let centerWidth: Float = BayGeo.centerCoreWidth // 100 pt
-    static let rightWidth: Float = BayGeo.rightWingWidth // 52 pt
+    static let headerHeight: Float = 30
+    static let headerGap: Float = 4
+    static let rowHeight: Float = 31
+    static let rowGap: Float = 3
+    static let rowPitch: Float = rowHeight + rowGap // 34 pt
+    static let leftWidth: Float = 88
+    static let centerWidth: Float = 100
+    static let rightWidth: Float = 52
+    static let leftWingFoldedYaw: Float = -176 * .pi / 180
+    static let rightWingFoldedYaw: Float = 176 * .pi / 180
 
     /// Extra height added to a selected child row in drilled-down `PROC` to house its tucked inline trace strip.
     static let inlineTraceStripHeight: Float = 30
@@ -113,8 +121,8 @@ enum HistoryPlinth {
     /// Height of the optional alert permission / settings banner strip at the bottom of `ALERT`.
     static let alertBannerHeight: Float = 24
 
-    /// Base 5-row height (`201 pt`) matching `HistoryProcessBayGeometry.bayHeight`.
-    static let baseBayHeight: Float = BayGeo.bayHeight
+    /// Base 5-row height (`201 pt`).
+    static let baseBayHeight: Float = headerHeight + headerGap + Float(rowCount) * rowHeight + Float(rowCount - 1) * rowGap
 
     /// Exact bay content height for a given screen, process state, and live snapshot.
     /// Derives `PROC` inline-strip expansion from the exact same normalized `HistoryProcDrilldown` model rendered on screen.
@@ -208,9 +216,9 @@ enum HistoryPlinth {
     /// A folded leaf points at the person, so an orthographic camera sees its edge only.
     static let folded: Float = 89.4 * .pi / 180
 
-    static func unfoldWindow(for part: HistoryPlinthLayer, compressed: Bool = false) -> HistoryProcessBayGeometry.StageWindow {
+    static func unfoldWindow(for part: HistoryPlinthLayer, compressed: Bool = false) -> StageWindow {
         let scale: Float = compressed ? 0.82 : 1
-        func w(_ start: Float, _ duration: Float, _ curve: GPUTimingCurve) -> HistoryProcessBayGeometry.StageWindow {
+        func w(_ start: Float, _ duration: Float, _ curve: GPUTimingCurve) -> StageWindow {
             .init(start: start * scale, duration: duration * scale, curve: curve)
         }
         switch part {
@@ -226,9 +234,9 @@ enum HistoryPlinth {
     }
 
     /// Exact reverse order for folding back behind `z = -22` BEFORE the watch dial closes (`0.28 -> 0.46 s`).
-    static func foldWindow(for part: HistoryPlinthLayer, compressed: Bool = false) -> HistoryProcessBayGeometry.StageWindow {
+    static func foldWindow(for part: HistoryPlinthLayer, compressed: Bool = false) -> StageWindow {
         let scale: Float = compressed ? (swapDuration / foldDuration) : 1
-        func w(_ start: Float, _ duration: Float, _ curve: GPUTimingCurve) -> HistoryProcessBayGeometry.StageWindow {
+        func w(_ start: Float, _ duration: Float, _ curve: GPUTimingCurve) -> StageWindow {
             .init(start: start * scale, duration: duration * scale, curve: curve)
         }
         let maxIndex = HistoryPlinthLayer.maxRows - 1
@@ -343,14 +351,14 @@ enum HistoryPlinthLayer: Hashable, Sendable {
             let anchor = SIMD3<Float>(HistoryPlinth.leftWidth / HistoryPlinth.bayWidth, 0.5, 0)
             return Transform3D(
                 translation: open ? .zero : SIMD3(0, 0, -1.4),
-                rotationEuler: SIMD3(0, open ? 0 : BayGeo.leftWingFoldedYaw, 0),
+                rotationEuler: SIMD3(0, open ? 0 : HistoryPlinth.leftWingFoldedYaw, 0),
                 anchor: anchor
             )
         case .headRight, .rowRight:
             let anchor = SIMD3<Float>((HistoryPlinth.leftWidth + HistoryPlinth.centerWidth) / HistoryPlinth.bayWidth, 0.5, 0)
             return Transform3D(
                 translation: open ? .zero : SIMD3(0, 0, -2.6),
-                rotationEuler: SIMD3(0, open ? 0 : BayGeo.rightWingFoldedYaw, 0),
+                rotationEuler: SIMD3(0, open ? 0 : HistoryPlinth.rightWingFoldedYaw, 0),
                 anchor: anchor
             )
         case .footer:
@@ -498,7 +506,7 @@ struct HistoryCasePodsLayout: Equatable, Sendable {
         let boardRight = boardLeading + HistoryBoard.size.width
         self.boardLeading = boardLeading
         self.bayLeading = (panelWidth - HistoryPlinth.bayWidth) / 2
-        self.bayTopY = boardTop + BayGeo.bayTop
+        self.bayTopY = HistoryTopProcessPlate.dockTop
         // Keep compact inboard routing for every width < 360 pt so the wide outboard ALERT shaft always clears
         // AGENT's protruding fluted winding crown (`agentPod.maxX + 1.95`) AND stays inside `[2, panelWidth - 2]`.
         let compact = panelWidth < 360
@@ -651,7 +659,7 @@ struct HistoryCasePodsView: SwiftalView {
         }
 
         func podSurface(_ screen: HistoryPlinthScreen, _ draw: @escaping @Sendable (inout PrimitiveEmitter) -> Void) -> some SwiftalView {
-            let id = still ? ("history.height.part.pod." + screen.rawValue) : HistoryPartingLayer.pod(screen).id
+            let id = still ? ("history.height.part.pod." + screen.rawValue) : ("history.pod." + screen.rawValue)
             return Surface3D(id: id, transform: .identity) {
                 Canvas(size: size) { f, out in
                     out.translated(by: f.origin) { draw(&$0) }

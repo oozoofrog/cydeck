@@ -129,8 +129,7 @@ struct HistoryAssembly: Equatable, Sendable {
                                             timeline: GPUTimeline(startTime: now + start * pace, duration: Float(duration * pace), curve: curve)))
         }
         for section in sections(board, bay: bay) {
-            let stage = section.bay ? HistoryProcessBayGeometry.expandedStageSize : boardStage
-            let frame = { Self.frame(section, board, stage: stage, stands: $0) }, seat = { Self.seat(section, board, stage: stage, stands: $0) }
+            let frame = { Self.frame(section, board, stage: boardStage, stands: $0) }, seat = { Self.seat(section, board, stage: boardStage, stands: $0) }
             let start = delay(section), spins = !section.rotors.isEmpty
             let length = travel + (spins || section.train ? 0.04 : 0)
             if rising {

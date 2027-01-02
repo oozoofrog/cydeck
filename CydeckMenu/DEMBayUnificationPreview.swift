@@ -61,13 +61,11 @@ struct DEMBayUnificationState: Equatable, Sendable {
 
     func panelHeight(for data: PanelData) -> CGFloat {
         if activeZone != nil {
-            return HistoryProcessBayGeometry.expandedPanelHeight
+            return HistoryBoard.panelHeight
         }
         switch mode {
-        case .closed:
+        case .closed, .refCPU, .refMEM:
             return HistoryBoard.panelHeight
-        case .refCPU, .refMEM:
-            return HistoryProcessBayGeometry.expandedPanelHeight
         case .proc:
             return HistoryPlinth.panelHeight(screen: .trace, process: process, data: data)
         case .agent:

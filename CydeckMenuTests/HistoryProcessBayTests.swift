@@ -87,7 +87,7 @@ struct HistoryProcessBayTests {
         var state = SwiftalPanelState(
             data: PanelData(screen),
             theme: Theme(options: options),
-            size: CGSize(width: width, height: HistoryProcessBayGeometry.expandedPanelHeight),
+            size: CGSize(width: width, height: HistoryBoard.panelHeight),
             pinnedPhase: 0,
             language: language
         )
@@ -149,116 +149,7 @@ struct HistoryProcessBayTests {
         #expect(built[.network]?.first?.pid == 838)
     }
 
-    // MARK: - 2. Transformer Rigid-Body Invariants (`scale == 1`, `opacity == 1`, Stowed Occlusion)
-
-    @Test(arguments: MetricID.allCases)
-    func stowedCassetteFitsBehindOpaqueB2AndMaintainsRigidScale(_ zone: MetricID) throws {
-        let board = HistoryBoard(try PanelFixtures.screen().sample)
-        let g = HistoryProcessBayGeometry(zone: zone, board: board)
-
-        // Selected tile morphs straight out of its resting center (`stowedCenterX == tileRect.midX`).
-        #expect(abs(g.stowedCenterX - g.tileRect.midX) < 0.01)
-        #expect(HistoryProcessBayGeometry.stowedZ < -0.35)
-
-        // Left wing folds strictly into -Z (negative yaw); right wing folds into -Z (positive yaw).
-        #expect(HistoryProcessBayGeometry.leftWingFoldedYaw < 0)
-        #expect(HistoryProcessBayGeometry.rightWingFoldedYaw > 0)
-
-        // Every single part preserves exact 1:1 physical scale and full opacity in both stowed and open poses;
-        // open poses stay axially aligned (`rotationEuler == .zero`), while stowed sub-assemblies fold cleanly
-        // behind the Reverso gimbal backplate (`chassis` at `-π`, internal parts edge-on at `-89.4°`).
-        for part in HistoryProcessBayLayer.allCases {
-            for open in [false, true] {
-                let pose = part.transform(in: g, open: open)
-                #expect(pose.scale == .one, "\(zone) \(part) open=\(open) must keep 1:1 scale")
-                #expect(pose.opacity == 1, "\(zone) \(part) open=\(open) must never fade opacity")
-                if open {
-                    #expect(pose.rotationEuler == .zero, "\(zone) \(part) open must stay axially aligned")
-                }
-            }
-        }
-    }
-
-    /// A new sample carries the gauges of a row and leaves the unfold flights alone.
-    @Test(arguments: [(MetricID.cpu, ["fill", "carriage"]), (.gpu, ["slit", "top", "bottom"]), (.network, ["capsule.0", "capsule.1"]), (.battery, ["column", "column.float"])])
-    func aNewShareGlidesTheRowGauges(_ zone: MetricID, _ parts: [String]) async throws {
-        func directBay(_ fraction: Double) async throws -> RenderScene {
-            var state = try bayState(zone: zone)
-            var screen = state.data.screen
-            let others = ZoneProcessRow(pid: 2, name: "b", fraction: 0.9, primaryValue: 9)
-            screen.zoneProcesses = ZoneProcessSnapshot(observedAt: Date(), rows: [zone.zoneProcessMetric: [
-                others, ZoneProcessRow(pid: 1, name: "a", fraction: fraction, secondaryFraction: fraction, primaryValue: 1)]], isPrimed: true)
-            state.data = PanelData(screen)
-            let view = HistoryProcessBayView(
-                bay: try #require(state.historyBay),
-                board: HistoryBoard(screen.sample),
-                readings: state.readings,
-                snapshot: screen.zoneProcesses,
-                pressure: nil,
-                options: state.theme.options,
-                focusedID: nil,
-                language: state.language,
-                onClose: {}
-            )
-            return await SwiftalEngine(root: view, viewport: HistoryProcessBayGeometry.expandedStageSize, scale: 2, clearColor: .clear).buildScene()
-        }
-        let bay = HistoryProcessBayDrive(), glides = HistoryGlideDrive(), low = try await directBay(0.3), high = try await directBay(0.8)
-        #expect(!bay.advance(low, at: 0).isEmpty)
-        #expect(glides.advance(low, at: 0).allSatisfy { $0.timeline.duration == 0 })
-        #expect(bay.advance(high, at: 0.2).isEmpty)
-        let flights = glides.advance(high, at: 0.2).filter { $0.id.contains("Row") }
-        #expect(Set(flights.map(\.id)) == Set(parts.map { HistoryGlideDrive.prefix + "\(zone.rawValue)Row1." + $0 }))
-        #expect(flights.allSatisfy { $0.from != $0.to && $0.timeline.curve == .easeInOut })
-        #expect(flights.allSatisfy { $0.timeline.duration == (zone == .battery ? HistoryGlideDrive.heavyDuration : HistoryGlideDrive.duration) })
-        #expect(!HistoryCaliberMachines.gauges(1, zone: zone, rows: [], socketsFallback: false, still: false, contrast: false).contains { _ in true })
-    }
-
-    /// The gauges of the rows are squeezed too. A small share is a short bar and no wide smear.
-    @Test(arguments: [MetricID.cpu, .gpu, .battery]) func aSqueezedRowGaugeChangesNoPixelOutsideItself(_ zone: MetricID) async throws {
-        var state = try bayState(zone: zone), screen = state.data.screen
-        let rows = [0.9, 0.15, 0.05, 0.01, 0].enumerated().map { ZoneProcessRow(pid: Int32($0 + 1), name: "a", fraction: $1, primaryValue: $1) }
-        screen.zoneProcesses = ZoneProcessSnapshot(observedAt: Date(), rows: [zone.zoneProcessMetric: rows], isPrimed: true)
-        state.data = PanelData(screen)
-        let view = HistoryProcessBayView(
-            bay: try #require(state.historyBay),
-            board: HistoryBoard(screen.sample),
-            readings: state.readings,
-            snapshot: screen.zoneProcesses,
-            pressure: nil,
-            options: state.theme.options,
-            focusedID: nil,
-            language: state.language,
-            onClose: {}
-        )
-        let directScene = await SwiftalEngine(root: view, viewport: HistoryProcessBayGeometry.expandedStageSize, scale: 2, clearColor: .clear).buildScene()
-        let reaches = try await directScene.reachOfSqueezedLayers().filter { $0.key.contains("Row") }
-        #expect(reaches.count == rows.count)
-        for (id, reach) in reaches.sorted(by: { $0.key < $1.key }) { #expect(reach <= 0.75, "\(id) runs \(reach) pt out") }
-    }
-
-    /// A squeezed bar has the colors of a bar that is drawn in its place.
-    @Test(arguments: [(MetricID.gpu, Float(0.25)), (.battery, 0.3)]) func aSqueezedRowGaugeKeepsItsColors(_ zone: MetricID, _ down: Float) async throws {
-        let size = HistoryBoard.size
-        func picture(_ root: some SwiftalView) async throws -> ShownBoard.Picture {
-            try ShownBoard.Picture(await SwiftalSnapshot.render(root: root, viewport: .init(width: size.width, height: size.height), clearColor: .black, streams: [], animationClock: 1).image)
-        }
-        for fraction in [0.1, 0.3, 0.45, 0.6, 0.68, 0.8, 0.88, 0.94, 1] {
-            let row = ZoneProcessRow(pid: 1, name: "a", fraction: fraction, primaryValue: 1), color = HistoryPhysicalLoad.temperColor(heat: max(0.3, fraction))
-            let part = try #require(HistoryCaliberMachines.gauges(0, zone: zone, rows: [row], socketsFallback: false, still: false, contrast: false).first)
-            var out = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
-            part.draw(&out)
-            let shape = try #require(out.primitives.first), stretch = part.transform.scale.y, foot = part.transform.anchor.y * size.height
-            let across = shape.frame.intersected(with: shape.clipRect)
-            let bar = Rect2D(x: across.x, y: foot + (shape.frame.y - foot) * stretch, width: across.width, height: shape.frame.height * stretch)
-            let squeezed = try await picture(HistoryPartLayers(parts: [part], still: false))
-            let plain = try await picture(Canvas(size: size) { f, out in
-                out.translated(by: f.origin) { $0.roundedRect(bar, fill: color, cornerRadius: 0, gradient: HistoryFoundry.lit(color, 0.35, down)) }
-            })
-            let inside = bar.expanded(-1), scale = Float(plain.width) / size.width
-            let most = squeezed.largestDifference(to: plain) { inside.contains(Point2D(x: (Float($0) + 0.5) / scale, y: (Float($1) + 0.5) / scale)) }
-            #expect(most.value <= 1, "\(fraction): \(most)")
-        }
-    }
+    // MARK: - 2. Bottom Plate Geometry & Still-Mode Invariants
 
     @Test func b2DetailPlateDocksBelowTheUncoveredWatchBoard() async throws {
         let built = await scene(try bayState(zone: .cpu, formFactor: .macBookPro, language: .ko, width: 360))
@@ -279,202 +170,8 @@ struct HistoryProcessBayTests {
             let s = try bayState(zone: .cpu, options: options)
             let built = await scene(s)
             #expect(!built.spatialLayers.contains { $0.id.hasPrefix(HistoryPlateDrive.turn) || $0.id.hasPrefix(HistoryPlateDrive.slide) })
-            #expect(!built.spatialLayers.contains { $0.id.hasPrefix(HistoryProcessBayLayer.prefix) })
             #expect(!built.primitives.contains { $0.motion.isAnimated })
         }
-    }
-
-    @Test func ssdCrossbarEngagesReadReedsIndependentlyWhenWriteExceedsRead() {
-        let writeHeavy = HistoryProcessBayMechanisms.ssdEngagedReeds(readLevel: 0.82, writeLevel: 0.91)
-        #expect(writeHeavy.read == 8 && writeHeavy.write == 9, "top read reeds must engage independently even when write > read")
-        let readHeavy = HistoryProcessBayMechanisms.ssdEngagedReeds(readLevel: 0.91, writeLevel: 0.82)
-        #expect(readHeavy.read == 9 && readHeavy.write == 8)
-        let readOnly = HistoryProcessBayMechanisms.ssdEngagedReeds(readLevel: 0.65, writeLevel: 0)
-        #expect(readOnly.read == 7 && readOnly.write == 0)
-        let writeOnly = HistoryProcessBayMechanisms.ssdEngagedReeds(readLevel: 0, writeLevel: 0.55)
-        #expect(writeOnly.read == 0 && writeOnly.write == 6)
-        let zeroes = HistoryProcessBayMechanisms.ssdEngagedReeds(readLevel: 0, writeLevel: 0)
-        #expect(zeroes.read == 0 && zeroes.write == 0)
-        let ones = HistoryProcessBayMechanisms.ssdEngagedReeds(readLevel: 1, writeLevel: 1)
-        #expect(ones.read == 10 && ones.write == 10)
-        let nonFinite = HistoryProcessBayMechanisms.ssdEngagedReeds(readLevel: .nan, writeLevel: 1.25)
-        #expect(nonFinite.read == 0 && nonFinite.write == 10)
-        let infinities = HistoryProcessBayMechanisms.ssdEngagedReeds(readLevel: .infinity, writeLevel: -.infinity)
-        #expect(infinities.read == 0 && infinities.write == 0)
-        let idle = HistoryProcessBayMechanisms.ssdEngagedReeds(readLevel: 0.9, writeLevel: 0.9, active: false)
-        #expect(idle.read == 0 && idle.write == 0)
-    }
-
-    @Test(arguments: [1, 3, 5])
-    func netSocketFallbackRendersFivePlugboardsAndZeroPneumaticInstruments(rowCount: Int) async throws {
-        var screen = try PanelFixtures.screen(formFactor: .macBookPro)
-        screen.panelAppearance = .dem
-        let socketRows = (0..<rowCount).map { i in
-            ZoneProcessRow(pid: Int32(4600 + i), name: "daemon\(i)", fraction: max(0.15, 1.0 - Double(i) * 0.2),
-                           primaryValue: Double(100 - i * 15), isSocketFallback: true)
-        }
-        screen.zoneProcesses = ZoneProcessSnapshot(observedAt: Date(), rows: [.network: socketRows], isPrimed: true, networkSocketFallback: true)
-        var state = SwiftalPanelState(data: PanelData(screen), theme: Theme(options: .init()),
-                                      size: CGSize(width: 360, height: HistoryProcessBayGeometry.expandedPanelHeight),
-                                      pinnedPhase: 0, language: .ko)
-        state.historyBay = HistoryBayState(zone: .network, phase: .open, generation: 1)
-        let bayView = HistoryProcessBayView(
-            bay: try #require(state.historyBay), board: HistoryBoard(screen.sample), readings: state.readings,
-            snapshot: screen.zoneProcesses, pressure: nil, options: state.theme.options,
-            focusedID: nil, language: .ko, onClose: {}
-        )
-        let built = await SwiftalEngine(root: bayView, viewport: HistoryProcessBayGeometry.expandedStageSize, scale: 2, clearColor: .clear).buildScene()
-        // Zero pneumatic arrows (`↓` / `↑`) anywhere in the full-caliber NET machine.
-        let bayArrows = built.textRuns.filter { $0.text == "↓" || $0.text == "↑" }
-        #expect(bayArrows.isEmpty, "P2-M1: socket fallback must not emit pneumatic direction arrows for nil rows (rowCount=\(rowCount))")
-        // All 5 rows render 10-jack plugboards (`50` dark outer jack circles with diameter 6.2).
-        let jackBezels = built.primitives.filter {
-            $0.kind == .circle && abs($0.frame.width - 6.2) < 0.15
-        }
-        #expect(jackBezels.count == 50, "P2-M1: expected 50 socket jack bezels across all 5 rows, got \(jackBezels.count)")
-        // Placeholder (nil) rows must emit zero lit jack cores (`diameter 2.6`, steamBright).
-        let tankY = HistoryCaliberMachines.frame.y + 37.0 + 4.0
-        let slotH = (HistoryCaliberMachines.frame.height - 49.0 - 8.0) / 5.0
-        for idx in rowCount..<HistoryProcessBayGeometry.rowCount {
-            let rowY0 = tankY + Float(idx) * slotH
-            let rowY1 = rowY0 + slotH
-            let litInPlaceholder = built.primitives.filter {
-                $0.kind == .circle && abs($0.frame.width - 2.6) < 0.15 && $0.fill == HistoryFoundry.steamBright
-                    && $0.frame.midY >= rowY0 && $0.frame.midY <= rowY1
-            }
-            #expect(litInPlaceholder.isEmpty, "P2-M1: placeholder row \(idx) emitted lit jacks")
-        }
-    }
-
-    @Test func netEmptyPrimedSocketFallbackAndUnprimedTrafficUseDistinctInstruments() async throws {
-        var screen = try PanelFixtures.screen(formFactor: .macBookPro)
-        screen.panelAppearance = .dem
-
-        func bayOnlyScene(_ snap: ZoneProcessSnapshot) async throws -> RenderScene {
-            var s = screen
-            s.zoneProcesses = snap
-            let data = PanelData(s)
-            let state = SwiftalPanelState(data: data, theme: Theme(options: .init()),
-                                          size: CGSize(width: 360, height: HistoryProcessBayGeometry.expandedPanelHeight),
-                                          pinnedPhase: 0, language: .ko)
-            let view = HistoryProcessBayView(
-                bay: HistoryBayState(zone: .network, phase: .open, generation: 1),
-                board: HistoryBoard(s.sample), readings: state.readings, snapshot: snap, pressure: nil,
-                options: state.theme.options, focusedID: nil, language: .ko, onClose: {}
-            )
-            return await SwiftalEngine(root: view, viewport: HistoryProcessBayGeometry.expandedStageSize, scale: 2, clearColor: .clear).buildScene()
-        }
-
-        // 1. Primed-empty socket fallback (`rows: []`, `networkSocketFallback: true`) -> 50 unlit jack bezels, 0 lit jacks, 0 arrows.
-        let fbScene = try await bayOnlyScene(ZoneProcessSnapshot(observedAt: Date(), rows: [.network: []], isPrimed: true, networkSocketFallback: true))
-        let fbArrows = fbScene.textRuns.filter { $0.text == "↓" || $0.text == "↑" }
-        let fbBezels = fbScene.primitives.filter {
-            $0.kind == .circle && abs($0.frame.width - 6.2) < 0.15
-        }
-        let fbLit = fbScene.primitives.filter {
-            $0.kind == .circle && abs($0.frame.width - 2.6) < 0.15 && $0.fill == HistoryFoundry.steamBright
-        }
-        #expect(fbArrows.isEmpty && fbBezels.count == 50 && fbLit.isEmpty,
-                "P2-M1: 0-hit primed socket fallback must render 50 unlit jack bezels and 0 arrows (arrows=\(fbArrows.count), bezels=\(fbBezels.count), lit=\(fbLit.count))")
-
-        // 2. Unprimed/non-fallback empty (`rows: []`, `networkSocketFallback: false`) -> pneumatic tubes (0 jack bezels, 10 arrows).
-        let trScene = try await bayOnlyScene(ZoneProcessSnapshot(observedAt: Date(), rows: [.network: []], isPrimed: false, networkSocketFallback: false))
-        let trArrows = trScene.textRuns.filter { $0.text == "↓" || $0.text == "↑" }
-        let trBezels = trScene.primitives.filter {
-            $0.kind == .circle && abs($0.frame.width - 6.2) < 0.15
-        }
-        #expect(trBezels.isEmpty && trArrows.count == 10,
-                "non-fallback empty NET must stay on pneumatic path (bezels=\(trBezels.count), arrows=\(trArrows.count))")
-    }
-
-    @Test func positiveSocketCountLightsAtLeastOneJackWhileNilRowLightsZero() {
-        let rect = Rect2D(x: 0, y: 0, width: 100, height: 31)
-        // Populated row with 1 / 200 sockets (`fraction = 0.005`) must light >= 1 jack core (`diameter 2.6`).
-        var populated = PrimitiveEmitter(bounds: rect)
-        HistoryProcessBayMechanisms.drawRowCenter(&populated, rect: rect, zone: .network, rank: 0,
-                                                  row: ZoneProcessRow(pid: 99, name: "tiny", fraction: 0.005, primaryValue: 1, isSocketFallback: true),
-                                                  hasBattery: true, memoryPressure: nil, still: false, contrast: false,
-                                                  lowPower: false, socketsFallback: true)
-        let litPopulated = populated.primitives.filter {
-            $0.kind == .circle && abs($0.frame.width - 2.6) < 0.15 && $0.fill == HistoryFoundry.steamBright
-        }
-        #expect(litPopulated.count == 1, "positive 1/200 socket count must light at least 1 jack, got \(litPopulated.count)")
-
-        // Nil placeholder row in socket fallback mode must light 0 jack cores.
-        var empty = PrimitiveEmitter(bounds: rect)
-        HistoryProcessBayMechanisms.drawRowCenter(&empty, rect: rect, zone: .network, rank: 4, row: nil,
-                                                  hasBattery: true, memoryPressure: nil, still: false, contrast: false,
-                                                  lowPower: false, socketsFallback: true)
-        let litEmpty = empty.primitives.filter {
-            $0.kind == .circle && abs($0.frame.width - 2.6) < 0.15 && $0.fill == HistoryFoundry.steamBright
-        }
-        #expect(litEmpty.isEmpty, "nil socket placeholder must light 0 jacks")
-    }
-
-    @Test func b2RecessInstrumentsRespectHoodRimAndMotionClearances() {
-        let rect = Rect2D(x: 0, y: 0, width: 100, height: 31)
-        let bay = Rect2D(x: 3.5, y: 3.0, width: 93.0, height: 25.0)
-        func emit(_ zone: MetricID, row: ZoneProcessRow?, hasBattery: Bool = true, still: Bool = false) -> PrimitiveEmitter {
-            var out = PrimitiveEmitter(bounds: rect)
-            HistoryProcessBayMechanisms.drawRowCenter(&out, rect: rect, zone: zone, rank: 0, row: row,
-                                                      hasBattery: hasBattery, memoryPressure: 0.6,
-                                                      still: still, contrast: false, lowPower: false)
-            return out
-        }
-
-        // P2-M3 (GPU): at fraction == 0.5 (straight up), pointer outline & top tick stay strictly >= bay.y + 1.80 (clearing 1.36 hood).
-        // Note: `Canvas.line` already expands `frame` by `width * 0.5`.
-        let gpuOut = emit(.gpu, row: ZoneProcessRow(pid: 1, name: "gpu", fraction: 0.5, primaryValue: 50))
-        let gpuLines = gpuOut.primitives.filter { $0.kind == .lineSegment && $0.frame.x >= bay.x && $0.frame.maxX <= bay.maxX }
-        #expect(!gpuLines.isEmpty)
-        for line in gpuLines {
-            #expect(line.frame.y >= bay.y + 1.80, "P2-M3 GPU: line top \(line.frame.y - bay.y) enters projected 1.36 hood")
-        }
-
-        // P2-M3 (CPU): full-scale spark stays inside recess; mini-gear clears inner rim.
-        let cpuOut = emit(.cpu, row: ZoneProcessRow(pid: 2, name: "cpu", fraction: 1.0, primaryValue: 200))
-        let cpuFlows = cpuOut.primitives.filter { $0.isFlowPoint }
-        #expect(cpuFlows.count == 1)
-        if let spark = cpuFlows.first {
-            let anchorX = spark.motion.pivot.x, radius = spark.borderWidth / 2
-            let travelX = spark.borderColor.r, trail = spark.cornerRadius
-            let rightReach = anchorX + 0.5 * travelX + radius
-            let leftReach = anchorX - (0.5 + trail) * travelX - radius
-            #expect(rightReach <= bay.maxX - 1.0, "P2-M3 CPU: spark right reach \(rightReach - bay.x) escapes recess")
-            #expect(leftReach >= bay.x + 10.0, "P2-M3 CPU: spark left reach \(leftReach - bay.x) crosses bearing")
-        }
-
-        // P2-M3 (PWR): at fraction == 1.0, right flyball clears Watt scale ticks by >= 0.8 pt.
-        let pwrOut = emit(.battery, row: ZoneProcessRow(pid: 3, name: "pwr", fraction: 1.0, primaryValue: 15), hasBattery: false)
-        let flyballs = pwrOut.primitives.filter { $0.kind == .circle && abs($0.frame.width - 4.6) < 0.15 }
-        let rightBallMaxX = flyballs.map(\.frame.maxX).max() ?? 0
-        #expect(rightBallMaxX > 0 && rightBallMaxX <= bay.maxX - 7.0, "P2-M3 PWR: right flyball \(rightBallMaxX - bay.x) crowds Watt ticks")
-
-        // P2-M3 (SSD): flowPoints clear left R/W stamps (`bay.x + 10.0`) and right solenoid coils (`bay.maxX - 8.4`).
-        let ssdOut = emit(.disk, row: ZoneProcessRow(pid: 4, name: "ssd", fraction: 0.9, secondaryFraction: 0.9, primaryValue: 100))
-        let ssdFlows = ssdOut.primitives.filter { $0.isFlowPoint }
-        #expect(ssdFlows.count == 2)
-        for fp in ssdFlows {
-            let cx = fp.motion.pivot.x, r = fp.borderWidth / 2, tr = fp.borderColor.r, tail = fp.cornerRadius
-            let lo = min(cx - (0.5 + tail) * tr, cx + 0.5 * tr, cx - 0.5 * tr, cx + (0.5 + tail) * tr) - r
-            let hi = max(cx - (0.5 + tail) * tr, cx + 0.5 * tr, cx - 0.5 * tr, cx + (0.5 + tail) * tr) + r
-            #expect(lo >= bay.x + 10.5 && hi <= bay.maxX - 8.8, "P2-M3 SSD: flow [\(lo - bay.x), \(hi - bay.x)] enters stamp/coil")
-        }
-
-        // P2-M3 (NET): equal RX/TX pips do not overlap vertically; still mode emits staggered static capsules.
-        let netLive = emit(.network, row: ZoneProcessRow(pid: 5, name: "net", fraction: 0.8, secondaryFraction: 0.8, primaryValue: 1000))
-        let pips = netLive.primitives.filter {
-            $0.kind == .roundedRect && abs($0.frame.width - 2.4) < 0.1 && abs($0.frame.height - 2.2) < 0.1
-        }.sorted { $0.frame.y < $1.frame.y }
-        #expect(pips.count == 2, "expected 2 split RX/TX ruler pips")
-        if pips.count == 2 {
-            // Account for 0.35 dark outline expansion on each pip.
-            #expect((pips[1].frame.y - 0.35) - (pips[0].frame.maxY + 0.35) >= 1.0, "P2-M3 NET: RX/TX pips overlap when rx == tx")
-        }
-        let netStill = emit(.network, row: ZoneProcessRow(pid: 5, name: "net", fraction: 0.8, secondaryFraction: 0.8, primaryValue: 1000), still: true)
-        #expect(!netStill.primitives.contains { $0.isFlowPoint })
-        let staticCapsules = netStill.primitives.filter { $0.kind == .circle && abs($0.frame.width - 3.8) < 0.15 }
-        #expect(Set(staticCapsules.map { Int($0.frame.midX.rounded()) }).count >= 3, "P2-M3 NET: still capsules must stagger horizontally")
     }
 
     @Test func lowPowerAndIncreaseContrastEmitZeroShadowsOrGlowAcrossAllSevenBays() async throws {
@@ -485,28 +182,22 @@ struct HistoryProcessBayTests {
             ("increaseContrast", .init(increaseContrast: true)),
             ("lowPower+IC", .init(increaseContrast: true, lowPower: true))
         ]
-        #expect(HistoryProcessBayGeometry.bayTop == 24.0, "in-place plinth top sits cleanly centered inside 248 pt watch stage")
         for (modeName, options) in modes {
             for (label, zone, ff) in zones {
                 let s = try bayState(zone: zone, formFactor: ff, options: options, language: .ko, width: 380)
-                // M8: Inspect HistoryProcessBayView directly across its FULL stage (including upper crown & clamps!).
-                let bay = try #require(s.historyBay)
-                let view = HistoryProcessBayView(
-                    bay: bay,
-                    board: HistoryBoard(s.data.screen.sample),
-                    readings: s.readings,
+                let view = HistoryZoneDetailPlateView(
+                    zone: zone,
+                    rows: s.plateRows,
                     snapshot: s.data.screen.zoneProcesses,
-                    pressure: s.data.screen.sample?.memory.pressure == "critical" ? 0.9 : 0.4,
+                    figures: s.figures,
+                    assembly: nil,
                     options: s.theme.options,
                     focusedID: s.focusedID,
                     language: s.language,
                     onClose: {}
                 )
-                let stage = HistoryProcessBayGeometry.expandedStageSize
-                let built = await SwiftalEngine(root: view, viewport: stage, scale: 2, clearColor: .clear).buildScene()
-                #expect(!built.primitives.isEmpty, "\(modeName) \(label) emitted no bay primitives")
-                let upperCrown = built.primitives.filter { $0.frame.y < HistoryProcessBayGeometry.bayTop }
-                #expect(!upperCrown.isEmpty, "M8: \(modeName) \(label) must also validate upper crown & chassis primitives")
+                let built = await SwiftalEngine(root: view, viewport: HistoryTopProcessPlate.size, scale: 2, clearColor: .clear).buildScene()
+                #expect(!built.primitives.isEmpty, "\(modeName) \(label) emitted no plate primitives")
                 #expect(!built.primitives.contains { $0.kind == .shadow }, "\(modeName) \(label) emitted drop shadow")
                 #expect(!built.primitives.contains { $0.glowRadius > 0 }, "\(modeName) \(label) emitted positive glowRadius")
             }
@@ -586,7 +277,7 @@ struct HistoryProcessBayTests {
         // Touch GPU B2 tile -> unfolds in-place at the exact same panel height, triggers GPU scan!
         deck.panel.toggleHistoryZone(.gpu)
         let openFrame = window.frame
-        #expect(openFrame.height == S.fit(CGSize(width: S.panelWidth, height: HistoryProcessBayGeometry.expandedPanelHeight), on: screen).height)
+        #expect(openFrame.height == S.fit(CGSize(width: S.panelWidth, height: HistoryBoard.panelHeight), on: screen).height)
         #expect(openFrame.minX == closedFrame.minX && abs(openFrame.maxY - closedFrame.maxY) < 0.5)
         try await waitUntil { await counter.zones.contains(.gpu) }
 

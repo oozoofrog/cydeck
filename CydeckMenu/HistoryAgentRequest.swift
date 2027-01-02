@@ -107,8 +107,6 @@ struct HistoryRequestAim: Hashable, Sendable {
 enum HistoryRequestMode: Equatable, Sendable {
     /// Closed bare DEM caliber — full 6-stage repeater kinematics.
     case bareBoard
-    /// `B2` Split Caliber is open on `zone` — matching zone gets bezel calipers/vernier; others tick 3 o'clock pod only.
-    case splitCaliber(MetricID)
     /// `AGENT` clutch bay is open — active agent row clutch accelerates + teleprinter hammer stamps.
     case agentBay
     /// `PROC` or `ALERT` bay is open — matching bay header clamps; others tick 3 o'clock pod only.
@@ -986,20 +984,6 @@ enum HistoryRequestDrive {
             }
         }
 
-        // 10) Open Split Caliber bezel calipers for matching B2 zone.
-        if case .splitCaliber(let zone) = marks.mode, let aim = marks.aim(for: .tile(zone)) {
-            let box = HistoryCaliberMachines.frame
-            for jaw in HistoryRequestDrawing.feelerPivots(for: box, prefix: "scjaw." + zone.rawValue) {
-                let jAnchor = anchor(jaw.pivot, in: stage)
-                let openDelta = jaw.sign * HistoryRequestGeometry.feelerOpenAngle
-                list += pair(name: jaw.id, z: 72, anchor: jAnchor,
-                             displaced: Transform3D(rotationEuler: SIMD3(0, 0, -openDelta)),
-                             inverse: Transform3D(rotationEuler: SIMD3(0, 0, openDelta)),
-                             fwdStart: aim.clampStart, fwdDuration: Float(HistoryRequestAim.clampDuration),
-                             retStart: aim.answer, retDuration: Float(HistoryRequestAim.unclampDuration))
-            }
-        }
-
         return list
     }
 
@@ -1332,39 +1316,6 @@ struct HistoryPodsRequestOverlay: SwiftalView {
                             }
                         }
                     }
-                }
-            }
-        }.frame(width: size.width, height: size.height)
-    }
-}
-
-/// Bezel caliper overlay mounted inside `HistorySplitCaliberView` when the open B2 zone receives a request.
-struct HistorySplitCaliberRequestOverlay: SwiftalView {
-    let zone: MetricID
-    let marks: HistoryRequestMarks
-    let options: DisplayOptions
-
-    var body: some SwiftalView {
-        let size = HistoryBoard.size
-        let box = HistoryCaliberMachines.frame
-        let animated = !CollaborationPresentation.usesStatic(options) && marks.aim(for: .tile(zone)) != nil
-        return ZStack(alignment: .topLeading) {
-            if animated {
-                ForEach(HistoryRequestDrawing.feelerPivots(for: box, prefix: "scjaw." + zone.rawValue), id: \.id) { jaw in
-                    let anc = SIMD3(jaw.pivot.x / size.width, jaw.pivot.y / size.height, 0)
-                    Surface3D(id: HistoryRequestDrive.ret(jaw.id),
-                              transform: Transform3D(translation: SIMD3(0, 0, 72), anchor: anc, interactive: false)) {
-                        Surface3D(id: HistoryRequestDrive.fwd(jaw.id), transform: Transform3D(anchor: anc, interactive: false)) {
-                            Canvas(size: size) { f, out in
-                                out.translated(by: f.origin) {
-                                    let openA = jaw.baseAngle + jaw.sign * HistoryRequestGeometry.feelerOpenAngle
-                                    HistoryRequestDrawing.drawFeelerJaw(&$0, pivot: jaw.pivot, baseAngle: openA,
-                                                                        sign: jaw.sign, armLength: jaw.armLength,
-                                                                        color: F.brassBright, tipColor: HistoryRequestDrawing.blued)
-                                }
-                            }.frame(width: size.width, height: size.height)
-                        }.frame(width: size.width, height: size.height)
-                    }.frame(width: size.width, height: size.height)
                 }
             }
         }.frame(width: size.width, height: size.height)

@@ -13,7 +13,7 @@ struct HistoryStopBar: Sendable {
         let isOver: Bool
     }
 
-    static let rodLimit = HistoryProcessBayGeometry.rowCount // 5
+    static let rodLimit = HistoryPlinth.rowCount // 5
 
     let metric: OriginMetric
     let threshold: Double

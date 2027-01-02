@@ -478,6 +478,30 @@ public enum CydeckAppEntry {
         app.run()
         exit(1)
     }
+    if arguments.dropFirst().first == "--render-showcase" {
+        // `--frames 90,420` renders single frames.
+        func value(_ name: String) -> String? {
+            arguments.firstIndex(of: name).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
+        }
+        guard arguments.count >= 3, let language = L10n.Language(rawValue: value("--locale") ?? "en") else {
+            FileHandle.standardError.write(Data("Usage: --render-showcase DIRECTORY [--locale en] [--frames 90,420]\n".utf8))
+            exit(2)
+        }
+        let app = NSApplication.shared
+        let dir = URL(fileURLWithPath: arguments[2], isDirectory: true)
+        let frames = value("--frames").map { Set($0.split(separator: ",").compactMap { Int($0) }) }
+        Task { @MainActor in
+            do {
+                try await L10n.withLocale(language.rawValue) { try await ShowcaseMedia.render(to: dir, language: language, frames: frames) }
+                exit(0)
+            } catch {
+                FileHandle.standardError.write(Data("\(error)\n".utf8))
+                exit(1)
+            }
+        }
+        app.run()
+        exit(1)
+    }
     if arguments.dropFirst().first == "--render-demo" {
         let language = arguments.count == 5 && arguments[3] == "--locale"
             ? (L10n.Language(rawValue: arguments[4]) ?? .en) : .en

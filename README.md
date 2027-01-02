@@ -215,10 +215,14 @@ Restart your client if needed and ask which process is using the most CPU. See t
 | `get_developer_storage` | none | Disk headroom → capacity and free space of the boot data volume and Finder-visible volumes, recent disk drain rate and cached developer folder sizes on qualified volumes |
 | `get_agent_sessions` | `origin`, `sort` (`cpu`, `memory`, `disk`), `calls`, `attribute`, `limit` | Live sessions → recent calls and CPU leaders by nearest agent process; `origin: true` adds CPU, memory or disk rankings and launch chains |
 | `get_orphan_processes` | none | Leftovers → live processes an ended agent session left behind, such as a dev server started by a tool call. Never signals; terminate from the app UI after explicit confirmation |
-| `get_alerts` | none | Open resource reviews of the menu bar app → simulators with low CPU for two hours, processes left by ended sessions and high memory pressure, or `unavailable` with the reason. Needs **Resource Alerts** in the status item menu. Never signals |
+| `get_alerts` | none | Open resource reviews of the menu bar app → simulators with low CPU for two hours, processes left by ended sessions, high memory pressure and large individual process footprints, or `unavailable` with the reason. Needs **Resource Alerts** in the status item menu. Never signals |
 | `get_stats_history` | `minutes`, `maxPoints` | Recent trend → last hour, recording state and recovery hints (recorded by the menu bar app) |
 | `get_external_devices` | none | Connected hardware → 6 canonical implant slots (`dock`, `optics`, `audio`, `storage`, `link`, `uplink`) via zero-TCC IOKit, CoreGraphics, CoreAudio, and FileManager APIs. An iPhone or iPad on a cable has its battery `percent` and `state`; `unknown` means that it gave no answer. `fillFraction` is absent where nothing is measured |
 | `get_health` | none | Recorded MCP link health → state of this MCP link, running and installed Cydeck versions, menu app presence, history freshness and resource review counts (no live sample taken) |
+
+With **Resource Alerts** on, Cydeck checks each current-user process once a minute, even with the panel closed. A memory footprint of at least half the Mac’s physical memory opens a review. It closes when the footprint falls below 40% or the process exits. The footprint can include compressed or swapped pages. It does not measure resident RAM or prove a leak.
+
+Cydeck lists the process in the status menu and sends a macOS notification when permitted. Connected MCP clients receive a warning through `notifications/message` once per episode, including one already open at connection. Clients that hide these messages can use `get_alerts` for the process name, PID, start token and byte counts. `diagnose_system` also checks the live footprint without requiring the menu app.
 
 On macOS 26, Cydeck reports volume capacity and free space. It skips cached Xcode, SwiftPM and simulator folder sizes on the boot volume (`volume_unqualified`) until directory accounting is qualified for that system.
 

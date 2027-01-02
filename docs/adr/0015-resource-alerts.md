@@ -15,7 +15,8 @@ Agent sessions leave processes and simulators behind, and heavy work can keep th
 5. **A simulator is judged by the CPU of its living processes, behind one small type** (`SimulatorFacts`). An idle device restarts some daemons without end, so the time of ended processes does not count. A debugger, a test runner, a live `xcodebuild` that names the device, or a device of Xcode Previews keeps it silent. GestureHub is asked who holds the device directly before a report. If it cannot say, the device is only listed. GestureHub's own record of the last use can replace the CPU reading later.
 6. **A notification is marked in the file before it is sent.** A crash can lose one notification, but it cannot repeat one.
 7. **Cydeck reports and does nothing else.** It says what it saw, with the source, and not what a person or a session intended. No alert stops, releases or signals anything. The Quit button of the orphan list keeps its own dialog and rechecks (SDD 0013).
-8. **Agents get a read-only tool and one line at the start of a session.** The other channels were rejected: a hook at every prompt starts a process per prompt for a rare message, `warnings` in the present tool results shares their 4096 bytes, and common clients do not support MCP notifications.
+8. **Agents get a read-only tool and one line at the start of a session.** The hook omits identifiers. Connected MCP sessions also receive a warning when a single process has a large footprint. Clients can hide log messages, so the tool and hook remain available.
+9. **A process footprint is independent of system pressure.** The minute check reads `ri_phys_footprint` for the current user. A PID and start token open one review at 50% of physical memory, even on the first observation. It ends below 40% or on exit. The gap keeps small fluctuations from repeating notifications. The live diagnosis uses the same opening threshold.
 
 ## Specification amendments
 
@@ -29,5 +30,5 @@ Agent sessions leave processes and simulators behind, and heavy work can keep th
 
 - The reviews need the app. Without it the tool says `app_not_running`.
 - A copy of the app from before this decision can hold the writer lock without checking. The menu then says that another copy is checking, and shows no list.
-- The minute check adds one process table read, one read of the lineage store and the counters of the left processes and of the processes of booted devices. While a quiet device is there, it also runs `gesturectl budget` every five minutes. The recorder runs with a closed panel, with the limit of ORP-007.
-- A session that is already open learns nothing by itself. It sees an item only when it calls `get_alerts`.
+- The minute check adds one process table read, one read of the lineage store and footprint counters for current-user processes. While a quiet device is there, it also runs `gesturectl budget` every five minutes. The recorder runs with a closed panel, with the limit of ORP-007.
+- A connected session reads the validated review file every 15 seconds and sends each open process memory episode once. It never scans the process table for these notifications.

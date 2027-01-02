@@ -27,7 +27,7 @@ private final class Copy {
     private(set) var questions: [(SimulatorHolds) -> Void] = []
     private(set) var cancelled: [Int] = []
 
-    init(home: URL, timeline: VirtualTimeline, pid: Int32, allowed: Bool = true, trial: Bool = false, log: Bool = false, name: String = "node", udid: String? = nil, processes: @escaping () -> [Int32: Double]) {
+    init(home: URL, timeline: VirtualTimeline, pid: Int32, allowed: Bool = true, trial: Bool = false, log: Bool = false, name: String = "node", udid: String? = nil, footprint: UInt64 = 50_000_000, processes: @escaping () -> [Int32: Double]) {
         let recorder = LineageRecorder(home: home)
         self.recorder = recorder
         let start = timeline.now(), seen = self.seen
@@ -35,7 +35,7 @@ private final class Copy {
         let writer = LineageIdentity(pid: pid, startToken: "\(pid)")
         let probe = AlertMonitor.Probe(
             table: { processes().map { Proc.Entry(pid: $0.key, ppid: 1, comm: name, startSec: 1, startUsec: 0) } },
-            usage: { pid in processes()[pid].map { Proc.Usage(start: UInt64(pid), cpuNs: UInt64($0 * 1e9), footprint: 50_000_000, lifetimeMaxFootprint: 0) } },
+            usage: { pid in processes()[pid].map { Proc.Usage(start: UInt64(pid), cpuNs: UInt64($0 * 1e9), footprint: footprint, lifetimeMaxFootprint: 0) } },
             name: { $0.comm }, path: { _ in nil }, arguments: { _ in udid.map { ["/x/Devices/\($0)/data/var/run/launchd_bootstrap.plist"] } }, presences: { _ in [] }, now: { timeline.now() }, awake: awake, boot: "boot", writer: writer)
         var ask: ((@escaping (SimulatorHolds) -> Void) -> () -> Void)?
         watch = AlertWatch(timeline: timeline, monitor: AlertMonitor(home: home, probe: probe), claim: recorder.claimWriter,
@@ -434,7 +434,7 @@ private func events(_ story: [[String: Any]]) -> [String] { story.compactMap { $
     }
     for on in [false, true] {
         let categories = AlertWatch.Center.categories(dismissals: on)
-        #expect(categories.count == 3 && categories.allSatisfy { $0.options.contains(.customDismissAction) == on })
+        #expect(categories.count == 4 && categories.allSatisfy { $0.options.contains(.customDismissAction) == on })
     }
 }
 
@@ -537,4 +537,33 @@ private func events(_ story: [[String: Any]]) -> [String] { story.compactMap { $
     #expect(LineageController.closedPanelRecording(defaults) && !defaults.bool(forKey: Lineage.closedPanelKey))
     defaults.set(false, forKey: Alerts.enabledKey)
     #expect(!LineageController.closedPanelRecording(defaults))
+}
+
+@MainActor
+@Suite struct ProcessMemoryNotificationTests {
+    @Test func closedPanelDeliversOnceAndWithdrawsAfterExit() async throws {
+        let home = try leftBehind([])
+        defer { try? FileManager.default.removeItem(at: home) }
+        let timeline = VirtualTimeline(t0)
+        var running: [Int32: Double] = [46281: 0]
+        let bytes = ProcessInfo.processInfo.physicalMemory * 3 / 4
+        let copy = Copy(home: home, timeline: timeline, pid: 1, name: "Phone", footprint: bytes) { running }
+        copy.watch.setEnabled(true)
+        await timeline.run(until: t0 + 181)
+        let item = try #require(copy.seen.list.items.first)
+        #expect(copy.seen.sent == [item.id])
+        for locale in ["ko", "en"] {
+            L10n.withLocale(locale) {
+                let text = AlertText.notification(item, now: t0)
+                #expect(text.title.contains("Phone") && text.title.contains("46281"))
+                #expect(text.body.contains(Format.bytes(bytes)) && text.body.contains(locale == "ko" ? "메모리" : "Memory"))
+                #expect(AlertText.row(item, now: t0).contains("Phone"))
+            }
+        }
+        running = [:]
+        await timeline.run(until: t0 + 245)
+        #expect(copy.seen.list.items.isEmpty && copy.seen.withdrawn == [item.id])
+        copy.watch.setEnabled(false)
+        await timeline.run(until: t0 + 246)
+    }
 }

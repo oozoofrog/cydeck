@@ -57,7 +57,7 @@ private final class Mac {
             table: { self.readable ? self.processes.map { Proc.Entry(pid: $0, ppid: $1.ppid, comm: $1.name, startSec: Int($1.start / 1_000_000_000), startUsec: 0, traced: self.traced.contains($0)) } : nil },
             usage: { pid in self.processes[pid].map { Proc.Usage(start: $0.start, cpuNs: $0.own, footprint: $0.memory, lifetimeMaxFootprint: 0, reapedNs: $0.reaped) } },
             name: { $0.comm }, path: { self.paths[$0] }, arguments: { self.arguments[$0] },
-            deviceName: { $0.hasSuffix("/Devices/" + udid) ? "iPhone 18 Pro" : nil }, presences: { _ in [] }, now: { self.now }, awake: { self.awake }, boot: boot, writer: writer))
+            deviceName: { $0.hasSuffix("/Devices/" + udid) ? "iPhone 18 Pro" : nil }, presences: { _ in [] }, now: { self.now }, awake: { self.awake }, boot: boot, writer: writer, physicalMemory: 24 << 30))
     }
 
     func read(writerAlive: Bool = true) -> AlertReport {
@@ -720,4 +720,106 @@ private struct Pressure {
     item.muted = true
     state.items = [item]
     #expect(AlertReport(state).hookOutput(for: .codex) == nil)
+}
+
+@Suite struct ProcessMemoryReviewTests {
+    @Test func alreadyLargeProcessIsReviewedOnceAndPIDReuseIsANewReview() throws {
+        let mac = Mac()
+        mac.add(46281, "Phone")
+        let half: UInt64 = 12 << 30
+        mac.processes[46281]?.memory = half
+        let monitor = mac.monitor()
+        let first = notified(monitor.check())
+        let item = try #require(mac.read().items.first)
+        #expect(item.kind.rawValue == "process_memory")
+        #expect(item.name == "Phone" && item.memoryBytes == half)
+        #expect(first == [item.id])
+        #expect(monitor.current(item.id) != nil)
+        mac.minute()
+        mac.processes[46281]?.memory = half - 1
+        #expect(notified(mac.monitor().check()).isEmpty)
+        #expect(mac.read().items.first?.id == item.id)
+        mac.minute()
+        mac.add(46281, "Other")
+        mac.processes[46281]?.memory = half
+        #expect(monitor.current(item.id) == nil)
+        let replacement = notified(monitor.check())
+        #expect(replacement.count == 1 && replacement != first)
+        mac.minute()
+        mac.processes[46281]?.memory = half / 2
+        _ = monitor.check()
+        #expect(mac.read().items.isEmpty)
+        mac.minute()
+        mac.processes[46281]?.memory = half
+        #expect(notified(monitor.check()).count == 1)
+        mac.processes = [:]
+        mac.minute()
+        _ = monitor.check()
+        #expect(mac.read().items.isEmpty)
+    }
+
+    @Test func diagnosisIncludesIdlePhoneRegardlessOfPressure() {
+        let sample = Snapshot(timestamp: Date(), sampleIntervalSeconds: 1,
+                              cpu: .init(usagePercent: 5, userPercent: 3, systemPercent: 2, logicalCores: 12,
+                                         loadAverage1m: 1, loadAverage5m: 1, loadAverage15m: 1),
+                              memory: .init(totalBytes: 24 << 30, usedBytes: 12 << 30, appBytes: 4 << 30, wiredBytes: 4 << 30,
+                                            compressedBytes: 4 << 30, cachedBytes: 0, swapUsedBytes: 12 << 30, pressure: "normal"),
+                              network: .init(receivedBytesPerSecond: 0, sentBytesPerSecond: 0, receivedTotalBytes: 0,
+                                             sentTotalBytes: 0, interfaces: []), uptimeSeconds: 100, thermalState: "nominal")
+        let phone = ProcessUsage(startToken: "1", pid: 46281, name: "Phone", cpuPercent: 0, memoryBytes: 19_389_987_480)
+        for purpose in ["slowdown", "heavy_work"] {
+            let d = Diagnosis.make(purpose: purpose, snapshot: sample, top: [], allProcesses: [phone])
+            #expect(d.evidence.first?.metric == "processMemory")
+            #expect(d.evidence.first?.detail.contains("Phone (PID 46281)") == true)
+            #expect(d.evidence.first?.observed == 19_389_987_480)
+            if purpose == "heavy_work" { #expect(d.readiness == "caution") }
+        }
+    }
+
+    @Test func menuWriterFeedsConnectedAgentAndPrivateSessionHooks() async throws {
+        let mac = Mac()
+        mac.boot = Alerts.bootID()
+        mac.writer = .init(pid: getpid(), startToken: String(try #require(Proc.usage(getpid())).start))
+        mac.awake = Proc.nowNs()
+        mac.now = Date()
+        let monitor = mac.monitor()
+        let h = MCPHarness(home: mac.home)
+        h.server.memoryReviewPollInterval = 0.05
+        defer { h.close() }
+        await h.initialize()
+        await h.ready()
+        h.send(["jsonrpc": "2.0", "id": 2, "method": "logging/setLevel", "params": ["level": "error"]])
+        _ = await h.response(2)
+        mac.add(46281, "Phone")
+        mac.processes[46281]?.memory = 19_389_987_480
+        _ = monitor.check(delivery: .hold)
+        let report = mac.read()
+        for agent in AlertReport.HookAgent.allCases {
+            let hook = try #require(report.hookOutput(for: agent))
+            #expect(hook.contains("footprint") && !hook.contains("Phone") && !hook.contains("46281"))
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await h.messages().allSatisfy { $0["method"] as? String != "notifications/message" })
+        h.send(["jsonrpc": "2.0", "id": 3, "method": "logging/setLevel", "params": ["level": "warning"]])
+        _ = await h.response(3)
+        let received = await eventually(4) {
+            await h.messages().contains { $0["method"] as? String == "notifications/message" }
+        }
+        #expect(received)
+        h.call(1, "get_alerts")
+        let result = try #require(await h.response(1)?["result"] as? Object)
+        let body = try #require(result["structuredContent"] as? Object)
+        let row = try #require((body["alerts"] as? [Object])?.first)
+        #expect(row["kind"] as? String == "process_memory" && row["pid"] as? Int == 46281)
+        #expect(row["startToken"] as? String == mac.identity(46281).startToken)
+        #expect(row["notified"] as? Bool == false && row["quietChecks"] == nil)
+        _ = monitor.check()
+        try await Task.sleep(for: .milliseconds(250))
+        let messages = await h.messages().filter { $0["method"] as? String == "notifications/message" }
+        #expect(messages.count == 1)
+        let params = try #require(messages.first?["params"] as? Object)
+        #expect(params["level"] as? String == "warning")
+        let data = try #require(params["data"] as? Object)
+        #expect(data["name"] as? String == "Phone" && data["memoryBytes"] as? UInt64 == mac.processes[46281]?.memory)
+    }
 }

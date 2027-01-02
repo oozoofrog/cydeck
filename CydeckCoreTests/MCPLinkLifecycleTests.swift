@@ -110,7 +110,7 @@ private func heldHealth(_ home: URL, _ gate: Gate) -> HealthSources {
         let answer = try #require(await h.response(0)?["result"] as? Object)
         #expect(answer["protocolVersion"] as? String == version)
         #expect((answer["instructions"] as? String)?.contains("\nHealth: get_health\n") == true)
-        #expect((answer["capabilities"] as? Object)?.keys.sorted() == ["tools"], "no resources, no subscriptions")
+        #expect((answer["capabilities"] as? Object)?.keys.sorted() == ["logging", "tools"], "tools and logging only; no resources, no subscriptions")
         let record = try #require(await h.record)
         #expect(record.protocolVersion == version && record.requestedProtocol == version && record.evidence == .unknown)
         #expect(record.phase == .checking && record.readyAt == nil && record.initializeAt != nil)

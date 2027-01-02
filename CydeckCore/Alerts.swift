@@ -8,6 +8,7 @@ public enum Alerts {
         case simulatorLowCPU = "simulator_low_cpu"
         case leftProcesses = "left_processes"
         case memoryPressure = "memory_pressure"
+        case processMemory = "process_memory"
     }
 
     /// Why an item is in the list without a notification.
@@ -32,6 +33,14 @@ public enum Alerts {
         /// Notifications are not allowed. Nothing is marked, so a later permission still brings the notification.
         case hold
         case trial
+    }
+
+    static let footprintShare = 0.5
+
+    /// A footprint can include compressed or swapped pages. Compare it with RAM capacity, independently of pressure.
+    static func largeFootprint(_ bytes: UInt64, total: UInt64, alreadyOpen: Bool = false) -> Bool {
+        guard total > 0 else { return false }
+        return Double(bytes) / Double(total) >= (alreadyOpen ? 0.4 : footprintShare)
     }
 
     static let version = 1
@@ -279,6 +288,10 @@ public struct AlertItem: Codable, Sendable, Equatable, Identifiable {
     /// GestureHub said that somebody holds the device. The reason why it is not in the list.
     public var held: Bool?
 
+    // Single-process footprint, distinct from kernel memory pressure.
+    public var process: LineageIdentity?
+    public var physicalMemoryBytes: UInt64?
+
     // Memory pressure.
     public var highShare: Double?
     public var level: String?
@@ -317,9 +330,12 @@ public struct AlertState: Codable, Sendable, Equatable {
         self.boot = boot; self.writer = writer; self.checkedAt = checkedAt; self.checkedAwake = checkedAwake
     }
 
-    /// The list: memory pressure first, then the items that need a review, each by memory.
+    /// The list: memory warnings first, then the items that need a review, each by memory.
     public var open: [AlertItem] {
-        func rank(_ i: AlertItem) -> Int { i.kind == .memoryPressure ? 0 : i.needsReview ? 1 : i.listedOnly == nil ? 2 : 3 }
+        func rank(_ i: AlertItem) -> Int {
+            if i.kind == .memoryPressure || i.kind == .processMemory { return 0 }
+            return i.needsReview ? 1 : i.listedOnly == nil ? 2 : 3
+        }
         return items.filter { $0.openedAt != nil }.sorted {
             (rank($0), $1.memoryBytes ?? 0, $0.id) < (rank($1), $0.memoryBytes ?? 0, $1.id)
         }
@@ -335,6 +351,8 @@ public enum AlertEnd: String, Encodable, Sendable {
     /// GestureHub said that somebody holds the device.
     case held
     case pressureLow = "pressure_low"
+    /// The process exited or its footprint dropped below the recovery threshold.
+    case footprintCleared = "footprint_cleared"
     /// Sleep, a new start of the app or a clock jump. This says nothing about the memory pressure.
     case readingsLost = "readings_lost"
     case off
@@ -370,6 +388,8 @@ struct AlertObservation {
     /// Nil when the process table could not be read.
     var simulators: [SimulatorFacts]? = []
     var memory: PressureWindow
+    /// Nil when enumeration failed. Keep the existing episode until a successful check.
+    var largeProcesses: [AlertItem]? = []
 }
 
 extension AlertState {
@@ -385,6 +405,14 @@ extension AlertState {
         advanceSimulators(o, missed: missed)
         advanceGroups(o, missed: missed)
         advanceMemory(o, missed: missed)
+        if let large = o.largeProcesses {
+            items.removeAll { $0.kind == .processMemory }
+            items += large.map { item in
+                var item = item
+                item.notifiedChecks = item.notifiedChecks.map { $0 + missed.count + 1 }
+                return item
+            }
+        }
         return report(since: before, now: o.now, awake: o.awake, delivery, memoryEnd: o.memory.share(at: o.awake) == nil ? .readingsLost : .pressureLow)
     }
 
@@ -408,7 +436,12 @@ extension AlertState {
             // With the check that closed it.
             var closing = old
             if let item { (closing.history, closing.notifiedChecks, closing.held) = (item.history, item.notifiedChecks, item.held) }
-            events.append(.closed(closing, old.kind == .memoryPressure ? memoryEnd : item.map { $0.held == true ? .held : .used } ?? .gone))
+            let end: AlertEnd = switch old.kind {
+            case .memoryPressure: memoryEnd
+            case .processMemory: .footprintCleared
+            default: item.map { $0.held == true ? .held : .used } ?? .gone
+            }
+            events.append(.closed(closing, end))
         }
         for i in items.indices { items[i].openedAwake = items[i].openedAt == nil ? nil : items[i].openedAwake ?? awake }
         for item in items where item.openedAt != nil && !before.contains(where: { $0.id == item.id && $0.openedAt != nil }) { events.append(.opened(item)) }
@@ -562,6 +595,7 @@ public final class AlertMonitor {
         public var awake: () -> UInt64
         public var boot: String
         public var writer: LineageIdentity
+        public var physicalMemory = ProcessInfo.processInfo.physicalMemory
 
         public static var live: Probe {
             Probe(table: Proc.currentUserTable, usage: Proc.usage, name: Lineage.executableName, path: Proc.path,
@@ -616,7 +650,7 @@ public final class AlertMonitor {
     /// One check. No event when the file could not be written: the same check then counts as missing.
     public func check(delivery: Alerts.Delivery = .send) -> [AlertEvent] {
         var next = resume()
-        let events = next.advance(observe(), delivery: delivery)
+        let events = next.advance(observe(previous: next), delivery: delivery)
         return save(next) ? events : []
     }
 
@@ -650,6 +684,12 @@ public final class AlertMonitor {
     /// The device or the last process of the item is gone. False when that cannot be read. Also for an item of another copy's file.
     public func isOver(_ item: AlertItem) -> Bool {
         guard item.kind != .memoryPressure, let table = probe.table() else { return false }
+        if item.kind == .processMemory {
+            guard let process = item.process, table.contains(where: { $0.pid == process.pid }) else { return true }
+            guard let usage = probe.usage(process.pid) else { return false }
+            return String(usage.start) != process.startToken
+                || !Alerts.largeFootprint(usage.footprint, total: probe.physicalMemory, alreadyOpen: true)
+        }
         if item.kind == .simulatorLowCPU { return !table.contains { SimulatorReader.id($0, probe.usage) == item.id } }
         return leftProcesses(baseline: false, table: table).map { !$0.contains { $0.id == item.id } } ?? false
     }
@@ -663,7 +703,7 @@ public final class AlertMonitor {
         next.checkedAt = probe.now()
         next.checkedAwake = probe.awake()
         for i in next.items.indices { next.items[i].openedAt = nil; next.items[i].listedOnly = nil; next.items[i].sinceAwake = nil; next.items[i].history = "" }
-        next.items.removeAll { $0.kind == .memoryPressure }
+        next.items.removeAll { $0.kind == .memoryPressure || $0.kind == .processMemory }
         try? AlertFile.replace(next, home: home)
         state = nil
         isWritten = true
@@ -675,14 +715,29 @@ public final class AlertMonitor {
         return events
     }
 
-    private func observe() -> AlertObservation {
+    private func observe(previous: AlertState) -> AlertObservation {
         let now = probe.now(), awake = probe.awake()
         memory.note(at: awake, wall: now)
         let table = probe.table(), step = step(awake, now)
         let devices = table.map { simulators.read($0, probe, since: readAt?.awake ?? awake, step: step) }
         let groups = leftProcesses(baseline: true, table: table)
         readAt = table == nil ? nil : (awake, now)
-        return AlertObservation(now: now, awake: awake, groups: groups, simulators: devices, memory: memory)
+        let open = previous.items.filter { $0.kind == .processMemory }
+        let large = table?.compactMap { entry -> AlertItem? in
+            let prior = open.first { $0.process?.pid == entry.pid }
+            guard let use = probe.usage(entry.pid) else { return prior }
+            let existing = prior.flatMap { $0.process?.startToken == String(use.start) ? $0 : nil }
+            guard Alerts.largeFootprint(use.footprint, total: probe.physicalMemory, alreadyOpen: existing != nil) else { return nil }
+            var item = existing ?? AlertItem(id: "footprint.\(entry.pid).\(use.start)", kind: .processMemory, since: now)
+            item.process = LineageIdentity(pid: entry.pid, startToken: String(use.start))
+            item.name = TrackReport.clip(probe.name(entry), 48)
+            item.memoryBytes = use.footprint
+            item.physicalMemoryBytes = probe.physicalMemory
+            item.sinceAwake = item.sinceAwake ?? awake
+            item.openedAt = item.openedAt ?? now
+            return item
+        }
+        return AlertObservation(now: now, awake: awake, groups: groups, simulators: devices, memory: memory, largeProcesses: large)
     }
 
     /// Awake time since the check before. Nil after a gap or sleep: awake and wall time drift apart while the Mac sleeps.
@@ -810,6 +865,9 @@ public struct AlertReport: Encodable, Sendable {
         public var bootedAt: Date?
         public var count: Int?
         public var memoryBytes: UInt64?
+        public var pid: Int32?
+        public var startToken: String?
+        public var physicalMemoryBytes: UInt64?
         public var highSharePercent: Int?
         public var level: String?
         public var swapUsedBytes: UInt64?
@@ -821,7 +879,8 @@ public struct AlertReport: Encodable, Sendable {
         init(_ i: AlertItem) {
             kind = i.kind; since = i.kind == .leftProcesses ? i.since : nil; awakeSeconds = i.awakeSeconds; name = i.name; count = i.count; memoryBytes = i.memoryBytes
             udid = i.udid; bootedAt = i.bootedAt
-            if i.kind != .memoryPressure { quietChecks = i.quietChecks; validChecks = i.validChecks }
+            pid = i.process?.pid; startToken = i.process?.startToken; physicalMemoryBytes = i.physicalMemoryBytes
+            if i.kind == .simulatorLowCPU || i.kind == .leftProcesses { quietChecks = i.quietChecks; validChecks = i.validChecks }
             highSharePercent = i.highShare.map { Int(($0 * 100).rounded()) }
             level = i.level; swapUsedBytes = i.swapBytes
             relation = i.session.map { Relation(what: "started_by_ended_session", session: $0, source: "lineage") }
@@ -885,7 +944,15 @@ public struct AlertReport: Encodable, Sendable {
     }
 
     var pressureLine: String? {
-        items.first { $0.kind == .memoryPressure }.map { "Memory pressure high for \(($0.awakeSeconds ?? 0) / 60) min. Heavy work will be slow." }
+        var lines: [String] = []
+        if let item = items.first(where: { $0.kind == .processMemory && $0.needsReview }),
+           let size = item.memoryBytes, let total = item.physicalMemoryBytes {
+            lines.append("High process memory footprint (\(Format.bytes(size)) on a \(Format.bytes(total)) Mac). Check get_alerts.")
+        }
+        if let item = items.first(where: { $0.kind == .memoryPressure }) {
+            lines.append("Memory pressure high for \((item.awakeSeconds ?? 0) / 60) min. Heavy work will be slow.")
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: " ")
     }
 
     public var summaryLine: String {
@@ -927,7 +994,7 @@ extension AlertReport {
     public func text() -> String {
         guard !alerts.isEmpty else { return summaryLine }
         return ([summaryLine] + alerts.map { a in
-            let facts: [String?] = [a.kind.rawValue, a.name, a.count.map { "\($0) processes" }, a.memoryBytes.map(Format.bytes),
+            let facts: [String?] = [a.kind.rawValue, a.name, a.pid.map { "PID \($0)" }, a.count.map { "\($0) processes" }, a.memoryBytes.map(Format.bytes),
                                     a.relation?.session.map { "session \($0)" }, a.relation?.process.map { "\($0) under \(a.relation?.program ?? "?")" }, a.highSharePercent.map { "high \($0) %" }, a.level,
                                     a.swapUsedBytes.map { "swap " + Format.bytes($0) }, a.quietChecks.map { "\($0)/\(a.validChecks ?? 0) quiet checks" },
                                     a.listedOnly.map { "listed only: \($0.rawValue)" }, a.muted == true ? "muted" : nil]

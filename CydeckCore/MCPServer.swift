@@ -40,6 +40,8 @@ public final class MCPServer: @unchecked Sendable {
     /// The first `initialize` was answered. A second one is refused.
     private var initialized = false
     private var waitDeadlines: [Int: Date] = [:]
+    private var memoryReviewWatcher: Task<Void, Never>?
+    var memoryReviewPollInterval: TimeInterval = 15
 
     // Used only by the task that reads stdin (`dispatch`): the ticket of the handshake that stands, 0 when none
     // does. `session` gives out the tickets and keeps what belongs to each.
@@ -205,6 +207,24 @@ public final class MCPServer: @unchecked Sendable {
         private let write: @Sendable (Data) async -> Bool
         private let lane = TaskLane(priority: .userInitiated)
         private var pendingBytes = 0
+        private var warningsEnabled = true
+
+        func setLogLevel(_ level: String) {
+            warningsEnabled = !["error", "critical", "alert", "emergency"].contains(level)
+        }
+
+        func sendWarning<T: Encodable & Sendable>(_ event: T, logger: String) -> Bool {
+            guard !Task.isCancelled, !hasFailed, warningsEnabled, pendingBytes < MCPServer.maxPendingOutputBytes,
+                  let data = try? MCPServer.encoder.encode(event),
+                  let obj = try? JSONSerialization.jsonObject(with: data) else { return false }
+            let message: [String: Any] = [
+                "jsonrpc": "2.0", "method": "notifications/message",
+                "params": ["level": "warning", "logger": logger, "data": obj] as [String: Any]
+            ]
+            send(MCPServer.line(message, toolCall: false))
+            return true
+        }
+
         private var reader: CheckedContinuation<Void, Never>?
         private(set) var hasFailed = false
         private var failed: (@Sendable () -> Void)?
@@ -343,7 +363,12 @@ public final class MCPServer: @unchecked Sendable {
             await work.run {}
             await tracks.stopAll(reason: "session_ended")
             await tracks.durations.drain()
-            await work.run { [self] in waitDeadlines.removeAll() }
+            await work.run { [self] in
+                waitDeadlines.removeAll()
+                memoryReviewWatcher?.cancel()
+                await memoryReviewWatcher?.value
+                memoryReviewWatcher = nil
+            }
             // From here on no job writes the record: the cleanup of a wait that ends later finds the session closed.
             await session.close()
             await output.flush()
@@ -427,7 +452,9 @@ public final class MCPServer: @unchecked Sendable {
                 let generation = sessionGen
                 _ = await requests.reserveReady(generation) { [self] in
                     work.add { [self] in
-                        await session.ready(at: arrived, generation: generation)
+                        if await session.ready(at: arrived, generation: generation) {
+                            startMemoryReviewWatcher()
+                        }
                         await requests.releaseReady(generation)
                     }
                 }
@@ -518,6 +545,9 @@ public final class MCPServer: @unchecked Sendable {
             return result(id: id, ["resources": []])
         case "prompts/list":
             return result(id: id, ["prompts": []])
+        case "logging/setLevel":
+            if let level = params["level"] as? String { await output.setLogLevel(level) }
+            return result(id: id, [:])
         default:
             return errorResponse(id: id, code: -32601, message: "Method not found: \(String(method.prefix(64)))")
         }
@@ -568,7 +598,7 @@ public final class MCPServer: @unchecked Sendable {
                             generation: generation)
         return [
             "protocolVersion": version,
-            "capabilities": ["tools": ["listChanged": false]],
+            "capabilities": ["tools": ["listChanged": false], "logging": [String: Any]()],
             "serverInfo": ["name": "cydeck", "version": CydeckVersion.current],
             "instructions": Self.instructions,
         ]
@@ -779,7 +809,7 @@ public final class MCPServer: @unchecked Sendable {
         ],
         [
             "name": "get_alerts", "title": "Resource reviews",
-            "description": "List open resource reviews from the Cydeck app: simulators with low CPU, processes left by ended sessions and high memory pressure. Report them to the user. Never stop, release or signal anything because of this list.",
+            "description": "List open resource reviews from the Cydeck app: idle simulators, leftovers, memory pressure and large process footprints. Report them to the user. Never stop, release or signal anything because of this list.",
             "inputSchema": ["type": "object", "properties": [String: Any]()],
             "annotations": ["readOnlyHint": true, "openWorldHint": false]
         ],
@@ -1001,6 +1031,32 @@ public final class MCPServer: @unchecked Sendable {
             if fits(body, id: id) { return result(id: id, body) }
         } while report.trim()
         throw ToolError("Orphan report exceeds response budget")
+    }
+
+    /// Only the menu app scans. Connected agents read its validated reviews, including an episode already in progress.
+    private func startMemoryReviewWatcher() {
+        guard memoryReviewWatcher == nil else { return }
+        let home = activity.directory
+        let poll = max(0.05, memoryReviewPollInterval)
+        memoryReviewWatcher = Task.detached(priority: .utility) { [output] in
+            var sent: [String: Date] = [:]
+            while !Task.isCancelled {
+                let report = AlertReport.read(home: home)
+                if report.state != "unavailable" {
+                    let open = report.items.filter { $0.kind == .processMemory && $0.needsReview }
+                    var next: [String: Date] = [:]
+                    for item in open {
+                        guard let opened = item.openedAt else { continue }
+                        if sent[item.id] != opened {
+                            guard await output.sendWarning(AlertReport.Alert(item), logger: "cydeck.resource_alerts") else { continue }
+                        }
+                        next[item.id] = opened
+                    }
+                    sent = next
+                }
+                try? await Task.sleep(for: .seconds(poll), clock: .suspending)
+            }
+        }
     }
 
     func alertsResponse(_ alerts: AlertReport, id: Any) throws -> [String: Any] {

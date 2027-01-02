@@ -54,8 +54,11 @@ public struct Diagnosis: Codable, Sendable {
         return s
     }
 
-    static func signals(snapshot s: Snapshot, top: [ProcessUsage], cpuOK: Bool, loadOK: Bool, load: LoadLevel = .unknown) -> [Evidence] {
+    static func signals(snapshot s: Snapshot, top: [ProcessUsage], cpuOK: Bool, loadOK: Bool, load: LoadLevel = .unknown,
+                        allProcesses: [ProcessUsage]? = nil) -> [Evidence] {
         var evidence: [(rank: Int, e: Evidence)] = []
+        let pool = allProcesses ?? top
+        func clip(_ name: String) -> String { TrackReport.clip(name, 28) }
         for (metric, name, average) in [("cpuAverage", "CPU", load.cpuPercent), ("memoryAverage", "memory", load.memoryUsedPercent)] {
             guard let average, average >= LoadLevel.overloadPercent else { continue }
             evidence.append((1, .init(metric: metric, observed: average, threshold: LoadLevel.overloadPercent, unit: "percent",
@@ -74,6 +77,12 @@ public struct Diagnosis: Codable, Sendable {
                 metric: "loadAverage", observed: (load1 * 100).rounded() / 100, threshold: loadPerCore * Double(cores),
                 unit: "runnable threads (1 min average)",
                 detail: String(format: "load average %.1f is %.1f× the %d logical cores: work is queueing for CPU", load1, ratio, cores))))
+        }
+        if s.isAvailable("memory"), let leader = pool.max(by: { $0.memoryBytes < $1.memoryBytes }),
+           Alerts.largeFootprint(leader.memoryBytes, total: s.memory.totalBytes) {
+            let detail = "\(clip(leader.name)) (PID \(leader.pid)) footprint \(Format.bytes(leader.memoryBytes)) on a \(Format.bytes(s.memory.totalBytes)) Mac"
+            evidence.append((0, .init(metric: "processMemory", observed: Double(leader.memoryBytes),
+                                      threshold: Double(s.memory.totalBytes) * Alerts.footprintShare, unit: "bytes", detail: detail)))
         }
         if s.isAvailable("memoryPressure") {
             let level = ["warning": 1.0, "critical": 2.0][s.memory.pressure]
@@ -102,11 +111,11 @@ public struct Diagnosis: Codable, Sendable {
     }
 
     public static func make(purpose: String, snapshot s: Snapshot, top: [ProcessUsage], load: LoadLevel = .unknown,
-                            makers: LoadMakers? = nil) -> Diagnosis {
+                            makers: LoadMakers? = nil, allProcesses: [ProcessUsage]? = nil) -> Diagnosis {
         let cpuOK = s.isAvailable("cpu")
         let memOK = s.isAvailable("memory")
         let sorted = signals(snapshot: s, top: top, cpuOK: cpuOK, loadOK: cpuOK && s.isAvailable("loadAverage"),
-                             load: purpose == "heavy_work" ? load : .unknown).prefix(4)
+                             load: purpose == "heavy_work" ? load : .unknown, allProcesses: allProcesses).prefix(4)
         let status: String
         if !sorted.isEmpty { status = "issue_detected" }
         else if !cpuOK || !memOK { status = "insufficient_data" }
@@ -137,12 +146,12 @@ public struct Diagnosis: Codable, Sendable {
         let snapshot = await sampler.measure(interval: 1.0, includeProcesses: true)
         let top = sampler.processCPUIsFresh
             ? sampler.topProcesses(sortedBy: .cpu, limit: 3, from: snapshot.topProcesses ?? []) : []
-        guard purpose == "heavy_work" else { return make(purpose: purpose, snapshot: snapshot, top: top) }
+        guard purpose == "heavy_work" else { return make(purpose: purpose, snapshot: snapshot, top: top, allProcesses: snapshot.topProcesses) }
         var makers: LoadMakers?
         if sampler.processCPUIsFresh, let processes = snapshot.topProcesses, let table = Proc.currentUserTable() {
             makers = .make(processes, table: table, agents: activity.connectedRecords(pruneStale: false).compactMap(\.parent))
         }
-        return make(purpose: purpose, snapshot: snapshot, top: top, load: .read(history), makers: makers)
+        return make(purpose: purpose, snapshot: snapshot, top: top, load: .read(history), makers: makers, allProcesses: snapshot.topProcesses)
     }
 }
 

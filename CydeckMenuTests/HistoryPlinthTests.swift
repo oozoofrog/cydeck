@@ -1368,6 +1368,8 @@ struct HistoryPlinthTests {
         // The open screen changes its list where it stands.
         live.panel.selectStratum(try #require(live.panel.reviewProcesses(.trace)))
         #expect(live.panel.activeHistoryPlinth?.screen == .trace && state.peek().tab == .trace)
+        live.panel.selectStratum(try #require(live.panel.reviewProcesses(.trace, metric: .memory)))
+        #expect(state.peek().metric == .memory && state.peek().filter == "all")
         live.panel.chooseAppearance(.cydeck)
         #expect(live.panel.reviewProcesses(.orphan) == nil && state.peek().tab == .orphan)
     }

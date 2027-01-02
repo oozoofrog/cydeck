@@ -1677,10 +1677,14 @@ final class PanelHost {
     // MARK: - Screens of the DEM theme
 
     /// A review item leads to this list. Returns the screen that has to open for it, or nil if the panel shows the list where it stands.
-    func reviewProcesses(_ tab: ProcessTab) -> PanelStratum? {
+    func reviewProcesses(_ tab: ProcessTab, metric: OriginMetric? = nil) -> PanelStratum? {
         processes.abortScrub()
         processes.update {
             $0.tab = tab
+            if let metric {
+                $0.metric = metric
+                $0.filter = "all"
+            }
             if appearance == .dem {
                 $0.drilledGroupID = nil
                 $0.selected = nil

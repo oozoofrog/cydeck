@@ -277,6 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             switch item.kind {
             case .leftProcesses: openDeck(deck.panel.reviewProcesses(.orphan))
             case .simulatorLowCPU: openDeck(deck.panel.reviewProcesses(.trace))
+            case .processMemory: openDeck(deck.panel.reviewProcesses(.trace, metric: .memory))
             case .memoryPressure: openDeck()
             }
         }

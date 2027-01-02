@@ -296,6 +296,7 @@ extension AlertWatch.Center {
         return [
             UNNotificationCategory(identifier: category(.leftProcesses), actions: [show, mute], intentIdentifiers: [], options: options),
             UNNotificationCategory(identifier: category(.simulatorLowCPU), actions: [show, muteDevice], intentIdentifiers: [], options: options),
+            UNNotificationCategory(identifier: category(.processMemory), actions: [show], intentIdentifiers: [], options: options),
             UNNotificationCategory(identifier: category(.memoryPressure), actions: [show], intentIdentifiers: [], options: options),
         ]
     }
@@ -316,6 +317,11 @@ enum AlertText {
             return (L10n.text("orphan.count", i.count ?? 0),
                     [L10n.text("review.session", i.session ?? "", end), L10n.text("review.largest", Format.bytes(i.memoryBytes ?? 0), i.name ?? ""),
                      L10n.text("review.keep")].joined(separator: "\n"))
+        case .processMemory:
+            let title = "\(i.name ?? "–") · PID \(i.process?.pid ?? 0)"
+            let footprint = Format.bytes(i.memoryBytes ?? 0)
+            let total = Format.bytes(i.physicalMemoryBytes ?? 0)
+            return (title, "\(L10n.text("bay.mech.memory")) \(footprint) / RAM \(total)")
         case .memoryPressure:
             return (L10n.text("strain.memoryWarning"),
                     L10n.text("review.pressure", "\(Int(((i.highShare ?? 0) * 100).rounded()))%", elapsedText(PressureWindow.length), level(i.level),
@@ -343,6 +349,9 @@ enum AlertText {
         switch i.kind {
         case .simulatorLowCPU: return simulator(i) + " · " + Format.bytes(i.memoryBytes ?? 0)
         case .leftProcesses: return L10n.text("review.row", i.count ?? 0, i.session ?? "", Format.bytes(i.memoryBytes ?? 0))
+        case .processMemory:
+            let text = notification(i, now: now)
+            return "\(text.title) · \(text.body)"
         case .memoryPressure: return L10n.text("strain.memoryWarning") + " · " + lasted(i)
         }
     }
@@ -394,7 +403,7 @@ enum AlertMenu {
             let open = actions.addItem(withTitle: L10n.text("review.show"), action: show, keyEquivalent: "")
             open.target = target
             open.representedObject = item.id
-            if item.kind != .memoryPressure, list.source == .own, !item.muted {
+            if item.kind == .simulatorLowCPU || item.kind == .leftProcesses, list.source == .own, !item.muted {
                 let quiet = actions.addItem(withTitle: L10n.text(item.kind == .simulatorLowCPU ? "review.muteDevice" : "review.muteGroup"), action: mute, keyEquivalent: "")
                 quiet.target = target
                 quiet.representedObject = item.id

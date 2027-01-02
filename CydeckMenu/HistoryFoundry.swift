@@ -396,16 +396,35 @@ enum HistoryFoundry {
 
     /// The letters of a number window in its middle, with the tenths digit on its light face.
     static func wheelText(_ out: inout PrimitiveEmitter, _ text: String, tenths: Int?, in win: Rect2D, font: FontSpec, ink: ColorRGBA, contrast: Bool) {
-        var letters = Array(text)
-        if let tenths {
-            let measured = min(win.width - 3.0, font.width(of: text)), cell = measured / Float(letters.count)
-            let wheel = Rect2D(x: win.midX - measured / 2 + cell * Float(tenths), y: win.y + 0.6, width: cell, height: win.height - 1.2)
-            tenthsFace(&out, wheel, contrast: contrast)
-            out.emit(TextRun(text: String(letters[tenths]), frame: wheel.expanded(0.6), font: font, color: tenthsInk, alignment: .center, lineLimit: 1))
-            letters[tenths] = " "
+        let letters = Array(text)
+        guard let tenths, tenths >= 0, tenths < letters.count else {
+            out.emit(TextRun(text: text, frame: Rect2D(x: win.x + 1.5, y: win.y, width: win.width - 3.0, height: win.height),
+                             font: font, color: ink, alignment: .center, lineLimit: 1))
+            return
         }
-        out.emit(TextRun(text: String(letters), frame: Rect2D(x: win.x + 1.5, y: win.y, width: win.width - 3.0, height: win.height),
-                         font: font, color: ink, alignment: .center, lineLimit: 1))
+        let prefix = String(letters[..<tenths])
+        let digit = String(letters[tenths])
+        let suffix = String(letters[(tenths + 1)...])
+        let pad: Float = 0.85
+        let prefixW: Float = prefix.isEmpty ? 0 : font.width(of: prefix)
+        let digitW: Float = font.width(of: digit)
+        let suffixW: Float = suffix.isEmpty ? 0 : font.width(of: suffix)
+        let wheelW = digitW + pad * 2
+        let totalW = prefixW + wheelW + suffixW
+        let startX = win.midX - totalW / 2
+        let wheelH = min(win.height - 1.6, max(font.size * 1.5, win.height - 4.0))
+        let wheel = Rect2D(x: startX + prefixW, y: win.midY - wheelH / 2, width: wheelW, height: wheelH)
+        if !prefix.isEmpty {
+            out.emit(TextRun(text: prefix, frame: Rect2D(x: startX, y: win.y, width: prefixW + 0.6, height: win.height),
+                             font: font, color: ink, alignment: .leading, lineLimit: 1))
+        }
+        tenthsFace(&out, wheel, contrast: contrast)
+        out.emit(TextRun(text: digit, frame: Rect2D(x: wheel.x, y: win.y, width: wheel.width, height: win.height),
+                         font: font, color: tenthsInk, alignment: .center, lineLimit: 1))
+        if !suffix.isEmpty {
+            out.emit(TextRun(text: suffix, frame: Rect2D(x: wheel.maxX, y: win.y, width: suffixW + 0.8, height: win.height),
+                             font: font, color: ink, alignment: .leading, lineLimit: 1))
+        }
     }
 
     /// Recessed mechanical odometer drum window matching upper DEM board registers & B2 bay rows.
@@ -435,11 +454,13 @@ enum HistoryFoundry {
             }
         }
         let (text, tenths) = wheels(text)
-        let font = instrumentFont(7.0, weight: .bold).scaled(toFit: text, width: win.width - 3.5, minimumScaleFactor: 0.8)
-        let measured = min(win.width - 3.0, font.width(of: text))
-        let left = win.midX - measured / 2, cell = measured / Float(max(1, text.count))
-        for (idx, ch) in text.enumerated().dropFirst() where ch.isNumber {
-            let dx = left + cell * Float(idx)
+        let room = win.width - (tenths == nil ? 3.5 : 5.2)
+        let font = instrumentFont(7.0, weight: .bold).scaled(toFit: text, width: room, minimumScaleFactor: 0.75)
+        let letters = Array(text)
+        let extraW: Float = tenths == nil ? 0 : 1.7
+        let left = win.midX - (font.width(of: text) + extraW) / 2
+        for (idx, ch) in letters.enumerated().dropFirst() where ch.isNumber && idx != tenths {
+            let dx = left + font.width(of: String(letters[..<idx]))
             out.line(from: Point2D(x: dx, y: win.y + 1.2), to: Point2D(x: dx, y: win.maxY - 1.2),
                      color: brassDark.opacity(0.45), width: 0.45, glow: 0)
         }

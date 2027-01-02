@@ -2410,11 +2410,15 @@ struct HistoryPlinthTests {
     @Test func noNumberOfAScreenHasAPoint() async throws {
         #expect(HistoryFoundry.wheels("6.4%") == ("64%", 1) && HistoryFoundry.wheels("≥12.4 MB/s") == ("≥124 MB/s", 3))
         for whole in ["148%", "—", "PID 812", "v1.27.0", "1.27", "…"] { #expect(HistoryFoundry.wheels(whole) == (whole, nil)) }
-        // The digit of the tenths is a text of its own. The window shows it in the gap of the others.
-        for (text, letters) in [("6.4%", ["4", "6 %"]), ("148%", ["148%"])] {
+        // Prefix, tenths digit, and unit emit as separate non-overlapping runs around the ivory tenths wheel.
+        for (text, letters) in [("6.4%", ["6", "4", "%"]), ("148%", ["148%"])] {
             var out = PrimitiveEmitter(bounds: Rect2D(width: 60, height: 30))
             HistoryFoundry.bayOdometerWindow(&out, rect: Rect2D(width: 60, height: 30), text: text, contrast: false)
             #expect(out.textRuns.map(\.text) == letters)
+            if letters.count == 3 {
+                #expect(out.textRuns[0].frame.maxX <= out.textRuns[1].frame.x + 0.7)
+                #expect(out.textRuns[1].frame.maxX <= out.textRuns[2].frame.x + 0.1)
+            }
         }
         for view in try Self.views(.en) {
             let runs = await Self.scene(try Self.state(view.screen, snapshot: view.snapshot, process: view.process), view.process).textRuns
